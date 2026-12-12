@@ -7,13 +7,6 @@ Turn a software request into a reviewed design, working code, and verified commi
 ```sh
 dsh plugin --profile web add dsh-software-engineer
 ```
-
-From GitHub:
-
-```sh
-dsh plugin --profile web add github:febshhy/dsh-software-engineer
-```
-
 Enable the plugin in **Plugins** and reload DSH.
 
 ## Quick Start
