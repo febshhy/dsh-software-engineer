@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Software engineer suite",
-    "description": "Design-first autonomous engineering orchestrator with W0-W5 wave enforcement, pre-ADR GO sign-off, PBT/boundary fuzzing, targeted formal verification, Context Firewall, and a read-only right-sidebar workflow monitor.",
+    "description": "Design-first autonomous engineering orchestrator with W0-W5 wave enforcement, pre-ADR GO sign-off, PBT/boundary fuzzing, targeted formal verification, Context Firewall, and a read-only workflow monitor.",
     "detail": "docs/DETAIL.md"
   }
 }

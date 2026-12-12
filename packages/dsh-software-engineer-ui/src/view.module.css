@@ -69,7 +69,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--se-space-2);
-  padding: var(--se-space-3) var(--se-space-4);
+  padding: var(--se-space-2) var(--se-space-4);
   background: var(--se-surface-elevated);
   border-bottom: 0.5px solid var(--se-border-subtle);
   box-shadow: var(--se-inner-highlight);
@@ -89,14 +89,6 @@
   flex-wrap: wrap;
   gap: var(--se-space-2);
   min-width: 0;
-}
-
-.headerMetaRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--se-space-1) var(--se-space-2);
 }
 
 .stagePill {
@@ -278,6 +270,7 @@
 }
 
 .tabBar {
+  flex-shrink: 0;
   display: flex;
   overflow-x: auto;
   scrollbar-width: thin;
@@ -1183,7 +1176,14 @@
   }
 }
 
+@container se-operator-pane (max-width: 539px) {
+  .tabBar { padding-inline: var(--se-space-1); }
+  .tabButton { padding-inline: var(--se-space-1); }
+}
+
 @container se-operator-pane (min-width: 540px) {
+  .tabButton { flex: 0 0 auto; }
+
   .bodySplit {
     grid-template-columns: minmax(220px, 1fr) minmax(240px, 1.15fr);
     gap: var(--se-space-4);

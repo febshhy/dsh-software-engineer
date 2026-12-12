@@ -108,7 +108,7 @@ done
 
 ## Workflow UI
 
-Open **Software Engineer** in the right-sidebar tab picker (`Mod+Shift+W`) to monitor the active session across five views (**Context**, **Execute**, **Impl**, **Overview**, **Files**) plus the **`?`** command guide modal.
+Select **Workflow** at the top of the conversation to monitor the active session across five views (**Context**, **Execute**, **Impl**, **Overview**, **Files**) plus the **`?`** command guide modal.
 
 - Inspect pipeline progress, implementation unit dependencies, and active write scopes.
 - Open design docs, proofs, reviews, ADRs, and handoff files directly from the pipeline inspector or **Files**.

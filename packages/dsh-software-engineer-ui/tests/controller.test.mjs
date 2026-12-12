@@ -438,9 +438,22 @@ test('distributed browser entry registers a lazy module, not raw ESM', async () 
   assert.equal(captured.id, 'dsh-software-engineer');
   assert.equal(typeof captured.factory, 'function');
   assert.doesNotMatch(source, /^import /m);
-  assert.match(source, /ctx\.slots\.inject\('sidebar.right.pane.tab'/);
+  const plugin = captured.factory(() => ({}));
+  const views = [];
+  plugin.apply({
+    effect: fn => fn(),
+    locale: { register() {}, bind: () => () => undefined },
+    slots: {
+      inject: (name, register) => { assert.equal(name, 'conversation.view'); return register(); },
+      register: (options, component) => {
+        assert.equal(typeof component, 'function');
+        views.push([options.name, options.id, options.label()]);
+      },
+    },
+  });
+  assert.deepEqual(views, [['conversation.view', 'software-engineer-workflow', 'Workflow']]);
   assert.match(source, /AbortSignal\.timeout\(10000\)/);
-  assert.match(source, /Mod\+Shift\+W/);
+  assert.doesNotMatch(source, /Mod\+Shift\+W|sidebarRightTabs|sidebar\.right\.pane\.tab|useTabInfo/);
 });
 
 test('pipeline graph renders wave topology and band inspector with clear-selection', async () => {
@@ -633,11 +646,10 @@ test('empty state shows clickable lifecycle flow and wide panes activate split-c
   c.dispose();
 });
 
-test('distributed browser entry complies with DSH sidebar-right lifecycle and styling contracts', async () => {
+test('distributed browser entry complies with DSH conversation view lifecycle and styling contracts', async () => {
   const source = await readFile(new URL('../dist/client.js', import.meta.url), 'utf8');
-  assert.match(source, /keepMounted:\s*true/);
-  assert.match(source, /tab\.actions\?\.bindCommands/);
-  assert.match(source, /createBrowserRpc\(tab\.signal\)/);
+  assert.match(source, /ctx\.sidebarRight\.openResource/);
+  assert.match(source, /c\.dispose\(\); rpc\.dispose\(\)/);
   assert.match(source, /@layer se-panel/);
   const css = await readFile(new URL('../src/view.module.css', import.meta.url), 'utf8');
   assert.match(css, /border:\s*0\.5px solid var\(--se-border-subtle\)/);

@@ -1,11 +1,10 @@
 // Included by scripts/build-client.mjs inside the lazy ModuleLoader factory.
 // React is provided by the Harness module table; no private Client imports.
-function createBrowserRpc(tabSignal) {
+function createBrowserRpc() {
   const lifetime = new AbortController();
   let subscribedOnce = false;
   const load = async (sessionId, signal = lifetime.signal) => {
     const signals = [signal, lifetime.signal, AbortSignal.timeout(10000)];
-    if (tabSignal) signals.push(tabSignal);
     const response = await fetch(`/api/software-engineer/snapshot?sessionId=${encodeURIComponent(sessionId)}`, {
       credentials: 'same-origin', signal: AbortSignal.any(signals),
     });
@@ -39,13 +38,13 @@ function createBrowserRpc(tabSignal) {
           onEvent(await load(sessionId, abort.signal));
           failures = 0;
         } catch (error) {
-          if (!abort.signal.aborted && !tabSignal?.aborted) {
+          if (!abort.signal.aborted && !lifetime.signal.aborted) {
             failures += 1;
             onDrop();
             if (error && (error.status === 401 || error.status === 403)) stopPolling = true;
           }
         }
-        if (!stopPolling && !abort.signal.aborted && !tabSignal?.aborted) {
+        if (!stopPolling && !abort.signal.aborted && !lifetime.signal.aborted) {
           timer = setTimeout(tick, nextDelay());
         }
       };
@@ -64,13 +63,13 @@ function datasetKey(el) {
 function applyBrowser(ctx, config) {
   const h = React.createElement;
   const en = {
-    title: 'Software Engineer', description: 'Monitor workflow progress, workers, verification gates, and evidence.',
+    workflow: 'Workflow',
     copied: 'Command copied. Paste it into chat; replace placeholders before sending.',
     copyFailed: 'Copy failed. Select and copy the command from the Guide.',
     openFailed: 'Could not open this file in the sidebar viewer.',
   };
   const zh = {
-    title: '软件工程师', description: '查看工作流进度、执行者、验证关卡和证据。',
+    workflow: '工作流',
     copied: '命令已复制。请粘贴到聊天中，发送前替换占位符。',
     copyFailed: '复制失败。请在指南中选择并复制命令。',
     openFailed: '无法在侧栏查看器中打开此文件。',
@@ -78,15 +77,7 @@ function applyBrowser(ctx, config) {
   ctx.effect(() => ctx.locale.register('softwareEngineer', { en: { ...en, ...VIEW_MESSAGES.en }, zh: { ...zh, ...VIEW_MESSAGES.zh } }));
   const translate = ctx.locale.bind('softwareEngineer');
   const t = (key, fallback) => translate(key) || fallback;
-  const title = () => t('title', 'Software Engineer');
-  function WorkflowIcon({ size = 24, className } = {}) {
-    return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, className, 'aria-hidden': true },
-      h('rect', { x: 3, y: 3, width: 6, height: 6, rx: 1 }),
-      h('rect', { x: 15, y: 15, width: 6, height: 6, rx: 1 }),
-      h('path', { d: 'M9 6h9v9M6 9v9h9' }));
-  }
-  function Panel(props) {
-    const { tab } = props.useTabInfo();
+  function WorkflowView({ sessionId }) {
     const instanceId = React.useId();
     const root = React.useRef(null);
     const focusIdentity = React.useRef(null);
@@ -108,12 +99,12 @@ function applyBrowser(ctx, config) {
       let alive = true;
       let focusFrame;
       lastHtmlRef.current = '';
-      const rpc = createBrowserRpc(tab.signal);
-      const c = createUiController(props.sessionId, {
+      const rpc = createBrowserRpc();
+      const c = createUiController(sessionId, {
         rpc,
         sidebarRight: {
           openResource: address => {
-            try { tab.actions.openResource(address); }
+            try { ctx.sidebarRight.openResource(address); }
             catch { if (alive) c.dispatch({ tag: 'OpenResourceFailed', noticeId: `open-err-${performance.now()}` }); }
           },
         },
@@ -155,11 +146,7 @@ function applyBrowser(ctx, config) {
         setHtml(nextHtml);
       });
       return () => { alive = false; cancelAnimationFrame(focusFrame); off(); c.dispose(); rpc.dispose(); };
-    }, [props.sessionId, tab.signal]);
-    React.useEffect(() => {
-      if (!controller || typeof tab.actions?.bindCommands !== 'function') return;
-      return tab.actions.bindCommands({ refresh: () => { controller.handleAction('retry-fetch'); } });
-    }, [controller, tab.actions]);
+    }, [sessionId]);
     React.useEffect(() => {
       if (!controller || !root.current || typeof ResizeObserver === 'undefined') return;
       const observer = new ResizeObserver(entries => {
@@ -184,10 +171,6 @@ function applyBrowser(ctx, config) {
       lastHtmlRef.current = nextHtml;
       setHtml(nextHtml);
     }), [controller]);
-    React.useEffect(() => {
-      if (!tab.visible) controller?.handleAction('close-guide');
-      controller?.dispatch({ tag: 'PanelVisibilityChanged', visibility: tab.visible ? 'Foreground' : 'Hidden-Preserved' });
-    }, [controller, tab.visible]);
     React.useLayoutEffect(() => {
       const dialog = root.current?.querySelector('dialog');
       const lifetime = new AbortController();
@@ -252,20 +235,8 @@ function applyBrowser(ctx, config) {
         dangerouslySetInnerHTML: { __html: html } }),
       h('div', { className: 'se-feedback', 'data-visible': feedback ? 'true' : 'false', role: 'status', 'aria-live': 'polite', 'aria-atomic': true }, feedback ? h('span', { key: feedback.id }, feedback.text) : null));
   }
-  ctx.effect(() => ctx.sidebarRightTabs.register({
-    id: TAB_ID, kind: TAB_KIND, title, keepMounted: true,
-    guide: [{ id: 'workflow', order: 40, title, icon: WorkflowIcon,
-      description: () => t('description', 'Monitor workflow progress, workers, verification gates, and evidence.') }],
-  }));
-  ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
-    name: 'sidebar.right.pane.tab', key: TAB_ID,
-  }, Panel)));
-  if (ctx.shortcuts?.register && ctx.sidebarRight?.openTab) {
-    ctx.effect(() => ctx.shortcuts.register({
-      id: `${TAB_ID}.toggle`,
-      label: 'Toggle Software Engineer Workflow Panel',
-      binding: 'Mod+Shift+W',
-      run: () => ctx.sidebarRight.openTab(TAB_KIND, { key: 'active' }),
-    }));
-  }
+  ctx.effect(() => ctx.slots.inject('conversation.view', () => ctx.slots.register({
+    name: 'conversation.view', id: 'software-engineer-workflow', order: 20, locale: 'softwareEngineer',
+    label: () => t('workflow', 'Workflow'),
+  }, WorkflowView)));
 }

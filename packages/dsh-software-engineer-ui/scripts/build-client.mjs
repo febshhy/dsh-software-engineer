@@ -15,6 +15,6 @@ const css = await readFile(path.join(root, 'src/view.module.css'), 'utf8');
 // every selector under this component inside a cascade layer to avoid leaking into DSH.
 const scopedCss = `@layer se-panel {\n@scope ([data-se-workflow]) {\n${css}\n}\n}`;
 for (const id of ['dsh-software-engineer', 'dsh-software-engineer-ui']) {
-  const output = `window.__ModuleLoader__.load({id:${JSON.stringify(id)},factory(require){\nconst React = require('react');\nconst PANEL_CSS = ${JSON.stringify(scopedCss)};\n${modules.join('\n')}\n${entry}\nreturn { inject: ['slots', 'sidebarRightTabs', 'locale'], apply: applyBrowser };\n}});\n`;
+  const output = `window.__ModuleLoader__.load({id:${JSON.stringify(id)},factory(require){\nconst React = require('react');\nconst PANEL_CSS = ${JSON.stringify(scopedCss)};\n${modules.join('\n')}\n${entry}\nreturn { inject: ['slots', 'sidebarRight', 'locale'], apply: applyBrowser };\n}});\n`;
   await writeFile(path.join(root, id === 'dsh-software-engineer' ? 'dist/client.js' : 'dist/client-standalone.js'), output);
 }

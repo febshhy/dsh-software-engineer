@@ -27,6 +27,7 @@
       "platform": "web",
       "immediately": true,
       "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-sidebar-right"
       ]
     }
@@ -45,7 +46,7 @@
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"
   },
-  "description": "Optional read-only Cordis right-sidebar operator UI for DSH Software Engineer.",
+  "description": "Optional read-only Cordis conversation view for DSH Software Engineer.",
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -82,7 +82,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     return `<section class="accordionCard" aria-labelledby="${prefix}-workers-heading"><div class="sectionHeader"><h3 id="${prefix}-workers-heading" class="sectionTitle">${label("workers")}</h3><span class="sectionMeta">${label("workerCounts", { active: inFlight.length, total: attempts.length })}</span></div>${activeRows ? `<ul class="accordionList">${activeRows}</ul>` : `<p class="sectionHint">${label("noWorkers")}</p>`}${history.length ? `<details class="workerHistory"><summary data-focus-key="worker-history">${label("recentResults", { shown: history.length, total: attempts.length - inFlight.length })}</summary><ul class="accordionList">${history.map(renderWorkerRow).join("")}</ul></details>` : ""}</section>`;
   }
 
-  function renderRunSummary(vm: UiViewModel): string {
+  function renderRunSummary(vm: UiViewModel, showingStatus: boolean): string {
     if (vm.remote.tag !== "Ready") return "";
     const snap = vm.remote.snapshot;
     const completed = snap.bands.filter((b) => b.completed).length;
@@ -92,7 +92,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     const updatedCount = snap.lastSignOffRewindAtMs !== undefined
       ? snap.artifacts.filter((a) => a.mtimeMs !== undefined && a.mtimeMs > snap.lastSignOffRewindAtMs!).length
       : 0;
-    return `<section class="summaryCard graphSpanFull" aria-label="${label("runSummary")}"><div class="summaryTop"><p class="summaryTitle">${escapeHtml(snap.slotDir ?? message("currentWorkflow"))}</p><div class="summaryMetrics"><span class="metricPill">${label("activeWorkers", { count: active })}</span>${snap.bands.length ? `<span class="metricPill">${label("bandsComplete", { done: completed, total: snap.bands.length })}</span>` : ""}${snap.requiredGates.length ? `<span class="metricPill">${label("gatesPassed", { done: snap.passedGates.length, total: snap.requiredGates.length })}</span>` : ""}${frCount > 0 ? `<span class="metricPill">${label("frCoverageCount", { count: frCount })}</span>` : ""}${invCount > 0 ? `<span class="metricPill">${label("invariantCount", { count: invCount })}</span>` : ""}${updatedCount > 0 ? `<span class="metricPill" data-updated-count="${updatedCount}">${label("updatedFilesBanner", { count: updatedCount })}</span>` : ""}</div></div>${snap.bands.length ? `<progress max="${snap.bands.length}" value="${completed}" aria-label="${label("completedBands")}">${completed}/${snap.bands.length}</progress>` : ""}<p class="alertDetail">${escapeHtml(vm.alertBanner?.detail ?? (snap.stateTag === "Idle" ? message("choosePhase") : message("monitoring")))}</p></section>`;
+    return `<section class="summaryCard graphSpanFull" aria-label="${label("runSummary")}"><div class="summaryTop"><p class="summaryTitle">${escapeHtml(snap.slotDir ?? message("currentWorkflow"))}</p><div class="summaryMetrics"><span class="metricPill">${label("activeWorkers", { count: active })}</span>${snap.bands.length ? `<span class="metricPill">${label("bandsComplete", { done: completed, total: snap.bands.length })}</span>` : ""}${snap.requiredGates.length ? `<span class="metricPill">${label("gatesPassed", { done: snap.passedGates.length, total: snap.requiredGates.length })}</span>` : ""}${frCount > 0 ? `<span class="metricPill">${label("frCoverageCount", { count: frCount })}</span>` : ""}${invCount > 0 ? `<span class="metricPill">${label("invariantCount", { count: invCount })}</span>` : ""}${updatedCount > 0 ? `<span class="metricPill" data-updated-count="${updatedCount}">${label("updatedFilesBanner", { count: updatedCount })}</span>` : ""}</div></div>${snap.bands.length ? `<progress max="${snap.bands.length}" value="${completed}" aria-label="${label("completedBands")}">${completed}/${snap.bands.length}</progress>` : ""}${showingStatus && vm.alertBanner ? "" : `<p class="alertDetail">${escapeHtml(vm.alertBanner?.detail ?? (snap.stateTag === "Idle" ? message("choosePhase") : message("monitoring")))}</p>`}</section>`;
   }
 
   function renderLoadingSkeleton(): string {
@@ -169,13 +169,11 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     const requirement = snap && snap.worktreeStage !== "all" && snap.worktreeStage !== config.stage
       ? `<p class="alertDetail">${label("phaseRequirement", { stage: config.stage })}</p>` : "";
     const intro = `<section class="phaseCard graphSpanFull"><h2 class="phaseTitle">${escapeHtml(config.title)}</h2><p class="alertDetail">${escapeHtml(config.detail)}</p>${requirement}<code class="commandPreview">${escapeHtml(config.command)}</code><div class="phaseActions"><button type="button" class="commandChip commandChipPrimary" data-action="copy-command" data-label="${phase}" data-text="${escapeHtml(config.command)}">${label("copyPhaseCommand", { phase: phase === "Impl" ? "IMPL" : phase.toUpperCase() })}</button></div><p class="alertDetail">${label(slot === "<slot>" ? "pastePlaceholder" : "pasteCommand")}</p></section>`;
-    const matches = snap && (phase === "Impl" ? snap.stateTag === "Impl" || snap.stateTag === "Migration" : phase === "Execute" ? snap.stateTag === "Pipeline" || snap.stateTag === "WaitingSignOff" : false);
-    const liveBlock = matches ? renderStatusBody(vm) : vm.remote.tag === "Failed" || vm.remote.tag === "Loading" ? renderStatusBody(vm) : "";
     const filesHeading = `<h3 class="sectionTitle graphSpanFull">${label(config.headingKey)}</h3>`;
     const filesBody = relevant.length
       ? renderArtifactsList(relevant, true, snap?.lastSignOffRewindAtMs)
       : `<p class="alertDetail graphSpanFull">${label(snap ? "noPhaseFiles" : "awaitingFiles")}</p>`;
-    return intro + liveBlock + filesHeading + filesBody;
+    return intro + (showingStatus || vm.remote.tag === "Failed" || vm.remote.tag === "Loading" ? renderStatusBody(vm) : "") + filesHeading + filesBody;
   }
 
   function renderStatusBody(vm: UiViewModel): string {
@@ -288,6 +286,10 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       return `<button type="button" role="tab" id="${tabId(tab)}" aria-controls="${panelIdForTab(tab)}" tabindex="${selected ? "0" : "-1"}" class="tabButton${selected ? " tabButtonActive" : ""}" aria-selected="${selected ? "true" : "false"}" data-action="select-tab" data-tab="${tab}">${escapeHtml(tabLabels[tab])}</button>`;
     })
     .join("");
+  const state = vm.remote.tag === "Ready" ? vm.remote.snapshot.stateTag : null;
+  const showingStatus = vm.activeTab === "Status"
+    || (vm.activeTab === "Impl" && (state === "Impl" || state === "Migration"))
+    || (vm.activeTab === "Execute" && (state === "Pipeline" || state === "WaitingSignOff"));
   const activeContent =
     vm.activeTab === "Status"
       ? renderStatusBody(vm)
@@ -307,17 +309,15 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       <div class="headerBadges">
         <span class="${badgeCls}">${glyphSpan(vm.headerBadge.glyph)} ${escapeHtml(vm.remote.tag === "Ready" ? vm.headerBadge.label : connectionLabel)}</span>
         ${vm.remote.tag === "Ready" ? `<span class="sectionMeta">${escapeHtml(connectionLabel)}</span>` : ""}
+        ${vm.remote.tag === "Ready" ? `<span class="stagePill">${label("worktree")}: ${escapeHtml(vm.remote.snapshot.worktreeStage)}</span>` : ""}
+        <p class="monitorHint">${label("readOnly")}</p>
       </div>
       <button type="button" class="iconButton" data-action="open-guide" data-focus-target="guide-trigger" aria-label="${label("openGuide")}" aria-haspopup="dialog">?</button>
-    </div>
-    <div class="headerMetaRow">
-      <p class="monitorHint">${label("readOnly")}</p>
-      ${vm.remote.tag === "Ready" ? `<span class="stagePill">${label("worktree")}: ${escapeHtml(vm.remote.snapshot.worktreeStage)}</span>` : ""}
     </div>
     ${vm.remote.tag === "Ready" && vm.remote.snapshot.stateTag !== "Idle" ? `<div class="commandStrip" role="group" aria-label="${label("contextualCommands")}">${chips}</div>` : ""}
   </header>
   <nav class="tabBar" role="tablist" aria-label="${label("operatorViews")}"${vm.guideModalPresence === "Foreground" ? " inert" : ""}>${tabs}</nav>
-  <main id="${panelIdForTab(vm.activeTab)}" role="tabpanel" aria-labelledby="${tabId(vm.activeTab)}" tabindex="0" class="${bodyCls}"${vm.bodyPresence === "Inert" ? " inert" : ""}>${vm.freshnessBanner ? `<div class="alert alertWarning graphSpanFull" role="status"><div class="staleRow"><p class="alertTitle">${glyphSpan("▲")} ${escapeHtml(vm.freshnessBanner)}</p><button type="button" class="retryButton" data-action="retry-fetch">${label("refresh")}</button></div><p class="alertDetail">${label("staleDetail")}</p></div>` : ""}${showSummary ? renderRunSummary(vm) : ""}${activeContent}</main>
+  <main id="${panelIdForTab(vm.activeTab)}" role="tabpanel" aria-labelledby="${tabId(vm.activeTab)}" tabindex="0" class="${bodyCls}"${vm.bodyPresence === "Inert" ? " inert" : ""}>${vm.freshnessBanner ? `<div class="alert alertWarning graphSpanFull" role="status"><div class="staleRow"><p class="alertTitle">${glyphSpan("▲")} ${escapeHtml(vm.freshnessBanner)}</p><button type="button" class="retryButton" data-action="retry-fetch">${label("refresh")}</button></div><p class="alertDetail">${label("staleDetail")}</p></div>` : ""}${showSummary ? renderRunSummary(vm, showingStatus) : ""}${activeContent}</main>
   ${modal}
   <div class="liveRegion" aria-live="polite" aria-atomic="true" role="status">${vm.copyAnnouncement ? escapeHtml(vm.copyAnnouncement) : ""}</div>
 </section>`;
