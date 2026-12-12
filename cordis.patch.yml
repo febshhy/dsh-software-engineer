@@ -1,0 +1,11 @@
+- insert:
+    - id: dsh-software-engineer
+      name: 'dsh-software-engineer'
+      config:
+        maxOpenAiPayloadBytes: 600000
+        pollCooldownMs: 15000
+        minWaitTimeoutMs: 30000
+        # Multi-worktree stage enforcement: all (default) | context | trigger | impl
+        worktreeStage: all
+    - id: dsh-software-engineer-ui
+      name: 'dsh-software-engineer/ui'

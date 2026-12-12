@@ -1,0 +1,65 @@
+{
+  "name": "dsh-software-engineer-ui",
+  "version": "0.0.10",
+  "type": "module",
+  "main": "./dist/src/index.js",
+  "exports": {
+    ".": "./dist/src/index.js",
+    "./client": "./dist/client-standalone.js",
+    "./core": "./dist/src/core.js",
+    "./view": "./dist/src/view.js",
+    "./styles": "./src/view.module.css",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "dist",
+    "src/view.module.css",
+    "locale/*.json",
+    "icon.svg",
+    "cordis.patch.yml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/build-client.mjs"
+  },
+  "engines": {
+    "node": ">=24.9.0",
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "description": "Optional read-only Cordis right-sidebar operator UI for DSH Software Engineer.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/febshhy/dsh-software-engineer.git",
+    "directory": "packages/dsh-software-engineer-ui"
+  },
+  "homepage": "https://github.com/febshhy/dsh-software-engineer#readme",
+  "bugs": {
+    "url": "https://github.com/febshhy/dsh-software-engineer/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "cordis"
+  ],
+  "private": true
+}

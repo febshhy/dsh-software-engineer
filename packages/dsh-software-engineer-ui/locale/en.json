@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Software engineer monitor",
+    "description": "Read-only right-sidebar monitor for the current session's Software Engineer workflow, gates, attempts, and artifacts. Open Software Engineer in the sidebar tab picker."
+  }
+}

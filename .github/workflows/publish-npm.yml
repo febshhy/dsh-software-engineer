@@ -1,0 +1,157 @@
+name: Publish dsh-software-engineer to npm
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Verify and pack tarball without publishing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-npm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version_lock.outputs.version }}
+      dist_tag: ${{ steps.version_lock.outputs.dist_tag }}
+      tarball: ${{ steps.pack.outputs.tarball }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Assert workspace version lock & fail-closed dist-tag
+        id: version_lock
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            if (pkg.name !== "dsh-software-engineer") {
+              throw new Error(`Unexpected package name: ${pkg.name}`);
+            }
+            if (process.env.EVENT_NAME === "push" && process.env.REF_NAME !== `v${pkg.version}`) {
+              throw new Error(`Version drift: tag=${process.env.REF_NAME} !== package.json=v${pkg.version}`);
+            }
+            for (const dir of fs.readdirSync("packages")) {
+              const subPath = path.join("packages", dir, "package.json");
+              if (!fs.existsSync(subPath)) continue;
+              const sub = JSON.parse(fs.readFileSync(subPath, "utf8"));
+              if (sub.version !== pkg.version) {
+                throw new Error(`Workspace version drift: ${subPath}=${sub.version} !== root=${pkg.version}`);
+              }
+            }
+            let distTag = "latest";
+            if (pkg.version.includes("-")) {
+              if (/-alpha\./.test(pkg.version)) distTag = "alpha";
+              else if (/-beta\./.test(pkg.version)) distTag = "beta";
+              else if (/-rc\./.test(pkg.version)) distTag = "rc";
+              else throw new Error(`Unrecognized prerelease version "${pkg.version}"; refusing to default to latest`);
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${pkg.version}\ndist_tag=${distTag}\n`);
+            console.log(`Version lock verified: ${pkg.name}@${pkg.version} (dist-tag=${distTag})`);
+          '
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify (lint + typecheck + single build + tests + UI + bench + mutation)
+        run: |
+          pnpm run lint
+          pnpm run typecheck
+          pnpm run build
+          pnpm run build:test
+          node dev/scripts/run-tests.mjs --suite=all
+          node --test packages/dsh-software-engineer-ui/tests/controller.test.mjs
+          node dist-test/dev/benchmarks/core.bench.js
+          node dev/scripts/mutate.mjs --threshold=50
+
+      - name: Pack verified tarball
+        id: pack
+        run: |
+          TARBALL="$(node -e '
+            const { execFileSync } = require("node:child_process");
+            const out = execFileSync("npm", ["pack", "--json"], { encoding: "utf8" });
+            const parsed = JSON.parse(out);
+            const filename = parsed[0]?.filename;
+            if (!filename) throw new Error("npm pack did not return a tarball filename");
+            process.stdout.write(filename);
+          ')"
+          echo "tarball=${TARBALL}" >> "${GITHUB_OUTPUT}"
+          echo "Packed verified tarball: ${TARBALL}"
+
+      - name: Upload verified tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarball
+          path: ${{ steps.pack.outputs.tarball }}
+          retention-days: 1
+
+  publish:
+    needs: verify
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    runs-on: ubuntu-latest
+    environment: npm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Setup Node.js 24 (npm >= 11.5.1 for OIDC Trusted Publishing)
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Assert npm >= 11.5.1 for OIDC Trusted Publishing
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const v = execFileSync("npm", ["--version"], { encoding: "utf8" }).trim();
+            const [maj, min, pat] = v.split(".").map(Number);
+            if (maj < 11 || (maj === 11 && (min < 5 || (min === 5 && pat < 1)))) {
+              throw new Error(`npm >= 11.5.1 required for OIDC Trusted Publishing, got ${v}`);
+            }
+            console.log(`npm ${v} satisfies OIDC Trusted Publishing floor`);
+          '
+
+      - name: Download verified tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: npm-tarball
+
+      - name: Publish verified tarball (idempotent OIDC)
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
+          TARBALL: ${{ needs.verify.outputs.tarball }}
+        run: |
+          if npm view "dsh-software-engineer@${VERSION}" version >/dev/null 2>&1; then
+            echo "AlreadyPublished: dsh-software-engineer@${VERSION} exists on npm; skipping."
+          else
+            npm publish "${TARBALL}" --access public --provenance --tag "${DIST_TAG}"
+          fi

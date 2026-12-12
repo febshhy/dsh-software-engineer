@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Software engineer orchestrator",
+    "description": "Design-first autonomous engineering orchestrator with W0-W5 wave enforcement, pre-ADR GO sign-off, PBT/boundary fuzzing, targeted formal verification, Context Firewall, and optional composable search plugins.",
+    "detail": "docs/DETAIL.md"
+  }
+}

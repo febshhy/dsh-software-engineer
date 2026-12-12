@@ -1,0 +1,913 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { Context } from "@deepseek-ai/cordis";
+import * as mainPlugin from "../../packages/dsh-software-engineer/src/index.js";
+import * as uiPlugin from "../../packages/dsh-software-engineer-ui/src/index.js";
+import { routesForRole } from "../../packages/dsh-software-engineer/src/guards.js";
+import type {
+  AgentLike,
+  ToolDefinitionLike,
+  ToolExecutionLike,
+  ToolGuardDenialLike,
+  UserMessageLike,
+} from "../../packages/dsh-software-engineer/src/core.types.js";
+import type { WorkflowUiObserverService } from "../../packages/dsh-software-engineer-ui/src/index.js";
+
+function withTempGitRepo<T>(prefix: string, run: (ws: string) => Promise<T>): Promise<T> {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["config", "user.email", "integration@test.local"], { cwd: dir });
+  execFileSync("git", ["config", "user.name", "Integration Test"], { cwd: dir });
+  fs.writeFileSync(path.join(dir, ".gitignore"), ".wave/\n", "utf8");
+  fs.writeFileSync(path.join(dir, "README.md"), "# Integration\n", "utf8");
+  execFileSync("git", ["add", ".gitignore", "README.md"], { cwd: dir });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: dir });
+  return run(dir).finally(() => fs.rmSync(dir, { recursive: true, force: true }));
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object") {
+    Object.freeze(value);
+    for (const v of Object.values(value as Record<string, unknown>)) deepFreeze(v);
+  }
+  return value;
+}
+
+function seedV2Handoff(ws: string, slot: string, fileName = ".01.impl", unitCount = 1): string {
+  const slotDir = path.join(ws, ".wave", slot);
+  fs.mkdirSync(slotDir, { recursive: true });
+  const seq = Number(/^\.(\d+)\.impl$/.exec(fileName)?.[1] ?? 1);
+  const units = Array.from({ length: unitCount }, (_, i) => {
+    const id = `U${i + 1}`;
+    return {
+      id,
+      slug: `unit-${i + 1}`,
+      dependsOn: i === 0 ? [] : [`U${i}`],
+      requiredGates: ["GATE_BEH"],
+      frIds: [`FR-${i + 1}`],
+      invariantSlugs: [`INV-${i + 1}`],
+      domainShapes: [`Shape${i + 1}`],
+      errorTypes: [`Err${i + 1}`],
+      portDeps: [],
+      roleInputs: {
+        code: { writePaths: [`src/u${i + 1}.ts`], requirements: [`Implement ${id}`] },
+        tests: { writePaths: [`tests/u${i + 1}.conformance.test.ts`], cases: [`Verify ${id}`] },
+        gates: { GATE_BEH: ["Run tests"], GATE_PERF: [], GATE_RUN: [], GATE_SEC: [], GATE_DOCS: [] },
+      },
+    };
+  });
+  fs.writeFileSync(
+    path.join(slotDir, fileName),
+    JSON.stringify({
+      version: 2,
+      metadata: { sequence: seq, summary: "Integration handoff", frCoverage: units.map((u) => u.frIds[0]), verifiedInvariants: ["INV-1"], deferredFrs: [] },
+      units,
+    }),
+    "utf8"
+  );
+  return slotDir;
+}
+
+interface HarnessOptions {
+  ws: string;
+  config?: Record<string, unknown>;
+  withUi?: boolean;
+  withConnection?: boolean;
+  deferTools?: boolean;
+  admit?: (req: { readonly headers: Headers }) => { readonly rejection: 401 | 403 } | { readonly peer: { readonly principal: { readonly kind: string } } };
+}
+
+async function mountCordisHarness(opts: HarnessOptions) {
+  const ctx = new Context();
+  const tools = new Map<string, ToolDefinitionLike>();
+  const guards: Array<(exec: Readonly<ToolExecutionLike>) => ToolGuardDenialLike | undefined> = [];
+  const agents = new Map<string, AgentLike>();
+  const roots = new Map<string, AgentLike>();
+  const childNames = new Map<string, string>();
+  const agentDirs = new Map<string, string>();
+  const httpRoutes = new Map<string, (req: Request) => Promise<Response>>();
+
+  const provideTools = () => {
+    ctx.provide("tools", {
+      register(def: ToolDefinitionLike) {
+        tools.set(def.name, def);
+        return () => { tools.delete(def.name); };
+      },
+      guard(fn: (exec: Readonly<ToolExecutionLike>) => ToolGuardDenialLike | undefined) {
+        guards.push(fn);
+        return () => {
+          const i = guards.indexOf(fn);
+          if (i >= 0) guards.splice(i, 1);
+        };
+      },
+    });
+  };
+  if (!opts.deferTools) provideTools();
+
+  ctx.provide("workingDirectory", {
+    defaultDirectory: opts.ws,
+    get: (session?: { id?: string }) => (session?.id ? agentDirs.get(session.id) : undefined) ?? opts.ws,
+  });
+  ctx.provide("agents", { get: (id: string) => agents.get(id) });
+  ctx.provide("sessions", { get: (id: string) => agents.get(id)?.session });
+  ctx.provide("subagents", {
+    rootOf: (a: AgentLike) => roots.get(a.id) ?? a,
+    namesOf: (a: AgentLike) => ({
+      self: childNames.get(a.id) ?? a.id,
+      parent: roots.get(a.id) && roots.get(a.id) !== a ? roots.get(a.id)!.id : undefined,
+    }),
+  });
+
+  const provideConnection = (admit = opts.admit ?? (() => ({ peer: { principal: { kind: "owner" } } }))) => {
+    ctx.provide("connection", {
+      admit,
+      fetch: {
+        register(route: { path: string; fetch: (req: Request) => Promise<Response> }) {
+          httpRoutes.set(route.path, route.fetch);
+          return async () => { httpRoutes.delete(route.path); };
+        },
+      },
+    });
+  };
+  if (opts.withConnection) provideConnection();
+
+  const mainFiber = ctx.plugin(mainPlugin as unknown as Parameters<Context["plugin"]>[0], opts.config ?? {});
+  const uiFiber = opts.withUi ? ctx.plugin(uiPlugin as unknown as Parameters<Context["plugin"]>[0]) : undefined;
+  await new Promise((r) => setTimeout(r, 15));
+
+  const sig = new AbortController().signal;
+  const registerRoot = (id: string, dir = opts.ws) => {
+    const notices: UserMessageLike[] = [];
+    const steers: UserMessageLike[] = [];
+    const agent: AgentLike = {
+      id,
+      session: { id, header: { origin: "user", delegationDepth: 0 } },
+      inject: (m) => notices.push(m),
+      steer: (m) => steers.push(m),
+    };
+    agents.set(id, agent);
+    roots.set(id, agent);
+    agentDirs.set(id, dir);
+    return { agent, notices, steers };
+  };
+
+  const registerChild = (id: string, parent: AgentLike, name: string, dir = agentDirs.get(parent.id) ?? opts.ws) => {
+    const notices: UserMessageLike[] = [];
+    const steers: UserMessageLike[] = [];
+    const agent: AgentLike = {
+      id,
+      session: { id, header: { origin: "subagent", delegationDepth: 1 } },
+      inject: (m) => notices.push(m),
+      steer: (m) => steers.push(m),
+    };
+    agents.set(id, agent);
+    roots.set(id, parent);
+    childNames.set(id, name);
+    agentDirs.set(id, dir);
+    return { agent, notices, steers };
+  };
+
+  const transition = async (agent: AgentLike, args: Record<string, unknown>) =>
+    (await tools.get("workflow_transition")!.execute(args, { name: "workflow_transition", arguments: args, agent, signal: sig })) as {
+      ok: boolean;
+      summary?: string;
+      data?: Record<string, unknown>;
+    };
+
+  // Matches DSH tools.guard() contract: arguments are deep-frozen before monotonic synchronous evaluation
+  const checkGuard = (exec: Omit<ToolExecutionLike, "signal">): ToolGuardDenialLike | undefined => {
+    const frozenExec: Readonly<ToolExecutionLike> = Object.freeze({
+      ...exec,
+      arguments: deepFreeze(structuredClone(exec.arguments)),
+      signal: sig,
+    });
+    for (const fn of guards) {
+      const denied = fn(frozenExec);
+      if (denied) return denied;
+    }
+    return undefined;
+  };
+
+  // Real Cordis dispatch modes documented in DSH:
+  // - agent/pre-step: waterfall returning { kind: "enter", messages } | { kind: "reject" }
+  // - llm/stream: waterfall yielding AsyncIterable chunks
+  // - agent/turn-stopping: serial awaiting listeners that may call agent.steer()
+  // - subagent/start, subagent/end: emit
+  const dispatchPreStep = (payload: {
+    agent: AgentLike;
+    messages: UserMessageLike[];
+    turn: number;
+    step: number;
+    signal: AbortSignal;
+    modelSelection: Record<string, unknown>;
+  }) =>
+    (ctx as unknown as {
+      waterfall: (e: string, p: unknown, fallback: () => Promise<{ kind: string; messages?: UserMessageLike[] }>) => Promise<{ kind: string; messages?: UserMessageLike[] }>;
+    }).waterfall("agent/pre-step", payload, async () => ({ kind: "enter", messages: payload.messages }));
+
+  const dispatchLlmStream = (options: Record<string, unknown>, chunks: unknown[]) =>
+    (ctx as unknown as {
+      waterfall: (e: string, o: unknown, fallback: () => AsyncIterable<unknown>) => AsyncIterable<unknown>;
+    }).waterfall("llm/stream", options, async function* () {
+      for (const c of chunks) yield c;
+    });
+
+  const dispatchTurnStopping = (payload: { agent: AgentLike; turn: number; signal: AbortSignal }) =>
+    (ctx as unknown as { serial: (e: string, p: unknown) => Promise<void> }).serial("agent/turn-stopping", payload);
+
+  const emit = (event: string, payload: unknown) => (ctx.emit as (e: string, p: unknown) => void)(event, payload);
+
+  const dispose = async () => {
+    await uiFiber?.dispose();
+    await mainFiber.dispose();
+  };
+
+  return {
+    ctx,
+    tools,
+    guards,
+    httpRoutes,
+    agentDirs,
+    sig,
+    registerRoot,
+    registerChild,
+    transition,
+    checkGuard,
+    dispatchPreStep,
+    dispatchLlmStream,
+    dispatchTurnStopping,
+    emit,
+    provideTools,
+    provideConnection,
+    dispose,
+  };
+}
+
+test("Integration I1: Cordis waterfall hooks (agent/pre-step & llm/stream) enforce normal execution, worker routes, mid-run route lock, and detach on disposal", async () => {
+  await withTempGitRepo("dsh-int-hooks-", async (ws) => {
+    seedV2Handoff(ws, "hook-slot");
+    const h = await mountCordisHarness({ ws });
+    const root = h.registerRoot("root-hooks");
+
+    const started = await h.transition(root.agent, {
+      tag: "StartImplUnit",
+      slotDir: ".wave/hook-slot",
+      fileName: ".01.impl",
+      unitId: "U1",
+      verificationTier: "pbt_fuzz",
+    });
+    assert.equal(started.ok, true, started.summary);
+    const runId = started.data!.runId as string;
+
+    // 1. Forbidden fast/priority execution rejected on both real Cordis waterfall events
+    const fastPre = await h.dispatchPreStep({
+      agent: root.agent,
+      messages: [],
+      turn: 1,
+      step: 1,
+      signal: h.sig,
+      modelSelection: { provider: "openai", model: "gpt-5.4", speed: "fast" },
+    });
+    assert.equal(fastPre.kind, "reject");
+    assert.ok(root.notices.length >= 1, "rejected pre-step must inject a notice");
+
+    await assert.rejects(async () => {
+      for await (const _ of h.dispatchLlmStream({ sessionId: root.agent.id, provider: "openai-fast", model: "gpt-5.4", messages: [] }, ["x"])) {
+        /* unreachable */
+      }
+    }, /Workflow request rejected/);
+
+    // 2. Root binds initial route and rejects mid-run route change
+    const rootOk = await h.dispatchPreStep({
+      agent: root.agent,
+      messages: [],
+      turn: 1,
+      step: 2,
+      signal: h.sig,
+      modelSelection: { provider: "openai", model: "gpt-5.4", reasoningEffort: "high" },
+    });
+    assert.equal(rootOk.kind, "enter");
+
+    const rootSwitch = await h.dispatchPreStep({
+      agent: root.agent,
+      messages: [],
+      turn: 1,
+      step: 3,
+      signal: h.sig,
+      modelSelection: { provider: "anthropic", model: "claude-opus-4-6", reasoningEffort: "high" },
+    });
+    assert.equal(rootSwitch.kind, "reject");
+
+    // llm/stream passes on bound route, throws on switched route
+    const chunks: unknown[] = [];
+    for await (const c of h.dispatchLlmStream({ sessionId: root.agent.id, provider: "openai", model: "gpt-5.4", reasoningEffort: "high", messages: [] }, ["ok"])) {
+      chunks.push(c);
+    }
+    assert.deepEqual(chunks, ["ok"]);
+
+    await assert.rejects(async () => {
+      for await (const _ of h.dispatchLlmStream({ sessionId: root.agent.id, provider: "anthropic", model: "claude-opus-4-6", reasoningEffort: "high", messages: [] }, ["bad"])) {
+        /* unreachable */
+      }
+    }, /Workflow request rejected/);
+
+    // 3. Worker pre-step: allowed route enters, wrong model rejected, escaped cwd rejected
+    const prep = await h.transition(root.agent, {
+      tag: "PrepareWorker",
+      runId,
+      nodeId: "U1.code",
+      role: "Ui.code",
+      writeScope: { tag: "Prefixes", prefixes: ["src/u1.ts"] },
+    });
+    assert.equal(prep.ok, true, prep.summary);
+    const child = h.registerChild("child-route", root.agent, prep.data!.name as string);
+    h.emit("subagent/start", { runId: "act-route", id: child.agent.id, parentSessionId: root.agent.id, local: true });
+
+    const allowedRoute = routesForRole("Ui.code")[0]!;
+    const workerOk = await h.dispatchPreStep({
+      agent: child.agent,
+      messages: [],
+      turn: 1,
+      step: 1,
+      signal: h.sig,
+      modelSelection: { provider: allowedRoute.provider, model: allowedRoute.model, reasoningEffort: allowedRoute.minEffort },
+    });
+    assert.equal(workerOk.kind, "enter");
+
+    const workerWrongModel = await h.dispatchPreStep({
+      agent: child.agent,
+      messages: [],
+      turn: 1,
+      step: 2,
+      signal: h.sig,
+      modelSelection: { provider: "unknown-provider", model: "tiny-model", reasoningEffort: "low" },
+    });
+    assert.equal(workerWrongModel.kind, "reject");
+
+    h.agentDirs.set(child.agent.id, os.tmpdir());
+    const workerEscapedCwd = await h.dispatchPreStep({
+      agent: child.agent,
+      messages: [],
+      turn: 1,
+      step: 3,
+      signal: h.sig,
+      modelSelection: { provider: allowedRoute.provider, model: allowedRoute.model, reasoningEffort: allowedRoute.minEffort },
+    });
+    assert.equal(workerEscapedCwd.kind, "reject");
+
+    // 4. Disposing plugin detaches waterfall listeners cleanly
+    await h.dispose();
+    const postDispose = await h.dispatchPreStep({
+      agent: root.agent,
+      messages: [],
+      turn: 2,
+      step: 1,
+      signal: h.sig,
+      modelSelection: { provider: "openai", model: "gpt-5.4", speed: "fast" },
+    });
+    assert.equal(postDispose.kind, "enter", "disposed fiber must detach agent/pre-step listener");
+  });
+});
+
+test("Integration I2: Cordis serial agent/turn-stopping steers unfinished root turns up to per-turn cap and stays silent when idle or delegated", async () => {
+  await withTempGitRepo("dsh-int-stop-", async (ws) => {
+    seedV2Handoff(ws, "stop-slot");
+    const h = await mountCordisHarness({ ws });
+    const root = h.registerRoot("root-stop");
+
+    // Idle: never steers
+    await h.dispatchTurnStopping({ agent: root.agent, turn: 1, signal: h.sig });
+    assert.equal(root.steers.length, 0);
+
+    const started = await h.transition(root.agent, {
+      tag: "StartImplUnit",
+      slotDir: ".wave/stop-slot",
+      fileName: ".01.impl",
+      unitId: "U1",
+      verificationTier: "pbt_fuzz",
+    });
+    const runId = started.data!.runId as string;
+
+    // Active unfinished run: capped at 2 steers per turn, fresh budget on turn 2
+    await h.dispatchTurnStopping({ agent: root.agent, turn: 1, signal: h.sig });
+    await h.dispatchTurnStopping({ agent: root.agent, turn: 1, signal: h.sig });
+    await h.dispatchTurnStopping({ agent: root.agent, turn: 1, signal: h.sig });
+    assert.equal(root.steers.length, 2, "must cap stop steers at 2 per turn");
+
+    await h.dispatchTurnStopping({ agent: root.agent, turn: 2, signal: h.sig });
+    assert.equal(root.steers.length, 3, "must allow fresh steer on next turn");
+
+    // Delegated child: never steered
+    const child = h.registerChild("child-stop", root.agent, "some-worker");
+    await h.dispatchTurnStopping({ agent: child.agent, turn: 1, signal: h.sig });
+    assert.equal(child.steers.length, 0);
+
+    // Reset to Idle: stops steering
+    assert.equal((await h.transition(root.agent, { tag: "Reset", runId })).ok, true);
+    await h.dispatchTurnStopping({ agent: root.agent, turn: 3, signal: h.sig });
+    assert.equal(root.steers.length, 3);
+
+    await h.dispose();
+  });
+});
+
+test("Integration I3: Cordis tools.guard (with frozen arguments) enforces coordinator authority, cross-slot isolation, spawn cwd confinement, and poll cooldown", async () => {
+  await withTempGitRepo("dsh-int-guard-", async (ws) => {
+    fs.writeFileSync(path.join(seedV2Handoff(ws, "slot-a"), ".context"), "ctx-a\n", "utf8");
+    fs.writeFileSync(path.join(seedV2Handoff(ws, "slot-b"), ".context"), "ctx-b\n", "utf8");
+    const h = await mountCordisHarness({ ws, config: { pollCooldownMs: 60_000 } });
+    const rootA = h.registerRoot("root-a");
+    const rootB = h.registerRoot("root-b");
+
+    const runA = await h.transition(rootA.agent, { tag: "StartPipeline", slotDir: ".wave/slot-a", verificationTier: "pbt_fuzz" });
+    const runB = await h.transition(rootB.agent, { tag: "StartPipeline", slotDir: ".wave/slot-b", verificationTier: "pbt_fuzz" });
+    assert.equal(runA.ok, true);
+    assert.equal(runB.ok, true);
+
+    // 1. Unauthenticated and delegated callers cannot invoke workflow_transition
+    assert.ok(h.checkGuard({ name: "workflow_transition", arguments: { tag: "GetRun" } }));
+    const childA = h.registerChild("child-a", rootA.agent, "worker-a");
+    assert.ok(h.checkGuard({ name: "workflow_transition", arguments: { tag: "GetRun" }, agent: childA.agent }));
+
+    // 2. Cross-slot isolation: rootA cannot touch .wave/slot-b via file tool or shell
+    assert.ok(h.checkGuard({ name: "read", arguments: { file_path: ".wave/slot-b/.context" }, agent: rootA.agent }));
+    assert.ok(h.checkGuard({ name: "bash", arguments: { command: "ls .wave/slot-b" }, agent: rootA.agent }));
+    assert.equal(h.checkGuard({ name: "read", arguments: { file_path: ".wave/slot-a/.context" }, agent: rootA.agent }), undefined);
+
+    // 3. Subagent spawn cwd confinement
+    assert.equal(
+      (await h.transition(rootA.agent, {
+        tag: "ConfigureBand",
+        runId: runA.data!.runId,
+        band: "Ci",
+        nodes: ["C1", "C2", "C3"].map((nodeId) => ({ nodeId, role: "W0.Ci", dependsOn: [] })),
+      })).ok,
+      true
+    );
+    const prep = await h.transition(rootA.agent, {
+      tag: "PrepareWorker",
+      runId: runA.data!.runId,
+      nodeId: "C1",
+      role: "W0.Ci",
+      writeScope: { tag: "Prefixes", prefixes: [".wave/slot-a/scratchs/c1.md"] },
+    });
+    assert.equal(prep.ok, true);
+    assert.ok(
+      h.checkGuard({ name: "subagent", arguments: { name: prep.data!.name, cwd: "/tmp" }, agent: rootA.agent }),
+      "spawn with cwd outside workspace must be denied"
+    );
+
+    // 4. Poll cooldown throttles back-to-back list_agents calls
+    assert.equal(h.checkGuard({ name: "list_agents", arguments: {}, agent: rootA.agent }), undefined, "first poll must be allowed");
+    assert.ok(h.checkGuard({ name: "list_agents", arguments: {}, agent: rootA.agent }), "immediate second poll within pollCooldownMs must be denied");
+
+    await h.dispose();
+  });
+});
+
+test("Integration I4: RunJournal persists across Cordis restart with monotonic UI sequence and fail-closed SHA-256 tamper detection", async () => {
+  await withTempGitRepo("dsh-int-journal-", async (ws) => {
+    seedV2Handoff(ws, "journal-slot");
+
+    // First process lifecycle
+    const h1 = await mountCordisHarness({ ws, withUi: true });
+    const root1 = h1.registerRoot("root-journal");
+    const obs1 = h1.ctx.get("workflowUiObserver") as WorkflowUiObserverService;
+    const seqs1: number[] = [];
+    obs1.subscribe(root1.agent.id, (s) => seqs1.push(s.sequence));
+
+    const started = await h1.transition(root1.agent, {
+      tag: "StartImplUnit",
+      slotDir: ".wave/journal-slot",
+      fileName: ".01.impl",
+      unitId: "U1",
+      verificationTier: "pbt_fuzz",
+    });
+    assert.equal(started.ok, true);
+    const runId = started.data!.runId as string;
+    const prep = await h1.transition(root1.agent, {
+      tag: "PrepareWorker",
+      runId,
+      nodeId: "U1.code",
+      role: "Ui.code",
+      writeScope: { tag: "Prefixes", prefixes: ["src/u1.ts"] },
+    });
+    assert.equal(prep.ok, true);
+    const maxSeqBeforeRestart = Math.max(...seqs1);
+    assert.ok(maxSeqBeforeRestart >= 2);
+    await h1.dispose();
+
+    // Second process lifecycle (fresh Context on same workspace)
+    const h2 = await mountCordisHarness({ ws, withUi: true });
+    const root2 = h2.registerRoot("root-journal");
+    const obs2 = h2.ctx.get("workflowUiObserver") as WorkflowUiObserverService;
+    const seqs2: number[] = [];
+    obs2.subscribe(root2.agent.id, (s) => seqs2.push(s.sequence));
+
+    const reloaded = await h2.transition(root2.agent, { tag: "GetRun" });
+    assert.equal(reloaded.ok, true);
+    assert.equal(reloaded.data!.runId, runId);
+    assert.equal(reloaded.data!.stateTag, "Impl");
+
+    const cancel = await h2.transition(root2.agent, { tag: "CancelWorker", runId, attemptId: prep.data!.attemptId, reason: "restart test" });
+    assert.equal(cancel.ok, true);
+    assert.ok(Math.max(...seqs2) > maxSeqBeforeRestart, "post-restart UI sequence must continue strictly above pre-restart journal head");
+    await h2.dispose();
+
+    // Tamper with latest persisted journal frame and verify fail-closed SHA-256 reload
+    const journalsRoot = path.join(ws, ".wave", ".dsh-workflows");
+    const sessionDir = fs.readdirSync(journalsRoot)[0];
+    assert.ok(sessionDir, "persisted journal session directory must exist");
+    const frameDir = path.join(journalsRoot, sessionDir);
+    const frames = fs.readdirSync(frameDir).filter((f) => !f.startsWith(".")).sort();
+    assert.ok(frames.length > 0, "persisted journal frame must exist");
+    fs.appendFileSync(path.join(frameDir, frames.at(-1)!), "TAMPERED", "utf8");
+
+    const h3 = await mountCordisHarness({ ws });
+    const root3 = h3.registerRoot("root-journal");
+    assert.ok(h3.checkGuard({ name: "write", arguments: { file_path: "src/u1.ts", content: "x" }, agent: root3.agent }));
+
+    await h3.dispose();
+  });
+});
+
+test("Integration I5: ReadHandoff pagination/symlink safety and real Git CLI RecordCommit + CleanupCompleted contracts", async () => {
+  await withTempGitRepo("dsh-int-git-", async (ws) => {
+    const slotDir = seedV2Handoff(ws, "git-slot", ".01.impl", 1);
+    const outsideFile = path.join(os.tmpdir(), `dsh-escape-${Date.now()}.json`);
+    fs.writeFileSync(outsideFile, "{}", "utf8");
+
+    const h = await mountCordisHarness({ ws });
+    const root = h.registerRoot("root-git");
+
+    try {
+      const started = await h.transition(root.agent, { tag: "StartImplUnit", slotDir: ".wave/git-slot", fileName: ".01.impl", unitId: "U1", verificationTier: "pbt_fuzz" });
+      assert.equal(started.ok, true, started.summary);
+      const runId = started.data!.runId as string;
+
+      seedV2Handoff(ws, "git-slot", ".02.impl", 3);
+      fs.symlinkSync(outsideFile, path.join(slotDir, ".03.impl"));
+      const page = await h.transition(root.agent, { tag: "ReadHandoff", runId, slotDir: ".wave/git-slot", fileName: ".02.impl", limit: 2, offset: 1 });
+      assert.equal(page.ok, true, page.summary);
+      assert.equal((page.data!.units as unknown[]).length, 2);
+
+      const symReject = await h.transition(root.agent, { tag: "ReadHandoff", runId, slotDir: ".wave/git-slot", fileName: ".03.impl" });
+      assert.equal(symReject.ok, false, "symlinked handoff outside workspace must be rejected");
+      fs.rmSync(path.join(slotDir, ".02.impl"));
+      fs.rmSync(path.join(slotDir, ".03.impl"));
+
+      const codePrep = await h.transition(root.agent, { tag: "PrepareWorker", runId, nodeId: "U1.code", role: "Ui.code", writeScope: { tag: "Prefixes", prefixes: ["src/u1.ts"] } });
+      const testPrep = await h.transition(root.agent, { tag: "PrepareWorker", runId, nodeId: "U1.tests", role: "Ui.tests", writeScope: { tag: "Prefixes", prefixes: ["tests/u1.conformance.test.ts"] } });
+
+      const cCode = h.registerChild("c-code", root.agent, codePrep.data!.name as string);
+      const cTest = h.registerChild("c-test", root.agent, testPrep.data!.name as string);
+      h.emit("subagent/start", { runId: "a1", id: cCode.agent.id, parentSessionId: root.agent.id, local: true });
+      h.emit("subagent/start", { runId: "a2", id: cTest.agent.id, parentSessionId: root.agent.id, local: true });
+
+      fs.mkdirSync(path.join(ws, "src"), { recursive: true });
+      fs.mkdirSync(path.join(ws, "tests"), { recursive: true });
+      fs.writeFileSync(path.join(ws, "src/u1.ts"), "export const u1 = 1;\n", "utf8");
+      fs.writeFileSync(path.join(ws, "tests/u1.conformance.test.ts"), "export const t1 = true;\n", "utf8");
+
+      const okMsg = [{ type: "text" as const, text: "---RESULT---\nSTATUS: done\nVERDICT: PASS\nSUMMARY: ok\n---END---" }];
+      h.emit("subagent/end", { runId: "a1", id: cCode.agent.id, parentSessionId: root.agent.id, local: true, stopReason: "completed", lastAssistantMessage: okMsg });
+      h.emit("subagent/end", { runId: "a2", id: cTest.agent.id, parentSessionId: root.agent.id, local: true, stopReason: "completed", lastAssistantMessage: okMsg });
+      await h.transition(root.agent, { tag: "RecordWorkerResult", runId, attemptId: codePrep.data!.attemptId, status: "done" });
+      await h.transition(root.agent, { tag: "RecordWorkerResult", runId, attemptId: testPrep.data!.attemptId, status: "done" });
+
+      const gPrep = await h.transition(root.agent, { tag: "PrepareWorker", runId, nodeId: "U1.gate.beh", role: "GATE_BEH", unitId: "U1", epoch: 1, writeScope: { tag: "ReadOnly" } });
+      const cGate = h.registerChild("c-gate", root.agent, gPrep.data!.name as string);
+      h.emit("subagent/start", { runId: "a3", id: cGate.agent.id, parentSessionId: root.agent.id, local: true });
+      h.emit("subagent/end", {
+        runId: "a3",
+        id: cGate.agent.id,
+        parentSessionId: root.agent.id,
+        local: true,
+        stopReason: "completed",
+        lastAssistantMessage: [{
+          type: "text",
+          text: '---RESULT---\nSTATUS: done\nOBSERVE: {"exitStatuses":[0],"diagnostics":[],"TEST_PASSED":1,"TEST_FAILED":0,"TEST_IGNORED":0,"REGRESSIONS":0,"LINT_WARNS":0,"RACE_DETECTED":0,"DEAD_COMMENTS":0,"LINT_SUPPRESSIONS":0}\nVERDICT: PASS\nSUMMARY: green\n---END---',
+        }],
+      });
+      assert.equal((await h.transition(root.agent, { tag: "RecordGatePass", runId, unitId: "U1", gate: "GATE_BEH", epoch: 1, attemptId: gPrep.data!.attemptId })).ok, true);
+
+      // RecordCommit fails while tree is dirty / HEAD unchanged
+      assert.equal((await h.transition(root.agent, { tag: "RecordCommit", runId })).ok, false);
+
+      execFileSync("git", ["add", "--", "src/u1.ts", "tests/u1.conformance.test.ts"], { cwd: ws });
+      execFileSync("git", ["commit", "-q", "-m", "feat: u1"], { cwd: ws });
+      assert.equal((await h.transition(root.agent, { tag: "RecordCommit", runId })).ok, true);
+
+      // CleanupCompleted fails while .wave/git-slot still exists, succeeds after deletion
+      assert.equal((await h.transition(root.agent, { tag: "CleanupCompleted", runId })).ok, false);
+      fs.rmSync(slotDir, { recursive: true, force: true });
+      assert.equal((await h.transition(root.agent, { tag: "CleanupCompleted", runId })).ok, true);
+    } finally {
+      fs.rmSync(outsideFile, { force: true });
+      await h.dispose();
+    }
+  });
+});
+
+test("Integration I6: UI remote HTTP endpoint enforces admission, owner-only access, sessionId validation, workspace isolation, and symlink safety", async () => {
+  await withTempGitRepo("dsh-int-ui-a-", async (wsA) => {
+    await withTempGitRepo("dsh-int-ui-b-", async (wsB) => {
+      const slotA = seedV2Handoff(wsA, "ui-a");
+      fs.mkdirSync(path.join(slotA, "designs"), { recursive: true });
+      fs.writeFileSync(path.join(slotA, "designs", "core.md"), "# Core\n", "utf8");
+      const secretFile = path.join(os.tmpdir(), `dsh-secret-${Date.now()}.md`);
+      fs.writeFileSync(secretFile, "# Secret\n", "utf8");
+      fs.symlinkSync(secretFile, path.join(slotA, "designs", "escape.md"));
+
+      let peerMode: "owner" | "guest" | "unauth" = "owner";
+      const h = await mountCordisHarness({
+        ws: wsA,
+        withUi: true,
+        withConnection: true,
+        admit: () =>
+          peerMode === "unauth"
+            ? { rejection: 401 }
+            : { peer: { principal: { kind: peerMode } } },
+      });
+
+      try {
+        const rootA = h.registerRoot("sess-a", wsA);
+        h.registerRoot("sess-b", wsB);
+        await h.transition(rootA.agent, { tag: "StartImplUnit", slotDir: ".wave/ui-a", fileName: ".01.impl", unitId: "U1", verificationTier: "pbt_fuzz" });
+
+        const route = h.httpRoutes.get("/api/software-engineer/snapshot")!;
+        assert.ok(route);
+
+        // 401 unauthenticated & 403 non-owner
+        peerMode = "unauth";
+        assert.equal((await route(new Request("http://localhost/api/software-engineer/snapshot?sessionId=sess-a"))).status, 401);
+        peerMode = "guest";
+        assert.equal((await route(new Request("http://localhost/api/software-engineer/snapshot?sessionId=sess-a"))).status, 403);
+        peerMode = "owner";
+
+        // 400 invalid sessionId
+        assert.equal((await route(new Request("http://localhost/api/software-engineer/snapshot"))).status, 400);
+        assert.equal((await route(new Request(`http://localhost/api/software-engineer/snapshot?sessionId=${"a".repeat(513)}`))).status, 400);
+        assert.equal((await route(new Request("http://localhost/api/software-engineer/snapshot?sessionId=bad%00id"))).status, 400);
+
+        // 200 owner on sess-a: includes real core.md, omits symlinked escape.md, sets Cache-Control: no-store
+        const resA = await route(new Request("http://localhost/api/software-engineer/snapshot?sessionId=sess-a"));
+        assert.equal(resA.status, 200);
+        assert.equal(resA.headers.get("cache-control"), "no-store");
+        const bodyA = (await resA.json()) as { stateTag: string; readOnly?: boolean; artifacts: Array<{ path: string; exists: boolean }> };
+        assert.equal(bodyA.stateTag, "Impl");
+        assert.equal((h.ctx.get("workflowUiObserver") as WorkflowUiObserverService).readOnly, true, "WorkflowUiObserverService must declare readOnly: true");
+        const coreArt = bodyA.artifacts.find((a) => a.path === ".wave/ui-a/designs/core.md");
+        assert.ok(coreArt && coreArt.exists === true, "real design file must be indexed with exists: true");
+        assert.ok(!bodyA.artifacts.some((a) => a.path.includes("escape.md")), "symlinked design file must not be indexed");
+
+        // 200 owner on sess-b / unknown session: returns Idle with zero leakage from sess-a
+        const resB = await route(new Request("http://localhost/api/software-engineer/snapshot?sessionId=sess-b"));
+        assert.equal(resB.status, 200);
+        const bodyB = (await resB.json()) as { stateTag: string; artifacts: unknown[]; handoffUnits: unknown[] };
+        assert.equal(bodyB.stateTag, "Idle");
+        assert.equal(bodyB.artifacts.length, 0);
+        assert.equal(bodyB.handoffUnits.length, 0);
+      } finally {
+        fs.rmSync(secretFile, { force: true });
+        await h.dispose();
+      }
+    });
+  });
+});
+
+test("Integration I7: Cordis inject activation waits for tools/connection services and cleans up routes on disposal", async () => {
+  await withTempGitRepo("dsh-int-inject-", async (ws) => {
+    const h = await mountCordisHarness({ ws, withUi: true, withConnection: false, deferTools: true });
+    assert.equal(h.tools.size, 0, "main plugin must wait for inject: ['tools'] before activating");
+    assert.equal(h.httpRoutes.size, 0, "UI plugin must wait for inject: ['connection'] before registering HTTP route");
+
+    h.provideTools();
+    h.provideConnection();
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.ok(h.tools.has("workflow_transition"), "main plugin must activate once tools service arrives");
+    const route = h.httpRoutes.get("/api/software-engineer/snapshot");
+    assert.ok(route, "UI HTTP route must bind once connection service arrives");
+    const res = await route(new Request("http://localhost/api/software-engineer/snapshot?sessionId=unknown"));
+    assert.equal(res.status, 200);
+
+    await h.dispose();
+    assert.equal(h.tools.size, 0, "disposal must unregister tools");
+    assert.equal(h.guards.length, 0, "disposal must unregister tool guards");
+    assert.equal(h.httpRoutes.size, 0, "disposal must unregister UI HTTP route");
+  });
+});
+
+test("Integration I8: SQLite-style fault injection — truncated journal crash, orphaned worker recovery, and concurrent GetRun coalescing", async () => {
+  await withTempGitRepo("dsh-int-fault-", async (ws) => {
+    seedV2Handoff(ws, "fault-slot");
+
+    // 1. Start run, reserve worker, simulate abrupt crash (dispose without settling worker)
+    const h1 = await mountCordisHarness({ ws });
+    const root1 = h1.registerRoot("root-fault");
+    const started = await h1.transition(root1.agent, {
+      tag: "StartImplUnit",
+      slotDir: ".wave/fault-slot",
+      fileName: ".01.impl",
+      unitId: "U1",
+      verificationTier: "pbt_fuzz",
+    });
+    assert.equal(started.ok, true);
+    const runId = started.data!.runId as string;
+
+    const prep = await h1.transition(root1.agent, {
+      tag: "PrepareWorker",
+      runId,
+      nodeId: "U1.code",
+      role: "Ui.code",
+      writeScope: { tag: "Prefixes", prefixes: ["src/u1.ts"] },
+    });
+    assert.equal(prep.ok, true);
+    const attemptId = prep.data!.attemptId as string;
+    await h1.dispose();
+
+    // 2. Restart after crash: verify concurrent GetRun calls coalesce cleanly and orphaned worker can be cancelled
+    const h2 = await mountCordisHarness({ ws });
+    const root2 = h2.registerRoot("root-fault");
+    const parallelReads = await Promise.all(
+      Array.from({ length: 12 }, () => h2.transition(root2.agent, { tag: "GetRun" }))
+    );
+    assert.ok(
+      parallelReads.every((r) => r.ok && r.data?.runId === runId && r.data?.stateTag === "Impl"),
+      "12 concurrent GetRun calls must return consistent recovered state without races"
+    );
+
+    const cancelled = await h2.transition(root2.agent, {
+      tag: "CancelWorker",
+      runId,
+      attemptId,
+      reason: "orphan recovery after crash",
+    });
+    assert.equal(cancelled.ok, true, "orphaned worker from prior process must be cleanly cancellable after restart");
+    await h2.dispose();
+
+    // 3. Simulate mid-write power loss by truncating the latest journal frame to half its byte length
+    const journalsRoot = path.join(ws, ".wave", ".dsh-workflows");
+    const sessionDir = fs.readdirSync(journalsRoot)[0];
+    assert.ok(sessionDir, "journal session directory must exist");
+    const frameDir = path.join(journalsRoot, sessionDir);
+    const frames = fs.readdirSync(frameDir).filter((f) => !f.startsWith(".")).sort();
+    assert.ok(frames.length > 0, "at least one journal frame must exist");
+    const latestFrame = path.join(frameDir, frames.at(-1)!);
+    const rawBytes = fs.readFileSync(latestFrame);
+    assert.ok(rawBytes.length > 16);
+    fs.writeFileSync(latestFrame, rawBytes.subarray(0, Math.floor(rawBytes.length / 2)));
+
+    // 4. Restart on truncated journal: must fail closed (never silently reset to unrestricted Idle)
+    const h3 = await mountCordisHarness({ ws });
+    const root3 = h3.registerRoot("root-fault");
+    const writeBlocked = h3.checkGuard({
+      name: "write",
+      arguments: { file_path: "src/u1.ts", content: "bypass" },
+      agent: root3.agent,
+    });
+    assert.ok(writeBlocked, "truncated journal frame must fail closed and block unguarded writes");
+    const getAfterTruncate = await h3.transition(root3.agent, { tag: "GetRun" });
+    assert.equal(getAfterTruncate.ok, false, "GetRun on truncated journal must fail closed rather than fabricating Idle");
+    await h3.dispose();
+
+    // 5. Valid-SHA256 checksum but structurally invalid state payload must also fail closed (exercises store.journal.js validator)
+    const badSchemaPayload = JSON.stringify({
+      schemaVersion: 1,
+      runId,
+      ownerSessionId: "root-fault",
+      state: { tag: "Impl", slotDir: ".wave/fault-slot", verificationTier: "pbt_fuzz" },
+      attempts: {},
+    });
+    const validHash = createHash("sha256").update(badSchemaPayload).digest("hex");
+    fs.writeFileSync(latestFrame, `v1 ${validHash}\n${badSchemaPayload}`, "utf8");
+    const h4 = await mountCordisHarness({ ws });
+    const root4 = h4.registerRoot("root-fault");
+    const getAfterBadSchema = await h4.transition(root4.agent, { tag: "GetRun" });
+    assert.equal(getAfterBadSchema.ok, false, "valid-checksum frame with malformed Impl schema must fail closed");
+    await h4.dispose();
+
+    // 6. Systematic N-th simulated pre-link crash: N=1..5 orphaned .pending-<pid>-<uuid> files
+    //    must be ignored on reload without corrupting committed journal frames.
+    fs.writeFileSync(latestFrame, rawBytes);
+    for (let n = 1; n <= 5; n++) {
+      const orphan = path.join(frameDir, `.pending-${process.pid}-00000000-0000-4000-8000-00000000000${n}`);
+      fs.writeFileSync(orphan, `v1 ${"0".repeat(64)}\n{"truncated":true`, "utf8");
+    }
+    const h5 = await mountCordisHarness({ ws });
+    const root5 = h5.registerRoot("root-fault");
+    const getAfterOrphans = await h5.transition(root5.agent, { tag: "GetRun" });
+    assert.equal(getAfterOrphans.ok, true, "reload must cleanly ignore orphaned .pending-* files from simulated N-th crashes");
+    await h5.dispose();
+  });
+});
+
+test("Integration I9: Real host anti-fabrication (forged RecordGatePass on FAIL verdict) & real OS symlink guard", async () => {
+  await withTempGitRepo("dsh-int-sec-", async (ws) => {
+    seedV2Handoff(ws, "sec-slot");
+    const extTarget = path.join(os.tmpdir(), `dsh-symlink-ext-${Date.now()}.ts`);
+    fs.writeFileSync(extTarget, "export const secret = 1;\n", "utf8");
+
+
+    const h = await mountCordisHarness({ ws });
+    try {
+      const root = h.registerRoot("root-sec");
+      const started = await h.transition(root.agent, {
+        tag: "StartImplUnit",
+        slotDir: ".wave/sec-slot",
+        fileName: ".01.impl",
+        unitId: "U1",
+        verificationTier: "pbt_fuzz",
+      });
+      assert.equal(started.ok, true);
+      const runId = started.data!.runId as string;
+
+      // 1. Real filesystem symlink-segment oracle (host.git.js) blocks write through symlink
+      const prepCode = await h.transition(root.agent, {
+        tag: "PrepareWorker",
+        runId,
+        nodeId: "U1.code",
+        role: "Ui.code",
+        writeScope: { tag: "Prefixes", prefixes: ["src/u1.ts"] },
+      });
+      assert.equal(prepCode.ok, true);
+      const childCode = h.registerChild("child-code", root.agent, prepCode.data!.name as string);
+      fs.mkdirSync(path.join(ws, "src"), { recursive: true });
+      fs.symlinkSync(extTarget, path.join(ws, "src", "u1.ts"));
+      assert.ok(
+        h.checkGuard({ name: "write", arguments: { file_path: "src/u1.ts", content: "pwn" }, agent: childCode.agent }),
+        "real OS symlink inside allowed writeScope must be denied by FileSystemPathOracle"
+      );
+      // Replace symlink with real regular files so Ui.code and Ui.tests can settle before GATE_BEH
+      fs.unlinkSync(path.join(ws, "src", "u1.ts"));
+      fs.writeFileSync(path.join(ws, "src", "u1.ts"), "export const u1 = 1;\n", "utf8");
+      fs.mkdirSync(path.join(ws, "tests"), { recursive: true });
+      fs.writeFileSync(path.join(ws, "tests", "u1.conformance.test.ts"), "export const t1 = true;\n", "utf8");
+      const okBlock = [{ type: "text" as const, text: "---RESULT---\nSTATUS: done\nVERDICT: PASS\nSUMMARY: ok\n---END---" }];
+      h.emit("subagent/start", { runId: "s-code", id: childCode.agent.id, parentSessionId: root.agent.id, local: true });
+      h.emit("subagent/end", { runId: "s-code", id: childCode.agent.id, parentSessionId: root.agent.id, local: true, stopReason: "completed", lastAssistantMessage: okBlock });
+      assert.equal((await h.transition(root.agent, { tag: "RecordWorkerResult", runId, attemptId: prepCode.data!.attemptId, status: "done" })).ok, true);
+
+      const prepTests = await h.transition(root.agent, {
+        tag: "PrepareWorker",
+        runId,
+        nodeId: "U1.tests",
+        role: "Ui.tests",
+        writeScope: { tag: "Prefixes", prefixes: ["tests/u1.conformance.test.ts"] },
+      });
+      assert.equal(prepTests.ok, true);
+      const childTests = h.registerChild("child-tests", root.agent, prepTests.data!.name as string);
+      h.emit("subagent/start", { runId: "s-tests", id: childTests.agent.id, parentSessionId: root.agent.id, local: true });
+      h.emit("subagent/end", { runId: "s-tests", id: childTests.agent.id, parentSessionId: root.agent.id, local: true, stopReason: "completed", lastAssistantMessage: okBlock });
+      assert.equal((await h.transition(root.agent, { tag: "RecordWorkerResult", runId, attemptId: prepTests.data!.attemptId, status: "done" })).ok, true);
+
+      // 2. Host anti-fabrication: RecordGatePass on a FAIL-verdict gate worker must be rejected
+      const prepGate = await h.transition(root.agent, {
+        tag: "PrepareWorker",
+        runId,
+        nodeId: "U1.beh",
+        role: "GATE_BEH",
+        unitId: "U1",
+        epoch: 1,
+        writeScope: { tag: "ReadOnly" },
+      });
+      assert.equal(prepGate.ok, true);
+      const gateAttemptId = prepGate.data!.attemptId as string;
+      const cGate = h.registerChild("child-gate-fail", root.agent, prepGate.data!.name as string);
+      h.emit("subagent/start", { runId: "g-fail", id: cGate.agent.id, parentSessionId: root.agent.id, local: true });
+      h.emit("subagent/end", {
+        runId: "g-fail",
+        id: cGate.agent.id,
+        parentSessionId: root.agent.id,
+        local: true,
+        stopReason: "completed",
+        lastAssistantMessage: [
+          {
+            type: "text",
+            text: "---RESULT---\nSTATUS: failed\nOBSERVE: {\"exitStatuses\":[1],\"TEST_PASSED\":0,\"TEST_FAILED\":1}\nVERDICT: FAIL\nSUMMARY: test failed\nERROR_SIG: E_FAIL\n---END---",
+          },
+        ],
+      });
+
+
+      const forgedPass = await h.transition(root.agent, {
+        tag: "RecordGatePass",
+        runId,
+        unitId: "U1",
+        gate: "GATE_BEH",
+        epoch: 1,
+        attemptId: gateAttemptId,
+      });
+      assert.equal(forgedPass.ok, false, "RecordGatePass on a FAIL-verdict gate attempt must be rejected");
+    } finally {
+      fs.rmSync(extTarget, { force: true });
+      await h.dispose();
+    }
+  });
+});

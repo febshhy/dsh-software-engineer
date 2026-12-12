@@ -1,0 +1,93 @@
+{
+  "name": "dsh-software-engineer",
+  "version": "0.0.10",
+  "type": "module",
+  "main": "./packages/dsh-software-engineer/dist/src/index.js",
+  "exports": {
+    ".": "./packages/dsh-software-engineer/dist/src/index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./client": "./packages/dsh-software-engineer-ui/dist/client.js",
+    "./ui": "./packages/dsh-software-engineer-ui/dist/src/index.js",
+    "./ui/client": "./packages/dsh-software-engineer-ui/dist/client.js",
+    "./ui/locale/*.json": "./packages/dsh-software-engineer-ui/locale/*.json",
+    "./ui/icon": "./icon.svg",
+    "./ui/styles": "./packages/dsh-software-engineer-ui/src/view.module.css"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "packages/*/cordis.patch.yml",
+    "packages/*/dist/**",
+    "packages/*/package.json",
+    "packages/*/prompts/**",
+    "packages/*/skills/**",
+    "packages/*/locale/*.json",
+    "packages/*/docs/**",
+    "packages/*/icon.svg",
+    "packages/dsh-software-engineer-ui/src/view.module.css"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc -p packages/dsh-software-engineer/tsconfig.json && tsc -p packages/dsh-software-engineer-ui/tsconfig.json && node packages/dsh-software-engineer-ui/scripts/build-client.mjs",
+    "build:all": "npm run build",
+    "prepare": "npm run build",
+    "build:test": "tsc -p dev/tsconfig.test.json && node dev/scripts/build-test-assets.mjs",
+    "typecheck": "tsc -p dev/tsconfig.test.json --noEmit && tsc -p packages/dsh-software-engineer-ui/tsconfig.json --noEmit",
+    "test:smoke": "npm run build:all && npm run build:test && node dev/scripts/run-tests.mjs --suite=smoke",
+    "test:conformance": "npm run build:all && npm run build:test && node dev/scripts/run-tests.mjs --suite=conformance",
+    "test:fitness": "npm run build:test && node dev/scripts/run-tests.mjs --suite=fitness",
+    "bench": "npm run build:test && node dist-test/dev/benchmarks/core.bench.js",
+    "test": "npm run build:all && npm run build:test && node dev/scripts/run-tests.mjs --suite=all --write-doc && node --test packages/dsh-software-engineer-ui/tests/controller.test.mjs",
+    "version:sync": "node dev/scripts/sync-version.mjs",
+    "version": "node dev/scripts/sync-version.mjs --stage",
+    "lint": "node dev/scripts/lint.mjs",
+    "test:mutate": "npm run build:all && npm run build:test && node dev/scripts/mutate.mjs",
+    "prepublishOnly": "npm run lint && npm run typecheck && npm test"
+  },
+  "engines": {
+    "node": ">=24.9.0",
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "packageManager": "pnpm@12.26.0",
+  "description": "DeepSeek Harness (DSH) Software Engineer workflow orchestrator and read-only workflow monitor.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/febshhy/dsh-software-engineer.git"
+  },
+  "homepage": "https://github.com/febshhy/dsh-software-engineer#readme",
+  "bugs": {
+    "url": "https://github.com/febshhy/dsh-software-engineer/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "cordis",
+    "software-engineer"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

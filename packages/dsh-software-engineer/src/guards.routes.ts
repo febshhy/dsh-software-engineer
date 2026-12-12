@@ -1,0 +1,611 @@
+import path from "node:path";
+import {
+  assertNever,
+  DEFAULT_MAX_OPENAI_PAYLOAD_BYTES,
+  DEFAULT_MIN_WAIT_TIMEOUT_MS,
+  DEFAULT_POLL_COOLDOWN_MS,
+  HANDOFF_FILE_PATTERN,
+  MIGRATION_GATES,
+  STRICT_KEBAB_SLOT_PATTERN,
+  VALID_ROLES,
+  type EffortLevel,
+  type GuardConfig,
+  type GuardDecision,
+  type PluginState,
+  type PollCheckDetails,
+  type RoleRoute,
+  type SpawnCheckDetails,
+  type ToolCallCheck,
+  type WorkerRole,
+  type WorkerScopeEntry,
+  type WriteScope,
+} from "./core.types.js";
+
+// ── Request & Normal-Execution Policy ───────────────────────────────────────
+
+const FORBIDDEN_ROUTE = /(?:^|[-_/:])(fast|ultrafast|priority)(?:$|[-_/:])/i;
+const POLICY_CONTAINERS: ReadonlySet<string> = new Set([
+  "providerOptions",
+  "provider_options",
+  "metadata",
+  "config",
+  "options",
+  "extraBody",
+  "extra_body",
+]);
+const NORMAL_TIERS: ReadonlySet<string> = new Set(["default", "standard", "normal"]);
+const FORBIDDEN_SPEED_KEYS: ReadonlySet<string> = new Set([
+  "fast",
+  "fastmode",
+  "ultrafast",
+  "ultrafastmode",
+  "priority",
+]);
+const TIER_KEYS: ReadonlySet<string> = new Set([
+  "servicetier",
+  "speed",
+  "speedmode",
+  "executionmode",
+]);
+
+function inspectPolicyRecord(
+  record: Readonly<Record<string, unknown>>,
+  depth: number,
+  nestedPolicy: boolean
+): string | undefined {
+  if (depth > 6) return "Cannot verify deeply nested execution-mode settings.";
+  for (const [key, field] of Object.entries(record)) {
+    const normalized = key.replace(/[_-]/g, "").toLowerCase();
+    if (FORBIDDEN_SPEED_KEYS.has(normalized) && field !== false && field !== undefined) {
+      return "Fast, ultrafast, and priority execution are forbidden.";
+    }
+    if (TIER_KEYS.has(normalized) && (typeof field !== "string" || !NORMAL_TIERS.has(field))) {
+      return "Only explicit normal/default execution tiers are permitted.";
+    }
+    if (nestedPolicy && normalized === "mode" && typeof field === "string" && /fast|priority/i.test(field)) {
+      return "Accelerated provider execution modes are forbidden.";
+    }
+    if ((POLICY_CONTAINERS.has(key) || (nestedPolicy && typeof field === "object")) && field !== undefined) {
+      if (field === null || typeof field !== "object" || Array.isArray(field)) {
+        return "Cannot verify provider execution settings.";
+      }
+      const violation = inspectPolicyRecord(field as Record<string, unknown>, depth + 1, true);
+      if (violation) return violation;
+    }
+  }
+  return undefined;
+}
+
+export function normalExecutionViolation(selection: unknown): string | undefined {
+  if (selection === null || typeof selection !== "object" || Array.isArray(selection)) {
+    return "Cannot verify the model execution settings.";
+  }
+  const value = selection as Readonly<Record<string, unknown>>;
+  if (
+    typeof value.provider !== "string" ||
+    !value.provider ||
+    FORBIDDEN_ROUTE.test(value.provider) ||
+    typeof value.model !== "string" ||
+    !value.model ||
+    FORBIDDEN_ROUTE.test(value.model)
+  ) {
+    return "Normal execution requires an explicit non-fast provider and model route.";
+  }
+  return inspectPolicyRecord(value, 0, false);
+}
+
+export function evaluateRequestPolicy(selection: unknown): GuardDecision {
+  const violation = normalExecutionViolation(selection);
+  return violation === undefined ? { kind: "allow" } : { kind: "deny", reason: violation };
+}
+
+// ── Pure Guard Policy Engine ────────────────────────────────────────────────
+
+export interface PathOraclePort {
+  readonly workspaceRoot?: string;
+  resolvePhysical(relativeTarget: string): string | null;
+  hasSymlinkSegment(relativeTarget: string): boolean;
+  statTarget(
+    relativeTarget: string
+  ): { readonly isDirectory: boolean; readonly nlink: number } | "missing" | "error";
+}
+
+export const NOOP_PATH_ORACLE: PathOraclePort = Object.freeze({
+  resolvePhysical(relativeTarget: string): string | null {
+    return relativeTarget;
+  },
+  hasSymlinkSegment(): boolean {
+    return false;
+  },
+  statTarget(): "missing" {
+    return "missing";
+  },
+});
+
+// Applies to raw rendered handoffs, not model tokens or the serialized inbox.
+export const OPENAI_HANDOFF_MODELS: ReadonlySet<string> = new Set(["gpt-6.1-sol", "gpt-6.1-terra"]);
+export const MAX_WARM_REPAIR_MESSAGE_BYTES = 2_048;
+
+export const CONTEXT_FILE_PATTERN = /^\.wave\/[a-z0-9]+(?:-[a-z0-9]+)*\/\.context$/;
+export const PIPELINE_VERIFICATION_ROLES: ReadonlySet<WorkerRole> = new Set(["W2.FVi", "W2.HARNESS", "W3.AFVi"]);
+export const ALLOWED_VERIFICATION_BINARIES: ReadonlySet<string> = new Set([
+  "cargo",
+  "go",
+  "npm",
+  "pnpm",
+  "npx",
+  "yarn",
+  "bun",
+  "node",
+  "tsc",
+  "python",
+  "python3",
+  "pytest",
+  "ruff",
+  "bend",
+  "bend2",
+  "bendt",
+  "nix",
+  "lean",
+  "lake",
+  "tlc",
+  "z3",
+  "kani",
+  "cbmc",
+  "quint",
+  "hyperfine",
+  "oha",
+  "samply",
+]);
+export const INLINE_EVAL_RUNTIMES: ReadonlySet<string> = new Set([
+  "node",
+  "bun",
+  "python",
+  "python3",
+]);
+export const OPINIONATED_TOOL_TIERS = {
+  tier0Unix: [
+    "command -v",
+    "git",
+    "timeout",
+    "/usr/bin/time",
+    "du",
+    "wc",
+    "stat",
+    "head",
+    "tail",
+    "awk",
+    "sort",
+    "uniq",
+    "ss",
+    "ps",
+  ],
+  tier1: ["ast-grep", "gitleaks", "osv-scanner", "hyperfine", "oha"],
+  tier2: ["quint", "playwright", "axe-core", "bombadil", "opengrep", "samply", "bend2", "hegel"],
+} as const;
+export const VERIFICATION_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "run",
+  "verify",
+  "check",
+  "test",
+  "typecheck",
+  "compile",
+  "build",
+  "parse",
+  "record",
+  "scan",
+  "outline",
+]);
+export const READ_ONLY_GIT_VERBS: ReadonlySet<string> = new Set([
+  "status",
+  "diff",
+  "log",
+  "show",
+  "rev-parse",
+  "ls-files",
+  "diff-tree",
+]);
+
+interface ModelEffortBound {
+  readonly denyHigh?: string;
+  readonly denyLow?: string;
+  readonly lockLow?: string;
+}
+
+export const MODEL_EFFORT_BOUNDS: Readonly<Record<string, ModelEffortBound>> = {
+  "gpt-6.1-terra": {
+    denyHigh: "Step-up rule: never crank gpt-6.1-terra past 'medium'.",
+    denyLow: "Hallucination floor: never drop gpt-6.1-terra below 'medium'.",
+  },
+  "gemini-4-hydrogen": {
+    denyHigh: "Cost-per-task cap: never crank gemini-4-hydrogen past 'medium'.",
+  },
+  "gpt-6-luna": {
+    lockLow: "Luna cap: gpt-6-luna is strictly 'low' effort deterministic glue.",
+  },
+};
+
+export type ActiveState = Extract<PluginState, { tag: "Pipeline" | "Impl" | "Migration" }>;
+
+export function isActive(state: PluginState): state is ActiveState {
+  return state.tag === "Pipeline" || state.tag === "Impl" || state.tag === "Migration";
+}
+
+export function registeredWorker(state: ActiveState, name: string): WorkerScopeEntry | undefined {
+  return Object.hasOwn(state.workerScopes, name) ? state.workerScopes[name] : undefined;
+}
+
+export function isAllowedRole(state: ActiveState, role: WorkerRole): boolean {
+  switch (state.tag) {
+    case "Pipeline":
+      return role.startsWith("W");
+    case "Impl":
+      return role.startsWith("Ui.") || role.startsWith("GATE_");
+    case "Migration":
+      return MIGRATION_GATES.some((gate) => gate === role);
+  }
+}
+
+export function isCoordinator(state: ActiveState, call: ToolCallCheck): boolean {
+  return call.isCoordinator === true && !registeredWorker(state, call.sessionId);
+}
+
+export function underPath(target: string, base: string): boolean {
+  return target === base || target.startsWith(`${base}/`);
+}
+
+export const ROLE_ROUTE: Readonly<Record<WorkerRole, RoleRoute>> = {
+  "W0.Ci": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  "W0.RCi": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  "W0.REFS": { provider: "openai-codex", model: "gpt-6-luna", minEffort: "low", maxEffort: "low" },
+  "W0.RSi": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  "W1.DESIGN_CORE": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  "W2.APP_DESIGN": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  "W2.FVi": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  "W2.Si": { provider: "openai-codex", model: "gpt-6.1-terra", minEffort: "medium", maxEffort: "medium" },
+  "W2.HARNESS": { provider: "openai-codex", model: "gpt-6.1-sol", minEffort: "medium", maxEffort: "high" },
+  "W3.AFVi": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  "W3.Pi": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  "W3.REVIEW": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  "W4.ADR_WRITER": { provider: "openai-codex", model: "gpt-6.1-terra", minEffort: "medium", maxEffort: "medium" },
+  "W4.IMPL_PROMPT": { provider: "openai-codex", model: "gpt-6.1-sol", minEffort: "medium", maxEffort: "high" },
+  "Ui.code": { provider: "openai-codex", model: "gpt-6.1-sol", minEffort: "medium", maxEffort: "high" },
+  "Ui.tests": { provider: "openai-codex", model: "gpt-6.1-sol", minEffort: "medium", maxEffort: "high" },
+  "Ui.repair.code": { provider: "openai-codex", model: "gpt-6.1-sol", minEffort: "medium", maxEffort: "high" },
+  "Ui.repair.sec": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  GATE_BEH: { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  GATE_PERF: { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  GATE_RUN: { provider: "openai-codex", model: "gpt-6.1-terra", minEffort: "medium", maxEffort: "medium" },
+  GATE_SEC: { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  GATE_DOCS: { provider: "openai-codex", model: "gpt-6.1-terra", minEffort: "medium", maxEffort: "medium" },
+};
+
+export function routesForRole(role: WorkerRole): readonly [RoleRoute, RoleRoute, RoleRoute] {
+  const preferred = ROLE_ROUTE[role];
+  const { minEffort, maxEffort } = preferred;
+  const gemini: RoleRoute = {
+    provider: "agy-acp",
+    model: "gemini-4-hydrogen",
+    minEffort,
+    maxEffort: maxEffort === "high" ? "medium" : maxEffort,
+  };
+  const openai: RoleRoute = {
+    provider: "openai-codex",
+    model: maxEffort === "high" ? "gpt-6.1-sol" : maxEffort === "medium" ? "gpt-6.1-terra" : "gpt-6-luna",
+    minEffort,
+    maxEffort,
+  };
+  const sonnet: RoleRoute = { provider: "agy-acp", model: "claude-sonnet-5-5", minEffort, maxEffort };
+  return [preferred, preferred.provider === "agy-acp" ? openai : gemini, sonnet];
+}
+
+export function matchRoleRoute(role: WorkerRole, provider: string | undefined, model: string): RoleRoute | undefined {
+  return routesForRole(role).find((route) => route.provider === provider && route.model === model);
+}
+
+export function denyRoleRoute(role: WorkerRole, provider: string | undefined, model: string): GuardDecision {
+  const allowed = routesForRole(role)
+    .map((route) => `${route.provider}/${route.model}`)
+    .join(", ");
+  return {
+    kind: "deny",
+    reason: `Model route mismatch for '${role}': got '${provider ?? "unknown"}/${model}'; allowed: ${allowed}.`,
+  };
+}
+
+export function canonicalizeWorkspacePath(raw: string, workspaceRoot?: string): string | null {
+  if (raw.includes("\0")) return null;
+  const unified = raw.replace(/\\/g, "/").trim();
+  if (unified === "") return null;
+
+  if (unified.startsWith("/")) {
+    if (!workspaceRoot) return null;
+    const rootPosix = path.posix.normalize(workspaceRoot.replace(/\\/g, "/")).replace(/\/+$/, "");
+    const targetPosix = path.posix.normalize(unified);
+    if (targetPosix === rootPosix) return "";
+    if (!targetPosix.startsWith(`${rootPosix}/`)) {
+      return null;
+    }
+    const rel = targetPosix.slice(rootPosix.length + 1).replace(/\/+$/, "");
+    if (rel === ".." || rel.startsWith("../")) return null;
+    return rel;
+  }
+
+  const normalized = path.posix.normalize(unified);
+  if (normalized === ".." || normalized.startsWith("../")) {
+    return null;
+  }
+  const stripped = normalized.replace(/\/+$/, "");
+  const result = stripped === "." ? "" : stripped;
+  if (result.trim() !== result) {
+    return null;
+  }
+  return result;
+}
+
+export function matchesScope(target: string, scope: WriteScope): boolean {
+  switch (scope.tag) {
+    case "ReadOnly":
+      return false;
+    case "Prefixes":
+      return scope.prefixes.some((rawPrefix) => {
+        const prefix = canonicalizeWorkspacePath(rawPrefix);
+        return prefix !== null && (target === prefix || target.startsWith(`${prefix}/`));
+      });
+    default:
+      return assertNever(scope);
+  }
+}
+
+export function implUnitComplete(state: Extract<PluginState, { tag: "Impl" }>): boolean {
+  return (
+    state.unitOutcome.tag === "Skipped" ||
+    (state.unitOutcome.tag === "Committed" && state.requiredGates.every((gate) => state.passedGates.includes(gate)))
+  );
+}
+
+export function isReservedWorkflowPath(target: string): boolean {
+  return (
+    underPath(target, ".wave/.dsh-workflows") ||
+    /^\.wave\/(?:[^/]+\/)*\.(?:state\.graph|plugin-state\.json)(?:\/|$)/.test(target)
+  );
+}
+
+export function terminalSlot(state: Extract<PluginState, { tag: "Impl" | "Migration" }>): string | null {
+  const complete =
+    state.tag === "Impl"
+      ? implUnitComplete(state) && state.continuation === "Final"
+      : state.commitStatus === "Committed" && MIGRATION_GATES.every((gate) => state.passedGates.includes(gate));
+  if (!complete || Object.keys(state.workerScopes).length > 0) return null;
+  const slot = canonicalizeWorkspacePath(state.slotDir);
+  return slot && /^\.wave\/[A-Za-z0-9_.-]+$/.test(slot) && !isReservedWorkflowPath(slot) ? slot : null;
+}
+
+export function mayEscalate(state: ActiveState, role: WorkerRole): boolean {
+  if (state.tag === "Migration" || (state.consecutiveFailureCount ?? 0) < 2 || !state.lastErrorSig) {
+    return false;
+  }
+  if (state.tag === "Pipeline") return state.lastErrorSig.startsWith(`${role}:`);
+  if (!state.lastFailedGate) return false;
+  if (role === "Ui.repair.sec") return state.lastFailedGate === "GATE_SEC";
+  if (role === "Ui.repair.code") return state.lastFailedGate !== "GATE_SEC";
+  return role === state.lastFailedGate;
+}
+
+export function extractRoleFromPrompt(prompt: string | undefined): WorkerRole | null {
+  if (!prompt) return null;
+  const candidates = prompt.split(/\r?\n/).filter((line) => /^[ \t]*ROLE\b/i.test(line));
+  if (candidates.length !== 1) return null;
+  const role = /^[ \t]*ROLE[ \t]*:[ \t]*([A-Za-z0-9_.]+)[ \t]*$/.exec(candidates[0] ?? "")?.[1];
+  return role && VALID_ROLES.has(role) ? (role as WorkerRole) : null;
+}
+
+export function parseEffort(raw: string | undefined): EffortLevel | null {
+  switch (raw) {
+    case "low":
+    case "medium":
+    case "high":
+    case "xhigh":
+    case "max":
+      return raw;
+    default:
+      return null;
+  }
+}
+
+export function normalizeEffort(raw: string | undefined): EffortLevel {
+  return parseEffort(raw) ?? "medium";
+}
+
+export function evaluateEffortForRoute(
+  state: ActiveState,
+  role: WorkerRole,
+  route: RoleRoute,
+  effort: EffortLevel
+): GuardDecision {
+  if (effort === "xhigh" || effort === "max") {
+    return {
+      kind: "deny",
+      reason: `Effort cap: '${effort}' is banned in automated runs for '${role}'.`,
+    };
+  }
+  if (route.minEffort === "medium" && effort === "low") {
+    return {
+      kind: "deny",
+      reason: `Effort floor: '${role}' (${route.model}) cannot drop below 'medium'.`,
+    };
+  }
+  if (route.maxEffort === "low" && effort !== "low") {
+    return {
+      kind: "deny",
+      reason: `Effort ceiling: '${role}' (${route.model}) is locked to 'low'.`,
+    };
+  }
+  if (route.maxEffort === "medium" && effort === "high") {
+    return {
+      kind: "deny",
+      reason: `Effort ceiling: '${role}' (${route.model}) cannot exceed 'medium'.`,
+    };
+  }
+  if (effort === "high" && !mayEscalate(state, role)) {
+    return {
+      kind: "deny",
+      reason:
+        "Escalation rule: start on 'medium'; escalate to 'high' only after 2 consecutive verification failures on the same signature.",
+    };
+  }
+  return { kind: "allow" };
+}
+
+export function referencesWavePath(text: string): boolean {
+  return /(^|[^A-Za-z0-9_.-])\.wave(?=$|[^A-Za-z0-9_.-])/.test(text);
+}
+
+export function evaluateSpawn(state: ActiveState, spawn: SpawnCheckDetails, config?: GuardConfig): GuardDecision {
+  if (spawn.toolName === "subagent_fork") {
+    return {
+      kind: "deny",
+      reason:
+        "Delegation guard: subagent_fork is forbidden during active waves (inherits parent model/context); spawn a locked-model worker via subagent with explicit provider, model, and reasoning_effort.",
+    };
+  }
+
+  if (!spawn.provider || !spawn.model || !spawn.reasoningEffort) {
+    return {
+      kind: "deny",
+      reason:
+        "Model enforcement: subagent calls during active waves MUST specify explicit provider, model, and reasoning_effort (prevents silent fallback to the main agent's model).",
+    };
+  }
+
+  const role = spawn.subagentName ? registeredWorker(state, spawn.subagentName)?.role : undefined;
+  if (!role || !isAllowedRole(state, role)) {
+    return {
+      kind: "deny",
+      reason: `Role enforcement: subagent name must exactly match a registered ${state.tag} worker scope.`,
+    };
+  }
+  const promptRole = extractRoleFromPrompt(spawn.prompt);
+  if (promptRole !== role) {
+    return {
+      kind: "deny",
+      reason: `Role enforcement: prompt must contain exactly one valid ROLE header matching '${role}' for '${spawn.subagentName}'.`,
+    };
+  }
+
+  const route = matchRoleRoute(role, spawn.provider, spawn.model);
+  if (!route) return denyRoleRoute(role, spawn.provider, spawn.model);
+
+  const effort = parseEffort(spawn.reasoningEffort);
+  if (effort === null) {
+    return { kind: "deny", reason: `Unsupported reasoning_effort '${spawn.reasoningEffort}' for '${role}'.` };
+  }
+  const effortDecision = evaluateEffortForRoute(state, role, route, effort);
+  if (effortDecision.kind === "deny") {
+    return effortDecision;
+  }
+
+  const maxBytes = config?.maxOpenAiPayloadBytes ?? DEFAULT_MAX_OPENAI_PAYLOAD_BYTES;
+  if (OPENAI_HANDOFF_MODELS.has(spawn.model) && spawn.prompt) {
+    const bytes = Buffer.byteLength(spawn.prompt, "utf-8");
+    if (bytes > maxBytes) {
+      return {
+        kind: "deny",
+        reason: `Worker handoff (${bytes} UTF-8 bytes) exceeds ${maxBytes} bytes for ${spawn.model}; split scope.`,
+      };
+    }
+  }
+
+  if (state.tag === "Impl" && spawn.prompt && referencesWavePath(spawn.prompt)) {
+    return {
+      kind: "deny",
+      reason: "Context firewall: subagent prompts in W5 Impl Mode cannot reference .wave/ paths.",
+    };
+  }
+
+  return { kind: "allow" };
+}
+
+export function evaluatePoll(poll: PollCheckDetails, config?: GuardConfig): GuardDecision {
+  const cooldownMs = config?.pollCooldownMs ?? DEFAULT_POLL_COOLDOWN_MS;
+  const minWaitMs = config?.minWaitTimeoutMs ?? DEFAULT_MIN_WAIT_TIMEOUT_MS;
+
+  if (poll.toolName === "wait_agent") {
+    if (minWaitMs > 0 && poll.timeoutMs !== undefined && poll.timeoutMs < minWaitMs) {
+      return {
+        kind: "deny",
+        reason: `Quick-poll guard: wait_agent timeout_ms (${poll.timeoutMs}ms) is below minimum ${minWaitMs}ms; end your turn or use a longer timeout instead of tight polling.`,
+      };
+    }
+  }
+
+  if (poll.toolName === "job_output") {
+    if (
+      minWaitMs > 0 &&
+      poll.wait === true &&
+      poll.timeoutMs !== undefined &&
+      poll.timeoutMs < minWaitMs
+    ) {
+      return {
+        kind: "deny",
+        reason: `Quick-poll guard: job_output(wait=true) timeout_ms (${poll.timeoutMs}ms) is below minimum ${minWaitMs}ms; wait for the completion notification instead of tight polling.`,
+      };
+    }
+  }
+
+  if (
+    cooldownMs > 0 &&
+    poll.elapsedSinceLastMs !== undefined &&
+    poll.elapsedSinceLastMs < cooldownMs
+  ) {
+    return {
+      kind: "deny",
+      reason: `Quick-poll guard: repeated '${poll.toolName}' within ${cooldownMs}ms cooldown (${poll.elapsedSinceLastMs}ms elapsed); stop polling and end your turn to receive DSH completion notifications automatically.`,
+    };
+  }
+
+  return { kind: "allow" };
+}
+
+const CONFORMANCE_SUBDIR_PATTERN = /(?:^|\/)tests\/conformance(?:\/|$)/i;
+const CONTRACT_TEST_PATTERN = /(?:^|\/)tests\/contract(?:\/|$)|(?:^|\/)tests\/[^/]+\.contract(?:\.[^/]+)+$/i;
+const CONFORMANCE_FILE_PATTERN = /(?:^|\/)tests\/[^/]+\.conformance(?:\.[^/]+)+$/i;
+const CONFORMANCE_MISCLASSIFIED_NAME = /(?:^|\/)tests\/[^/]*?(?:pbt|fuzz|proptest|hypothesis|kani|lean|fv)[^/]*\.conformance(?:\.[^/]+)+$/i;
+const CONFORMANCE_NON_SPEC_ENGINE = /\b(?:fast-check|fc\.(?:property|assert|sample)|assertProperty|checkProperty|assertStateMachine|proptest!|hypothesis\.given|libfuzzer|kani::)\b/;
+
+export function evaluateConformanceWritePolicy(
+  targetPath: string,
+  content?: string
+): GuardDecision {
+  const canonical = canonicalizeWorkspacePath(targetPath);
+  if (!canonical) return { kind: "allow" };
+  if (CONTRACT_TEST_PATTERN.test(canonical)) {
+    return {
+      kind: "deny",
+      reason:
+        "Contract-test anti-pattern guard: fold interface/schema checks into tests/<domain>.conformance.test.<ext> instead of *.contract.* or tests/contract/.",
+    };
+  }
+  if (CONFORMANCE_SUBDIR_PATTERN.test(canonical)) {
+    return {
+      kind: "deny",
+      reason:
+        "Flat tests/ layout required: write dot-separated files like tests/<domain>.conformance.test.<ext> instead of tests/conformance/.",
+    };
+  }
+  if (CONFORMANCE_MISCLASSIFIED_NAME.test(canonical)) {
+    return {
+      kind: "deny",
+      reason:
+        "Conformance purity guard: do not place PBT, fuzz, or FV suites inside *.conformance.* files; keep conformance strictly black-box spec/contract tests.",
+    };
+  }
+  if (CONFORMANCE_FILE_PATTERN.test(canonical) && content && CONFORMANCE_NON_SPEC_ENGINE.test(content)) {
+    return {
+      kind: "deny",
+      reason:
+        "Conformance purity guard: *.conformance.* files must test deterministic black-box spec/contract behavior without PBT, fuzz, or FV engines.",
+    };
+  }
+  return { kind: "allow" };
+}

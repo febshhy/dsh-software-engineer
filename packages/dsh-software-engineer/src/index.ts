@@ -1,0 +1,346 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  ALL_GATES,
+  ALL_WORKER_ROLES,
+  STRATEGY_REGISTRY,
+  VARIANT_REGISTRY,
+  isExpectedWorkflowError,
+  type CordisContext,
+  type CordisGuardAttemptView,
+  type CordisGuardSnapshot,
+  type JsonSchemaNode,
+  type JsonValue,
+  type ToolDefinitionLike,
+  type ToolExecutionLike,
+  type ToolGuardDenialLike,
+  type UserMessageLike,
+} from "./core.types.js";
+import { BAND_ORDER } from "./core.pipeline.js";
+import { parseGuardConfig } from "./core.config.js";
+import {
+  canonicalizeWorkspacePath,
+  evaluateCordisToolGuard,
+  evaluatePreStep,
+  evaluateStop,
+  normalExecutionViolation,
+  normalizeEffort,
+  normalizeToolExecution,
+  routesForRole,
+} from "./guards.js";
+import { loadBundledSkills, loadCanonicalPrompt } from "./store.assets.js";
+import { createNodePathOracle } from "./host.git.js";
+import { errorText, isDelegated, workspaceOf, type RunAccess } from "./host.runtime.js";
+import type { WorkerAttempt } from "./store.journal.js";
+import { WorkflowHost } from "./host.js";
+
+// ── Cordis Plugin Entrypoint ────────────────────────────────────────────────
+
+export const name = "dsh-software-engineer";
+export const inject = ["tools"] as const;
+const PROMPT_SECTION_ORDER = 20;
+const MAX_STOP_STEERS_PER_TURN = 2;
+const tags = [
+  "GetRun", "ReadGraph", "ReadHandoff", "StartPipeline", "AdvanceWave", "RewindPipeline",
+  "EnterWaitingSignOff", "StartImplUnit", "PrepareWorker", "PrepareRepair", "CancelWorker",
+  "RecordWorkerResult", "RecordGatePass", "RecordGateFail", "SkipCleanUnit", "RecordCommit",
+  "CleanupCompleted", "StartMigration", "Halt", "Reset", "ConfigureBand", "CompleteBand", "RetryRejectedResearch",
+];
+
+function string(description: string): JsonSchemaNode { return { type: "string", description }; }
+
+const WORKFLOW_TRANSITION_PARAMETERS = {
+  type: "object",
+  properties: {
+    tag: { type: "string", enum: tags },
+    runId: string("Exact active run ID from GetRun; omit only when starting a run from Idle or reading GetRun/ReadGraph."),
+    slotDir: string("Owned workspace-relative .wave/<slug> slot. Required when starting a run."),
+    fileName: string("Exact numbered implementation handoff, e.g. .01.impl."),
+    unitId: string("Unit ID from the validated handoff (migration for migration gates)."),
+    nodeId: string("Stable logical node ID. In implementation, prefix it with the current unit ID and a dot."),
+    attemptId: string("Exact attempt returned by PrepareWorker or PrepareRepair."),
+    rejectionAttemptId: string("Recorded rejected RCi attempt authorizing the matching upstream research retry."),
+    wave: { type: "integer", description: "Pipeline wave target for AdvanceWave/RewindPipeline." },
+    band: { type: "string", enum: [...BAND_ORDER] },
+    nodes: {
+      type: "array", items: {
+        type: "object", required: ["nodeId", "role", "dependsOn"], additionalProperties: false,
+        properties: {
+          nodeId: string("Stable node ID declared before its band starts."),
+          role: { type: "string", enum: [...ALL_WORKER_ROLES] },
+          dependsOn: { type: "array", items: { type: "string" } },
+        },
+      },
+    },
+    epoch: { type: "integer", description: "Exact current gate epoch from GetRun." },
+    gate: { type: "string", enum: [...ALL_GATES] },
+    role: { type: "string", enum: [...ALL_WORKER_ROLES] },
+    writeScope: {
+      type: "object", required: ["tag"], additionalProperties: false,
+      properties: { tag: { type: "string", enum: ["ReadOnly", "Prefixes"] }, prefixes: { type: "array", items: { type: "string" } } },
+    },
+    skipReason: string("Required evidence-based reason for an explicitly empty optional FVi, Si, or AFVi band."),
+    status: { type: "string", enum: ["done", "evolved", "failed"] },
+    verificationTier: { type: "string", enum: ["pbt_fuzz", "targeted_fv", "fv_fuzz"] },
+    reason: string("Short explanation for rewind, cancellation, failed worker result, or halt."),
+    errorSig: string("Canonical, stable gate failure signature."),
+    limit: { type: "integer", description: "Maximum event or handoff index rows, 1–30." },
+    offset: { type: "integer", description: "Zero-based start position for a handoff index page." },
+    allowedTargets: { type: "array", items: { type: "string" } },
+    targetsToDelete: { type: "array", items: { type: "string" } },
+    variant: { type: "string", enum: [...VARIANT_REGISTRY] },
+    strategies: { type: "array", items: { type: "string", enum: [...STRATEGY_REGISTRY] } },
+  },
+  required: ["tag"],
+  additionalProperties: false,
+};
+
+const WORKFLOW_TRANSITION_OUTPUT_SCHEMA: JsonSchemaNode = {
+  type: "object",
+  properties: {
+    ok: { type: "boolean" },
+    summary: { type: "string" },
+    data: { type: "object", additionalProperties: true },
+  },
+  required: ["ok", "summary"],
+  additionalProperties: false,
+};
+
+function packageRoot(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  if (fs.existsSync(path.resolve(here, "../prompts"))) return path.resolve(here, "..");
+  return path.resolve(here, "../..");
+}
+
+
+function rejection(reason: string): ToolGuardDenialLike {
+  return { reason, info: { name: "WorkflowGuardError", code: "WORKFLOW_GUARD_DENIED", reason } };
+}
+
+function notice(summary: string, text: string): UserMessageLike {
+  return {
+    id: crypto.randomUUID(),
+    role: "user",
+    content: [{ type: "text", text }],
+    source: { kind: "dsh-software-engineer-guard", form: "notice", summary },
+  };
+}
+
+function active(access: RunAccess | undefined): access is RunAccess {
+  return access !== undefined && access.state.tag !== "Idle" && access.state.tag !== "Halted";
+}
+
+function fields(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
+  const config = parseGuardConfig(rawConfig);
+  const worktreeStage = config.worktreeStage ?? "all";
+  const host = new WorkflowHost(ctx, worktreeStage, undefined, config.preserveDesignCache ?? false);
+  const rootDir = packageRoot();
+  const routeTable = ALL_WORKER_ROLES.map(role => {
+    const candidates = routesForRole(role);
+    const routes = candidates.map(({ provider, model }) => `\`${provider}/${model}\``);
+    const { minEffort, maxEffort } = candidates[0];
+    return `| \`${role}\` | ${routes.join(", ")} | ${minEffort} | ${maxEffort} |`;
+  }).join("\n");
+  const canonicalPrompt = loadCanonicalPrompt(fs.readFileSync(path.join(rootDir, "prompts", "meta.md"), "utf8"), routeTable);
+  const bundledSkills = loadBundledSkills(path.join(rootDir, "skills"), name);
+  const stopSteers = new Map<string, { turn: number; count: number }>();
+  const pollTimes = new Map<string, Map<string, number>>();
+
+  ctx.inject(["systemPrompt"], promptCtx => {
+    const coordinatorPrompt = canonicalPrompt.coordinatorForStage(worktreeStage);
+    promptCtx.systemPrompt?.section({
+      name: "dsh-software-engineer-coordinator", order: PROMPT_SECTION_ORDER, interpolate: false,
+      text: assemble => assemble?.agent && isDelegated(ctx, assemble.agent) ? "" : coordinatorPrompt,
+    });
+    promptCtx.systemPrompt?.section({
+      name: "dsh-software-engineer-worker", order: PROMPT_SECTION_ORDER, interpolate: false,
+      text: assemble => {
+        if (!assemble?.agent || !isDelegated(ctx, assemble.agent)) return "";
+        try {
+          const access = host.access(assemble.agent);
+          return active(access) && (access.attempt?.status === "running" || access.attempt?.status === "reserved")
+            ? canonicalPrompt.workerForRole(access.attempt.systemRole ?? access.attempt.role) : "";
+        } catch { return ""; }
+      },
+    });
+  });
+  ctx.inject(["skills"], skillCtx => {
+    for (const skill of bundledSkills) skillCtx.skills?.register(skill);
+  });
+
+  function attemptView(attempt: WorkerAttempt | undefined): CordisGuardAttemptView | undefined {
+    return attempt ? { name: attempt.name, role: attempt.role, status: attempt.status, hasSession: attempt.sessionId !== undefined } : undefined;
+  }
+
+  function guard(exec: Readonly<ToolExecutionLike>): ToolGuardDenialLike | undefined {
+    const { agent } = exec;
+    const args = fields(exec.arguments);
+    if (!agent) return exec.name === "workflow_transition" ? rejection("Workflow actions require an authenticated coordinator.") : undefined;
+    try {
+      const access = host.access(agent);
+      const workspace = access?.workspace ?? workspaceOf(ctx, agent);
+      const callerDirectory = workspaceOf(ctx, agent);
+      const coordinator = access?.isRoot === true;
+      if (exec.name === "workflow_transition" && !coordinator) return rejection("Only the root coordinator can transition its workflow.");
+      if (access && host.fault(access)) return rejection(host.fault(access)!);
+      const now = Date.now();
+      const timestamps = pollTimes.get(agent.id) ?? new Map<string, number>();
+      const normalized = normalizeToolExecution(exec, raw => fs.existsSync(path.resolve(workspace, raw)),
+        (_agent, tool, target) => {
+          const previous = timestamps.get(`${tool}:${target}`);
+          return previous === undefined ? undefined : Math.max(0, now - previous);
+        }, access?.attempt?.name ?? agent.id);
+      const check = normalized && { ...normalized, isCoordinator: coordinator };
+      const target = check ? canonicalizeWorkspacePath(check.targetPath, workspace) : null;
+      let commandHasForeignSlot = false;
+      if (check?.operation === "exec") {
+        for (const [, slot] of (check.command ?? "").matchAll(/(?:^|[^\w.-])(\.wave\/[a-z0-9]+(?:-[a-z0-9]+)*)(?=$|[^\w.-])/g)) {
+          if (slot && host.hasForeignSlot(access, workspace, slot)) { commandHasForeignSlot = true; break; }
+        }
+      }
+      let spawnCwdValid = true;
+      if ((exec.name === "subagent" || exec.name === "subagent_fork") && args.cwd !== undefined) {
+        try { spawnCwdValid = typeof args.cwd === "string" && fs.realpathSync(path.resolve(workspace, args.cwd)) === workspace; }
+        catch { spawnCwdValid = false; }
+      }
+      const isRunActive = active(access);
+      const snapshot: CordisGuardSnapshot = {
+        toolName: exec.name,
+        args,
+        isCoordinator: coordinator,
+        isActive: isRunActive,
+        state: isRunActive ? access.state : { tag: "Idle" },
+        worktreeStage,
+        callerInOwnedWorkspace: callerDirectory === workspace,
+        spawnCwdValid,
+        ownsTargetSlot: target !== null && host.ownsSlot(access, target),
+        targetIsForeignSlot: target !== null && host.hasForeignSlot(access, workspace, target),
+        commandHasForeignSlot,
+        ...(() => {
+          const v = isRunActive && (exec.name === "subagent" || exec.name === "subagent_fork") ? attemptView(host.activeAttempt(access, args.name)) : undefined;
+          return v ? { spawnAttempt: v } : {};
+        })(),
+        ...(() => {
+          const v = isRunActive && exec.name === "send_message" && coordinator ? attemptView(host.activeAttempt(access, args.agent)) : undefined;
+          return v ? { messageAttempt: v } : {};
+        })(),
+      };
+      const decision = evaluateCordisToolGuard(snapshot, check, createNodePathOracle(workspace), config);
+      if (decision.kind === "deny") return rejection(decision.reason);
+      if (isRunActive && check?.operation === "poll" && check.poll) {
+        if (timestamps.size >= 64) timestamps.delete(timestamps.keys().next().value!);
+        timestamps.set(`${check.poll.toolName}:${check.poll.targetKey}`, now);
+        if (!pollTimes.has(agent.id) && pollTimes.size >= 256) pollTimes.delete(pollTimes.keys().next().value!);
+        pollTimes.set(agent.id, timestamps);
+      }
+      return undefined;
+    } catch (error) {
+      if (isExpectedWorkflowError(error)) return rejection(`Workflow guard could not resolve its scope: ${errorText(error)}`);
+      throw error;
+    }
+  }
+
+  ctx.effect(() => {
+    const disposers = [
+      ctx.tools.guard(guard),
+      ctx.on("subagent/start", info => host.onStart(info)),
+      ctx.on("subagent/end", info => host.onEnd(info)),
+      ctx.on("agent/pre-step", async (payload, next) => {
+        const access = host.access(payload.agent);
+        const modeViolation = normalExecutionViolation(payload.modelSelection);
+        if (modeViolation) {
+          payload.agent.inject?.(notice("Workflow rejected execution mode", modeViolation));
+          return { kind: "reject" };
+        }
+        if (!active(access)) return next();
+        if (access.isRoot) {
+          const routeViolation = host.bindRoute(access, payload.modelSelection);
+          if (routeViolation) {
+            payload.agent.inject?.(notice("Workflow rejected route change", routeViolation));
+            return { kind: "reject" };
+          }
+          return next();
+        }
+        const attempt = access.attempt;
+        if (host.fault(access) || !attempt || attempt.status !== "running" || workspaceOf(ctx, payload.agent) !== access.workspace) {
+          return { kind: "reject" };
+        }
+        const decision = evaluatePreStep(access.state, {
+          sessionId: attempt.name, provider: payload.modelSelection.provider, modelId: payload.modelSelection.model,
+          effort: normalizeEffort(payload.modelSelection.reasoningEffort), humanOverride: false,
+        }, config);
+        if (decision.kind === "deny") {
+          payload.agent.inject?.(notice("Workflow rejected worker step", decision.reason));
+          return { kind: "reject" };
+        }
+        const routeViolation = host.bindRoute(access, payload.modelSelection);
+        if (routeViolation) {
+          payload.agent.inject?.(notice("Workflow rejected route change", routeViolation));
+          return { kind: "reject" };
+        }
+        return next();
+      }),
+      ctx.on("llm/stream", async function* (options, next) {
+        const agent = options.sessionId ? ctx.get("agents")?.get(options.sessionId) : undefined;
+        const access = host.access(agent);
+        const violation = normalExecutionViolation(options) ?? (active(access) ? host.bindRoute(access, options) : undefined);
+        if (violation) throw new Error(`Workflow request rejected: ${violation}`);
+        yield* next();
+      }),
+      ctx.on("agent/turn-stopping", ({ agent, turn }) => {
+        const access = host.access(agent);
+        if (!active(access) || !access.isRoot || host.fault(access) || host.isAwaiting(access) || !agent.steer) return;
+        const state = access.state;
+        const exists = "slotDir" in state && fs.existsSync(path.resolve(access.workspace, state.slotDir, ...(config.preserveDesignCache ? ["scratchs"] : [])));
+        const decision = evaluateStop(state, exists);
+        const previous = stopSteers.get(agent.id);
+        const count = previous?.turn === turn ? previous.count : 0;
+        if (decision.kind === "block" && count < MAX_STOP_STEERS_PER_TURN) {
+          if (!stopSteers.has(agent.id) && stopSteers.size >= 256) stopSteers.delete(stopSteers.keys().next().value!);
+          stopSteers.set(agent.id, { turn, count: count + 1 });
+          agent.steer(notice("Workflow has unfinished work", decision.reason));
+        }
+      }),
+    ];
+    const READ_ONLY_TRANSITION_TAGS = new Set(["GetRun", "ReadGraph", "ReadHandoff"]);
+    const transitionTool: ToolDefinitionLike = {
+      name: "workflow_transition",
+      description: [
+        "Advance the caller's owned workflow, prepare named workers, or read bounded graph and handoff data.",
+        "Read-only tags (parallel-safe): GetRun(), ReadGraph(runId?), ReadHandoff(runId?, slotDir, fileName, unitId?).",
+        "Key mutating tags: StartPipeline(slotDir, verificationTier), ConfigureBand(runId, band, nodes), PrepareWorker(runId, nodeId, role, writeScope),",
+        "RecordWorkerResult(runId, attemptId, status), CompleteBand(runId, band), AdvanceWave(runId, wave), RewindPipeline(runId, wave, reason),",
+        "StartImplUnit(slotDir, fileName, unitId), PrepareRepair(runId, attemptId, writeScope), RecordGatePass/Fail(runId, epoch, gate, attemptId), RecordCommit(runId), CleanupCompleted(runId).",
+      ].join(" "),
+      parameters: WORKFLOW_TRANSITION_PARAMETERS,
+      output: {
+        schema: WORKFLOW_TRANSITION_OUTPUT_SCHEMA,
+        render: (_args, value) => [{ type: "text", text: JSON.stringify(value) }],
+      },
+      isConcurrencySafe: args => {
+        const tag = fields(args).tag;
+        return typeof tag === "string" && READ_ONLY_TRANSITION_TAGS.has(tag);
+      },
+      presentCall: args => ({ card: "generic", title: `Workflow: ${String(fields(args).tag ?? "transition")}`, kind: "other", rawInput: args }),
+      async execute(args, exec) {
+        try {
+          const access = host.access(exec.agent);
+          if (!access?.isRoot) return { ok: false, summary: "Only the root coordinator can transition its workflow." };
+          const data = await host.execute(access, args, exec.signal);
+          return { ok: true, summary: "Workflow action accepted.", data: JSON.parse(JSON.stringify(data)) as JsonValue };
+        } catch (error) {
+          if (isExpectedWorkflowError(error)) return { ok: false, summary: errorText(error) };
+          throw error;
+        }
+      },
+    };
+    disposers.push(ctx.tools.register(transitionTool));
+    return () => { for (const dispose of disposers.reverse()) dispose(); };
+  });
+}

@@ -1,0 +1,56 @@
+{
+  "name": "dsh-software-engineer-core",
+  "version": "0.0.10",
+  "type": "module",
+  "main": "./dist/src/index.js",
+  "exports": {
+    ".": "./dist/src/index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "dist",
+    "cordis.patch.yml",
+    "prompts",
+    "skills",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "engines": {
+    "node": ">=24.9.0",
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "description": "Standalone dependency-free DSH Software Engineer workflow orchestrator.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/febshhy/dsh-software-engineer.git",
+    "directory": "packages/dsh-software-engineer"
+  },
+  "homepage": "https://github.com/febshhy/dsh-software-engineer#readme",
+  "bugs": {
+    "url": "https://github.com/febshhy/dsh-software-engineer/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "cordis"
+  ],
+  "private": true
+}

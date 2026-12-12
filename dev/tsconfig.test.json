@@ -1,0 +1,14 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "outDir": "../dist-test",
+    "rootDir": ".."
+  },
+  "include": [
+    "../packages/dsh-software-engineer/src/**/*.ts",
+    "../packages/dsh-software-engineer-ui/src/**/*.ts",
+    "tests/**/*.ts",
+    "fitness/**/*.ts",
+    "benchmarks/**/*.ts"
+  ]
+}

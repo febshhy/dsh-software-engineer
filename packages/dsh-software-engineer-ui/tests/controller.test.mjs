@@ -1,0 +1,781 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { createUiController } from '../dist/src/client.js';
+import { renderOperatorPanelHtml } from '../dist/src/view.js';
+import { VIEW_MESSAGES } from '../dist/src/messages.js';
+import { createInitialUiState, stepUi } from '../dist/src/core.js';
+import { hydrateSnapshotFromJournalReadOnly, indexSlotArtifactsReadOnly } from '../dist/src/index.js';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
+
+const snapshot = {
+  schemaVersion: 1, sequence: 1, runId: 'run-1', stateTag: 'Pipeline', worktreeStage: 'all',
+  requiredGates: [], passedGates: [], bands: [], attempts: [], handoffUnits: [], artifacts: [],
+  activeScopes: [], failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+};
+
+test('missing transport reports actionable failure instead of loading forever', () => {
+  const c = createUiController('session-1', {});
+  assert.equal(c.getState().remote.tag, 'Failed');
+  assert.match(c.renderHtml(), /Enable the Software Engineer UI host plugin/);
+  c.dispose();
+});
+
+test('late snapshot and actions cannot recreate disposed subscriptions', async () => {
+  let resolve;
+  let subscribed = 0;
+  let unsubscribed = 0;
+  const c = createUiController('session-1', { rpc: {
+    fetchSnapshot: () => new Promise(done => { resolve = done; }),
+    subscribe: () => { subscribed++; return () => { unsubscribed++; }; },
+  }});
+  c.dispose();
+  resolve(snapshot);
+  await Promise.resolve(); await Promise.resolve();
+  c.dispatch({ tag: 'SessionChanged', sessionId: 'other', reqId: 'late' });
+  assert.equal(subscribed, 1);
+  assert.equal(unsubscribed, 1);
+  assert.equal(c.getState().sessionId, 'session-1');
+  c.dispose();
+  assert.equal(unsubscribed, 1);
+});
+
+test('artifact navigation is session-scoped and component encoded', () => {
+  const opened = [];
+  const c = createUiController('session 1', { sidebarRight: { openResource: x => opened.push(x) } });
+  c.handleAction('open-artifact', { path: 'adr/my notes#1.md' });
+  c.handleAction('open-artifact', { path: '/tmp/output.md' });
+  c.handleAction('open-artifact', { path: '../private' });
+  assert.deepEqual(opened, [
+    'dsh-resource://file/session/session%201/adr/my%20notes%231.md',
+    'dsh-resource://file/session/session%201/tmp/output.md',
+  ]);
+  c.dispose();
+});
+
+test('every workflow phase is navigable independently of clipboard actions', () => {
+  const copied = [];
+  const c = createUiController('session-1', { copyText: text => copied.push(text) });
+  for (const [tab, title, command] of [
+    ['Context', 'Prepare context', 'CONTEXT <slot>'],
+    ['Execute', 'Design &amp; review', 'EXECUTE <slot>'],
+    ['Impl', 'Implement &amp; verify', 'IMPL <slot> .01.impl'],
+  ]) {
+    assert.equal(c.handleAction('select-tab', { tab }), true);
+    assert.equal(c.getViewModel().activeTab, tab);
+    assert.match(c.renderHtml(), new RegExp(title));
+    assert.match(c.renderHtml(), new RegExp(`data-tab="${tab}"`));
+    assert.equal(copied.length, 0, 'navigation never copies or executes a command');
+    c.handleAction('copy-command', { label: tab, text: command });
+    assert.equal(copied.pop(), command);
+  }
+  c.handleKeyDown('Home');
+  assert.equal(c.getViewModel().activeTab, 'Context');
+  c.handleKeyDown('ArrowRight');
+  assert.equal(c.getViewModel().activeTab, 'Execute');
+  c.handleKeyDown('ArrowRight');
+  assert.equal(c.getViewModel().activeTab, 'Impl');
+  c.dispose();
+});
+
+test('failed connection remains visible in Files and never claims Idle', () => {
+  const c = createUiController('session-1', {});
+  c.handleAction('select-tab', { tab: 'Artifacts' });
+  assert.match(c.renderHtml(), /Disconnected/);
+  assert.match(c.renderHtml(), /Connection Error/);
+  assert.doesNotMatch(c.renderHtml(), /No workflow artifacts|stage:all|>Idle</);
+  c.dispose();
+});
+
+test('phase files filter correctly and implementation uses the indexed handoff', async () => {
+  const c = createUiController('session-1', { rpc: {
+    fetchSnapshot: async () => ({ ...snapshot, slotDir: '.wave/example', artifacts: [
+      { kind: 'context', label: 'Context notes', path: '.wave/example/.context', exists: true, wave: 0 },
+      { kind: 'proof', label: 'Proof INV-1/v1', path: 'provness/example/INV-1/v1/result.md', exists: true, wave: 2 },
+      { kind: 'handoff', label: 'Handoff 03', path: '.wave/example/.03.impl', exists: true, wave: 4 },
+    ] }), subscribe: () => () => {},
+  } });
+  await Promise.resolve(); await Promise.resolve();
+  c.handleAction('select-tab', { tab: 'Context' });
+  assert.match(c.renderHtml(), /Context notes/);
+  assert.doesNotMatch(c.renderHtml(), /Handoff 03/);
+  c.handleAction('select-tab', { tab: 'Execute' });
+  assert.match(c.renderHtml(), /Proof INV-1\/v1/);
+  c.handleAction('select-tab', { tab: 'Impl' });
+  assert.match(c.renderHtml(), /Handoff 03/);
+  assert.match(c.renderHtml(), /IMPL example .03.impl/);
+  assert.doesNotMatch(c.renderHtml(), /Context notes/);
+  assert.doesNotMatch(c.renderHtml(), /Proof INV-1\/v1/);
+  c.dispose();
+});
+
+test('successful unchanged polling clears stale connection feedback', async () => {
+  const c = createUiController('session-1', { rpc: {
+    fetchSnapshot: async () => snapshot, subscribe: () => () => {},
+  } });
+  await Promise.resolve(); await Promise.resolve();
+  c.dispatch({ tag: 'StreamDropped' });
+  assert.equal(c.getViewModel().remote.freshness, 'Stale');
+  c.dispatch({ tag: 'StreamPush', snapshot });
+  assert.equal(c.getViewModel().remote.freshness, 'Live');
+  assert.equal(c.getViewModel().freshnessBanner, null);
+  c.dispose();
+});
+
+test('selected unit shows its scope without claiming another units gate results', async () => {
+  const c = createUiController('session-1', { rpc: {
+    fetchSnapshot: async () => ({ ...snapshot, stateTag: 'Impl', unitId: 'U1',
+      requiredGates: ['GATE_BEH'], passedGates: ['GATE_BEH'], handoffUnits: [
+        { id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], writePaths: ['src/first.ts'] },
+        { id: 'U2', dependsOn: ['U1'], requiredGates: ['GATE_SEC'], writePaths: ['src/second.ts'] },
+      ],
+    }), subscribe: () => () => {},
+  } });
+  await Promise.resolve(); await Promise.resolve();
+  c.handleAction('select-unit', { unit: 'U2' });
+  assert.match(c.renderHtml(), /src\/second.ts/);
+  assert.match(c.renderHtml(), /Live gate results belong to U1/);
+  assert.doesNotMatch(c.renderHtml(), /data-status="PASS"/);
+  c.handleAction('select-unit', { unit: 'U1' });
+  assert.match(c.renderHtml(), /data-status="PASS"/);
+  c.dispose();
+});
+
+const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
+const idleSnapshot = { ...snapshot, sequence: 0, runId: null, stateTag: 'Idle' };
+
+function controlledRpc() {
+  const requests = [];
+  const subscriptions = [];
+  return {
+    requests, subscriptions,
+    fetchSnapshot(sessionId, signal) {
+      return new Promise((resolve, reject) => requests.push({ sessionId, signal, resolve, reject }));
+    },
+    subscribe(sessionId, push, drop) {
+      const sub = { sessionId, push, drop, disposals: 0 };
+      subscriptions.push(sub);
+      return () => { sub.disposals++; };
+    },
+  };
+}
+
+test('superseded fetches abort and cannot overwrite or stale the latest result', async () => {
+  for (const settleOld of ['resolve', 'reject']) {
+    const rpc = controlledRpc();
+    const c = createUiController('session-1', { rpc });
+    c.dispatch({ tag: 'RetryFetch', reqId: 'latest' });
+    assert.equal(rpc.requests[0].signal.aborted, true);
+    rpc.requests[1].resolve({ ...snapshot, sequence: 8 });
+    await flush();
+    const latest = c.getState();
+    rpc.requests[0][settleOld](settleOld === 'resolve' ? snapshot : new Error('obsolete failure'));
+    await flush();
+    assert.equal(c.getState(), latest);
+    assert.equal(c.getViewModel().remote.freshness, 'Live');
+    c.dispose();
+  }
+});
+
+test('a stream snapshot wins over a pending fetch, including its late failure', async () => {
+  const rpc = controlledRpc();
+  const c = createUiController('session-1', { rpc });
+  rpc.subscriptions[0].push({ ...snapshot, sequence: 5 });
+  const live = c.getState();
+  assert.equal(rpc.requests[0].signal.aborted, true);
+  rpc.requests[0].reject(new Error('late failure'));
+  await flush();
+  assert.equal(c.getState(), live);
+  c.dispose();
+});
+
+test('session changes and disposal cancel pending requests', async () => {
+  const rpc = controlledRpc();
+  const c = createUiController('session-1', { rpc });
+  c.dispatch({ tag: 'SessionChanged', sessionId: 'session-2', reqId: 'session-2' });
+  assert.equal(rpc.requests[0].signal.aborted, true);
+  assert.equal(rpc.requests[1].sessionId, 'session-2');
+  c.dispose();
+  assert.equal(rpc.requests[1].signal.aborted, true);
+  rpc.requests[0].resolve(snapshot);
+  rpc.requests[1].reject(new Error('aborted'));
+  await flush();
+  assert.equal(c.getState().sessionId, 'session-2');
+});
+
+test('callbacks from removed subscriptions stay invalid even after resubscribing to the same key', () => {
+  const rpc = controlledRpc();
+  const c = createUiController('session-1', { rpc });
+  const old = rpc.subscriptions[0];
+  c.dispatch({ tag: 'PanelVisibilityChanged', visibility: 'Hidden-Preserved' });
+  c.dispatch({ tag: 'PanelVisibilityChanged', visibility: 'Foreground' });
+  const current = c.getState();
+  old.push({ ...snapshot, sequence: 100 });
+  old.drop();
+  assert.equal(c.getState(), current);
+  assert.equal(old.disposals, 1);
+  rpc.subscriptions[1].push(idleSnapshot);
+  assert.equal(c.getState().remote.tag, 'Empty');
+  c.dispose();
+  const disposed = c.getState();
+  rpc.subscriptions[1].drop();
+  assert.equal(c.getState(), disposed);
+});
+
+test('synchronous first subscription value settles via FIFO queue without redundant fetch or leak', () => {
+  let fetches = 0;
+  let disposals = 0;
+  const c = createUiController('session-1', { rpc: {
+    fetchSnapshot: async () => { fetches++; return snapshot; },
+    subscribe(_session, push) {
+      push(snapshot);
+      return () => { disposals++; };
+    },
+  } });
+  assert.equal(fetches, 0);
+  assert.equal(c.getState().remote.tag, 'Ready');
+  assert.equal(disposals, 0);
+  c.dispose();
+  assert.equal(disposals, 1);
+});
+
+test('re-entrant synchronous dispatch coalesces into a single settled notification', () => {
+  let notifications = 0;
+  let lastTag = '';
+  const c = createUiController('session-1', {
+    rpc: {
+      fetchSnapshot: async () => snapshot,
+      subscribe(session, push) {
+        if (session === 'session-2') push({ ...snapshot, runId: 'run-2', sequence: 3 });
+        return () => {};
+      },
+    },
+  });
+  c.subscribe((vm) => {
+    notifications++;
+    lastTag = vm.remote.tag;
+  });
+  c.dispatch({ tag: 'SessionChanged', sessionId: 'session-2', reqId: 'req-2' });
+  assert.equal(notifications, 1);
+  assert.equal(lastTag, 'Ready');
+  assert.equal(c.getState().remote.snapshot.runId, 'run-2');
+  c.dispose();
+});
+
+test('synchronously throwing fetch transport becomes an actionable failure', () => {
+  const c = createUiController('session-1', { rpc: {
+    fetchSnapshot: () => { throw new Error('transport closed'); },
+    subscribe: () => () => {},
+  } });
+  assert.equal(c.getState().remote.tag, 'Failed');
+  assert.equal(c.getState().remote.reason, 'transport closed');
+  c.dispose();
+});
+
+test('identical idle polls preserve state/view references and notify no listeners', async () => {
+  for (const first of [idleSnapshot, { ...idleSnapshot, runId: 'idle-run', slotDir: '.wave/idle' }]) {
+    const rpc = controlledRpc();
+    const c = createUiController('session-1', { rpc });
+    rpc.requests[0].resolve(first);
+    await flush();
+    let renders = 0;
+    c.subscribe(() => renders++);
+    const state = c.getState();
+    const view = c.getViewModel();
+    const html = c.renderHtml();
+    for (let i = 0; i < 3; i++) rpc.subscriptions.at(-1).push(structuredClone(first));
+    assert.equal(c.getState(), state);
+    assert.equal(c.getViewModel(), view);
+    assert.equal(c.renderHtml(), html);
+    assert.equal(renders, 0);
+    c.dispose();
+  }
+});
+
+test('idle snapshot classification is shared by fetch and stream without discarding useful data', async () => {
+  for (const extra of [
+    {}, { runId: 'idle-run' }, { slotDir: '.wave/example' }, { worktreeStage: 'context' },
+    { artifacts: [{ kind: 'context', label: 'Notes', path: '.wave/example/.context', exists: true }] },
+    { handoffUnits: [{ id: 'U1', dependsOn: [], requiredGates: [], writePaths: [] }] },
+  ]) {
+    const value = { ...idleSnapshot, ...extra };
+    const rpc = controlledRpc();
+    const c = createUiController('session-1', { rpc });
+    rpc.requests[0].resolve(value);
+    await flush();
+    const expected = Object.keys(extra).length ? 'Ready' : 'Empty';
+    assert.equal(c.getState().remote.tag, expected);
+    rpc.subscriptions.at(-1).push({ ...value, sequence: 1 });
+    assert.equal(c.getState().remote.tag, expected);
+    if (expected === 'Ready') assert.deepEqual(c.getState().remote.snapshot, value.sequence === 1 ? value : { ...value, sequence: 1 });
+    c.dispose();
+  }
+});
+
+test('equal-sequence indexing updates render but older same-run snapshots do not', async () => {
+  const rpc = controlledRpc();
+  const c = createUiController('session-1', { rpc });
+  rpc.requests[0].resolve(snapshot);
+  await flush();
+  let renders = 0;
+  c.subscribe(() => renders++);
+  const indexed = { ...snapshot, artifacts: [{ kind: 'proof', label: 'Proof', path: 'proof.md', exists: true, wave: 2 }],
+    handoffUnits: [{ id: 'U1', dependsOn: [], requiredGates: [], writePaths: ['src/a.ts'] }] };
+  rpc.subscriptions.at(-1).push(indexed);
+  assert.equal(renders, 1);
+  assert.deepEqual(c.getState().remote.snapshot.artifacts, indexed.artifacts);
+  assert.deepEqual(c.getState().remote.snapshot.handoffUnits, indexed.handoffUnits);
+  const updated = c.getState();
+  rpc.subscriptions.at(-1).push(structuredClone(indexed));
+  rpc.subscriptions.at(-1).push({ ...snapshot, sequence: 0 });
+  assert.equal(c.getState(), updated);
+  assert.equal(renders, 1);
+  c.dispose();
+});
+
+test('sequence watermarks reset across runs and returning to no active run', async () => {
+  const rpc = controlledRpc();
+  const c = createUiController('session-1', { rpc });
+  rpc.requests[0].resolve({ ...snapshot, sequence: 50 });
+  await flush();
+  rpc.subscriptions.at(-1).push({ ...snapshot, runId: 'run-2', sequence: 1 });
+  assert.equal(c.getState().remote.snapshot.runId, 'run-2');
+  assert.equal(c.getState().remote.snapshot.sequence, 1);
+  rpc.subscriptions.at(-1).push(idleSnapshot);
+  assert.equal(c.getState().remote.tag, 'Empty');
+  rpc.subscriptions.at(-1).push({ ...snapshot, runId: 'run-3', sequence: 0 });
+  assert.equal(c.getState().remote.snapshot.runId, 'run-3');
+  c.dispose();
+});
+
+test('pure reducer ignores completed/superseded fetch results and resets selection on session change', () => {
+  const initial = createInitialUiState('session-1', 'request-1').state;
+  const ready = stepUi(initial, { tag: 'SnapshotOk', reqId: 'request-1', snapshot }).state;
+  const selected = stepUi(ready, { tag: 'SelectTarget', selection: { tag: 'Band', band: 'W1_OVERVIEW' } }).state;
+  assert.equal(stepUi(ready, { tag: 'SnapshotOk', reqId: 'request-1', snapshot: idleSnapshot }).state, ready);
+  assert.equal(stepUi(ready, { tag: 'SnapshotErr', reqId: 'obsolete', reason: 'late' }).state, ready);
+  const next = stepUi(selected, { tag: 'SessionChanged', sessionId: 'session-2', reqId: 'request-2' }).state;
+  assert.deepEqual(next.selection, { tag: 'None' });
+  assert.equal(stepUi(next, { tag: 'SnapshotOk', reqId: 'request-1', snapshot }).state, next);
+  assert.equal(stepUi(next, { tag: 'SnapshotErr', reqId: 'request-1', reason: 'old session' }).state, next);
+});
+
+test('stale evidence warning and refresh remain visible in every operator view', async () => {
+  const c = createUiController('session-1', { rpc: {
+    fetchSnapshot: async () => snapshot, subscribe: () => () => {},
+  } });
+  await flush();
+  c.dispatch({ tag: 'StreamDropped' });
+  for (const tab of ['Status', 'Artifacts', 'Context', 'Execute', 'Impl']) {
+    c.handleAction('select-tab', { tab });
+    assert.match(c.renderHtml(), /Showing the last received state/);
+    assert.equal((c.renderHtml().match(/data-action="retry-fetch"/g) ?? []).length, 1);
+  }
+  c.dispose();
+});
+
+test('command guide uses a native dialog and makes panel background inert', () => {
+  const c = createUiController('session-1', {});
+  c.handleAction('open-guide');
+  assert.match(c.renderHtml(), /<dialog class="guideModal"/);
+  assert.match(c.renderHtml(), /<header class="stickyHeader" inert>/);
+  assert.match(c.renderHtml(), /role="tablist"[^>]* inert>/);
+  assert.doesNotMatch(c.renderHtml(), /modalBackdrop/);
+  c.handleKeyDown('Escape');
+  assert.doesNotMatch(c.renderHtml(), /<dialog /);
+  c.dispose();
+});
+
+test('localized views keep commands and untrusted evidence escaped and instance IDs separate', async () => {
+  const c = createUiController('session-1', { rpc: {
+    fetchSnapshot: async () => ({ ...snapshot, slotDir: '.wave/<script>alert(1)</script>' }), subscribe: () => () => {},
+  } });
+  await flush();
+  c.handleAction('select-tab', { tab: 'Context' });
+  const zh = (key, fallback) => VIEW_MESSAGES.zh[key] ?? fallback;
+  const first = renderOperatorPanelHtml(c.getViewModel(), zh, 'pane-a');
+  const second = renderOperatorPanelHtml(c.getViewModel(), zh, 'pane-b');
+  assert.match(first, /准备上下文/);
+  assert.match(first, /CONTEXT &lt;script&gt;/);
+  assert.doesNotMatch(first, /<script>/);
+  assert.match(first, /id="pane-a-tab-context"/);
+  assert.match(second, /aria-labelledby="pane-b-tab-context"/);
+  assert.doesNotMatch(second, /pane-a/);
+  c.handleAction('open-guide');
+  const guideModal = renderOperatorPanelHtml(c.getViewModel(), zh, 'pane-b');
+  assert.match(guideModal, /data-action="close-guide"/);
+  assert.match(guideModal, /class="commandPreview"/);
+  assert.match(guideModal, /data-text="GO"/);
+  assert.doesNotMatch(guideModal, /data-text="GO \/ REVISE"/);
+  c.handleAction('close-guide');
+  c.dispose();
+});
+
+test('invalid polling data marks the last snapshot stale rather than claiming connected', async () => {
+  const rpc = controlledRpc();
+  const c = createUiController('session-1', { rpc });
+  rpc.requests[0].resolve(snapshot);
+  await flush();
+  rpc.subscriptions.at(-1).push({ schemaVersion: 999 });
+  assert.equal(c.getState().remote.freshness, 'Stale');
+  c.dispose();
+});
+
+test('panel colors use the currently inspected host theme tokens', async () => {
+  const css = await readFile(new URL('../src/view.module.css', import.meta.url), 'utf8');
+  const supported = new Set(['bg-base', 'bg-layer-1', 'bg-layer-2', 'bg-overlay', 'border-l1', 'border-l2', 'brand-primary', 'label-primary', 'label-secondary', 'state-error-primary', 'state-idle-primary', 'state-success-primary', 'state-warn-primary']);
+  for (const [, token] of css.matchAll(/var\(--dsw-alias-([a-z0-9-]+)/g)) assert.equal(supported.has(token), true, token);
+});
+
+test('distributed browser entry registers a lazy module, not raw ESM', async () => {
+  const source = await readFile(new URL('../dist/client.js', import.meta.url), 'utf8');
+  let captured;
+  vm.runInNewContext(source, { window: { __ModuleLoader__: { load: def => { captured = def; } } } });
+  assert.equal(captured.id, 'dsh-software-engineer');
+  assert.equal(typeof captured.factory, 'function');
+  assert.doesNotMatch(source, /^import /m);
+  assert.match(source, /ctx\.slots\.inject\('sidebar.right.pane.tab'/);
+  assert.match(source, /AbortSignal\.timeout\(10000\)/);
+  assert.match(source, /Mod\+Shift\+W/);
+});
+
+test('pipeline graph renders wave topology and band inspector with clear-selection', async () => {
+  const c = createUiController('session-1', { rpc: {
+    fetchSnapshot: async () => ({
+      ...snapshot,
+      stateTag: 'Pipeline',
+      wave: 1,
+      bands: [
+        { band: 'Ci', wave: 0, completed: true, nodeIds: ['c1', 'c2', 'c3'] },
+        { band: 'DESIGN_CORE', wave: 1, completed: false, nodeIds: ['d1'] },
+        { band: 'FVi', wave: 2, completed: true, nodeIds: [], skipReason: 'Not required for docs change' },
+      ],
+      attempts: [
+        { attemptId: 'a1', name: 'd1', nodeId: 'd1', role: 'W1.DESIGN_CORE', status: 'running', provider: 'openai', model: 'gpt-5' },
+        { attemptId: 'a2', name: 'c1', nodeId: 'c1', role: 'W0.Ci', status: 'settled', verdict: 'PASS', contentVerdict: 'CLEAN' },
+      ],
+    }),
+    subscribe: () => () => {},
+  } });
+  await flush();
+  const html = c.renderHtml();
+  assert.match(html, /class="pipelineGraph"/);
+  assert.match(html, /data-action="select-band" data-band="DESIGN_CORE"/);
+  assert.match(html, /graphNode-done/);
+  assert.match(html, /graphNode-running/);
+  assert.match(html, /graphNode-skipped/);
+  assert.match(html, /CLEAN/);
+
+  assert.equal(c.handleAction('select-band', { band: 'DESIGN_CORE' }), true);
+  const inspected = c.renderHtml();
+  assert.match(inspected, /class="inspectorCard"/);
+  assert.match(inspected, /Band DESIGN_CORE/);
+  assert.match(inspected, /W1\.DESIGN_CORE/);
+
+  assert.equal(c.handleAction('select-band', { band: 'FVi' }), true);
+  assert.match(c.renderHtml(), /Not required for docs change/);
+
+  assert.equal(c.handleAction('clear-selection'), true);
+  assert.doesNotMatch(c.renderHtml(), /class="inspectorCard"/);
+  c.dispose();
+});
+
+test('unit dependency graph renders directed SVG edges, completion states, and downstream unlocks', async () => {
+  const c = createUiController('session-1', { rpc: {
+    fetchSnapshot: async () => ({
+      ...snapshot,
+      stateTag: 'Impl',
+      unitId: 'U2',
+      handoffUnitIndex: 1,
+      unitOutcome: 'Active',
+      handoffSummary: { frCoverage: ['FR-1', 'FR-2'], verifiedInvariants: ['INV-1'], deferredFrs: [] },
+      requiredGates: ['GATE_BEH', 'GATE_SEC'],
+      passedGates: ['GATE_BEH'],
+      handoffUnits: [
+        { id: 'U1', waveGroup: 1, dependsOn: [], requiredGates: ['GATE_BEH'], writePaths: ['src/a.ts'] },
+        { id: 'U2', waveGroup: 2, dependsOn: ['U1'], requiredGates: ['GATE_BEH', 'GATE_SEC'], writePaths: ['src/b.ts'] },
+        { id: 'U3', waveGroup: 3, dependsOn: ['U2'], requiredGates: ['GATE_SEC'], writePaths: ['src/c.ts'] },
+      ],
+    }),
+    subscribe: () => () => {},
+  } });
+  await flush();
+  const initial = c.renderHtml();
+  assert.match(initial, /<svg class="dagEdges"/);
+  assert.match(initial, /class="dagEdge dagEdgeActive"/);
+  assert.match(initial, /Unlocks: U3/);
+  assert.match(initial, /graphNode-done[^"]*"[^>]*data-unit="U1"/);
+  assert.match(initial, /graphNode-running[^"]*"[^>]*data-unit="U2"/);
+  assert.match(initial, /graphNode-pending[^"]*"[^>]*data-unit="U3"/);
+  assert.match(initial, /2 FRs covered/);
+  assert.match(initial, /1 invariants verified/);
+
+  c.handleAction('select-unit', { unit: 'U3' });
+  const u3Html = c.renderHtml();
+  assert.match(u3Html, /Dependencies: U2/);
+  assert.match(u3Html, /data-unit="U3" aria-pressed="true"/);
+  c.dispose();
+});
+
+test('wave-attributed artifact indexer groups W0-W5 docs and parses handoff summary', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-index-'));
+  try {
+    const slot = path.join(tmp, '.wave', 'feat');
+    fs.mkdirSync(path.join(slot, 'researchs'), { recursive: true });
+    fs.mkdirSync(path.join(slot, 'scratchs'), { recursive: true });
+    fs.mkdirSync(path.join(slot, 'designs'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'provness', 'feat', 'INV-1', 'v1'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'benchmarks'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'adr'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'tests'), { recursive: true });
+
+    fs.writeFileSync(path.join(slot, '.context'), 'goal');
+    fs.writeFileSync(path.join(slot, 'researchs', '01-prior.md'), 'research');
+    fs.writeFileSync(path.join(slot, 'scratchs', 'c1.md'), 'challenge');
+    fs.writeFileSync(path.join(slot, 'designs', '01-system-overview.md'), 'w1');
+    fs.writeFileSync(path.join(slot, 'designs', '02-state.md'), 'w2');
+    fs.writeFileSync(path.join(tmp, 'provness', 'feat', 'INV-1', 'v1', 'result.md'), 'proved');
+    fs.writeFileSync(path.join(tmp, 'benchmarks', 'core.bench.ts'), 'bench');
+    fs.writeFileSync(path.join(slot, 'REVIEW.md'), 'review');
+    fs.writeFileSync(path.join(tmp, 'adr', 'ADR-001.md'), 'adr');
+    fs.writeFileSync(path.join(tmp, 'tests', 'EXECUTION.md'), 'exec');
+    fs.writeFileSync(path.join(slot, '.01.impl'), JSON.stringify({
+      summary: 'Core implementation',
+      frCoverage: ['FR-1', 'FR-2'],
+      verifiedInvariants: ['INV-1'],
+      deferredFrs: [],
+      units: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], writePaths: ['src/core.ts'] }],
+    }));
+
+    const res = indexSlotArtifactsReadOnly(tmp, '.wave/feat');
+    const byWave = (w) => res.artifacts.filter((a) => a.wave === w).map((a) => a.path);
+    assert.ok(byWave(0).includes('.wave/feat/.context'));
+    assert.ok(byWave(0).includes('.wave/feat/researchs/01-prior.md'));
+    assert.ok(byWave(0).includes('.wave/feat/scratchs/c1.md'));
+    assert.ok(byWave(1).includes('.wave/feat/designs/01-system-overview.md'));
+    assert.ok(byWave(2).includes('.wave/feat/designs/02-state.md'));
+    assert.ok(byWave(2).includes('provness/feat/INV-1/v1/result.md'));
+    assert.ok(byWave(2).includes('benchmarks/core.bench.ts'));
+    assert.ok(byWave(3).includes('.wave/feat/REVIEW.md'));
+    assert.ok(byWave(3).includes('adr/ADR-001.md'));
+    assert.ok(byWave(4).includes('.wave/feat/.01.impl'));
+    assert.ok(byWave(5).includes('tests/EXECUTION.md'));
+    assert.deepEqual(res.handoffSummary?.frCoverage, ['FR-1', 'FR-2']);
+    assert.deepEqual(res.handoffSummary?.verifiedInvariants, ['INV-1']);
+
+    const c = createUiController('session-1', { rpc: {
+      fetchSnapshot: async () => ({ ...snapshot, slotDir: '.wave/feat', artifacts: res.artifacts, handoffSummary: res.handoffSummary }),
+      subscribe: () => () => {},
+    } });
+    await flush();
+    c.handleAction('select-tab', { tab: 'Artifacts' });
+    const filesHtml = c.renderHtml();
+    for (const w of [0, 1, 2, 3, 4, 5]) {
+      assert.match(filesHtml, new RegExp(`data-wave-group="${w}"`));
+    }
+    c.dispose();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('cold-start RunJournal hydration reads verified frames and rejects tampered frames', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-journal-'));
+  try {
+    const ws = fs.realpathSync.native(tmp);
+    const sessionId = 'root-cold';
+    const scope = createHash('sha256').update(JSON.stringify([ws, sessionId])).digest('hex');
+    const dir = path.join(ws, '.wave', '.dsh-workflows', scope);
+    fs.mkdirSync(dir, { recursive: true });
+
+    const payload = JSON.stringify({
+      scope,
+      sequence: 7,
+      record: {
+        runId: 'run-cold-7',
+        state: { tag: 'Pipeline', slotDir: '.wave/cold', wave: 2, workerScopes: {} },
+        pipelinePlan: { W1_OVERVIEW: { completed: true, nodes: [{ nodeId: 'd1' }] } },
+        attempts: {},
+      },
+      event: { tag: 'AdvanceWave' },
+    });
+    const digest = createHash('sha256').update(payload, 'utf8').digest('hex');
+    fs.writeFileSync(path.join(dir, '0000000000000007.frame'), `v1 ${digest}\n${payload}`);
+    // Tampered newer frame must be ignored in favor of last valid frame
+    fs.writeFileSync(path.join(dir, '0000000000000008.frame'), `v1 deadbeef\n${payload}`);
+
+    const hydrated = hydrateSnapshotFromJournalReadOnly(ws, sessionId);
+    assert.ok(hydrated);
+    assert.equal(hydrated.runId, 'run-cold-7');
+    assert.equal(hydrated.sequence, 7);
+    assert.equal(hydrated.stateTag, 'Pipeline');
+    assert.equal(hydrated.wave, 2);
+    assert.equal(hydrated.bands.length, 1);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('empty state shows clickable lifecycle flow and wide panes activate split-column layout', async () => {
+  const c = createUiController('session-1', { rpc: {
+    fetchSnapshot: async () => idleSnapshot,
+    subscribe: () => () => {},
+  } });
+  await flush();
+  assert.match(c.renderHtml(), /class="lifecycleFlow"/);
+  assert.doesNotMatch(c.renderHtml(), /class="body bodySplit"/);
+  c.dispatch({ tag: 'PaneResized', width: 600 });
+  assert.match(c.renderHtml(), /class="body bodySplit"/);
+  c.dispose();
+});
+
+test('distributed browser entry complies with DSH sidebar-right lifecycle and styling contracts', async () => {
+  const source = await readFile(new URL('../dist/client.js', import.meta.url), 'utf8');
+  assert.match(source, /keepMounted:\s*true/);
+  assert.match(source, /tab\.actions\?\.bindCommands/);
+  assert.match(source, /createBrowserRpc\(tab\.signal\)/);
+  assert.match(source, /@layer se-panel/);
+  const css = await readFile(new URL('../src/view.module.css', import.meta.url), 'utf8');
+  assert.match(css, /border:\s*0\.5px solid var\(--se-border-subtle\)/);
+  assert.doesNotMatch(css, /border:\s*1px solid var\(--se-border-subtle\)/);
+});
+
+test('host observer resets sequence watermark when a new run starts or returns to idle', async () => {
+  const { apply } = await import('../dist/src/index.js');
+  const handlers = new Map();
+  let observer;
+  apply({
+    on: (ev, fn) => { handlers.set(ev, fn); return () => handlers.delete(ev); },
+    effect: (fn) => { const cleanup = fn(); return () => { if (typeof cleanup === 'function') cleanup(); }; },
+    provide: (name, svc) => { if (name === 'workflowUiObserver') observer = svc; },
+  });
+  const emit = handlers.get('workflow/snapshot-updated');
+  emit({ sessionId: 's1', snapshot: { ...snapshot, runId: 'run-1', sequence: 50 } });
+  assert.equal(observer.getLatestSnapshot('s1')?.sequence, 50);
+  emit({ sessionId: 's1', snapshot: { ...snapshot, runId: 'run-1', sequence: 40 } });
+  assert.equal(observer.getLatestSnapshot('s1')?.sequence, 50);
+  emit({ sessionId: 's1', snapshot: { ...snapshot, runId: 'run-2', sequence: 1 } });
+  assert.equal(observer.getLatestSnapshot('s1')?.runId, 'run-2');
+  assert.equal(observer.getLatestSnapshot('s1')?.sequence, 1);
+  emit({ sessionId: 's1', snapshot: { ...idleSnapshot, runId: null, sequence: 0 } });
+  assert.equal(observer.getLatestSnapshot('s1')?.runId, null);
+  assert.equal(observer.getLatestSnapshot('s1')?.stateTag, 'Idle');
+});
+
+test('band inspector cross-links wave artifacts with preferred kind ordering and updated markers', async () => {
+  const opened = [];
+  const c = createUiController('session-1', {
+    sidebarRight: { openResource: (addr) => opened.push(addr) },
+    rpc: {
+      fetchSnapshot: async () => ({
+        ...snapshot,
+        stateTag: 'Pipeline',
+        wave: 2,
+        lastSignOffRewindAtMs: 1000,
+        bands: [
+          { band: 'W2_VERIFY', wave: 2, completed: true, nodeIds: ['fv1'] },
+        ],
+        artifacts: [
+          { kind: 'context', label: 'Context', path: '.wave/s/.context', exists: true, wave: 0, mtimeMs: 500 },
+          { kind: 'design', label: '02-state', path: '.wave/s/designs/02-state.md', exists: true, wave: 2, mtimeMs: 900 },
+          { kind: 'proof', label: 'Proof INV-1/v2', path: 'provness/s/INV-1/v2/result.md', exists: true, wave: 2, mtimeMs: 2000 },
+        ],
+      }),
+      subscribe: () => () => {},
+    },
+  });
+  await flush();
+  assert.equal(c.handleAction('select-band', { band: 'W2_VERIFY' }), true);
+  const html = c.renderHtml();
+  assert.match(html, /Wave artifacts \(2\)/);
+  assert.doesNotMatch(html, /\.wave\/s\/\.context/);
+  const proofPos = html.indexOf('provness/s/INV-1/v2/result.md');
+  const designPos = html.indexOf('.wave/s/designs/02-state.md');
+  assert.ok(proofPos > 0 && designPos > proofPos, 'W2_VERIFY should prioritize proof artifacts first');
+  assert.match(html, /data-updated-since-signoff="true"/);
+  assert.match(html, /data-updated-count="1"/);
+  c.handleAction('open-artifact', { path: 'provness/s/INV-1/v2/result.md' });
+  assert.equal(opened[0], 'dsh-resource://file/session/session-1/provness/s/INV-1/v2/result.md');
+  c.dispose();
+});
+
+test('gate matrix pills open gate worker outputFile or EXECUTION.md fallback and keep pending gates non-interactive', async () => {
+  const opened = [];
+  const c = createUiController('session-1', {
+    sidebarRight: { openResource: (addr) => opened.push(addr) },
+    rpc: {
+      fetchSnapshot: async () => ({
+        ...snapshot,
+        stateTag: 'Impl',
+        unitId: 'U1',
+        requiredGates: ['GATE_BEH', 'GATE_SEC', 'GATE_DOCS'],
+        passedGates: ['GATE_BEH'],
+        failureSummary: { consecutiveFailureCount: 1, lastErrorSig: 'sec-err', lastFailedGate: 'GATE_SEC' },
+        attempts: [
+          { attemptId: 'a-old', name: 'g1', nodeId: 'U1', role: 'GATE_BEH', status: 'settled', verdict: 'FAIL', outputFile: '.wave/s/scratchs/old.md', invalidated: true },
+          { attemptId: 'a-new', name: 'g2', nodeId: 'U1', role: 'GATE_BEH', status: 'settled', verdict: 'PASS', outputFile: '.wave/s/scratchs/beh-pass.md' },
+        ],
+        artifacts: [
+          { kind: 'review', label: 'Test Execution Report', path: 'tests/EXECUTION.md', exists: true, wave: 5, mtimeMs: 3000 },
+        ],
+      }),
+      subscribe: () => () => {},
+    },
+  });
+  await flush();
+  const html = c.renderHtml();
+  assert.match(html, /<button[^>]*data-gate="GATE_BEH"[^>]*data-action="open-artifact" data-path="\.wave\/s\/scratchs\/beh-pass\.md"/);
+  assert.match(html, /<button[^>]*data-gate="GATE_SEC"[^>]*data-action="open-artifact" data-path="tests\/EXECUTION\.md"/);
+  assert.match(html, /<span[^>]*data-gate="GATE_DOCS" data-status="PENDING"/);
+  assert.doesNotMatch(html, /<button[^>]*data-gate="GATE_DOCS"/);
+  c.handleAction('open-artifact', { path: '.wave/s/scratchs/beh-pass.md' });
+  assert.equal(opened[0], 'dsh-resource://file/session/session-1/.wave/s/scratchs/beh-pass.md');
+  c.dispose();
+});
+
+test('host observer and cold-start RunJournal track lastSignOffRewindAtMs across REVISE rewinds', async () => {
+  const { apply } = await import('../dist/src/index.js');
+  const handlers = new Map();
+  let observer;
+  apply({
+    on: (ev, fn) => { handlers.set(ev, fn); return () => handlers.delete(ev); },
+    effect: (fn) => { const cleanup = fn(); return () => { if (typeof cleanup === 'function') cleanup(); }; },
+    provide: (name, svc) => { if (name === 'workflowUiObserver') observer = svc; },
+  });
+  const emit = handlers.get('workflow/snapshot-updated');
+  emit({ sessionId: 's-rev', snapshot: { ...snapshot, runId: 'run-r', sequence: 10, stateTag: 'WaitingSignOff', afterWave: 3 } });
+  assert.equal(observer.getLatestSnapshot('s-rev')?.lastSignOffRewindAtMs, undefined);
+  emit({ sessionId: 's-rev', snapshot: { ...snapshot, runId: 'run-r', sequence: 11, stateTag: 'Pipeline', wave: 2 } });
+  const rewindTs = observer.getLatestSnapshot('s-rev')?.lastSignOffRewindAtMs;
+  assert.equal(typeof rewindTs, 'number');
+  emit({ sessionId: 's-rev', snapshot: { ...snapshot, runId: 'run-r', sequence: 12, stateTag: 'WaitingSignOff', afterWave: 3 } });
+  assert.equal(observer.getLatestSnapshot('s-rev')?.lastSignOffRewindAtMs, rewindTs);
+  emit({ sessionId: 's-rev', snapshot: { ...snapshot, runId: 'run-next', sequence: 1, stateTag: 'Pipeline', wave: 0 } });
+  assert.equal(observer.getLatestSnapshot('s-rev')?.lastSignOffRewindAtMs, undefined);
+
+  // Cold-start journal hydration also recovers RewindToWave mtime
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-rewind-'));
+  try {
+    const ws = fs.realpathSync.native(tmp);
+    const sessionId = 'root-rewind';
+    const scope = createHash('sha256').update(JSON.stringify([ws, sessionId])).digest('hex');
+    const dir = path.join(ws, '.wave', '.dsh-workflows', scope);
+    fs.mkdirSync(dir, { recursive: true });
+    const writeFrame = (seq, state, event) => {
+      const data = JSON.stringify({ scope, sequence: seq, record: { runId: 'run-j', state, attempts: {} }, event });
+      const digest = createHash('sha256').update(data, 'utf8').digest('hex');
+      fs.writeFileSync(path.join(dir, `${String(seq).padStart(16, '0')}.frame`), `v1 ${digest}\n${data}`);
+    };
+    writeFrame(1, { tag: 'Pipeline', slotDir: '.wave/r', wave: 2, workerScopes: {} }, { tag: 'RewindToWave' });
+    writeFrame(2, { tag: 'WaitingSignOff', slotDir: '.wave/r', afterWave: 3, workerScopes: {} }, { tag: 'EnterSignOff' });
+    const hydrated = hydrateSnapshotFromJournalReadOnly(ws, sessionId);
+    assert.ok(hydrated);
+    assert.equal(typeof hydrated.lastSignOffRewindAtMs, 'number');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

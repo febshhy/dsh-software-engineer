@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - trunk
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Assert Node.js engine floor (>= 24.9.0)
+        run: |
+          node -e '
+            const [maj, min] = process.versions.node.split(".").map(Number);
+            if (maj < 24 || (maj === 24 && min < 9)) {
+              throw new Error(`Node.js >= 24.9.0 required, got ${process.versions.node}`);
+            }
+            console.log(`Node.js ${process.versions.node} satisfies >= 24.9.0`);
+          '
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint & Typecheck
+        run: pnpm run lint && pnpm run typecheck
+
+      - name: Build once (packages + test bundle)
+        run: pnpm run build && pnpm run build:test
+
+      - name: Run composed test & fitness suites
+        run: node dev/scripts/run-tests.mjs --suite=all
+
+      - name: Run UI controller & hydration tests
+        run: node --test packages/dsh-software-engineer-ui/tests/controller.test.mjs
+
+      - name: Run core micro-benchmarks
+        run: node dist-test/dev/benchmarks/core.bench.js
+
+      - name: Run AST mutation tests (quality gate >= 50%)
+        run: node dev/scripts/mutate.mjs --threshold=50
+
+      - name: Upload mutation report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report
+          path: dev/tests/mutation-report.json
+          retention-days: 14
+          if-no-files-found: ignore

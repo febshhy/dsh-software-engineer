@@ -1,0 +1,533 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { registerUiRemote, type UiRemoteContext } from "./remote.js";
+import {
+  isGateName,
+  parseSnapshot,
+  type UiArtifactLink,
+  type UiHandoffSummary,
+  type UiHandoffUnit,
+  type WorkflowUiSnapshot,
+} from "./core.js";
+
+// ── Thin Read-Only Cordis Host Observer (Zero Writes, Zero Tool/Guard Hooks) ─
+
+export interface HostCordisContext {
+  get?(key: string): unknown;
+  inject?(dependencies: string[], callback: (ctx: UiRemoteContext) => void): unknown;
+  on(event: string, listener: (...args: unknown[]) => unknown): () => void;
+  effect(fn: () => (() => void) | void): () => void;
+  provide?(name: string, service: unknown): void;
+}
+
+export interface WorkflowUiObserverService {
+  readonly readOnly: true;
+  getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null;
+  subscribe(sessionId: string, listener: (snapshot: WorkflowUiSnapshot) => void): () => void;
+}
+
+export const name = "dsh-software-engineer-ui";
+
+const MAX_HANDOFF_READ_BYTES = 131_072;
+const MAX_JOURNAL_FRAME_BYTES = 524_288;
+const INDEX_CACHE_TTL_MS = 2_000;
+const MIGRATION_UNIT_ID = "MIGRATION";
+const MIGRATION_GATES = ["GATE_BEH", "GATE_PERF", "GATE_RUN", "GATE_SEC", "GATE_DOCS"] as const;
+const BAND_WAVE_ORDER: ReadonlyArray<readonly [string, number]> = [
+  ["W0_EXPLORE", 0], ["W0_CHALLENGE", 0], ["W0_RESEARCH", 0],
+  ["W1_OVERVIEW", 1],
+  ["W2_DESIGN", 2], ["W2_VERIFY", 2],
+  ["W3_REVIEW", 3], ["W3_FIX", 3],
+  ["W4_HANDOFF", 4], ["W4_VERIFY", 4],
+];
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+function asStringArray(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length > 0) : [];
+}
+
+function statSafeRegularFile(rootReal: string, fullPath: string): { readonly safe: true; readonly mtimeMs: number; readonly size: number } | { readonly safe: false } {
+  try {
+    const stat = fs.lstatSync(fullPath);
+    if (!stat.isFile() || stat.isSymbolicLink()) return { safe: false };
+    const real = fs.realpathSync(fullPath);
+    if (real !== rootReal && !real.startsWith(`${rootReal}${path.sep}`)) return { safe: false };
+    return { safe: true, mtimeMs: Math.floor(stat.mtimeMs), size: stat.size };
+  } catch {
+    return { safe: false };
+  }
+}
+
+function isSafeRegularFile(rootReal: string, fullPath: string): boolean {
+  return statSafeRegularFile(rootReal, fullPath).safe;
+}
+
+function isSafeDir(rootReal: string, fullPath: string): boolean {
+  try {
+    const stat = fs.lstatSync(fullPath);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+    const real = fs.realpathSync(fullPath);
+    return real === rootReal || real.startsWith(`${rootReal}${path.sep}`);
+  } catch {
+    return false;
+  }
+}
+
+function parseHandoffJsonReadOnly(fullPath: string): {
+  readonly ok: boolean;
+  readonly units: readonly UiHandoffUnit[];
+  readonly summary?: UiHandoffSummary;
+} {
+  try {
+    const stat = fs.lstatSync(fullPath);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_HANDOFF_READ_BYTES) {
+      return { ok: false, units: [] };
+    }
+    const text = fs.readFileSync(fullPath, "utf8").trim();
+    if (!text.startsWith("{")) return { ok: false, units: [] };
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    if (!Array.isArray(parsed.units)) return { ok: false, units: [] };
+    const units: UiHandoffUnit[] = [];
+    for (const item of parsed.units) {
+      if (!isRecord(item) || typeof item.id !== "string" || !item.id) continue;
+      const dependsOn = asStringArray(item.dependsOn);
+      const requiredGates = Array.isArray(item.requiredGates) ? item.requiredGates.filter(isGateName) : [];
+      const ri = isRecord(item.roleInputs) ? item.roleInputs : undefined;
+      const codeWp = isRecord(ri?.code) ? asStringArray(ri.code.writePaths) : [];
+      const testWp = isRecord(ri?.tests) ? asStringArray(ri.tests.writePaths) : [];
+      const topWp = asStringArray(item.writePaths);
+      const writePaths = [...new Set([...codeWp, ...testWp, ...topWp])];
+      units.push({
+        id: item.id,
+        ...(typeof item.waveGroup === "number" && Number.isInteger(item.waveGroup) ? { waveGroup: item.waveGroup } : {}),
+        dependsOn,
+        requiredGates,
+        writePaths,
+      });
+    }
+    const frCoverage = asStringArray(parsed.frCoverage);
+    const verifiedInvariants = asStringArray(parsed.verifiedInvariants);
+    const deferredFrs = asStringArray(parsed.deferredFrs);
+    const summaryText = typeof parsed.summary === "string" && parsed.summary.trim().length > 0 ? parsed.summary.trim() : undefined;
+    const summary: UiHandoffSummary | undefined =
+      summaryText || frCoverage.length > 0 || verifiedInvariants.length > 0 || deferredFrs.length > 0
+        ? { ...(summaryText ? { summary: summaryText } : {}), frCoverage, verifiedInvariants, deferredFrs }
+        : undefined;
+    return { ok: true, units, ...(summary ? { summary } : {}) };
+  } catch {
+    return { ok: false, units: [] };
+  }
+}
+
+function listDirFilesSafe(rootReal: string, dirPath: string, filter: (name: string) => boolean): string[] {
+  if (!isSafeDir(rootReal, dirPath)) return [];
+  try {
+    return fs.readdirSync(dirPath).filter(filter).sort();
+  } catch {
+    return [];
+  }
+}
+
+export interface SlotIndexResult {
+  readonly artifacts: readonly UiArtifactLink[];
+  readonly handoffUnits: readonly UiHandoffUnit[];
+  readonly handoffSummary?: UiHandoffSummary;
+}
+
+/** Lazy, strictly read-only wave-attributed .wave/<slot>/ artifact & handoff indexer. */
+export function indexSlotArtifactsReadOnly(
+  workspace: string,
+  slotDir: string,
+  preferredHandoffFile?: string
+): SlotIndexResult {
+  try {
+    const rootReal = fs.realpathSync(workspace);
+    const slotFull = path.resolve(rootReal, slotDir);
+    if (!slotFull.startsWith(`${rootReal}${path.sep}`)) return { artifacts: [], handoffUnits: [] };
+
+    const artifacts: UiArtifactLink[] = [];
+    const pushIfSafe = (full: string, link: Omit<UiArtifactLink, "exists" | "mtimeMs">) => {
+      const info = statSafeRegularFile(rootReal, full);
+      if (info.safe) artifacts.push({ ...link, exists: true, mtimeMs: info.mtimeMs });
+    };
+
+    // W0: Context, global reference index, research docs, challenge/re-challenge scratch notes
+    pushIfSafe(path.join(slotFull, ".context"), { kind: "context", label: "Context", path: `${slotDir}/.context`, wave: 0 });
+    pushIfSafe(path.join(rootReal, "ref", "INDEX.md"), { kind: "context", label: "Global Ref Index", path: "ref/INDEX.md", wave: 0 });
+    for (const file of listDirFilesSafe(rootReal, path.join(slotFull, "researchs"), (f) => f.endsWith(".md"))) {
+      pushIfSafe(path.join(slotFull, "researchs", file), {
+        kind: "context",
+        label: file.replace(/\.md$/, ""),
+        path: `${slotDir}/researchs/${file}`,
+        wave: 0,
+      });
+    }
+    const scratchFiles = listDirFilesSafe(rootReal, path.join(slotFull, "scratchs"), (f) => f.endsWith(".md"));
+    for (const file of scratchFiles) {
+      if (/^(?:c|rc)\d*/i.test(file)) {
+        pushIfSafe(path.join(slotFull, "scratchs", file), {
+          kind: "output",
+          label: file.replace(/\.md$/, ""),
+          path: `${slotDir}/scratchs/${file}`,
+          wave: 0,
+        });
+      }
+    }
+
+    // W1 & W2: Design documents (01-* is W1 overview; 02+ are W2 deep designs)
+    for (const file of listDirFilesSafe(rootReal, path.join(slotFull, "designs"), (f) => f.endsWith(".md"))) {
+      const wave = /^01[-_.]/.test(file) ? 1 : 2;
+      pushIfSafe(path.join(slotFull, "designs", file), {
+        kind: "design",
+        label: file.replace(/\.md$/, ""),
+        path: `${slotDir}/designs/${file}`,
+        wave,
+      });
+    }
+
+    // W2: Formal proofs, benchmarks, fitness functions
+    const slotName = path.basename(slotDir);
+    const provSlotDir = path.join(rootReal, "provness", slotName);
+    if (slotName && isSafeDir(rootReal, provSlotDir)) {
+      for (const inv of fs.readdirSync(provSlotDir).sort()) {
+        const invDir = path.join(provSlotDir, inv);
+        if (!isSafeDir(rootReal, invDir)) continue;
+        const versions = fs.readdirSync(invDir).filter((v) => /^v\d+$/.test(v)).sort();
+        const latest = versions[versions.length - 1];
+        if (!latest) continue;
+        pushIfSafe(path.join(invDir, latest, "result.md"), {
+          kind: "proof",
+          label: `Proof ${inv}/${latest}`,
+          path: `provness/${slotName}/${inv}/${latest}/result.md`,
+          wave: 2,
+        });
+      }
+    }
+    for (const file of listDirFilesSafe(rootReal, path.join(rootReal, "benchmarks"), (f) => !f.startsWith(".")).slice(0, 8)) {
+      pushIfSafe(path.join(rootReal, "benchmarks", file), {
+        kind: "proof",
+        label: `Benchmark ${file}`,
+        path: `benchmarks/${file}`,
+        wave: 2,
+      });
+    }
+    for (const file of listDirFilesSafe(rootReal, path.join(rootReal, "fitness"), (f) => !f.startsWith(".")).slice(0, 8)) {
+      pushIfSafe(path.join(rootReal, "fitness", file), {
+        kind: "proof",
+        label: `Fitness ${file}`,
+        path: `fitness/${file}`,
+        wave: 2,
+      });
+    }
+
+    // W3: Review passes, consolidated REVIEW.md, ADRs
+    for (const file of scratchFiles) {
+      if (/^p\d/i.test(file)) {
+        pushIfSafe(path.join(slotFull, "scratchs", file), {
+          kind: "review",
+          label: file.replace(/\.md$/, ""),
+          path: `${slotDir}/scratchs/${file}`,
+          wave: 3,
+        });
+      }
+    }
+    pushIfSafe(path.join(slotFull, "REVIEW.md"), { kind: "review", label: "Review", path: `${slotDir}/REVIEW.md`, wave: 3 });
+    for (const file of listDirFilesSafe(rootReal, path.join(rootReal, "adr"), (f) => /^ADR-\d+\.md$/.test(f)).slice(-5)) {
+      pushIfSafe(path.join(rootReal, "adr", file), {
+        kind: "adr",
+        label: file.replace(/\.md$/, ""),
+        path: `adr/${file}`,
+        wave: 3,
+      });
+    }
+
+    // W4: Implementation handoffs (.<NN>.impl)
+    let handoffUnits: readonly UiHandoffUnit[] = [];
+    let handoffSummary: UiHandoffSummary | undefined;
+    const implFiles = listDirFilesSafe(rootReal, slotFull, (f) => /^\.\d{2}\.impl$/.test(f));
+    const orderedImpl = preferredHandoffFile && implFiles.includes(preferredHandoffFile)
+      ? [preferredHandoffFile, ...implFiles.filter((f) => f !== preferredHandoffFile)]
+      : implFiles;
+    for (const file of implFiles) {
+      pushIfSafe(path.join(slotFull, file), { kind: "handoff", label: `Handoff ${file}`, path: `${slotDir}/${file}`, wave: 4 });
+    }
+    for (const file of orderedImpl) {
+      const full = path.join(slotFull, file);
+      if (!isSafeRegularFile(rootReal, full)) continue;
+      const parsed = parseHandoffJsonReadOnly(full);
+      if (parsed.ok) {
+        handoffUnits = parsed.units;
+        handoffSummary = parsed.summary;
+        break;
+      }
+    }
+
+    // W5: Verification execution report
+    pushIfSafe(path.join(rootReal, "tests", "EXECUTION.md"), {
+      kind: "review",
+      label: "Test Execution Report",
+      path: "tests/EXECUTION.md",
+      wave: 5,
+    });
+
+    return { artifacts, handoffUnits, ...(handoffSummary ? { handoffSummary } : {}) };
+  } catch {
+    return { artifacts: [], handoffUnits: [] };
+  }
+}
+
+/** Strictly read-only cold-start hydration from RunJournal frames (SHA-256 verified). */
+export function hydrateSnapshotFromJournalReadOnly(
+  workspace: string,
+  sessionId: string
+): WorkflowUiSnapshot | null {
+  try {
+    const rootReal = fs.realpathSync.native(workspace);
+    const scope = createHash("sha256").update(JSON.stringify([rootReal, sessionId])).digest("hex");
+    const journalDir = path.join(rootReal, ".wave", ".dsh-workflows", scope);
+    if (!isSafeDir(rootReal, journalDir)) return null;
+    const readVerifiedFrame = (fileName: string): { readonly frame: Record<string, unknown>; readonly mtimeMs: number } | null => {
+      const full = path.join(journalDir, fileName);
+      const info = statSafeRegularFile(rootReal, full);
+      if (!info.safe || info.size > MAX_JOURNAL_FRAME_BYTES) return null;
+      const raw = fs.readFileSync(full, "utf8");
+      const nl = raw.indexOf("\n");
+      if (nl <= 0) return null;
+      const header = raw.slice(0, nl).split(" ");
+      if (header.length !== 2 || header[0] !== "v1") return null;
+      const data = raw.slice(nl + 1);
+      if (createHash("sha256").update(data, "utf8").digest("hex") !== header[1]) return null;
+      const frame = JSON.parse(data) as unknown;
+      return isRecord(frame) ? { frame, mtimeMs: info.mtimeMs } : null;
+    };
+    const frames = fs.readdirSync(journalDir).filter((f) => /^\d{16}\.frame$/.test(f)).sort();
+    for (let i = frames.length - 1; i >= 0; i -= 1) {
+      const verified = readVerifiedFrame(frames[i]!);
+      if (!verified) continue;
+      const { frame } = verified;
+      if (typeof frame.sequence !== "number" || !isRecord(frame.record)) continue;
+      const rec = frame.record;
+      const st = isRecord(rec.state) ? rec.state : null;
+      if (!st || typeof st.tag !== "string") continue;
+      const currentRunId = typeof rec.runId === "string" ? rec.runId : null;
+      let lastSignOffRewindAtMs: number | undefined;
+      if (currentRunId !== null) {
+        const floor = Math.max(0, i - 31);
+        for (let j = i; j >= floor; j -= 1) {
+          const prior = j === i ? verified : readVerifiedFrame(frames[j]!);
+          if (!prior || !isRecord(prior.frame.record)) continue;
+          if (prior.frame.record.runId !== currentRunId) break;
+          if (isRecord(prior.frame.event) && prior.frame.event.tag === "RewindToWave") {
+            lastSignOffRewindAtMs = prior.mtimeMs;
+            break;
+          }
+        }
+      }
+      const plan = isRecord(rec.pipelinePlan) ? rec.pipelinePlan : undefined;
+      const bands = BAND_WAVE_ORDER.flatMap(([band, wave]) => {
+        const entry = plan && isRecord(plan[band]) ? plan[band] : null;
+        if (!entry) return [];
+        const nodes = Array.isArray(entry.nodes)
+          ? entry.nodes.filter(isRecord).map((n) => n.nodeId).filter((id): id is string => typeof id === "string")
+          : [];
+        return [{
+          band,
+          wave,
+          completed: entry.completed === true,
+          nodeIds: nodes,
+          ...(typeof entry.skipReason === "string" ? { skipReason: entry.skipReason } : {}),
+        }];
+      });
+      const attemptsObj = isRecord(rec.attempts) ? rec.attempts : {};
+      const attempts = Object.entries(attemptsObj).flatMap(([attemptId, v]) => {
+        if (!isRecord(v) || typeof v.nodeId !== "string" || typeof v.role !== "string") return [];
+        const binding = isRecord(v.binding) ? v.binding : undefined;
+        const settled = v.status === "settled";
+        return [{
+          attemptId,
+          name: typeof v.name === "string" ? v.name : v.nodeId,
+          nodeId: v.nodeId,
+          role: v.role,
+          status: typeof v.status === "string" ? v.status : "settled",
+          ...(settled && typeof v.verdict === "string" ? { verdict: v.verdict } : {}),
+          ...(settled && typeof v.result === "string" ? { result: v.result } : {}),
+          ...(settled && typeof v.contentVerdict === "string" ? { contentVerdict: v.contentVerdict } : {}),
+          ...(binding && typeof binding.provider === "string" ? { provider: binding.provider } : {}),
+          ...(binding && typeof binding.model === "string" ? { model: binding.model } : {}),
+          ...(binding && typeof binding.reasoningEffort === "string" ? { effort: binding.reasoningEffort } : {}),
+          ...(settled && typeof v.outputFile === "string" ? { outputFile: v.outputFile } : {}),
+          ...(v.invalidated === true ? { invalidated: true } : {}),
+        }];
+      });
+      const scopesMap = isRecord(st.workerScopes) ? st.workerScopes : {};
+      const activeScopes = Object.entries(attemptsObj)
+        .filter(([, v]) => isRecord(v) && (v.status === "running" || v.status === "reserved"))
+        .map(([attemptId, v]) => {
+          const a = v as Record<string, unknown>;
+          const wsEntry = typeof a.name === "string" && isRecord(scopesMap[a.name]) ? (scopesMap[a.name] as Record<string, unknown>) : undefined;
+          const ws = wsEntry && isRecord(wsEntry.writeScope) ? wsEntry.writeScope : undefined;
+          const scopeText = ws
+            ? ws.tag === "ReadOnly"
+              ? "read-only"
+              : asStringArray(ws.prefixes).join(", ")
+            : (typeof a.nodeId === "string" ? a.nodeId : attemptId);
+          return {
+            sessionId: typeof a.sessionId === "string" ? a.sessionId : attemptId,
+            role: typeof a.role === "string" ? a.role : "worker",
+            scope: scopeText,
+          };
+        });
+      const handoff = isRecord(rec.handoff) ? rec.handoff : undefined;
+      const unitOutcome = st.tag === "Impl" && isRecord(st.unitOutcome) && typeof st.unitOutcome.tag === "string" ? st.unitOutcome.tag : undefined;
+      const parsed = parseSnapshot({
+        schemaVersion: 1,
+        sequence: frame.sequence,
+        runId: st.tag === "Idle" ? null : (typeof rec.runId === "string" ? rec.runId : null),
+        stateTag: st.tag,
+        worktreeStage: "all",
+        ...(typeof st.slotDir === "string" ? { slotDir: st.slotDir } : {}),
+        ...(st.tag === "Pipeline" && typeof st.wave === "number" ? { wave: st.wave } : {}),
+        ...(st.tag === "WaitingSignOff" && typeof st.afterWave === "number" ? { afterWave: st.afterWave } : {}),
+        ...(st.tag === "Impl" && typeof st.activeUnit === "string" ? { unitId: st.activeUnit, ...(unitOutcome ? { unitOutcome } : {}) } : st.tag === "Migration" ? { unitId: MIGRATION_UNIT_ID } : {}),
+        ...(handoff && typeof handoff.fileName === "string" ? { handoffFile: handoff.fileName } : {}),
+        ...(handoff && typeof handoff.unitIndex === "number" ? { handoffUnitIndex: handoff.unitIndex } : {}),
+        ...(typeof st.gateEpoch === "number" ? { epoch: st.gateEpoch } : {}),
+        requiredGates: st.tag === "Impl" ? st.requiredGates : st.tag === "Migration" ? MIGRATION_GATES : [],
+        passedGates: st.tag === "Impl" || st.tag === "Migration" ? st.passedGates : [],
+        ...(st.tag === "Halted" && typeof st.reason === "string" ? { haltReason: st.reason } : {}),
+        ...(lastSignOffRewindAtMs !== undefined ? { lastSignOffRewindAtMs } : {}),
+        bands,
+        attempts,
+        handoffUnits: [],
+        artifacts: [],
+        activeScopes,
+        failureSummary: {
+          consecutiveFailureCount: typeof st.consecutiveFailureCount === "number" ? st.consecutiveFailureCount : 0,
+          lastErrorSig: typeof st.lastErrorSig === "string" ? st.lastErrorSig : null,
+          ...(st.tag === "Impl" && isGateName(st.lastFailedGate) ? { lastFailedGate: st.lastFailedGate } : {}),
+        },
+      });
+      if (parsed.ok) return parsed.value;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function apply(ctx: HostCordisContext): void {
+  const latestBySession = new Map<string, WorkflowUiSnapshot>();
+  const lastRewindAtBySession = new Map<string, number>();
+  const listenersBySession = new Map<string, Set<(snapshot: WorkflowUiSnapshot) => void>>();
+  const indexCache = new Map<string, { at: number; result: SlotIndexResult }>();
+  const lastGoodHandoff = new Map<string, { units: readonly UiHandoffUnit[]; summary?: UiHandoffSummary }>();
+
+  const getCachedSlotIndex = (workspace: string, slotDir: string, handoffFile?: string): SlotIndexResult => {
+    const key = `${workspace}\0${slotDir}\0${handoffFile ?? ""}`;
+    const now = Date.now();
+    const cached = indexCache.get(key);
+    if (cached && now - cached.at < INDEX_CACHE_TTL_MS) return cached.result;
+    const fresh = indexSlotArtifactsReadOnly(workspace, slotDir, handoffFile);
+    if (fresh.handoffUnits.length > 0) {
+      lastGoodHandoff.set(key, { units: fresh.handoffUnits, ...(fresh.handoffSummary ? { summary: fresh.handoffSummary } : {}) });
+    }
+    const fallback = fresh.handoffUnits.length === 0 ? lastGoodHandoff.get(key) : undefined;
+    const result: SlotIndexResult = fallback
+      ? {
+          artifacts: fresh.artifacts,
+          handoffUnits: fallback.units,
+          ...(fallback.summary ? { handoffSummary: fallback.summary } : {}),
+        }
+      : fresh;
+    indexCache.set(key, { at: now, result });
+    return result;
+  };
+
+  const service: WorkflowUiObserverService = {
+    readOnly: true,
+    getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null {
+      const base = latestBySession.get(sessionId) ?? (workspace ? hydrateSnapshotFromJournalReadOnly(workspace, sessionId) : null);
+      if (!base) return null;
+      const rewindAt = base.lastSignOffRewindAtMs ?? lastRewindAtBySession.get(sessionId);
+      const snap: WorkflowUiSnapshot = rewindAt !== undefined && base.lastSignOffRewindAtMs === undefined
+        ? { ...base, lastSignOffRewindAtMs: rewindAt }
+        : base;
+      if (!workspace || !snap.slotDir) return snap;
+      if (snap.artifacts.length > 0 && snap.handoffUnits.length > 0 && snap.handoffSummary) return snap;
+      const indexed = getCachedSlotIndex(workspace, snap.slotDir, snap.handoffFile);
+      return {
+        ...snap,
+        artifacts: snap.artifacts.length > 0 ? snap.artifacts : indexed.artifacts,
+        handoffUnits: snap.handoffUnits.length > 0 ? snap.handoffUnits : indexed.handoffUnits,
+        ...(snap.handoffSummary ? {} : indexed.handoffSummary ? { handoffSummary: indexed.handoffSummary } : {}),
+      };
+    },
+    subscribe(sessionId: string, listener: (snapshot: WorkflowUiSnapshot) => void): () => void {
+      const bucket = listenersBySession.get(sessionId) ?? new Set();
+      bucket.add(listener);
+      listenersBySession.set(sessionId, bucket);
+      return () => {
+        bucket.delete(listener);
+        if (bucket.size === 0) listenersBySession.delete(sessionId);
+      };
+    },
+  };
+
+  ctx.provide?.("workflowUiObserver", service);
+  // Keep observing headlessly; attach the route whenever Connection is ready.
+  registerUiRemote(ctx, service);
+
+  ctx.effect(() => {
+    const off = ctx.on("workflow/snapshot-updated", (payload: unknown) => {
+      if (payload === null || typeof payload !== "object") return;
+      const record = payload as { sessionId?: unknown; snapshot?: unknown };
+      if (typeof record.sessionId !== "string" || !record.sessionId) return;
+      const parsed = parseSnapshot(record.snapshot);
+      if (!parsed.ok) return;
+      const prev = latestBySession.get(record.sessionId);
+      if (prev && prev.runId === parsed.value.runId && parsed.value.sequence <= prev.sequence) return;
+      if (parsed.value.stateTag === "Idle" || (prev && prev.runId !== parsed.value.runId)) {
+        lastRewindAtBySession.delete(record.sessionId);
+      } else if (prev?.stateTag === "WaitingSignOff" && parsed.value.stateTag === "Pipeline") {
+        lastRewindAtBySession.set(record.sessionId, Date.now());
+      }
+      const rewindAt = parsed.value.lastSignOffRewindAtMs ?? lastRewindAtBySession.get(record.sessionId);
+      const nextSnap: WorkflowUiSnapshot = rewindAt !== undefined && parsed.value.lastSignOffRewindAtMs === undefined
+        ? { ...parsed.value, lastSignOffRewindAtMs: rewindAt }
+        : parsed.value;
+      latestBySession.set(record.sessionId, nextSnap);
+      for (const fn of listenersBySession.get(record.sessionId) ?? []) fn(nextSnap);
+    });
+    return () => {
+      off();
+      latestBySession.clear();
+      lastRewindAtBySession.clear();
+      listenersBySession.clear();
+      indexCache.clear();
+      lastGoodHandoff.clear();
+    };
+  });
+}
+
+export { createUiController } from "./client.js";
+export {
+  createInitialUiState,
+  mapActionToInput,
+  mapKeyToInput,
+  parseSnapshot,
+  stepUi,
+  subscriptionsOf,
+  type ActiveTab,
+  type UiEffect,
+  type UiHandoffSummary,
+  type UiInput,
+  type UiState,
+  type UiSubscription,
+  type WorkflowUiSnapshot,
+} from "./core.js";
+export { deriveViewModel, type AlertBannerView, type CommandChip, type UiViewModel } from "./viewmodel.js";
+export { renderOperatorPanelHtml } from "./view.js";
