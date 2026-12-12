@@ -1,6 +1,6 @@
 {
   "name": "dsh-software-engineer",
-  "version": "0.0.20",
+  "version": "0.0.10",
   "type": "module",
   "main": "./packages/dsh-software-engineer/dist/src/index.js",
   "exports": {
