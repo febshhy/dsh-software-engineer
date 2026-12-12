@@ -115,7 +115,6 @@ jobs:
     needs: verify
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     runs-on: ubuntu-latest
-    environment: npm
     timeout-minutes: 5
     permissions:
       contents: read
