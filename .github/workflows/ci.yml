@@ -1,9 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches:
-      - trunk
   pull_request:
   workflow_dispatch:
 
@@ -12,7 +9,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  cancel-in-progress: true
 
 jobs:
   verify:
