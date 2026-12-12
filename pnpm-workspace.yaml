@@ -3,7 +3,3 @@ packages:
 
 # Root prepare also builds the children for Git packaging; avoid overlapping writes.
 childConcurrency: 1
-
-# pnpm 11+ uses allowBuilds (not onlyBuiltDependencies).
-# Limit dependency lifecycle scripts to the two search engines we ship.
-allowBuilds:
