@@ -1,113 +1,134 @@
 # Software Engineer
 
-Turn your software ideas into reviewed plans, working code, and verified commits in DeepSeek Harness.
+Turn a software request into a reviewed design, working code, and verified commits in DeepSeek Harness.
 
-Build a new project, extend an existing application, or make a focused improvement. Approve the design before implementation, or choose an automatic run from planning through verification.
-
-## What You Can Do
-
-- **Start with a clear plan.** Explore your project and review the proposed approach before coding begins.
-- **Build with confidence.** Check behavior, performance, security, runtime operation, and documentation as changes are implemented.
-- **Improve existing software.** Plan changes around your current interfaces and regression tests.
-- **Zero native dependencies.** Uses DSH built-in `glob`/`grep` and automatically uses optional user-installed CLIs (`ast-grep`, `gitleaks`, `osv-scanner`, `hyperfine`, `oha`) when present on `PATH`.
-- **Keep useful results.** Retain working code, behavioral tests, architecture checks, benchmarks, and decision records.
-
-## Requirements & Setup
-
-- **Node.js `>= 24.9.0`**, **DSH `>= 0.2.2-rc.5 < 0.3.0-0`**, and **Git**.
-- Add `.wave/` to your project's `.gitignore` and start with a clean Git working tree.
-
-Install Software Engineer (standalone orchestrator without sidebar UI):
+## Install
 
 ```sh
 dsh plugin --profile web add "github:febshhy/dsh-software-engineer#trunk&path:/packages/dsh-software-engineer"
 ```
 
-Replace `web` with your profile name. In **Plugins**, enable the bundle and confirm that Software Engineer is active. Complete any restart steps shown by DSH.
+Enable the plugin in **Plugins** and reload DSH.
 
-### Optional Opinionated Tools
+## Quick Start
 
-```sh
-# Tier 1 core CLIs (macOS / Linux via Homebrew)
-brew install ast-grep gitleaks osv-scanner hyperfine oha
-
-# Tier 2 on-demand verification & profiling (install as needed)
-npm install -g @informalsystems/quint
-brew install opengrep
-cargo install --locked samply
-```
-
-## Your First Request
-
-Describe what you want to build and any requirements that matter:
+Add `.wave/` to `.gitignore`, start from a clean Git working tree, and run:
 
 ```text
 EXECUTE scheduled-jobs
 Build a REST API for scheduled jobs with retries and webhook notifications.
 ```
 
-The assistant researches your request, prepares a design, and reviews it. When the design is ready, approve it with:
+Approve the reviewed design:
 
 ```text
 GO
 ```
 
-Or request revisions before implementation:
+Or request changes before implementation:
 
 ```text
 REVISE Use SQLite instead of PostgreSQL for local job persistence.
 ```
 
-The assistant then implements the approved plan, runs verification, and commits verified changes.
-
-### Run Automatically
-
-Choose an automatic run when you want to continue from planning through implementation without the design approval pause:
+Run end-to-end without pausing for design approval:
 
 ```text
 EXECUTE --auto report-export
 Add CSV export to the reports endpoint with streaming for large datasets.
 ```
 
+## Requirements
+
+- **Node.js** `>= 24.9.0`
+- **DeepSeek Harness (DSH)** `>= 0.2.2-rc.5 < 0.3.0-0`
+- **Git**
+
+## Required Tools
+
+Install all required binaries on your `PATH`:
+
+**Homebrew (prebuilt binaries — macOS / Linux):**
+
+```sh
+brew install ast-grep gitleaks osv-scanner hyperfine oha samply
+brew install bendlang/bend/bend
+```
+
+**Official binary installers (Linux / macOS):**
+
+```sh
+curl -fsSL https://bend-lang.com/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/opengrep/opengrep/main/install.sh | bash
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/mstange/samply/releases/latest/download/samply-installer.sh | sh
+```
+
+**Node / npm CLIs and browser runtime:**
+
+```sh
+npm install -g @informalsystems/quint @antithesishq/bombadil playwright @axe-core/playwright
+npx playwright install chromium
+```
+
+**Direct prebuilt binary releases:**
+
+| Tool | Purpose | Binaries |
+| :--- | :--- | :--- |
+| `ast-grep` (`sg`) | Structural code search, outlines, and refactors | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fast-grep%2Fast-grep%2Freleases) |
+| `gitleaks` | Secret scanning | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fgitleaks%2Fgitleaks%2Freleases) |
+| `osv-scanner` | Dependency vulnerability auditing | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fgoogle%2Fosv-scanner%2Freleases) |
+| `hyperfine` | CLI benchmarking | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fsharkdp%2Fhyperfine%2Freleases) |
+| `oha` | HTTP load and latency benchmarking | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fhatoo%2Foha%2Freleases) |
+| `bend` (`bend2`) | Pure and algebraic formal proofs | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fbendlang%2Fbend%2Freleases) |
+| `quint` | Stateful and protocol formal verification | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Finformalsystems%2Fquint%2Freleases) |
+| `opengrep` | Static security analysis | [Releases](https://github.com/opengrep/opengrep/releases) |
+| `samply` | CPU and off-CPU flamegraph profiling | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fmstange%2Fsamply%2Freleases) |
+| `bombadil` | Autonomous property-based web UI testing | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fantithesishq%2Fbombadil%2Freleases) |
+| `playwright` + `@axe-core/playwright` | Web UI end-to-end and accessibility verification | Installed via `npm` above |
+
+**Verify:**
+
+```sh
+for cmd in git node ast-grep gitleaks osv-scanner hyperfine oha quint bend opengrep samply playwright bombadil; do
+  printf "%-14s %s\n" "$cmd" "$(command -v "$cmd" || echo 'MISSING')"
+done
+```
+
 ## Commands
 
 | Command | What It Does |
 | :--- | :--- |
-| `CONTEXT <slug> <problem>` | Inspects your project without changing its code and saves context for planning. |
-| `EXECUTE [<slug>] <problem>` | Researches, designs, and reviews your request, then waits for approval. |
-| `EXECUTE --auto [<slug>] <problem>` | Runs planning, implementation, verification, and commits without an approval pause. |
-| `GO` | Approves the reviewed design and continues toward implementation. |
-| `REVISE <feedback>` | Rewinds from W3/W4 human sign-off to address review feedback before continuing. |
-| `IMPL <slug> [.01.impl]` | Implements a prepared implementation handoff, verifies changes, and commits them. |
-| `ITERATE <change>` | Makes a scoped follow-up change to your project. |
-| `MIGRATION_MAP:` | Applies specified file moves, renames, or deletions with behavior and security checks. |
+| `CONTEXT <slug> <problem>` | Inspects the project without modifying code and saves planning context. |
+| `EXECUTE [<slug>] <problem>` | Researches, designs, and reviews the plan, then waits for `GO` or `REVISE`. |
+| `EXECUTE --auto [<slug>] <problem>` | Runs planning, implementation, verification, and commits without pausing. |
+| `GO` | Approves the reviewed design and proceeds to implementation. |
+| `REVISE <feedback>` | Rewinds from sign-off to incorporate review feedback before implementation. |
+| `IMPL <slug> [.01.impl]` | Implements a prepared handoff, runs verification, and commits changes. |
+| `ITERATE <change>` | Applies a scoped follow-up change to an existing project. |
+| `MIGRATION_MAP:` | Applies explicit file moves, renames, or deletions with behavior and security verification. |
 
-Use a descriptive slug, such as `scheduled-jobs` or `report-export`, to identify your request.
+## Examples
 
-## Example Requests
-
-### Inspect Your Project First
+### Prepare Context Before Planning
 
 ```text
 CONTEXT oauth-pkce
 Inspect the auth and session modules for adding OAuth2 PKCE login.
 ```
 
-Continue with the same slug:
-
 ```text
 EXECUTE oauth-pkce
 Add OAuth2 PKCE login and refresh token rotation while preserving existing API keys.
 ```
 
-### Make a Focused Improvement
+### Focused Follow-Up Change
 
 ```text
 ITERATE
 Add role-based access control to the admin routes while preserving existing session cookies.
 ```
 
-### Choose a Model Family
+### Select a Model Family
 
 ```text
 Use Gemini-only.
@@ -129,11 +150,3 @@ MIGRATION_MAP:
 - src/legacy/formatter.ts -> src/formatter.ts
 - delete src/legacy/deprecated.ts
 ```
-
-## What You Receive
-
-- Working implementation code and behavioral tests.
-- Architecture checks and performance benchmarks.
-- Recorded architecture decisions.
-- Formal verification evidence when required by the plan.
-- Verified commits for completed implementation changes.
