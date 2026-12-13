@@ -61,7 +61,7 @@ import {
   type WorkflowUiSnapshot,
 } from "../../packages/dsh-software-engineer-ui/src/core.js";
 import { deriveViewModel } from "../../packages/dsh-software-engineer-ui/src/viewmodel.js";
-import { renderLifecycleFlow, renderPipelineGraph, renderUnitDependencyGraph } from "../../packages/dsh-software-engineer-ui/src/graph.js";
+import { renderPipelineGraph, renderUnitDependencyGraph } from "../../packages/dsh-software-engineer-ui/src/graph.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = fs.existsSync(path.resolve(HERE, "../../packages/dsh-software-engineer/package.json"))
@@ -1391,11 +1391,6 @@ test("Conformance C13: Pure band/retry/handoff decisions, unified UI notice life
     activeScopes: [],
     failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
   };
-  const lifecycleHtml = renderLifecycleFlow("Impl", "Impl", msg);
-  assert.match(lifecycleHtml, /lifecycleArrow/);
-  assert.match(lifecycleHtml, /aria-current="step"/);
-  assert.match(renderLifecycleFlow("Execute", "Pipeline", msg), /lifecycleNodeActive/);
-  assert.match(renderLifecycleFlow("Execute", "WaitingSignOff", msg), /lifecycleNodeActive/);
   const pipeHtml = renderPipelineGraph(snapGraph, { tag: "Band", band: "Ci" }, msg, "se", (a) => `<li>${a.nodeId}</li>`);
   assert.match(pipeHtml, /graphNode-done/);
   assert.match(pipeHtml, /graphNode-running/);

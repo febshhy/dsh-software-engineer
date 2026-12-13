@@ -1,7 +1,7 @@
 /* DSH web-styling.md compliant: semantic --dsw-alias-* tokens + oklch color-mix, zero literal colors */
 /* Theme-aligned controls. Accessibility and contrast require live browser verification. */
 
-.root {
+[data-se-workflow] {
   --se-space-1: 4px;
   --se-space-2: 8px;
   --se-space-3: 12px;
@@ -24,7 +24,6 @@
   --se-surface-card: color-mix(in oklch, var(--dsw-alias-brand-primary) 3%, var(--dsw-alias-bg-layer-1));
   --se-surface-elevated: color-mix(in oklch, var(--dsw-alias-brand-primary) 4%, var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)));
   --se-surface-hover: color-mix(in oklch, var(--dsw-alias-brand-primary) 8%, var(--dsw-alias-bg-layer-1));
-  --se-surface-active: color-mix(in oklch, var(--dsw-alias-brand-primary) 13%, var(--dsw-alias-bg-base));
   --se-border-subtle: color-mix(in oklch, var(--dsw-alias-brand-primary) 6%, var(--dsw-alias-border-l1));
   --se-border-hover: color-mix(in oklch, var(--dsw-alias-brand-primary) 42%, var(--dsw-alias-border-l2, var(--dsw-alias-border-l1)));
   --se-inner-highlight: inset 0 1px 0 color-mix(in oklch, var(--dsw-alias-label-primary) 8%, transparent);
@@ -32,7 +31,9 @@
     0 1px 2px color-mix(in oklch, var(--dsw-alias-label-primary) 6%, transparent),
     0 4px 10px color-mix(in oklch, var(--dsw-alias-label-primary) 8%, transparent),
     0 14px 32px color-mix(in oklch, var(--dsw-alias-label-primary) 12%, transparent);
+}
 
+.root {
   container-type: inline-size;
   container-name: se-operator-pane;
   contain: layout style;
@@ -104,13 +105,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.runSwitcherRow {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.runSelect {
+.fileFilter {
+  box-sizing: border-box;
   width: 100%;
   min-width: 0;
   min-height: var(--se-target-fine);
@@ -163,18 +159,8 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
-.commandStrip {
-  display: flex;
-  align-items: center;
-  gap: var(--se-space-2);
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity;
-  scrollbar-width: thin;
-  padding-block: 2px;
-}
-
 .commandChip,
+.guideTrigger,
 .iconButton,
 .retryButton {
   position: relative;
@@ -186,7 +172,6 @@
   min-height: var(--se-target-fine);
   min-width: var(--se-target-fine);
   padding: var(--se-space-1) var(--se-space-3);
-  scroll-snap-align: start;
   border-radius: var(--se-radius-sm);
   border: 0.5px solid var(--se-border-subtle);
   background: var(--se-surface-card);
@@ -222,19 +207,20 @@
   min-height: 30px;
 }
 
-.commandChipPrimary {
-  border-color: color-mix(in oklch, var(--dsw-alias-brand-primary) 60%, var(--dsw-alias-border-l1));
-  background: var(--se-surface-active);
-  color: var(--dsw-alias-brand-primary);
-  font-weight: 600;
+.guideTrigger {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  font-family: inherit;
+  padding-inline: var(--se-space-2);
 }
 
 .commandChip:hover,
+.guideTrigger:hover,
 .iconButton:hover,
 .retryButton:hover,
 .artifactButton:hover,
 .accordionTrigger:hover,
-.lifecycleNode:hover,
 .graphNode:hover,
 .dagNode:hover {
   border-color: var(--se-border-hover);
@@ -245,19 +231,19 @@
 .iconButton:active,
 .retryButton:active,
 .graphNode:active,
-.dagNode:active,
-.lifecycleNode:active {
+.dagNode:active {
   transform: scale(0.98);
 }
 
 .commandChip:focus-visible,
+.guideTrigger:focus-visible,
 .iconButton:focus-visible,
 .retryButton:focus-visible,
 .tabButton:focus-visible,
 .artifactButton:focus-visible,
 .accordionTrigger:focus-visible,
-.runSelect:focus-visible,
-.lifecycleNode:focus-visible,
+.fileFilter:focus-visible,
+[data-wave-group] > summary:focus-visible,
 .graphNode:focus-visible,
 .dagNode:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary);
@@ -376,9 +362,7 @@
   background: color-mix(in oklch, var(--dsw-alias-state-error-primary) 9%, var(--dsw-alias-bg-base));
 }
 
-/* Tier 3: Summary, Phase, Guide, Panel & Graph Cards */
-.summaryCard,
-.phaseCard,
+/* Guide, panel and graph cards */
 .guideCard,
 .panelCard,
 .graphCard {
@@ -392,16 +376,6 @@
   box-shadow: var(--se-inner-highlight);
 }
 
-.summaryTop {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--se-space-2);
-}
-
-.summaryTitle,
-.phaseTitle,
 .graphTitle {
   margin: 0;
   font-size: 13px;
@@ -409,28 +383,6 @@
   line-height: 1.35;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
-}
-
-.summaryMetrics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--se-space-1) var(--se-space-2);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.metricPill {
-  padding: 2px var(--se-space-2);
-  border-radius: var(--se-radius-xs);
-  background: var(--dsw-alias-bg-base);
-  border: 0.5px solid var(--se-border-subtle);
-}
-
-.phaseActions {
-  display: flex;
-  align-items: center;
-  gap: var(--se-space-2);
 }
 
 /* Interactive Workflow & Unit Dependency Graph */
@@ -464,55 +416,6 @@
   border-radius: var(--se-radius-sm);
   border: 0.5px solid var(--se-border-subtle);
   background: var(--dsw-alias-bg-base);
-}
-
-.lifecycleFlow {
-  display: flex;
-  align-items: center;
-  gap: var(--se-space-1);
-  overflow-x: auto;
-  padding-block: 2px;
-}
-
-.lifecycleNode {
-  flex: 1 1 0;
-  min-width: 92px;
-  min-height: 48px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 2px;
-  padding: var(--se-space-2) var(--se-space-3);
-  border-radius: var(--se-radius-sm);
-  border: 0.5px solid var(--se-border-subtle);
-  background: var(--se-surface-card);
-  color: var(--dsw-alias-label-primary);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--se-transition-fast), border-color var(--se-transition-fast), transform var(--se-transition-fast);
-}
-
-.lifecycleNodeActive {
-  border-color: var(--dsw-alias-brand-primary);
-  background: var(--se-surface-active);
-}
-
-.lifecycleTitle {
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.25;
-}
-
-.lifecycleSub {
-  font-size: 11px;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.lifecycleArrow {
-  flex: 0 0 auto;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
 }
 
 .pipelineGraph {
@@ -896,24 +799,51 @@
   gap: var(--se-space-1);
 }
 
-.artifactButton {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 52px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--se-space-1);
-  width: 100%;
-  min-height: 44px;
-  padding: var(--se-space-2) var(--se-space-3);
-  border-radius: var(--se-radius-sm);
-  border: 0.5px solid var(--se-border-subtle);
-  background: var(--se-surface-card);
-  color: var(--dsw-alias-label-primary);
-  text-align: left;
+[data-wave-group].panelCard {
+  display: block;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+[data-wave-group] > summary {
+  padding: var(--se-space-2);
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
-  box-shadow: var(--se-inner-highlight);
-  transition: background-color var(--se-transition-fast), border-color var(--se-transition-fast);
+}
+
+[data-wave-group] > summary:hover {
+  background: var(--se-surface-hover);
+}
+
+.artifactButton {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--se-space-2);
+  width: 100%;
+  min-height: var(--se-target-fine);
+  padding: var(--se-space-1) var(--se-space-2);
+  border: none;
+  border-radius: var(--se-radius-xs);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.artifactButton .artifactPath {
+  flex: 1 1 16em;
+  min-width: 0;
+}
+
+.artifactButton[hidden],
+[data-wave-group][hidden],
+[data-no-matches][hidden] {
+  display: none;
 }
 
 .artifactButton:disabled {
@@ -930,6 +860,7 @@
 }
 
 .artifactLabel {
+  overflow-wrap: anywhere;
   font-size: 13px;
   font-weight: 500;
 }
@@ -964,7 +895,7 @@
   font-size: 13px;
 }
 
-/* Geometry-locked loading skeleton matching summary + graph + rows */
+/* Loading skeleton */
 .skeletonCard {
   display: flex;
   flex-direction: column;
@@ -1152,11 +1083,23 @@
   transform: translateY(0);
 }
 
-.guideFeedback { margin: 0; min-height: 1.5em; color: var(--dsw-alias-label-secondary); font-size: 12px; }
-.monitorHint { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; text-wrap: pretty; }
+.guideFeedback {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  background: var(--se-surface-elevated);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+}
+
+.guideFeedback:not(:empty) {
+  padding: var(--se-space-2);
+  border-inline-start: 3px solid var(--dsw-alias-brand-primary);
+}
+
 .root :is(h2, h3, h4) { text-wrap: balance; }
 .root p { text-wrap: pretty; }
-.root progress { width: 100%; accent-color: var(--dsw-alias-brand-primary); height: 6px; border-radius: var(--se-radius-pill); }
 .commandPreview { display: block; padding: var(--se-space-2) var(--se-space-3); border-radius: var(--se-radius-sm); border: 0.5px solid var(--se-border-subtle); background: var(--dsw-alias-bg-base); font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, monospace); font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
 .sectionHint { padding: 0 var(--se-space-3) var(--se-space-2); margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .workerHistory summary { cursor: pointer; padding: var(--se-space-2) var(--se-space-3); font-size: 12px; color: var(--dsw-alias-label-secondary); }
@@ -1192,19 +1135,20 @@
 
 @media (pointer: coarse) {
   .commandChip,
+  .guideTrigger,
   .iconButton,
   .retryButton,
   .tabButton,
   .accordionTrigger,
+  [data-wave-group] > summary,
   .artifactButton,
   .graphNode,
-  .dagNode,
-  .lifecycleNode {
+  .dagNode {
     min-height: var(--se-target-coarse);
     min-width: var(--se-target-coarse);
   }
 
-  .runSelect {
+  .fileFilter {
     min-height: var(--se-target-coarse);
     font-size: 16px;
   }
@@ -1213,6 +1157,7 @@
 @media (prefers-reduced-motion: reduce) {
   .badge,
   .commandChip,
+  .guideTrigger,
   .iconButton,
   .retryButton,
   .tabButton,
@@ -1226,7 +1171,6 @@
   .graphNode,
   .dagNode,
   .dagEdge,
-  .lifecycleNode,
   .se-feedback,
   .body {
     animation: none;
@@ -1237,20 +1181,18 @@
 @media (forced-colors: active) {
   .badge,
   .commandChip,
+  .guideTrigger,
   .iconButton,
   .retryButton,
   .accordionCard,
   .artifactButton,
   .alert,
-  .summaryCard,
-  .phaseCard,
   .guideCard,
   .panelCard,
   .graphCard,
   .inspectorCard,
   .graphNode,
   .dagNode,
-  .lifecycleNode,
   .guideModal,
   .routePill,
   .stagePill,
@@ -1269,15 +1211,16 @@
   }
 
   .commandChip:focus-visible,
+  .guideTrigger:focus-visible,
   .iconButton:focus-visible,
   .retryButton:focus-visible,
   .tabButton:focus-visible,
   .artifactButton:focus-visible,
   .accordionTrigger:focus-visible,
-  .runSelect:focus-visible,
+  .fileFilter:focus-visible,
+  [data-wave-group] > summary:focus-visible,
   .graphNode:focus-visible,
   .dagNode:focus-visible,
-  .lifecycleNode:focus-visible,
   .body:focus-visible {
     outline: 2px solid Highlight;
   }

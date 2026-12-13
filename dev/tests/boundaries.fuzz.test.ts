@@ -680,7 +680,7 @@ test("Fuzz F5: UI snapshot parser & stateful reducer differential oracle with au
     failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
   });
 
-  const tabs: readonly ActiveTab[] = ["Status", "Context", "Execute", "Impl", "Artifacts"];
+  const tabs: readonly ActiveTab[] = ["Status", "Artifacts"];
   const trace: UiInput[] = [];
   let expectedReqId = "req-0";
 
