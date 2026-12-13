@@ -545,13 +545,39 @@ function verifyPlanWritePaths(workspaceFd: number, plan: HandoffPlan): void {
   }
 }
 
-/** Read and validate a v1 handoff synchronously; the digest covers the exact source bytes. */
-export function readHandoff(
+function freezeParsed(value: unknown): void {
+  if (value === null || typeof value !== "object") return;
+  for (const child of Object.values(value)) freezeParsed(child);
+  Object.freeze(value);
+}
+
+interface ParsedHandoff {
+  readonly plan: HandoffPlan;
+  readonly digest: string;
+}
+
+/** One parsed plan per owner. File identity, content and write paths are checked on every use. */
+export function createHandoffReader() {
+  let previous: ParsedHandoff | undefined;
+  return (workspace: string, slot: string, file: string): ParsedHandoff => {
+    const next = loadHandoff(workspace, slot, file, MAX_UNIT_BYTES, previous);
+    if (next !== previous) freezeParsed(next);
+    previous = next;
+    return next;
+  };
+}
+
+export function readHandoff(workspace: string, slotDir: string, fileName: string, maxUnitBytes = MAX_UNIT_BYTES): ParsedHandoff {
+  return loadHandoff(workspace, slotDir, fileName, maxUnitBytes);
+}
+
+function loadHandoff(
   workspace: string,
   slotDir: string,
   fileName: string,
-  maxUnitBytes = MAX_UNIT_BYTES
-): { plan: HandoffPlan; digest: string } {
+  maxUnitBytes: number,
+  previous?: ParsedHandoff
+): ParsedHandoff {
   const slotParts = slotDir.split("/");
   const slotName =
     slotParts.length === 2 && slotParts[0] === ".wave" && slotParts[1] && SLOT_SEGMENT_PATTERN.test(slotParts[1])
@@ -568,13 +594,15 @@ export function readHandoff(
       const source = withDirectory(descriptorChild(root, ".wave"), (wave) =>
         withDirectory(descriptorChild(wave, slotName), (slot) => readSource(slot, fileName))
       );
+      const digest = createHash("sha256").update(source).digest("hex");
+      if (previous?.digest === digest && previous.plan.metadata.sequence === sequence) {
+        verifyPlanWritePaths(root, previous.plan);
+        return previous;
+      }
       const parsed = parseHandoffBytes(source, sequence, maxUnitBytes);
       if (!parsed.ok) invalid(parsed.error.message);
       verifyPlanWritePaths(root, parsed.value);
-      return {
-        plan: parsed.value,
-        digest: createHash("sha256").update(source).digest("hex"),
-      };
+      return { plan: parsed.value, digest };
     });
   } catch (error) {
     if (error instanceof InvalidHandoff) throw error;

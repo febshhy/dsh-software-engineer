@@ -1,15 +1,14 @@
-import { checkWorktreeStage } from "./core.config.js";
+import { checkWorktreeStage, cleanupTarget } from "./core.config.js";
 import crypto from "node:crypto";
 import path from "node:path";
 import {
   assertNever,
-  MIGRATION_UNIT_ID,
+  DEFAULT_WORKTREE_STAGE,
   NODE_ID_PATTERN,
   STRICT_KEBAB_SLOT_PATTERN,
   VALID_GATES,
   VALID_ROLES,
   type AgentLike,
-  type AttemptId,
   type CordisContext,
   type GateName,
   type ImplContinuation,
@@ -26,25 +25,21 @@ import {
 } from "./core.types.js";
 import {
   BAND_ORDER,
-  BAND_WAVE,
-  bandRole,
-  bandStatusOf,
   checkWaveComplete,
   completeBandDecision,
   configureBandResult,
+  dispatchBlocked,
   parseClosingResult,
   resolveImplUnitStep,
   retryRejectedResearchDecision,
+  rewindPipelineDecision,
   type BandName,
   type ClosingResult,
-  type PipelineBand,
-  type PipelinePlan,
 } from "./core.pipeline.js";
-import { canonicalizeWorkspacePath, normalizeEffort, parseEffort, routesForRole } from "./guards.js";
-import { formatRunGraphFbp, summarizeFailures } from "./core.graph.js";
-import { readHandoff } from "./store.handoff.js";
+import { formatRunGraphFbp } from "./core.graph.js";
 import { RunJournal, type PersistedRun, type RouteBinding, type WorkerAttempt } from "./store.journal.js";
 import {
+  artifactCurrent,
   checkedInput,
   IDLE,
   deny,
@@ -63,6 +58,7 @@ import {
   buildUiSnapshot,
   validateRecordedArtifact,
   validateUnitScope,
+  verifyReusedArtifacts,
   workerScope,
   workspaceOf,
   type ChildEnd,
@@ -77,7 +73,7 @@ export class WorkflowHost {
 
   constructor(
     private readonly ctx: CordisContext,
-    private readonly worktreeStage: WorktreeStage = "all",
+    private readonly worktreeStage: WorktreeStage = DEFAULT_WORKTREE_STAGE,
     private readonly gitPort: GitPort = DEFAULT_GIT_PORT,
     private readonly preserveDesignCache: boolean = false
   ) {}
@@ -166,6 +162,8 @@ export class WorkflowHost {
         ? undefined
         : "The active workflow route is pinned; provider, model and reasoning effort cannot change.";
     }
+    // Only GetRun is admitted during a fault; let it reload before the first route write.
+    if (access.isRoot && access.cell.fault) return undefined;
     this.publish(access.cell, access.isRoot
       ? { ...record, coordinatorRoute: selection }
       : { ...record, attempts: { ...record.attempts, [entry![0]]: { ...entry![1], binding: selection } } },
@@ -282,16 +280,19 @@ export class WorkflowHost {
     const state = record?.state ?? IDLE;
     const starting = state.tag === "Idle" && (tag === "StartPipeline" || tag === "StartImplUnit" || tag === "StartMigration");
     if (starting && value.runId !== undefined) deny("A new run does not accept a stale runId.");
-    if (!starting && (record === undefined || state.tag === "Idle" || value.runId !== record.runId)) {
+    const preview = state.tag === "Idle" && tag === "ReadHandoff" && value.runId === undefined;
+    if (!starting && !preview && (record === undefined || state.tag === "Idle" || value.runId !== record.runId)) {
       deny("No active owned run or wrong runId; use GetRun.");
     }
     if (state.tag === "Halted" && tag !== "Reset" && tag !== "ReadHandoff") deny("Run is halted; inspect it or explicitly reset it.");
     signal.throwIfAborted();
 
     if (tag === "ReadHandoff") {
-      if (!record?.ownedSlot) deny("No owned slot.");
-      const { plan, fileName, digest } = inspectHandoff(workspace, record.ownedSlot, value.fileName);
-      if (record.handoff?.fileName === fileName && record.handoff.digest !== digest) deny("The accepted handoff changed during execution.");
+      const slot = preview ? textField(value.slotDir, "slotDir") : record?.ownedSlot;
+      if (!slot || (value.slotDir !== undefined && value.slotDir !== slot)) deny("Invalid handoff slot.");
+      if (this.hasForeignSlot(access, workspace, slot)) deny("Another coordinator owns this workflow slot.");
+      const { plan, fileName, digest } = inspectHandoff(cell, slot, value.fileName);
+      if (!preview && record?.handoff?.fileName === fileName && record.handoff.digest !== digest) deny("The accepted handoff changed during execution.");
       if (value.unitId !== undefined) {
         const unit = plan.units.find(u => u.id === value.unitId);
         if (!unit) deny("Unknown implementation unit in handoff.");
@@ -334,6 +335,7 @@ export class WorkflowHost {
         const band = value.band as BandName;
         const completed = completeBandDecision(plan, state.wave, band, record.attempts, phaseKey(record), record.pipelineRevision ?? 0);
         if (!completed.ok) deny(completed.error.message);
+        if (band === "REVIEW") verifyReusedArtifacts(workspace, record);
         this.publish(cell, { ...record, pipelinePlan: completed.value }, { tag, band });
       }
       return this.view(cell, false);
@@ -369,7 +371,7 @@ export class WorkflowHost {
       const slot = starting ? textField(value.slotDir, "slotDir") : next.ownedSlot;
       if (!slot || (!starting && value.slotDir !== undefined && value.slotDir !== slot)) deny("Implementation must use the owned workflow slot.");
       if (state.tag === "Pipeline" && state.wave !== 4) deny("Pipeline implementation may start only after W4.");
-      const { plan, fileName, digest } = inspectHandoff(workspace, slot, value.fileName);
+      const { plan, fileName, digest } = inspectHandoff(cell, slot, value.fileName);
       const previous = next.handoff;
       const nextFile = plan.metadata.sequence < 99 && this.gitPort.entryExists(path.join(workspace, slot, `.${String(plan.metadata.sequence + 1).padStart(2, "0")}.impl`));
       const step = resolveImplUnitStep({
@@ -441,13 +443,12 @@ export class WorkflowHost {
         }
         case "AdvanceWave": event = { tag, wave: input.wave }; break;
         case "RewindPipeline": {
-          const rewindWave = input.wave;
-          next = {
-            ...next,
-            pipelineRevision: (next.pipelineRevision ?? 0) + 1,
-            pipelinePlan: Object.fromEntries(Object.entries(next.pipelinePlan ?? {}).filter(([band]) => BAND_WAVE[band as BandName] < rewindWave)),
-          };
-          event = { tag, wave: input.wave, reason: input.reason };
+          const revision = next.pipelineRevision ?? 0;
+          const decision = rewindPipelineDecision(next.pipelinePlan ?? {}, input.wave, input.affectedNodeIds,
+            next.attempts, revision, id => artifactCurrent(workspace, next.attempts[id]));
+          if (!decision.ok) deny(decision.error.message);
+          next = { ...next, pipelineRevision: revision + 1, pipelinePlan: decision.value };
+          event = { ...input };
           break;
         }
         case "Reset":
@@ -463,8 +464,13 @@ export class WorkflowHost {
           break;
         }
         case "CleanupCompleted": {
-          const cleanupPath = next.ownedSlot ? (this.preserveDesignCache ? path.join(workspace, next.ownedSlot, "scratchs") : path.join(workspace, next.ownedSlot)) : null;
-          if (!cleanupPath || this.gitPort.entryExists(cleanupPath)) deny("Remove the verified terminal slot before recording cleanup.");
+          if (!next.ownedSlot) deny("No owned slot to clean up.");
+          const slotPath = path.join(workspace, next.ownedSlot);
+          if (this.preserveDesignCache && state.tag === "Impl" && !this.gitPort.entryExists(slotPath)) {
+            deny("Design cache preservation requires the original slot to remain.");
+          }
+          const target = cleanupTarget(next.ownedSlot, this.preserveDesignCache);
+          if (this.gitPort.entryExists(path.join(workspace, target))) deny(`Remove only '${target}' before recording cleanup.`);
           break;
         }
       }
@@ -531,16 +537,21 @@ export class WorkflowHost {
         || Object.values(record.attempts).some(a => inFlight(a) && !VALID_GATES.has(a.role)))) {
         deny("Finish and record the code and test workers and drain repairs before preparing gates.");
       }
-      validateUnitScope(cell.workspace, record, role, scope);
+      validateUnitScope(cell, record, role, scope);
     }
     const nodeId = warm && previous ? previous.nodeId : textField(value.nodeId, "nodeId", 64);
     if (!NODE_ID_PATTERN.test(nodeId) || (state.tag === "Impl" && !nodeId.startsWith(`${state.activeUnit}.`))) {
       deny("Invalid logical node ID; implementation nodes must start with the current unit ID and a dot.");
     }
     if (state.tag === "Pipeline") {
-      const band = BAND_ORDER.find(b => record.pipelinePlan?.[b]?.nodes.some(n => n.nodeId === nodeId && n.role === role));
-      const firstIncomplete = BAND_ORDER.find(b => !record.pipelinePlan?.[b]?.completed);
-      if (!band || band !== firstIncomplete || record.pipelinePlan?.[band]?.completed) deny("Prepare only nodes in the first incomplete declared band.");
+      const band = BAND_ORDER.find(b => !record.pipelinePlan?.[b]?.completed);
+      const declared = band && record.pipelinePlan?.[band];
+      const node = declared?.nodes.find(n => n.nodeId === nodeId && n.role === role);
+      if (!band || !declared || !node) deny("Prepare only nodes in the first incomplete declared band.");
+      const latest = Object.values(record.attempts).findLast(a => a.nodeId === nodeId);
+      if (declared.reusedNodeIds?.includes(nodeId) || dispatchBlocked(band, node, latest, phaseKey(record))) {
+        deny("This node already settled. Record any pending result or use the explicit retry/rewind protocol.");
+      }
     }
     if (state.tag === "Impl" && !VALID_GATES.has(role)) {
       const activeNonGates = Object.values(record.attempts).filter(
@@ -610,14 +621,9 @@ export class WorkflowHost {
       }
       if ((state.tag === "Impl" || state.tag === "Migration") && VALID_GATES.has(attempt.role)
         && state.gateAttempts[attempt.role as GateName] === attemptId) {
-        state = transition(state, {
-          tag: "RecordGateFail",
-          unitId: state.tag === "Impl" ? state.activeUnit : MIGRATION_UNIT_ID,
-          epoch: state.gateEpoch,
-          gate: attempt.role as GateName,
-          attemptId: attemptId as AttemptId,
-          errorSig: reason,
-        }, { worktreeStage: this.worktreeStage }).state;
+        const gateAttempts = { ...state.gateAttempts };
+        delete gateAttempts[attempt.role as GateName];
+        state = { ...state, gateAttempts };
       }
       updated = { ...attempt, status: "cancelled", outcome: "admission-cancelled" };
       event.reason = reason;
@@ -629,7 +635,7 @@ export class WorkflowHost {
         if (status !== "done" && status !== "evolved" && status !== "failed") deny("Invalid worker status.");
         if (status !== "failed" && attempt.outcome !== "completed") deny("An abnormal worker stop cannot be recorded as successful.");
         if (status !== "failed" && attempt.structuredStatus !== status) deny("Worker success requires the child's matching structured execution status.");
-        if (status !== "failed") validateRecordedArtifact(cell.workspace, attempt.role, attempt.outputFile, attempt.contentVerdict);
+        const artifactDigest = status !== "failed" && validateRecordedArtifact(cell.workspace, attempt.role, attempt.outputFile, attempt.contentVerdict);
         let failSig: string | undefined;
         if (status === "failed") {
           const reason = textField(value.reason, "reason");
@@ -638,7 +644,7 @@ export class WorkflowHost {
           if (state.tag === "Pipeline") state = transition(state, { tag: "RecordPipelineFail", errorSig: failSig }, { worktreeStage: this.worktreeStage }).state;
           event.reason = reason;
         }
-        updated = { ...attempt, result: status, ...(failSig ? { errorSig: failSig } : {}) };
+        updated = { ...attempt, result: status, ...(failSig ? { errorSig: failSig } : {}), ...(artifactDigest ? { artifactDigest } : {}) };
         event.status = status;
       } else {
         const input = checkedInput(value);

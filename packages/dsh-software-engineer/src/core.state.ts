@@ -4,6 +4,7 @@ import {
   assertNever,
   canonicalizeWorkspacePathPure,
   err,
+  isNodeId,
   MIGRATION_GATES,
   MIGRATION_UNIT_ID,
   normalizeSlotDir,
@@ -149,34 +150,32 @@ function parseWriteScope(v: unknown): WriteScope | null {
 }
 
 export function parsePluginInput(raw: unknown): Result<PluginInput, ParseError> {
-  if (!isRecord(raw) || typeof raw.tag !== "string") {
-    return err(parseError("Expected object with string 'tag'."));
-  }
+  if (!isRecord(raw) || typeof raw.tag !== "string") return err(parseError("Expected object with string 'tag'."));
   switch (raw.tag) {
     case "StartPipeline": {
       const slotDir = normalizeSlotDir(raw.slotDir);
       const verificationTier = parseVerificationTier(raw.verificationTier);
       if (!slotDir || !verificationTier) {
-        return err(
-          parseError(
-            "StartPipeline requires slotDir matching '.wave/<name>' and optional verificationTier ('pbt_fuzz' | 'targeted_fv' | 'fv_fuzz').",
-            "INVALID_SLOT_DIR"
-          )
-        );
+        return err(parseError(
+          "StartPipeline requires slotDir matching '.wave/<name>' and optional verificationTier ('pbt_fuzz' | 'targeted_fv' | 'fv_fuzz').",
+          "INVALID_SLOT_DIR"
+        ));
       }
       return ok({ tag: "StartPipeline", slotDir, verificationTier });
     }
     case "AdvanceWave": {
       const wave = parseWaveNumber(raw.wave);
-      return wave !== null
-        ? ok({ tag: "AdvanceWave", wave })
-        : err(parseError("AdvanceWave requires integer wave in 0..4."));
+      return wave !== null ? ok({ tag: "AdvanceWave", wave }) : err(parseError("AdvanceWave requires integer wave in 0..4."));
     }
     case "RewindPipeline": {
-      const { wave } = raw;
+      const { wave, affectedNodeIds } = raw;
       const reason = asNonEmptyString(raw.reason);
+      if (affectedNodeIds !== undefined && (!Array.isArray(affectedNodeIds) || affectedNodeIds.length < 1 ||
+          affectedNodeIds.length > 128 || !affectedNodeIds.every(isNodeId) || new Set(affectedNodeIds).size !== affectedNodeIds.length)) {
+        return err(parseError("affectedNodeIds must name 1..128 distinct pipeline nodes."));
+      }
       return (wave === 0 || wave === 2) && reason
-        ? ok({ tag: "RewindPipeline", wave, reason })
+        ? ok({ tag: "RewindPipeline", wave, reason, ...(affectedNodeIds !== undefined ? { affectedNodeIds } : {}) })
         : err(parseError("RewindPipeline requires wave 0 or 2 and non-empty reason."));
     }
     case "RecordPipelineFail": {
@@ -611,7 +610,9 @@ export function stepPlugin(
           if ((state.wave !== 3 && state.wave !== 4) || hasActiveScopes(state)) {
             return invalidTransition(state, input, "Finish W3 (pre-ADR) or W4 and drain all active scopes before entering sign-off.");
           }
-          return outcome({ tag: "WaitingSignOff", slotDir: state.slotDir, verificationTier: state.verificationTier, afterWave: state.wave });
+          return state.wave === 4 && ctx?.worktreeStage === "trigger"
+            ? outcome({ tag: "Idle" }, [{ tag: "ReleaseSlot", slotDir: state.slotDir }])
+            : outcome({ tag: "WaitingSignOff", slotDir: state.slotDir, verificationTier: state.verificationTier, afterWave: state.wave });
         case "StartImplUnit":
           if (state.wave !== 4) return invalidTransition(state, input, "Finish W4 before starting implementation.");
           if (input.slotDir !== state.slotDir) {

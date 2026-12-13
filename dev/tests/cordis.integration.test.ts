@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { Context } from "@deepseek-ai/cordis";
 import * as mainPlugin from "../../packages/dsh-software-engineer/src/index.js";
+import { createHandoffReader } from "../../packages/dsh-software-engineer/src/store.handoff.js";
 import * as uiPlugin from "../../packages/dsh-software-engineer-ui/src/index.js";
 import { routesForRole } from "../../packages/dsh-software-engineer/src/guards.js";
 import type {
@@ -73,6 +74,25 @@ function seedV2Handoff(ws: string, slot: string, fileName = ".01.impl", unitCoun
   return slotDir;
 }
 
+test("Handoff reuse checks source bytes, sequence and current write paths on cache hits", async () => {
+  await withTempGitRepo("dsh-int-cache-", async ws => {
+    const slot = seedV2Handoff(ws, "cached");
+    const read = createHandoffReader();
+    const load = () => read(ws, ".wave/cached", ".01.impl");
+    const first = load();
+    assert.equal(load().plan, first.plan);
+    assert.ok(Object.isFrozen(first.plan.units[0]!.roleInputs.code.writePaths));
+    const file = path.join(slot, ".01.impl");
+    fs.copyFileSync(file, path.join(slot, ".02.impl"));
+    assert.throws(() => read(ws, ".wave/cached", ".02.impl"));
+    fs.symlinkSync(slot, path.join(ws, "src"));
+    assert.throws(load, /symbolic link/);
+    fs.unlinkSync(path.join(ws, "src"));
+    fs.appendFileSync(file, " ");
+    assert.notEqual(load().digest, first.digest);
+  });
+});
+
 interface HarnessOptions {
   ws: string;
   config?: Record<string, unknown>;
@@ -136,7 +156,7 @@ async function mountCordisHarness(opts: HarnessOptions) {
   };
   if (opts.withConnection) provideConnection();
 
-  const mainFiber = ctx.plugin(mainPlugin as unknown as Parameters<Context["plugin"]>[0], opts.config ?? {});
+  const mainFiber = ctx.plugin(mainPlugin as unknown as Parameters<Context["plugin"]>[0], opts.config ?? { worktreeStage: "all" });
   const uiFiber = opts.withUi ? ctx.plugin(uiPlugin as unknown as Parameters<Context["plugin"]>[0]) : undefined;
   await new Promise((r) => setTimeout(r, 15));
 
@@ -253,6 +273,18 @@ test("Integration I1: Cordis waterfall hooks (agent/pre-step & llm/stream) enfor
     seedV2Handoff(ws, "hook-slot");
     const h = await mountCordisHarness({ ws });
     const root = h.registerRoot("root-hooks");
+    const fast = { provider: "openai-fast", model: "gpt-5.4", speed: "fast" };
+    const idle = await h.dispatchPreStep({ agent: root.agent, messages: [], turn: 0, step: 1, signal: h.sig, modelSelection: fast });
+    assert.equal(idle.kind, "enter");
+    assert.equal(root.notices.length, 0);
+    for (const sessionId of [root.agent.id, undefined]) {
+      const chunks = [];
+      for await (const chunk of h.dispatchLlmStream({ sessionId, ...fast }, ["idle"])) chunks.push(chunk);
+      assert.deepEqual(chunks, ["idle"]);
+    }
+    const tool = h.tools.get("workflow_transition")!;
+    assert.equal(tool.isConcurrencySafe?.({ tag: "GetRun" }), false);
+    for (const tag of ["ReadGraph", "ReadHandoff"]) assert.equal(tool.isConcurrencySafe?.({ tag }), true);
 
     const started = await h.transition(root.agent, {
       tag: "StartImplUnit",
@@ -470,6 +502,68 @@ test("Integration I3: Cordis tools.guard (with frozen arguments) enforces coordi
   });
 });
 
+test("GetRun covers a wide band and blocks duplicate successful or unrecorded dispatch", async () => {
+  await withTempGitRepo("dsh-int-wide-", async ws => {
+    const h = await mountCordisHarness({ ws });
+    const { agent } = h.registerRoot("wide");
+    try {
+      const start = await h.transition(agent, { tag: "StartPipeline", slotDir: ".wave/wide" });
+      const runId = start.data!.runId;
+      const nodes = Array.from({ length: 17 }, (_, i) => ({ nodeId: `C${i}`, role: "W0.Ci", dependsOn: [] }));
+      assert.ok((await h.transition(agent, { tag: "ConfigureBand", runId, band: "Ci", nodes })).ok);
+      const prepare = (nodeId: string) => h.transition(agent, { tag: "PrepareWorker", runId, nodeId, role: "W0.Ci", writeScope: { tag: "Prefixes", prefixes: [`.wave/wide/scratchs/${nodeId}.md`] } });
+      const pending = [];
+      for (const node of nodes) {
+        const prep = await prepare(node.nodeId);
+        assert.ok(prep.ok, prep.summary);
+        pending.push(prep.data!);
+      }
+      const resume = async () => (await h.transition(agent, { tag: "GetRun" })).data!.attempts as { attemptId: string }[];
+      assert.deepEqual((await resume()).map(a => a.attemptId), pending.map(a => a.attemptId));
+      for (const [i, prep] of pending.entries()) {
+        const child = h.registerChild(`child-${i}`, agent, prep.name as string);
+        const info = { runId: `activation-${i}`, id: child.agent.id, parentSessionId: agent.id, local: true };
+        h.emit("subagent/start", info);
+        h.emit("subagent/end", { ...info, stopReason: "completed", lastAssistantMessage: [{ type: "text", text: "---RESULT---\nSTATUS: done\nVERDICT: PASS\n---END---" }] });
+        if (!i) assert.equal((await prepare("C0")).ok, false);
+        assert.ok((await h.transition(agent, { tag: "RecordWorkerResult", runId, attemptId: prep.attemptId, status: "done" })).ok);
+      }
+      assert.equal((await resume()).length, 17);
+      assert.equal((await prepare("C0")).ok, false);
+      assert.ok((await h.transition(agent, { tag: "CompleteBand", runId, band: "Ci" })).ok);
+    } finally { await h.dispose(); }
+  });
+});
+
+test("Gate admission cancellation preserves sibling passes and permits same-epoch retry", async () => {
+  await withTempGitRepo("dsh-int-cancel-", async ws => {
+    const h = await mountCordisHarness({ ws });
+    const { agent } = h.registerRoot("cancel");
+    try {
+      const start = await h.transition(agent, { tag: "StartMigration", slotDir: ".wave/move", allowedTargets: ["next.ts"], targetsToDelete: ["old.ts"] });
+      assert.ok(start.ok, start.summary);
+      const runId = start.data!.runId;
+      const prepare = (role: string) => h.transition(agent, { tag: "PrepareWorker", runId, role, nodeId: `gate.${role}`, epoch: 1, unitId: "migration", writeScope: { tag: "ReadOnly" } });
+      const beh = await prepare("GATE_BEH");
+      const sec = await prepare("GATE_SEC");
+      assert.ok(beh.ok, beh.summary);
+      assert.ok(sec.ok, sec.summary);
+      const child = h.registerChild("gate-child", agent, beh.data!.name as string);
+      const info = { runId: "activation", id: child.agent.id, parentSessionId: agent.id, local: true };
+      h.emit("subagent/start", info);
+      const metrics = { exitStatuses: [0], diagnostics: [], TEST_PASSED: 1, TEST_FAILED: 0, TEST_IGNORED: 0, REGRESSIONS: 0, LINT_WARNS: 0, RACE_DETECTED: 0, DEAD_COMMENTS: 0, LINT_SUPPRESSIONS: 0 };
+      h.emit("subagent/end", { ...info, stopReason: "completed", lastAssistantMessage: [{ type: "text", text: `---RESULT---\nSTATUS: done\nOBSERVE: ${JSON.stringify(metrics)}\nVERDICT: PASS\n---END---` }] });
+      const pass = await h.transition(agent, { tag: "RecordGatePass", runId, unitId: "migration", gate: "GATE_BEH", epoch: 1, attemptId: beh.data!.attemptId });
+      assert.ok(pass.ok, pass.summary);
+      const cancel = await h.transition(agent, { tag: "CancelWorker", runId, attemptId: sec.data!.attemptId, reason: "spawn unavailable" });
+      assert.equal(cancel.data?.epoch, 1);
+      assert.deepEqual(cancel.data?.passedGates, ["GATE_BEH"]);
+      assert.equal(cancel.data?.failureSummary, undefined);
+      assert.ok((await prepare("GATE_SEC")).ok);
+    } finally { await h.dispose(); }
+  });
+});
+
 test("Integration I4: RunJournal persists across Cordis restart with monotonic UI sequence and fail-closed SHA-256 tamper detection", async () => {
   await withTempGitRepo("dsh-int-journal-", async (ws) => {
     seedV2Handoff(ws, "journal-slot");
@@ -536,13 +630,39 @@ test("Integration I4: RunJournal persists across Cordis restart with monotonic U
   });
 });
 
+test("Default planning releases documents for independent sessions without activating implementation", async () => {
+  await withTempGitRepo("dsh-int-preview-", async ws => {
+    seedV2Handoff(ws, "shared", ".01.impl", 1);
+    const h = await mountCordisHarness({ ws, config: {} });
+    const owner = h.registerRoot("planner");
+    const next = h.registerRoot("next");
+    const slotDir = ".wave/shared";
+    const read = { tag: "ReadHandoff", slotDir, fileName: ".01.impl", unitId: "U1" };
+    try {
+      const started = await h.transition(owner.agent, { tag: "StartPipeline", slotDir, verificationTier: "pbt_fuzz" });
+      assert.equal(started.data?.worktreeStage, "trigger");
+      assert.equal((await h.transition(next.agent, read)).ok, false);
+      assert.equal((await h.transition(owner.agent, { tag: "Reset", runId: started.data?.runId })).ok, true);
+      const result = await h.transition(next.agent, read);
+      assert.equal(result.ok, true, result.summary);
+      assert.equal((result.data?.unit as { id: string }).id, "U1");
+      assert.equal((await h.transition(next.agent, { ...read, runId: started.data?.runId })).ok, false);
+      assert.equal((await h.transition(next.agent, { ...read, tag: "StartImplUnit", verificationTier: "pbt_fuzz" })).ok, false);
+      assert.equal((await h.transition(next.agent, { tag: "GetRun" })).data?.stateTag, "Idle");
+      assert.equal(h.checkGuard({ name: "write", arguments: { file_path: "src/code.ts", content: "ok" }, agent: next.agent }), undefined);
+      await h.dispatchTurnStopping({ agent: next.agent, turn: 1, signal: h.sig });
+      assert.equal(next.steers.length, 0);
+    } finally { await h.dispose(); }
+  });
+});
+
 test("Integration I5: ReadHandoff pagination/symlink safety and real Git CLI RecordCommit + CleanupCompleted contracts", async () => {
   await withTempGitRepo("dsh-int-git-", async (ws) => {
     const slotDir = seedV2Handoff(ws, "git-slot", ".01.impl", 1);
     const outsideFile = path.join(os.tmpdir(), `dsh-escape-${Date.now()}.json`);
     fs.writeFileSync(outsideFile, "{}", "utf8");
 
-    const h = await mountCordisHarness({ ws });
+    const h = await mountCordisHarness({ ws, config: { worktreeStage: "all", preserveDesignCache: true } });
     const root = h.registerRoot("root-git");
 
     try {
@@ -603,10 +723,17 @@ test("Integration I5: ReadHandoff pagination/symlink safety and real Git CLI Rec
       execFileSync("git", ["commit", "-q", "-m", "feat: u1"], { cwd: ws });
       assert.equal((await h.transition(root.agent, { tag: "RecordCommit", runId })).ok, true);
 
-      // CleanupCompleted fails while .wave/git-slot still exists, succeeds after deletion
+      const scratch = path.join(slotDir, "scratchs");
+      fs.mkdirSync(scratch);
+      const cleanup = (target: string) => h.checkGuard({ name: "bash", arguments: { command: `rm -rf -- '${target}'` }, agent: root.agent });
+      assert.ok(cleanup(".wave/git-slot"));
+      assert.equal(cleanup(".wave/git-slot/scratchs"), undefined);
+      await h.dispatchTurnStopping({ agent: root.agent, turn: 2, signal: h.sig });
+      assert.match(JSON.stringify(root.steers), /git-slot\/scratchs/);
       assert.equal((await h.transition(root.agent, { tag: "CleanupCompleted", runId })).ok, false);
-      fs.rmSync(slotDir, { recursive: true, force: true });
+      fs.rmdirSync(scratch);
       assert.equal((await h.transition(root.agent, { tag: "CleanupCompleted", runId })).ok, true);
+      assert.ok(fs.existsSync(path.join(slotDir, ".01.impl")));
     } finally {
       fs.rmSync(outsideFile, { force: true });
       await h.dispose();
@@ -773,8 +900,16 @@ test("Integration I8: SQLite-style fault injection — truncated journal crash, 
       agent: root3.agent,
     });
     assert.ok(writeBlocked, "truncated journal frame must fail closed and block unguarded writes");
+    const guardRecovery = (agent: AgentLike, tag = "GetRun") => h3.checkGuard({ name: "workflow_transition", arguments: { tag }, agent });
+    assert.equal(guardRecovery(root3.agent), undefined);
+    assert.ok(guardRecovery(h3.registerChild("child-fault", root3.agent, "child").agent));
+    assert.ok(guardRecovery(root3.agent, "Reset"));
     const getAfterTruncate = await h3.transition(root3.agent, { tag: "GetRun" });
     assert.equal(getAfterTruncate.ok, false, "GetRun on truncated journal must fail closed rather than fabricating Idle");
+    fs.writeFileSync(latestFrame, rawBytes);
+    assert.equal(guardRecovery(root3.agent), undefined);
+    assert.equal((await h3.transition(root3.agent, { tag: "GetRun" })).data?.runId, runId);
+    assert.equal(guardRecovery(root3.agent, "ReadGraph"), undefined);
     await h3.dispose();
 
     // 5. Valid-SHA256 checksum but structurally invalid state payload must also fail closed (exercises store.journal.js validator)

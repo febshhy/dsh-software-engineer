@@ -5,7 +5,7 @@
         maxOpenAiPayloadBytes: 600000
         pollCooldownMs: 15000
         minWaitTimeoutMs: 30000
-        # Multi-worktree stage enforcement: all (default) | context | trigger | impl
-        worktreeStage: all
+        # Multi-worktree stage enforcement: trigger (default) | context | impl | all
+        worktreeStage: trigger
     - id: dsh-software-engineer-ui
       name: 'dsh-software-engineer/ui'

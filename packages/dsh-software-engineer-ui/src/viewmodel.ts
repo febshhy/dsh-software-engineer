@@ -94,7 +94,8 @@ function buildAlertBanner(snap: WorkflowUiSnapshot | null): AlertBannerView | nu
     };
   }
   if (snap.stateTag === "WaitingSignOff") {
-    const review = snap.artifacts.find((a) => a.kind === "review" || a.kind === "handoff");
+    const evidence = snap.artifacts.filter((a) => a.exists && (a.kind === "review" || a.kind === "handoff"));
+    const review = evidence.find((a) => snap.afterWave === undefined || a.wave === snap.afterWave);
     return {
       tone: "info",
       glyph: "⏸",
@@ -155,6 +156,7 @@ function buildHeaderBadge(snap: WorkflowUiSnapshot | null): UiViewModel["headerB
 function formatNoticeAnnouncement(notice: CopyNotice): string | null {
   switch (notice.tag) {
     case "None":
+    case "CopyPending":
       return null;
     case "Copied":
       return `Copied ${notice.label} to clipboard`;

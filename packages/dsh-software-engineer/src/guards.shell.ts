@@ -1,3 +1,4 @@
+import { cleanupTarget } from "./core.config.js";
 import {
   HANDOFF_FILE_PATTERN,
   MIGRATION_GATES,
@@ -481,9 +482,9 @@ export function evaluateExecCommand(
   if (coordinator && atRoot && slot && words?.[0] === "rm" && words[1] === "-rf") {
     const operands = withoutOptionSeparator(words.slice(2));
     const exactTarget = operands.length === 1 ? exactShellPath(operands[0]!, oracle) : null;
-    if (exactTarget === slot || (config?.preserveDesignCache === true && exactTarget === `${slot}/scratchs`)) {
-      return { kind: "allow" };
-    }
+    const requiredTarget = cleanupTarget(slot, config?.preserveDesignCache);
+    if (exactTarget === requiredTarget) return { kind: "allow" };
+    return { kind: "deny", reason: `Terminal cleanup must target only '${requiredTarget}'.` };
   }
   if (state.tag === "Impl") {
     const cwd = canonicalizeWorkspacePath(call.targetPath || ".", oracle.workspaceRoot);

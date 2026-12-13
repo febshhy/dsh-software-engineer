@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
   HANDOFF_FILE_PATTERN,
   infraError,
+  isExpectedWorkflowError,
   MIGRATION_GATES,
   MIGRATION_UNIT_ID,
   STRICT_KEBAB_SLOT_PATTERN,
@@ -26,7 +28,7 @@ import { BAND_ORDER, BAND_WAVE, validateRoleArtifact } from "./core.pipeline.js"
 import { parsePluginInput, stepPlugin } from "./core.state.js";
 import { canonicalizeWorkspacePath } from "./guards.js";
 import { createNodePathOracle, DEFAULT_GIT_PORT, type GitPort } from "./host.git.js";
-import { readHandoff } from "./store.handoff.js";
+import { createHandoffReader } from "./store.handoff.js";
 import { RunJournal, type PersistedRun, type WorkerAttempt } from "./store.journal.js";
 
 // ── Workflow Host Helpers ───────────────────────────────────────────────────
@@ -49,6 +51,7 @@ export interface RunCell {
   record: PersistedRun | undefined;
   recovering: Set<string>;
   reconciling?: Promise<void>;
+  readPlan?: ReturnType<typeof createHandoffReader>;
   fault?: string;
 }
 
@@ -126,12 +129,13 @@ export function scopeState(state: PluginState): state is Extract<PluginState, { 
   return state.tag === "Pipeline" || state.tag === "Impl" || state.tag === "Migration";
 }
 
-export function inspectHandoff(workspace: string, slot: string, candidate: unknown) {
+export function inspectHandoff(cell: RunCell, slot: string, candidate: unknown) {
   if (!STRICT_KEBAB_SLOT_PATTERN.test(slot)) deny("Invalid workflow slot.");
   if (typeof candidate !== "string" || !HANDOFF_FILE_PATTERN.test(candidate) || candidate === ".00.impl") {
     deny("A numbered handoff such as .01.impl is required.");
   }
-  return { ...readHandoff(workspace, slot, candidate), fileName: candidate };
+  const readPlan = cell.readPlan ??= createHandoffReader();
+  return { ...readPlan(cell.workspace, slot, candidate), fileName: candidate };
 }
 
 export function workerScope(input: unknown): WriteScope {
@@ -183,7 +187,7 @@ export function validateRecordedArtifact(
   role: WorkerRole,
   outputFile: string | undefined,
   expectedVerdict: string | undefined
-): void {
+): string | undefined {
   if (!outputFile) return;
   const rel = canonicalizeWorkspacePath(outputFile, workspace);
   if (!rel) deny(`Invalid OUTPUT_FILE path '${outputFile}'.`);
@@ -207,19 +211,39 @@ export function validateRecordedArtifact(
   if (stat.size > MAX_ARTIFACT_BYTES) {
     deny(`Artifact '${outputFile}' exceeds maximum size (${MAX_ARTIFACT_BYTES} bytes).`);
   }
-  let content: string;
+  let bytes: Buffer;
   try {
-    content = fs.readFileSync(full, "utf8");
+    bytes = fs.readFileSync(full);
   } catch (error) {
     throw new WorkflowInfraError(infraError("IO_FAILED", `Cannot read artifact '${outputFile}': ${errorText(error)}`, error));
   }
-  const check = validateRoleArtifact(role, content, expectedVerdict);
+  const check = validateRoleArtifact(role, bytes.toString("utf8"), expectedVerdict);
   if (!check.ok) deny(check.error);
+  return createHash("sha256").update(bytes).digest("hex");
 }
 
-export function validateUnitScope(workspace: string, record: PersistedRun, role: WorkerRole, scope: WriteScope): void {
+export function artifactCurrent(workspace: string, attempt: WorkerAttempt | undefined): boolean {
+  if (attempt?.status !== "settled" || !attempt.artifactDigest) return false;
+  try {
+    return validateRecordedArtifact(workspace, attempt.role, attempt.outputFile, attempt.contentVerdict) === attempt.artifactDigest;
+  } catch (error) {
+    if (isExpectedWorkflowError(error)) return false;
+    throw error;
+  }
+}
+
+export function verifyReusedArtifacts(workspace: string, record: PersistedRun): void {
+  const reused = Object.values(record.pipelinePlan ?? {}).flatMap(b => b.reusedNodeIds ?? []);
+  if (!reused.length) return;
+  const latest = new Map<string, WorkerAttempt>(Object.values(record.attempts).map(a => [a.nodeId, a] as const));
+  for (const id of reused) {
+    if (!artifactCurrent(workspace, latest.get(id))) deny(`Reused artifact for ${id} changed; rewind before REVIEW.`);
+  }
+}
+
+export function validateUnitScope(cell: RunCell, record: PersistedRun, role: WorkerRole, scope: WriteScope): void {
   if (!record.handoff || !record.ownedSlot) deny("Missing validated implementation handoff.");
-  const { plan, digest } = inspectHandoff(workspace, record.ownedSlot, record.handoff.fileName);
+  const { plan, digest } = inspectHandoff(cell, record.ownedSlot, record.handoff.fileName);
   if (record.handoff.digest !== digest) deny("The accepted handoff changed during execution.");
   const unit = plan.units[record.handoff.unitIndex]!;
   const allow = role === "Ui.code" ? unit.roleInputs.code.writePaths
@@ -229,6 +253,21 @@ export function validateUnitScope(workspace: string, record: PersistedRun, role:
   if (scope.tag === "Prefixes" && scope.prefixes.some(prefix => !allow.some(parent => prefix === parent || prefix.startsWith(`${parent}/`)))) {
     deny("Requested worker scope exceeds the accepted unit contract.");
   }
+}
+
+function resumeAttempts(record: PersistedRun | undefined, workers: [string, WorkerAttempt][], phase: string | undefined) {
+  const band = BAND_ORDER.find(b => !record?.pipelinePlan?.[b]?.completed);
+  const nodes = new Set(band ? record?.pipelinePlan?.[band]?.nodes.map(n => n.nodeId) : []);
+  const latest = new Map<string, string>();
+  const recent = new Set<string>();
+  for (const [id, attempt] of workers) {
+    if (attempt.phaseKey !== phase || inFlight(attempt)) continue;
+    if (record?.state.tag === "Pipeline" && nodes.has(attempt.nodeId)) latest.set(attempt.nodeId, id);
+    recent.add(id);
+    if (recent.size > 16) recent.delete(recent.values().next().value!);
+  }
+  for (const id of latest.values()) recent.add(id);
+  return workers.filter(([id, attempt]) => inFlight(attempt) || recent.has(id));
 }
 
 export function buildRunView(cell: RunCell, worktreeStage: WorktreeStage, includeAttempts = true): Record<string, unknown> {
@@ -268,7 +307,7 @@ export function buildRunView(cell: RunCell, worktreeStage: WorktreeStage, includ
     ...(state.tag === "Halted" ? { reason: state.reason } : {}),
     ...(failureSummary.consecutiveFailureCount > 0 || failureSummary.failurePayloads.length > 0 ? { failureSummary } : {}),
     ...(includeAttempts ? {
-      attempts: [...workers.filter(([, a]) => inFlight(a)).slice(-16), ...workers.filter(([, a]) => !inFlight(a) && a.phaseKey === currentPhase).slice(-16)]
+      attempts: resumeAttempts(record, workers, currentPhase)
         .map(([attemptId, a]) => ({
           attemptId,
           name: a.name,
@@ -277,6 +316,8 @@ export function buildRunView(cell: RunCell, worktreeStage: WorktreeStage, includ
           status: a.status,
           outcome: a.status === "settled" || a.status === "cancelled" ? a.outcome : undefined,
           verdict: a.status === "settled" ? a.verdict : undefined,
+          contentVerdict: a.status === "settled" ? a.contentVerdict : undefined,
+          structuredStatus: a.status === "settled" ? a.structuredStatus : undefined,
           result: a.status === "settled" ? a.result : undefined,
           binding: a.binding,
           codeRevision: a.codeRevision,
