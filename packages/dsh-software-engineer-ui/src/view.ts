@@ -172,10 +172,10 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
         ? snap.activeScopes.map((l) => `<li class="bandRow"><code>${escapeHtml(l.role)}</code><span class="artifactPath">${escapeHtml(l.scope)}</span></li>`).join("")
         : "";
       parts.push(
-        `<section class="accordionCard"><button type="button" class="accordionTrigger" data-action="toggle-locks" aria-expanded="${expanded ? "true" : "false"}" aria-controls="${lockPanelId}"><span>${label("activeLocks")} (${snap.activeScopes.length})</span>${glyphSpan(expanded ? "▾" : "▸")}</button>${expanded ? `<ul id="${lockPanelId}" class="accordionList">${lockRows}</ul>` : ""}</section>`
+        `<section class="accordionCard"><button type="button" class="accordionTrigger" data-action="toggle-locks" aria-expanded="${expanded ? "true" : "false"}" aria-controls="${lockPanelId}"><span>${label("activeLocks")} (${snap.activeScopes.length})</span>${glyphSpan(expanded ? "▾" : "▸")}</button><ul id="${lockPanelId}" class="accordionList"${expanded ? "" : " hidden"}>${lockRows}</ul></section>`
       );
     }
-    return parts.join("");
+    return parts.join("") || `<section class="emptyState graphSpanFull" role="status"><p class="alertDetail">${label("preparing")}</p></section>`;
   }
 
   function renderArtifactsBody(vm: UiViewModel): string {
@@ -220,6 +220,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       return `<button type="button" role="tab" id="${tabId(tab)}" aria-controls="${panelIdForTab(tab)}" tabindex="${selected ? "0" : "-1"}" class="tabButton${selected ? " tabButtonActive" : ""}" aria-selected="${selected ? "true" : "false"}" data-action="select-tab" data-tab="${tab}">${escapeHtml(tabLabels[tab])}</button>`;
     })
     .join("");
+  const inactiveTab = vm.activeTab === "Status" ? "Artifacts" : "Status";
   const activeContent = vm.activeTab === "Status" ? renderStatusBody(vm) : renderArtifactsBody(vm);
   const bodyCls = `body${vm.layout === "split-column" ? " bodySplit" : ""}${vm.bodyPresence === "Inert" ? " bodyInert" : ""}`;
   const snap = vm.remote.tag === "Ready" ? vm.remote.snapshot : null;
@@ -238,8 +239,9 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       <button type="button" class="guideTrigger" data-action="open-guide" data-focus-target="guide-trigger" aria-keyshortcuts="?" aria-haspopup="dialog">${label("commandGuide")} <kbd class="kbd" aria-hidden="true">?</kbd></button>
     </div>
   </header>
-  <nav class="tabBar" role="tablist" aria-label="${label("operatorViews")}"${vm.guideModalPresence === "Foreground" ? " inert" : ""}>${tabs}</nav>
-  <main id="${panelIdForTab(vm.activeTab)}" role="tabpanel" aria-labelledby="${tabId(vm.activeTab)}" tabindex="0" class="${bodyCls}"${vm.bodyPresence === "Inert" ? " inert" : ""}>${vm.freshnessBanner ? `<div class="alert alertWarning graphSpanFull" role="status"><div class="staleRow"><p class="alertTitle">${glyphSpan("▲")} ${escapeHtml(vm.freshnessBanner)}</p><button type="button" class="retryButton" data-action="retry-fetch">${label("refresh")}</button></div><p class="alertDetail">${label("staleDetail")}</p></div>` : ""}${activeContent}</main>
+  <div class="tabBar" role="tablist" aria-label="${label("operatorViews")}"${vm.guideModalPresence === "Foreground" ? " inert" : ""}>${tabs}</div>
+  <div id="${panelIdForTab(vm.activeTab)}" role="tabpanel" aria-labelledby="${tabId(vm.activeTab)}" tabindex="0" class="${bodyCls}"${vm.bodyPresence === "Inert" ? " inert" : ""}>${vm.freshnessBanner ? `<div class="alert alertWarning graphSpanFull" role="status"><div class="staleRow"><p class="alertTitle">${glyphSpan("▲")} ${escapeHtml(vm.freshnessBanner)}</p><button type="button" class="retryButton" data-action="retry-fetch">${label("refresh")}</button></div><p class="alertDetail">${label("staleDetail")}</p></div>` : ""}${activeContent}</div>
+  <div id="${panelIdForTab(inactiveTab)}" role="tabpanel" aria-labelledby="${tabId(inactiveTab)}" hidden></div>
   ${modal}
   <div class="liveRegion" aria-live="polite" aria-atomic="true" role="status">${vm.copyAnnouncement ? escapeHtml(vm.copyAnnouncement) : ""}</div>
 </section>`;

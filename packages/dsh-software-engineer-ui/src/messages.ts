@@ -2,7 +2,8 @@
 export const VIEW_MESSAGES = {
   en: {
     overview: "Workflow", files: "Files", filterFiles: "Filter files by name or path", noMatches: "No matching files.",
-    loading: "Loading workflow state…", empty: "No active workflow in this session.",
+    loading: "Loading workflow state…", empty: "No active workflow in this session. Open the prompt guide for examples to use in chat.",
+    preparing: "Waiting for workflow activity…",
     commandGuide: "Prompt guide", closeGuide: "Close prompt guide", monitor: "Software Engineer Workflow Monitor",
     guideIntro: "Examples for chat. Copying does not send anything. Replace invoice-currencies with your project slug and edit the request.",
     guideContext: "Save project context without changing code.", guideExecute: "Research and design a solution for review.",
@@ -41,7 +42,8 @@ export const VIEW_MESSAGES = {
   },
   zh: {
     overview: "工作流", files: "文件", filterFiles: "按名称或路径筛选文件", noMatches: "没有匹配的文件。",
-    loading: "正在加载工作流状态…", empty: "此会话中没有活动的工作流。",
+    loading: "正在加载工作流状态…", empty: "此会话中没有活动的工作流。打开提示词指南，查看可在聊天中使用的示例。",
+    preparing: "正在等待工作流活动…",
     commandGuide: "提示词指南", closeGuide: "关闭提示词指南", monitor: "软件工程师工作流监控",
     guideIntro: "聊天提示词示例。复制不会发送任何内容。请将 invoice-currencies 替换为项目标识并编辑需求。",
     guideContext: "保存项目上下文，不修改代码。", guideExecute: "调研并设计方案以供评审。",

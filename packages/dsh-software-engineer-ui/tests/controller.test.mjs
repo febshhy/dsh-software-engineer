@@ -188,7 +188,14 @@ test('selected unit shows its scope without claiming another units gate results'
   assert.match(c.renderHtml(), /src\/second.ts/);
   assert.match(c.renderHtml(), /Live gate results belong to U1/);
   assert.doesNotMatch(c.renderHtml(), /data-status="PASS"/);
+  const current = c.getState().remote.snapshot;
+  c.dispatch({ tag: 'StreamPush', snapshot: { ...current, sequence: 2 } });
+  assert.match(c.renderHtml(), /Live gate results belong to U1/);
+  c.dispatch({ tag: 'StreamPush', snapshot: { ...current, sequence: 3, handoffUnits: current.handoffUnits.slice(0, 1) } });
+  assert.match(c.renderHtml(), /data-status="PASS"/);
   c.handleAction('select-unit', { unit: 'U1' });
+  c.dispatch({ tag: 'StreamPush', snapshot: { ...current, runId: 'run-2' } });
+  assert.deepEqual(c.getState().selection, { tag: 'None' });
   assert.match(c.renderHtml(), /data-status="PASS"/);
   c.dispose();
 });
@@ -748,8 +755,11 @@ test('distributed browser entry complies with DSH conversation view lifecycle an
   const source = await readFile(new URL('../dist/client.js', import.meta.url), 'utf8');
   assert.match(source, /ctx\.sidebarRight\.openResource/);
   assert.match(source, /c\.dispose\(\); rpc\.dispose\(\)/);
-  assert.match(source, /@layer se-panel/);
+  assert.doesNotMatch(source, /@scope|@layer se-panel|require\(['"]@deepseek-ai\/dsh-client/);
   const css = await readFile(new URL('../src/view.module.css', import.meta.url), 'utf8');
+  assert.ok(source.includes(JSON.stringify(css)));
+  assert.match(css, /\[data-se-workflow\]\s*\{\s*--se-space-1:/);
+  assert.doesNotMatch(css, /var\(--ds(?!w-alias-)/);
   assert.match(css, /border:\s*0\.5px solid var\(--se-border-subtle\)/);
   assert.doesNotMatch(css, /border:\s*1px solid var\(--se-border-subtle\)/);
 });
@@ -892,4 +902,33 @@ test('host observer and cold-start RunJournal track lastSignOffRewindAtMs across
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('idle disconnection exposes Refresh and an unconfigured pipeline is not blank', async () => {
+  const rpc = controlledRpc();
+  const c = createUiController('session-1', { rpc });
+  rpc.requests[0].resolve(idleSnapshot);
+  await flush();
+  c.dispatch({ tag: 'StreamDropped' });
+  assert.match(c.renderHtml(), /data-action="retry-fetch"/);
+  c.dispatch({ tag: 'StreamPush', snapshot });
+  assert.doesNotMatch(c.renderHtml(), /data-action="retry-fetch"/);
+  assert.ok(c.renderHtml().includes(VIEW_MESSAGES.en.preparing));
+  c.dispose();
+});
+
+test('both workflow tabs have panel targets, with only the selected panel exposed', () => {
+  const c = createUiController('session-1', {});
+  for (const tab of ['Status', 'Artifacts']) {
+    c.handleAction('select-tab', { tab });
+    const html = c.renderHtml();
+    const targets = [...html.matchAll(/role="tab" id="([^"]+)" aria-controls="([^"]+)"[^>]+aria-selected="(true|false)"/g)];
+    assert.equal(targets.length, 2);
+    for (const [, id, panel, selected] of targets) {
+      const tag = html.match(new RegExp(`<div id="${panel}" role="tabpanel" aria-labelledby="${id}"[^>]*>`));
+      assert.ok(tag);
+      assert.equal(tag[0].includes(' hidden'), selected === 'false');
+    }
+  }
+  c.dispose();
 });
