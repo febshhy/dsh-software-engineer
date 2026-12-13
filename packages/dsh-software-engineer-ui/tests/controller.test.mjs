@@ -755,8 +755,11 @@ test('distributed browser entry complies with DSH conversation view lifecycle an
   const source = await readFile(new URL('../dist/client.js', import.meta.url), 'utf8');
   assert.match(source, /ctx\.sidebarRight\.openResource/);
   assert.match(source, /c\.dispose\(\); rpc\.dispose\(\)/);
-  assert.match(source, /@layer se-panel/);
+  assert.doesNotMatch(source, /@scope|@layer se-panel|require\(['"]@deepseek-ai\/dsh-client/);
   const css = await readFile(new URL('../src/view.module.css', import.meta.url), 'utf8');
+  assert.ok(source.includes(JSON.stringify(css)));
+  assert.match(css, /\[data-se-workflow\]\s*\{\s*--se-space-1:/);
+  assert.doesNotMatch(css, /var\(--ds(?!w-alias-)/);
   assert.match(css, /border:\s*0\.5px solid var\(--se-border-subtle\)/);
   assert.doesNotMatch(css, /border:\s*1px solid var\(--se-border-subtle\)/);
 });
