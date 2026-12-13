@@ -2,7 +2,7 @@
 // React is provided by the Harness module table; no private Client imports.
 function createBrowserRpc() {
   const lifetime = new AbortController();
-  let subscribedOnce = false;
+  let afterSnapshot;
   const load = async (sessionId, signal = lifetime.signal) => {
     const signals = [signal, lifetime.signal, AbortSignal.timeout(10000)];
     const response = await fetch(`/api/software-engineer/snapshot?sessionId=${encodeURIComponent(sessionId)}`, {
@@ -19,39 +19,49 @@ function createBrowserRpc() {
   };
   return {
     dispose: () => lifetime.abort(),
-    fetchSnapshot: (sessionId, signal) => load(sessionId, signal),
-    subscribe(sessionId, onEvent, onDrop) {
+    async fetchSnapshot(sessionId, signal) {
+      const schedule = afterSnapshot;
+      const raw = await load(sessionId, signal);
+      if (!signal?.aborted && schedule === afterSnapshot) schedule?.(raw);
+      return raw;
+    },
+    subscribe(sessionId, onEvent, onDrop, fetching) {
       const abort = new AbortController();
       let timer;
       let failures = 0;
-      const isResume = subscribedOnce;
-      subscribedOnce = true;
-      const nextDelay = () => {
-        if (failures === 0) return 2000;
+      const nextDelay = raw => {
+        if (failures === 0) return raw?.stateTag === 'Idle' ? 15000 : 2000;
         const base = Math.min(30000, 2000 * Math.pow(2, failures));
         const jitter = 0.85 + Math.random() * 0.3;
         return Math.round(base * jitter);
       };
       const tick = async () => {
-        let stopPolling = false;
+        let raw;
         try {
-          onEvent(await load(sessionId, abort.signal));
+          raw = await load(sessionId, abort.signal);
+          onEvent(raw);
           failures = 0;
         } catch (error) {
           if (!abort.signal.aborted && !lifetime.signal.aborted) {
             failures += 1;
             onDrop();
-            if (error && (error.status === 401 || error.status === 403)) stopPolling = true;
+            if (error && (error.status === 401 || error.status === 403)) return;
           }
         }
-        if (!stopPolling && !abort.signal.aborted && !lifetime.signal.aborted) {
-          timer = setTimeout(tick, nextDelay());
-        }
+        schedule(raw);
       };
-      // Initial mount fetch is owned by the controller; Foreground resume fetches immediately.
-      if (isResume) void tick();
-      else timer = setTimeout(tick, 2000);
-      return () => { abort.abort(); clearTimeout(timer); };
+      const schedule = raw => {
+        if (abort.signal.aborted || lifetime.signal.aborted) return;
+        clearTimeout(timer);
+        timer = setTimeout(tick, nextDelay(raw));
+      };
+      afterSnapshot = schedule;
+      if (!fetching) void tick();
+      return () => {
+        if (afterSnapshot === schedule) afterSnapshot = undefined;
+        abort.abort();
+        clearTimeout(timer);
+      };
     },
   };
 }
@@ -83,14 +93,13 @@ function applyBrowser(ctx, config) {
     const focusIdentity = React.useRef(null);
     const focusSelectedTab = React.useRef(false);
     const historyOpen = React.useRef(false);
-    const scrollPosition = React.useRef(0);
-    const graphScrollLeft = React.useRef(new Map());
+    const tabPositions = React.useRef(new Map());
     const lastHtmlRef = React.useRef('');
     const [controller, setController] = React.useState(null);
     const [html, setHtml] = React.useState('');
     const [feedback, setFeedback] = React.useState(null);
     const noticeToFeedback = notice => {
-      if (!notice || notice.tag === 'None') return null;
+      if (!notice || notice.tag === 'None' || notice.tag === 'CopyPending') return null;
       if (notice.tag === 'Copied') return { text: t('copied', 'Command copied. Paste it into chat; replace placeholders before sending.'), id: notice.noticeId };
       if (notice.tag === 'CopyFailed') return { text: t('copyFailed', 'Copy failed. Select and copy the command from the Guide.'), id: notice.noticeId };
       return { text: t('openFailed', 'Could not open this file in the sidebar viewer.'), id: notice.noticeId };
@@ -108,44 +117,54 @@ function applyBrowser(ctx, config) {
             catch { if (alive) c.dispatch({ tag: 'OpenResourceFailed', noticeId: `open-err-${performance.now()}` }); }
           },
         },
-        copyText: async text => {
-          try { await navigator.clipboard.writeText(text); }
-          catch { if (alive) c.dispatch({ tag: 'CopyFailed', noticeId: `copy-err-${performance.now()}` }); }
-        },
+        copyText: text => navigator.clipboard.writeText(text),
         focusTarget: target => {
           cancelAnimationFrame(focusFrame);
           focusFrame = requestAnimationFrame(() => {
             if (alive && root.current?.getClientRects().length) root.current.querySelector(`[data-focus-target="${target}"]`)?.focus();
           });
         },
-      }, { copyNoticeDurationMs: 5000, ...config });
+      }, { copyNoticeDurationMs: 5000, ...config, initialVisibility: document.hidden ? 'Hidden-Preserved' : 'Foreground' });
       setController(c);
       const initialHtml = renderOperatorPanelHtml({ ...c.getViewModel(), copyAnnouncement: null }, t, instanceId);
       lastHtmlRef.current = initialHtml;
       setHtml(initialHtml);
-      let previousTab = c.getViewModel().activeTab;
-      const off = c.subscribe(vm => {
+      tabPositions.current.clear();
+      historyOpen.current = false;
+      focusIdentity.current = null;
+      focusSelectedTab.current = false;
+      setFeedback(null);
+      const render = vm => {
         setFeedback(noticeToFeedback(vm.notice));
         const nextHtml = renderOperatorPanelHtml({ ...vm, copyAnnouncement: null }, t, instanceId);
         if (nextHtml === lastHtmlRef.current) return;
         lastHtmlRef.current = nextHtml;
-        scrollPosition.current = previousTab === vm.activeTab ? root.current?.querySelector('main')?.scrollTop ?? 0 : 0;
-        if (previousTab === vm.activeTab && root.current) {
+        const visibleTab = root.current?.querySelector('[role="tab"][aria-selected="true"]')?.dataset.tab;
+        focusSelectedTab.current = Boolean(visibleTab && visibleTab !== vm.activeTab);
+        if (visibleTab) {
+          const graphs = new Map();
           for (const el of root.current.querySelectorAll('[data-scroll-key]')) {
-            graphScrollLeft.current.set(el.dataset.scrollKey, el.scrollLeft);
+            graphs.set(el.dataset.scrollKey, el.scrollLeft);
           }
-        } else {
-          graphScrollLeft.current.clear();
+          tabPositions.current.set(visibleTab, { top: root.current.querySelector('main')?.scrollTop ?? 0, graphs });
         }
-        previousTab = vm.activeTab;
         const active = document.activeElement;
         const history = root.current?.querySelector('.workerHistory');
         if (history) historyOpen.current = history.open;
         focusIdentity.current = root.current?.contains(active)
           ? active.matches('main') ? 'main' : datasetKey(active) : null;
         setHtml(nextHtml);
-      });
-      return () => { alive = false; cancelAnimationFrame(focusFrame); off(); c.dispose(); rpc.dispose(); };
+      };
+      const off = c.subscribeViewModel(render);
+      const offLocale = ctx.locale.subscribe(() => render(c.getViewModel()));
+      const syncVisibility = () => c.dispatch({ tag: 'PanelVisibilityChanged', visibility: document.hidden ? 'Hidden-Preserved' : 'Foreground' });
+      document.addEventListener('visibilitychange', syncVisibility);
+      return () => {
+        alive = false;
+        document.removeEventListener('visibilitychange', syncVisibility);
+        cancelAnimationFrame(focusFrame);
+        offLocale(); off(); c.dispose(); rpc.dispose();
+      };
     }, [sessionId]);
     React.useEffect(() => {
       if (!controller || !root.current || typeof ResizeObserver === 'undefined') return;
@@ -165,12 +184,6 @@ function applyBrowser(ctx, config) {
       mq.addEventListener?.('change', sync, { signal: lifetime.signal });
       return () => lifetime.abort();
     }, [controller]);
-    React.useEffect(() => ctx.locale.subscribe(() => {
-      if (!controller) return;
-      const nextHtml = renderOperatorPanelHtml({ ...controller.getViewModel(), copyAnnouncement: null }, t, instanceId);
-      lastHtmlRef.current = nextHtml;
-      setHtml(nextHtml);
-    }), [controller]);
     React.useLayoutEffect(() => {
       const dialog = root.current?.querySelector('dialog');
       const lifetime = new AbortController();
@@ -195,10 +208,11 @@ function applyBrowser(ctx, config) {
       }
       focusIdentity.current = null;
       const body = root.current?.querySelector('main');
-      if (body) body.scrollTop = scrollPosition.current;
-      if (root.current) {
+      const position = tabPositions.current.get(selected?.dataset.tab);
+      if (body) body.scrollTop = position?.top ?? 0;
+      if (position && root.current) {
         for (const el of root.current.querySelectorAll('[data-scroll-key]')) {
-          const saved = graphScrollLeft.current.get(el.dataset.scrollKey);
+          const saved = position.graphs.get(el.dataset.scrollKey);
           if (typeof saved === 'number') el.scrollLeft = saved;
         }
       }
@@ -211,7 +225,6 @@ function applyBrowser(ctx, config) {
     const click = event => {
       const target = event.target.closest('[data-action]');
       if (!target || !root.current?.contains(target) || target.tagName === 'SELECT' || target.disabled) return;
-      if (target.dataset.action === 'select-tab') focusSelectedTab.current = true;
       controller?.handleAction(target.dataset.action, target.dataset);
     };
     const keyDown = event => {
@@ -223,10 +236,9 @@ function applyBrowser(ctx, config) {
         const start = tabs.indexOf(event.target.closest('[role="tab"]'));
         const ordered = [...tabs.slice(start + 1), ...tabs.slice(0, start + 1)];
         const match = ordered.find(item => item.textContent.toLowerCase().startsWith(event.key.toLowerCase()));
-        if (match) { event.preventDefault(); focusSelectedTab.current = true; controller.handleAction('select-tab', match.dataset); return; }
+        if (match) { event.preventDefault(); controller.handleAction('select-tab', match.dataset); return; }
       }
       if (event.key !== 'Escape' && event.key !== '?' && !event.target.closest('[role="tablist"]')) return;
-      if (event.target.closest('[role="tablist"]')) focusSelectedTab.current = true;
       if (controller.handleKeyDown(event.key)) event.preventDefault();
     };
     return h('div', { 'data-se-workflow': true, style: { height: '100%', minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' } },

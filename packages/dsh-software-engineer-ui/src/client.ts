@@ -22,11 +22,12 @@ export interface SidebarRightLike {
 
 export interface ClientRpcLike {
   fetchSnapshot(sessionId: string, signal?: AbortSignal): Promise<unknown>;
-  subscribe(sessionId: string, onEvent: (raw: unknown) => void, onDrop: () => void): () => void;
+  subscribe(sessionId: string, onEvent: (raw: unknown) => void, onDrop: () => void, fetching?: boolean): () => void;
 }
 
 export interface ClientUiConfig {
   readonly defaultTab?: ActiveTab;
+  readonly initialVisibility?: UiState["panelVisibility"];
   readonly copyNoticeDurationMs?: number;
 }
 
@@ -41,7 +42,7 @@ export function createUiController(
   ports: {
     rpc?: ClientRpcLike;
     sidebarRight?: SidebarRightLike;
-    copyText?: (text: string) => void;
+    copyText?: (text: string) => void | Promise<void>;
     focusTarget?: (target: "guide-modal" | "guide-trigger") => void;
     setTimer?: (ms: number, fn: () => void) => () => void;
   },
@@ -59,9 +60,11 @@ export function createUiController(
     previous?.controller.abort();
   };
   const listeners = new Set<(vm: UiViewModel, html: string) => void>();
+  const viewListeners = new Set<(vm: UiViewModel) => void>();
 
   const initial = createInitialUiState(sessionId, nextId("req"), {
     ...(config?.defaultTab ? { defaultTab: config.defaultTab } : {}),
+    ...(config?.initialVisibility ? { panelVisibility: config.initialVisibility } : {}),
   });
   let state: UiState = initial.state;
   let cachedVm: UiViewModel = deriveViewModel(state);
@@ -79,6 +82,7 @@ export function createUiController(
   };
 
   const notify = () => {
+    for (const listener of viewListeners) listener(cachedVm);
     if (listeners.size === 0) return;
     const html = getHtml();
     for (const listener of listeners) listener(cachedVm, html);
@@ -106,7 +110,8 @@ export function createUiController(
             if (parsed.ok) dispatch({ tag: "StreamPush", snapshot: parsed.value });
             else dispatch({ tag: "StreamDropped" });
           },
-          () => { if (isCurrent()) dispatch({ tag: "StreamDropped" }); }
+          () => { if (isCurrent()) dispatch({ tag: "StreamDropped" }); },
+          state.remote.tag === "Loading"
         );
         entry.dispose = dispose;
         if (!isCurrent()) dispose();
@@ -117,7 +122,7 @@ export function createUiController(
   const runEffect = (fx: UiEffect) => {
     switch (fx.tag) {
       case "FetchSnapshot": {
-        if (state.remote.tag !== "Loading" || state.remote.reqId !== fx.reqId) return;
+        if (state.panelVisibility !== "Foreground" || state.remote.tag !== "Loading" || state.remote.reqId !== fx.reqId) return;
         cancelFetch();
         if (!ports.rpc) {
           dispatch({ tag: "SnapshotErr", reqId: fx.reqId, reason: "Workflow connection is unavailable. Enable the Software Engineer UI host plugin, then refresh." });
@@ -145,9 +150,16 @@ export function createUiController(
         }
         break;
       }
-      case "CopyToClipboard":
-        ports.copyText?.(fx.text);
+      case "CopyToClipboard": {
+        const fail = () => dispatch({ tag: "CopyFailed", noticeId: fx.noticeId });
+        try {
+          if (!ports.copyText) fail();
+          else Promise.resolve(ports.copyText(fx.text)).then(
+            () => dispatch({ tag: "CopySucceeded", noticeId: fx.noticeId }), fail
+          );
+        } catch { fail(); }
         break;
+      }
       case "ScheduleCopyNoticeExpiry": {
         activeTimers.get(fx.key)?.();
         const ms = config?.copyNoticeDurationMs ?? 1500;
@@ -177,7 +189,7 @@ export function createUiController(
       if (!stateChanged && outcome.effects.length === 0) continue;
       if (stateChanged) {
         state = outcome.state;
-        if (activeFetch && (state.remote.tag !== "Loading" || state.remote.reqId !== activeFetch.reqId)) cancelFetch();
+        if (activeFetch && (state.panelVisibility !== "Foreground" || state.remote.tag !== "Loading" || state.remote.reqId !== activeFetch.reqId)) cancelFetch();
         cachedVm = deriveViewModel(state);
         cachedHtml = null;
         dirty = true;
@@ -241,6 +253,10 @@ export function createUiController(
     dispatch,
     handleKeyDown,
     handleAction,
+    subscribeViewModel(listener: (vm: UiViewModel) => void): () => void {
+      viewListeners.add(listener);
+      return () => { viewListeners.delete(listener); };
+    },
     subscribe(listener: (vm: UiViewModel, html: string) => void): () => void {
       listeners.add(listener);
       return () => {
@@ -258,6 +274,7 @@ export function createUiController(
       activeSubs.clear();
       for (const entry of subscriptions) entry.dispose();
       listeners.clear();
+      viewListeners.clear();
     },
   };
 }

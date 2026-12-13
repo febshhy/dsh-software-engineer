@@ -22,6 +22,10 @@ import {
   configureBandResult,
   resolveImplUnitStep,
   retryRejectedResearchDecision,
+  rewindPipelineDecision,
+  checkWaveComplete,
+  isPipelinePlan,
+  type AttemptEvidence,
   parseClosingResult,
   validateRoleArtifact,
   type PipelinePlan,
@@ -237,6 +241,12 @@ test("Conformance C1: Full W0-W4 band topology (all 14 bands), rewind laws, sign
   state = stepOk(state, { tag: "AdvanceWave", wave: 3 });
   state = stepOk(state, { tag: "EnterWaitingSignOff" });
   assert.equal(state.tag, "WaitingSignOff");
+  const w4 = stepOk(state, { tag: "AdvanceWave", wave: 4 }, "trigger");
+  const completed = stepPlugin(w4, { tag: "EnterWaitingSignOff" }, { worktreeStage: "trigger" });
+  assert.ok(completed.ok);
+  assert.deepEqual(completed.value.state, { tag: "Idle" });
+  assert.deepEqual(completed.value.effects, [{ tag: "ReleaseSlot", slotDir: ".wave/c1" }]);
+  assert.equal(stepOk(w4, { tag: "EnterWaitingSignOff" }, "all").tag, "WaitingSignOff");
   stepErr(state, { tag: "StartImplUnit", slotDir: ".wave/c1", unitId: "U1", requiredGates: ["GATE_BEH"], continuation: "Final", verificationTier: "pbt_fuzz" });
 });
 
@@ -791,9 +801,11 @@ test("Conformance C11: UI core parser, true reducer immutability, monotonic sequ
   assert.ok(switched.effects.some((e) => e.tag === "FetchSnapshot" && e.sessionId === "sess-2"));
 
   // CopyCommand / CopyNoticeExpired + keyboard/action mapping + view model
-  const copied = stepUi(stale, { tag: "CopyCommand", noticeId: "n1", label: "IMPL", text: "IMPL slot .01.impl" });
+  const pending = stepUi(stale, { tag: "CopyCommand", noticeId: "n1", label: "IMPL", text: "IMPL slot .01.impl" });
+  assert.equal(deriveViewModel(pending.state).copyAnnouncement, null);
+  assert.deepEqual(pending.effects, [{ tag: "CopyToClipboard", text: "IMPL slot .01.impl", noticeId: "n1" }]);
+  const copied = stepUi(pending.state, { tag: "CopySucceeded", noticeId: "n1" });
   assert.equal(copied.state.copyNotice.tag, "Copied");
-  assert.ok(copied.effects.some((e) => e.tag === "CopyToClipboard"));
   const expired = stepUi(copied.state, { tag: "CopyNoticeExpired", noticeId: "n1" }).state;
   assert.equal(expired.copyNotice.tag, "None");
 
@@ -892,7 +904,7 @@ test("Conformance C12: Graph projection, failure summary, config parser, state e
 
   // 2. core.config: parseGuardConfig boundaries + checkWorktreeStage
   const defCfg = parseGuardConfig(null);
-  assert.equal(defCfg.worktreeStage, "all");
+  assert.equal(defCfg.worktreeStage, "trigger");
   assert.equal(defCfg.preserveDesignCache, false);
   const arrCfg = parseGuardConfig([]);
   assert.deepEqual(arrCfg, defCfg);
@@ -920,7 +932,7 @@ test("Conformance C12: Graph projection, failure summary, config parser, state e
   assert.equal(negCfg.maxOpenAiPayloadBytes, defCfg.maxOpenAiPayloadBytes);
   assert.equal(negCfg.pollCooldownMs, defCfg.pollCooldownMs);
   assert.equal(negCfg.minWaitTimeoutMs, defCfg.minWaitTimeoutMs);
-  assert.equal(negCfg.worktreeStage, "all");
+  assert.equal(negCfg.worktreeStage, "trigger");
   assert.equal(negCfg.preserveDesignCache, false);
   assert.equal(parseWorktreeStage("impl"), "impl");
   assert.equal(checkWorktreeStage(undefined, "StartPipeline"), null);
@@ -1126,6 +1138,103 @@ test("Conformance C12: Graph projection, failure summary, config parser, state e
   }
 });
 
+function rewindFixture() {
+  const plan: PipelinePlan = {};
+  const attempts: Record<string, AttemptEvidence> = {};
+  function band(name: keyof PipelinePlan, role: WorkerRole, edges: Record<string, string[]>, contentVerdict = "PASS") {
+    const nodes = Object.entries(edges).map(([nodeId, dependsOn]) => ({ nodeId, role, dependsOn }));
+    plan[name] = { nodes, completed: true };
+    for (const node of nodes) attempts[node.nodeId] = {
+      nodeId: node.nodeId, role, phaseKey: `pipeline:0:${role.slice(0, 2)}`, status: "settled", result: "done", verdict: "PASS", contentVerdict,
+    };
+  }
+  band("Ci", "W0.Ci", { C1: [], C2: [], C3: [] });
+  band("RCi", "W0.RCi", { RC1: ["C1"], RC2: ["C2"], RC3: ["C3"] });
+  band("REFS", "W0.REFS", { refs: ["RC1", "RC2", "RC3"] });
+  band("RSi", "W0.RSi", { rs: ["refs", "RC1", "RC2", "RC3"] });
+  band("DESIGN_CORE", "W1.DESIGN_CORE", { core: ["rs"] });
+  band("FVi", "W2.FVi", { fv1: ["core"], fv2: ["core"] }, "PROVED");
+  band("APP_DESIGN", "W2.APP_DESIGN", { app: ["core", "fv1", "fv2"] });
+  band("Si", "W2.Si", { s1: ["app"], s2: ["app"] });
+  band("HARNESS", "W2.HARNESS", { perf: ["s1"], fitness: ["s2"] });
+  band("AFVi", "W3.AFVi", { afv: ["s1", "s2"] }, "PROVED");
+  band("Pi", "W3.Pi", { p1: ["app"], p2: ["app"] });
+  band("REVIEW", "W3.REVIEW", { review: ["p1", "p2"] });
+  return { plan, attempts };
+}
+
+test("Selective rewind validates target identity and preserves only verified independent research", () => {
+  const { plan, attempts } = rewindFixture();
+  const input = { tag: "RewindPipeline", wave: 0, reason: "incorrect C1 source" };
+  for (const affectedNodeIds of [[], ["C1", "C1"], ["../C1"], "C1", Array.from({ length: 129 }, (_, i) => `C${i}`)]) {
+    assert.equal(parsePluginInput({ ...input, affectedNodeIds }).ok, false);
+  }
+  const selective = { ...input, affectedNodeIds: ["C1"] };
+  assert.deepEqual(parsePluginInput(selective), { ok: true, value: selective });
+  assert.deepEqual(rewindPipelineDecision(plan, 0, undefined, attempts, 0, () => true), { ok: true, value: {} });
+  assert.equal(rewindPipelineDecision(plan, 0, ["app"], attempts, 0, () => true).ok, false);
+  const result = rewindPipelineDecision(plan, 0, ["C1"], attempts, 0, id => id !== "C3");
+  assert.ok(result.ok);
+  assert.deepEqual(result.value.Ci?.reusedNodeIds, ["C2"]);
+  assert.deepEqual(result.value.RCi?.reusedNodeIds, ["RC2"]);
+  assert.equal(result.value.REFS, undefined);
+  assert.equal(result.value.DESIGN_CORE, undefined);
+  assert.ok(isPipelinePlan(JSON.parse(JSON.stringify(result.value))));
+  assert.equal(isPipelinePlan({ Ci: { ...result.value.Ci, reusedNodeIds: ["RC2"] } }), false);
+  assert.equal(plan.Ci?.completed, true);
+  const current = "pipeline:1:W0";
+  assert.equal(completeBandDecision(result.value, 0, "Ci", attempts, current, 1).ok, false);
+  const redone = { ...attempts, fresh1: { ...attempts.C1!, phaseKey: current }, fresh3: { ...attempts.C3!, phaseKey: current } };
+  const finished = completeBandDecision(result.value, 0, "Ci", redone, current, 1);
+  assert.ok(finished.ok);
+  assert.equal(completeBandDecision(finished.value, 0, "RCi", redone, current, 1).ok, false);
+  const reviewOnly = rewindPipelineDecision(plan, 0, ["RC2"], attempts, 0, () => true);
+  assert.ok(reviewOnly.ok);
+  const failed = { ...attempts, failed: { ...attempts.RC2!, phaseKey: current, contentVerdict: "FAIL" } };
+  const retry = retryRejectedResearchDecision(reviewOnly.value, 0, failed, current, "C2", "failed");
+  assert.ok(retry.ok);
+  assert.deepEqual(retry.value.pipelinePlan.Ci?.reusedNodeIds, ["C1", "C3"]);
+  assert.equal(completeBandDecision(retry.value.pipelinePlan, 0, "Ci", failed, current, 1).ok, false);
+});
+
+test("Selective rewind propagates proof changes and still requires fresh W3 and PROVED evidence", () => {
+  const { plan, attempts } = rewindFixture();
+  const staleDesign = rewindPipelineDecision(plan, 2, ["s1"], attempts, 0, id => id !== "core");
+  assert.ok(staleDesign.ok);
+  assert.equal(staleDesign.value.FVi, undefined);
+  const rerun = rewindPipelineDecision(plan, 2, ["fv1"], attempts, 0, () => true);
+  assert.ok(rerun.ok);
+  assert.deepEqual(rerun.value.FVi?.reusedNodeIds, ["fv2"]);
+  assert.deepEqual(rerun.value.APP_DESIGN?.reusedNodeIds, []);
+  assert.deepEqual(rerun.value.Si?.reusedNodeIds, []);
+  assert.equal(checkWaveComplete(rerun.value, 2).ok, false);
+  assert.equal(rerun.value.Pi, undefined);
+  const localized = rewindPipelineDecision(plan, 2, ["s1"], attempts, 0, () => true);
+  assert.ok(localized.ok);
+  assert.equal(localized.value.FVi?.completed, true);
+  assert.deepEqual(localized.value.Si?.reusedNodeIds, ["s2"]);
+  assert.equal(localized.value.HARNESS?.completed, false);
+  const review = { ...plan, FVi: localized.value.FVi!, REVIEW: { ...plan.REVIEW!, completed: false } };
+  const phase = "pipeline:1:W3";
+  const reviewAttempts = { ...attempts, freshReview: { ...attempts.review!, phaseKey: phase } };
+  assert.equal(completeBandDecision(review, 3, "REVIEW", reviewAttempts, phase, 1).ok, false, "old AFVi must not pass");
+  const fresh = { ...reviewAttempts, freshProof: { ...attempts.afv!, phaseKey: phase } };
+  assert.equal(completeBandDecision(review, 3, "REVIEW", fresh, phase, 1).ok, true);
+  for (const stale of [{ invalidated: true }, { contentVerdict: "COUNTEREXAMPLE" }, { contentVerdict: "UNVERIFIED" }, { result: "failed" }]) {
+    const changed = { ...fresh, latest: { ...attempts.fv2!, ...stale } };
+    assert.equal(completeBandDecision(review, 3, "REVIEW", changed, phase, 1).ok, false);
+    const rejected = rewindPipelineDecision(plan, 2, ["s1"], changed, 0, () => true);
+    assert.ok(rejected.ok);
+    assert.deepEqual(rejected.value.FVi?.reusedNodeIds, ["fv1"]);
+    assert.equal(rejected.value.APP_DESIGN?.completed, false);
+  }
+  plan.APP_DESIGN!.nodes[0]!.dependsOn = [];
+  const ambiguous = rewindPipelineDecision(plan, 2, ["s1"], attempts, 0, () => true);
+  assert.ok(ambiguous.ok);
+  assert.equal(ambiguous.value.APP_DESIGN?.completed, false);
+  assert.deepEqual(ambiguous.value.Si?.reusedNodeIds, []);
+});
+
 test("Conformance C13: Pure band/retry/handoff decisions, unified UI notice lifecycle, and UI graph invariants", () => {
   // 1. completeBandDecision: band ordering, formal PROVED gate on REVIEW, and verdict checks
   const plan0 = configureBandResult({}, 0, {
@@ -1239,7 +1348,8 @@ test("Conformance C13: Pure band/retry/handoff decisions, unified UI notice life
 
   // 4. Unified UI notice lifecycle (CopyFailed / OpenResourceFailed -> CopyNoticeExpired)
   const ui0 = createInitialUiState("sess-c13", "req-1").state;
-  const copyFail = stepUi(ui0, { tag: "CopyFailed", noticeId: "n-fail-1" });
+  const copying = stepUi(ui0, { tag: "CopyCommand", noticeId: "n-fail-1", label: "GO", text: "GO" });
+  const copyFail = stepUi(copying.state, { tag: "CopyFailed", noticeId: "n-fail-1" });
   assert.equal(copyFail.state.copyNotice.tag, "CopyFailed");
   assert.equal(copyFail.effects.some((e) => e.tag === "ScheduleCopyNoticeExpiry" && e.noticeId === "n-fail-1"), true);
   assert.match(deriveViewModel(copyFail.state).copyAnnouncement ?? "", /Copy failed/i);

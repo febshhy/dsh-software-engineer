@@ -1,4 +1,5 @@
 import path from "node:path";
+import { cleanupTarget } from "./core.config.js";
 import {
   assertNever,
   HANDOFF_FILE_PATTERN,
@@ -227,8 +228,8 @@ export function evaluatePreToolPure(
         coordinator &&
         call.operation === "delete" &&
         slot &&
-        target === slot &&
-        exactShellPath(call.targetPath, oracle) === slot
+        target === cleanupTarget(slot, config?.preserveDesignCache) &&
+        exactShellPath(call.targetPath, oracle) === target
       ) {
         return { kind: "allow" };
       }
@@ -371,7 +372,7 @@ export function evaluatePreStep(
   return { kind: "allow" };
 }
 
-export function evaluateStop(state: PluginState, slotDirExists: boolean): StopDecision {
+export function evaluateStop(state: PluginState, cleanupTargetExists: boolean, preserveDesignCache = false): StopDecision {
   switch (state.tag) {
     case "Idle":
     case "Pipeline":
@@ -393,10 +394,11 @@ export function evaluateStop(state: PluginState, slotDirExists: boolean): StopDe
           reason: `Cannot stop in Impl Mode (${state.activeUnit}): COMMIT_${state.activeUnit} has not completed.`,
         };
       }
-      if (state.continuation === "Final" && slotDirExists) {
+      if (state.continuation === "Final" && cleanupTargetExists) {
+        const target = cleanupTarget(state.slotDir, preserveDesignCache);
         return {
           kind: "block",
-          reason: `Cannot stop in Impl Mode: terminal CLEANUP must delete '${state.slotDir}' after final commit.`,
+          reason: `Cannot stop in Impl Mode: terminal CLEANUP must delete only '${target}' then record CleanupCompleted.`,
         };
       }
       return { kind: "allow" };

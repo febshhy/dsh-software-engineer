@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import {
   ALL_GATES,
   ALL_WORKER_ROLES,
+  DEFAULT_WORKTREE_STAGE,
   STRATEGY_REGISTRY,
   VARIANT_REGISTRY,
   isExpectedWorkflowError,
@@ -19,7 +20,7 @@ import {
   type UserMessageLike,
 } from "./core.types.js";
 import { BAND_ORDER } from "./core.pipeline.js";
-import { parseGuardConfig } from "./core.config.js";
+import { cleanupTarget, parseGuardConfig } from "./core.config.js";
 import {
   canonicalizeWorkspacePath,
   evaluateCordisToolGuard,
@@ -55,7 +56,7 @@ const WORKFLOW_TRANSITION_PARAMETERS = {
   type: "object",
   properties: {
     tag: { type: "string", enum: tags },
-    runId: string("Exact active run ID from GetRun; omit only when starting a run from Idle or reading GetRun/ReadGraph."),
+    runId: string("Exact active run ID from GetRun. Omit for Idle starts and previews, GetRun and ReadGraph."),
     slotDir: string("Owned workspace-relative .wave/<slug> slot. Required when starting a run."),
     fileName: string("Exact numbered implementation handoff, e.g. .01.impl."),
     unitId: string("Unit ID from the validated handoff (migration for migration gates)."),
@@ -63,6 +64,10 @@ const WORKFLOW_TRANSITION_PARAMETERS = {
     attemptId: string("Exact attempt returned by PrepareWorker or PrepareRepair."),
     rejectionAttemptId: string("Recorded rejected RCi attempt authorizing the matching upstream research retry."),
     wave: { type: "integer", description: "Pipeline wave target for AdvanceWave/RewindPipeline." },
+    affectedNodeIds: {
+      type: "array", items: { type: "string" }, minItems: 1, maxItems: 128, uniqueItems: true,
+      description: "RewindPipeline only: changed nodes in the target wave for unchanged topology. Omit for a full rewind.",
+    },
     band: { type: "string", enum: [...BAND_ORDER] },
     nodes: {
       type: "array", items: {
@@ -138,7 +143,7 @@ function fields(value: unknown): Record<string, unknown> {
 
 export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
   const config = parseGuardConfig(rawConfig);
-  const worktreeStage = config.worktreeStage ?? "all";
+  const worktreeStage = config.worktreeStage ?? DEFAULT_WORKTREE_STAGE;
   const host = new WorkflowHost(ctx, worktreeStage, undefined, config.preserveDesignCache ?? false);
   const rootDir = packageRoot();
   const routeTable = ALL_WORKER_ROLES.map(role => {
@@ -153,10 +158,18 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
   const pollTimes = new Map<string, Map<string, number>>();
 
   ctx.inject(["systemPrompt"], promptCtx => {
-    const coordinatorPrompt = canonicalPrompt.coordinatorForStage(worktreeStage);
+    const idlePrompt = canonicalPrompt.idleForStage(worktreeStage);
+    const coordinatorPrompt = canonicalPrompt.coordinatorForStage(worktreeStage, config.preserveDesignCache ?? false);
     promptCtx.systemPrompt?.section({
       name: "dsh-software-engineer-coordinator", order: PROMPT_SECTION_ORDER, interpolate: false,
-      text: assemble => assemble?.agent && isDelegated(ctx, assemble.agent) ? "" : coordinatorPrompt,
+      text: assemble => {
+        if (!assemble?.agent) return idlePrompt;
+        if (isDelegated(ctx, assemble.agent)) return "";
+        const access = host.access(assemble.agent);
+        if (access && host.fault(access)) return 'Workflow journal unavailable. Retry workflow_transition({tag:"GetRun"}) once. If recovery fails, report the blocker and stop.';
+        if (access?.state.tag === "Halted") return 'Workflow halted. Inspect with GetRun; only Reset with the active runId on explicit request.';
+        return active(access) ? coordinatorPrompt : idlePrompt;
+      },
     });
     promptCtx.systemPrompt?.section({
       name: "dsh-software-engineer-worker", order: PROMPT_SECTION_ORDER, interpolate: false,
@@ -184,11 +197,12 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
     if (!agent) return exec.name === "workflow_transition" ? rejection("Workflow actions require an authenticated coordinator.") : undefined;
     try {
       const access = host.access(agent);
-      const workspace = access?.workspace ?? workspaceOf(ctx, agent);
-      const callerDirectory = workspaceOf(ctx, agent);
       const coordinator = access?.isRoot === true;
+      const callerDirectory = coordinator ? access.workspace : workspaceOf(ctx, agent);
+      const workspace = access?.workspace ?? callerDirectory;
       if (exec.name === "workflow_transition" && !coordinator) return rejection("Only the root coordinator can transition its workflow.");
-      if (access && host.fault(access)) return rejection(host.fault(access)!);
+      const fault = access && host.fault(access);
+      if (fault && !(coordinator && exec.name === "workflow_transition" && args.tag === "GetRun")) return rejection(fault);
       const now = Date.now();
       const timestamps = pollTimes.get(agent.id) ?? new Map<string, number>();
       const normalized = normalizeToolExecution(exec, raw => fs.existsSync(path.resolve(workspace, raw)),
@@ -253,12 +267,12 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       ctx.on("subagent/end", info => host.onEnd(info)),
       ctx.on("agent/pre-step", async (payload, next) => {
         const access = host.access(payload.agent);
+        if (!active(access)) return next();
         const modeViolation = normalExecutionViolation(payload.modelSelection);
         if (modeViolation) {
           payload.agent.inject?.(notice("Workflow rejected execution mode", modeViolation));
           return { kind: "reject" };
         }
-        if (!active(access)) return next();
         if (access.isRoot) {
           const routeViolation = host.bindRoute(access, payload.modelSelection);
           if (routeViolation) {
@@ -289,7 +303,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       ctx.on("llm/stream", async function* (options, next) {
         const agent = options.sessionId ? ctx.get("agents")?.get(options.sessionId) : undefined;
         const access = host.access(agent);
-        const violation = normalExecutionViolation(options) ?? (active(access) ? host.bindRoute(access, options) : undefined);
+        const violation = active(access) ? normalExecutionViolation(options) ?? host.bindRoute(access, options) : undefined;
         if (violation) throw new Error(`Workflow request rejected: ${violation}`);
         yield* next();
       }),
@@ -297,8 +311,9 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         const access = host.access(agent);
         if (!active(access) || !access.isRoot || host.fault(access) || host.isAwaiting(access) || !agent.steer) return;
         const state = access.state;
-        const exists = "slotDir" in state && fs.existsSync(path.resolve(access.workspace, state.slotDir, ...(config.preserveDesignCache ? ["scratchs"] : [])));
-        const decision = evaluateStop(state, exists);
+        const exists = state.tag === "Impl" && state.continuation === "Final" &&
+          fs.existsSync(path.resolve(access.workspace, cleanupTarget(state.slotDir, config.preserveDesignCache)));
+        const decision = evaluateStop(state, exists, config.preserveDesignCache);
         const previous = stopSteers.get(agent.id);
         const count = previous?.turn === turn ? previous.count : 0;
         if (decision.kind === "block" && count < MAX_STOP_STEERS_PER_TURN) {
@@ -308,12 +323,12 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         }
       }),
     ];
-    const READ_ONLY_TRANSITION_TAGS = new Set(["GetRun", "ReadGraph", "ReadHandoff"]);
+    const READ_ONLY_TRANSITION_TAGS = new Set(["ReadGraph", "ReadHandoff"]);
     const transitionTool: ToolDefinitionLike = {
       name: "workflow_transition",
       description: [
         "Advance the caller's owned workflow, prepare named workers, or read bounded graph and handoff data.",
-        "Read-only tags (parallel-safe): GetRun(), ReadGraph(runId?), ReadHandoff(runId?, slotDir, fileName, unitId?).",
+        "GetRun() reconciles workers and retries journal recovery; call separately. Parallel-safe reads: ReadGraph(), ReadHandoff(runId?, slotDir?, fileName, unitId?). From Idle, supply slotDir without runId to inspect an unclaimed handoff.",
         "Key mutating tags: StartPipeline(slotDir, verificationTier), ConfigureBand(runId, band, nodes), PrepareWorker(runId, nodeId, role, writeScope),",
         "RecordWorkerResult(runId, attemptId, status), CompleteBand(runId, band), AdvanceWave(runId, wave), RewindPipeline(runId, wave, reason),",
         "StartImplUnit(slotDir, fileName, unitId), PrepareRepair(runId, attemptId, writeScope), RecordGatePass/Fail(runId, epoch, gate, attemptId), RecordCommit(runId), CleanupCompleted(runId).",

@@ -116,7 +116,7 @@ export type PluginInput =
       readonly verificationTier: VerificationTier;
     }
   | { readonly tag: "AdvanceWave"; readonly wave: WaveNumber }
-  | ({ readonly tag: "RewindPipeline" } & PipelineRewind)
+  | ({ readonly tag: "RewindPipeline"; readonly affectedNodeIds?: readonly string[] } & PipelineRewind)
   | { readonly tag: "RecordPipelineFail"; readonly errorSig: string }
   | { readonly tag: "EnterWaitingSignOff" }
   | {

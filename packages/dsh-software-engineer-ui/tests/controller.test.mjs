@@ -57,6 +57,48 @@ test('artifact navigation is session-scoped and component encoded', () => {
   c.dispose();
 });
 
+test('only the latest confirmed clipboard write announces success', async () => {
+  const writes = [];
+  const c = createUiController('s', { copyText: () => {
+    const write = Promise.withResolvers();
+    writes.push(write);
+    return write.promise;
+  }});
+  const copy = label => c.handleAction('copy-command', { label, text: label });
+  copy('GO');
+  copy('REVISE');
+  assert.equal(c.getViewModel().copyAnnouncement, null);
+  writes[1].resolve();
+  await Promise.resolve();
+  assert.match(c.getViewModel().copyAnnouncement, /Copied REVISE/);
+  writes[0].reject(new Error('late failure'));
+  await Promise.resolve();
+  assert.match(c.getViewModel().copyAnnouncement, /Copied REVISE/);
+  copy('GO');
+  writes[2].reject(new Error('blocked'));
+  await Promise.resolve();
+  assert.match(c.getViewModel().copyAnnouncement, /Copy failed/);
+  c.dispose();
+});
+
+test('sign-off prioritizes existing wave evidence and omits the restart prompt', () => {
+  const c = createUiController('s', {});
+  const artifacts = [
+    { kind: 'review', exists: false, path: 'missing.md', wave: 3 },
+    { kind: 'review', exists: true, path: 'older.md', wave: 2 },
+    { kind: 'review', exists: true, path: 'current.md', wave: 3 },
+  ].map(a => ({ ...a, label: a.path }));
+  c.dispatch({ tag: 'StreamPush', snapshot: { ...snapshot, stateTag: 'WaitingSignOff', afterWave: 3, artifacts } });
+  c.handleAction('select-tab', { tab: 'Execute' });
+  const html = c.renderHtml();
+  assert.match(html, /data-path="current.md">Inspect Evidence<.*Copy GO.*Copy REVISE/);
+  assert.doesNotMatch(html, /data-text="EXECUTE/);
+  c.dispatch({ tag: 'StreamPush', snapshot: { ...snapshot, sequence: 2, stateTag: 'WaitingSignOff', afterWave: 4, artifacts } });
+  assert.match(c.renderHtml(), /No evidence available for this wave/);
+  assert.doesNotMatch(c.renderHtml(), /Inspect Evidence/);
+  c.dispose();
+});
+
 test('every workflow phase is navigable independently of clipboard actions', () => {
   const copied = [];
   const c = createUiController('session-1', { copyText: text => copied.push(text) });
@@ -644,6 +686,37 @@ test('empty state shows clickable lifecycle flow and wide panes activate split-c
   c.dispatch({ tag: 'PaneResized', width: 600 });
   assert.match(c.renderHtml(), /class="body bodySplit"/);
   c.dispose();
+});
+
+test('browser uses one visible request, slows idle polling, and refreshes once on resume', async () => {
+  const source = await readFile(new URL('../src/browser.js', import.meta.url), 'utf8');
+  const timers = new Map();
+  let calls = 0;
+  const rpc = vm.runInNewContext(`${source}\ncreateBrowserRpc()`, {
+    AbortController, AbortSignal,
+    fetch: async () => ({ ok: true, json: async () => ++calls === 1 ? idleSnapshot : snapshot }),
+    setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  });
+  const c = createUiController('session-1', { rpc }, { initialVisibility: 'Hidden-Preserved' });
+  const visible = show => c.dispatch({ tag: 'PanelVisibilityChanged', visibility: show ? 'Foreground' : 'Hidden-Preserved' });
+  const notifications = [];
+  c.subscribeViewModel((...args) => notifications.push(args.length));
+  await flush();
+  assert.equal(calls, 0);
+  visible(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 1);
+  assert.deepEqual([...timers.values()], [15000]);
+  visible(false);
+  assert.equal(timers.size, 0);
+  visible(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 2);
+  assert.deepEqual([...timers.values()], [2000]);
+  assert.ok(notifications.length && notifications.every(n => n === 1));
+  c.dispose(); rpc.dispose();
+  assert.equal(timers.size, 0);
 });
 
 test('distributed browser entry complies with DSH conversation view lifecycle and styling contracts', async () => {

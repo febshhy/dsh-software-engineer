@@ -556,6 +556,7 @@ async function main() {
       "packages/dsh-software-engineer-ui/package.json",
       "packages/dsh-software-engineer-ui/tests",
       "packages/dsh-software-engineer-ui/dist",
+      "packages/dsh-software-engineer-ui/src/browser.js",
       "packages/dsh-software-engineer-ui/src/view.module.css",
     ]) {
       const srcAsset = path.join(ROOT, relAsset);

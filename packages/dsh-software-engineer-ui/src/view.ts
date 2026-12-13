@@ -173,7 +173,8 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     const filesBody = relevant.length
       ? renderArtifactsList(relevant, true, snap?.lastSignOffRewindAtMs)
       : `<p class="alertDetail graphSpanFull">${label(snap ? "noPhaseFiles" : "awaitingFiles")}</p>`;
-    return intro + (showingStatus || vm.remote.tag === "Failed" || vm.remote.tag === "Loading" ? renderStatusBody(vm) : "") + filesHeading + filesBody;
+    if (showingStatus) return renderStatusBody(vm) + filesHeading + filesBody;
+    return intro + (vm.remote.tag === "Failed" || vm.remote.tag === "Loading" ? renderStatusBody(vm) : "") + filesHeading + filesBody;
   }
 
   function renderStatusBody(vm: UiViewModel): string {
@@ -192,10 +193,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     const parts: string[] = [];
     if (vm.alertBanner) {
       const cls = vm.alertBanner.tone === "danger" ? "alert alertDanger graphSpanFull" : vm.alertBanner.tone === "warning" ? "alert alertWarning graphSpanFull" : "alert graphSpanFull";
-      const jump = vm.alertBanner.actionArtifactPath
-        ? `<div><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(vm.alertBanner.actionArtifactPath)}">${label("inspectEvidence")}</button></div>`
-        : "";
-      parts.push(`<div class="${cls}" role="status"><p class="alertTitle">${glyphSpan(vm.alertBanner.glyph)} ${escapeHtml(vm.alertBanner.title)}</p><p class="alertDetail">${escapeHtml(vm.alertBanner.detail)}</p>${jump}</div>`);
+      parts.push(`<div class="${cls}" role="status"><p class="alertTitle">${glyphSpan(vm.alertBanner.glyph)} ${escapeHtml(vm.alertBanner.title)}</p><p class="alertDetail">${escapeHtml(vm.alertBanner.detail)}</p></div>`);
     }
     if (snap.stateTag === "Idle") {
       parts.push(renderLifecycleFlow(vm.activeTab, snap.stateTag, message));
@@ -273,6 +271,10 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
         : vm.headerBadge.tone === "active"
           ? "badge badgeActive"
           : "badge";
+  const evidence = vm.alertBanner?.actionArtifactPath
+    ? `<button type="button" class="commandChip" data-focus-key="signoff-evidence" data-action="open-artifact" data-path="${escapeHtml(vm.alertBanner.actionArtifactPath)}">${label("inspectEvidence")}</button>`
+    : vm.remote.tag === "Ready" && vm.remote.snapshot.stateTag === "WaitingSignOff"
+      ? `<span class="sectionMeta">${label("evidenceUnavailable")}</span>` : "";
   const chips = vm.commandStrip
     .map(
       (c) =>
@@ -314,7 +316,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       </div>
       <button type="button" class="iconButton" data-action="open-guide" data-focus-target="guide-trigger" aria-label="${label("openGuide")}" aria-haspopup="dialog">?</button>
     </div>
-    ${vm.remote.tag === "Ready" && vm.remote.snapshot.stateTag !== "Idle" ? `<div class="commandStrip" role="group" aria-label="${label("contextualCommands")}">${chips}</div>` : ""}
+    ${vm.remote.tag === "Ready" && vm.remote.snapshot.stateTag !== "Idle" ? `<div class="commandStrip" role="group" aria-label="${label("contextualCommands")}">${evidence}${chips}</div>` : ""}
   </header>
   <nav class="tabBar" role="tablist" aria-label="${label("operatorViews")}"${vm.guideModalPresence === "Foreground" ? " inert" : ""}>${tabs}</nav>
   <main id="${panelIdForTab(vm.activeTab)}" role="tabpanel" aria-labelledby="${tabId(vm.activeTab)}" tabindex="0" class="${bodyCls}"${vm.bodyPresence === "Inert" ? " inert" : ""}>${vm.freshnessBanner ? `<div class="alert alertWarning graphSpanFull" role="status"><div class="staleRow"><p class="alertTitle">${glyphSpan("▲")} ${escapeHtml(vm.freshnessBanner)}</p><button type="button" class="retryButton" data-action="retry-fetch">${label("refresh")}</button></div><p class="alertDetail">${label("staleDetail")}</p></div>` : ""}${showSummary ? renderRunSummary(vm, showingStatus) : ""}${activeContent}</main>

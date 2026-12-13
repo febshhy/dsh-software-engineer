@@ -1,6 +1,6 @@
 # Software Engineer
 
-Turn a software request into a reviewed design, working code, and verified commits in DeepSeek Harness.
+Turn a software request into a reviewed architecture and reusable implementation plan in DeepSeek Harness.
 
 ## Install
 
@@ -30,7 +30,13 @@ Or request changes before implementation:
 REVISE Use SQLite instead of PostgreSQL for local job persistence.
 ```
 
-Run end-to-end without pausing for design approval:
+The default `worktreeStage: trigger` stops after writing the design and handoff. `GO` authorizes the final design documents, not implementation. `CONTEXT` can run separately before `EXECUTE` with the same slug.
+
+In a new session, ask to implement the plan using `.wave/<slug>/`. Start with `ReadHandoff` (supply `slotDir`, `fileName` and optionally `unitId`, without a run ID). Consult the design, ADRs or research only for gaps or changed requirements. Ordinary assistance uses the Harness model settings and needs no reset, copying within the same worktree, mandatory gates, commit or cleanup. Active slots remain private until released.
+
+For localized revisions with unchanged dependencies, `RewindPipeline` accepts `affectedNodeIds` in the target wave. Omit it for a full rewind when the scope or topology changes. `GetRun` performs recovery and runs separately from parallel reads. In managed implementation, set `preserveDesignCache: true` to remove only `scratchs/` at terminal cleanup instead of the entire slot.
+
+Set `worktreeStage: impl` for managed implementation or `all` for end-to-end orchestration. To skip the design approval pause in either planning mode:
 
 ```text
 EXECUTE --auto report-export
@@ -99,12 +105,12 @@ done
 | :--- | :--- |
 | `CONTEXT <slug> <problem>` | Inspects the project without modifying code and saves planning context. |
 | `EXECUTE [<slug>] <problem>` | Researches, designs, and reviews the plan, then waits for `GO` or `REVISE`. |
-| `EXECUTE --auto [<slug>] <problem>` | Runs planning, implementation, verification, and commits without pausing. |
-| `GO` | Approves the reviewed design and proceeds to implementation. |
+| `EXECUTE --auto [<slug>] <problem>` | Skips the approval pause; still stops at handoff unless configured as `all`. |
+| `GO` | Approves the reviewed design and produces ADRs and the handoff. |
 | `REVISE <feedback>` | Rewinds from sign-off to incorporate review feedback before implementation. |
-| `IMPL <slug> [.01.impl]` | Implements a prepared handoff, runs verification, and commits changes. |
-| `ITERATE <change>` | Applies a scoped follow-up change to an existing project. |
-| `MIGRATION_MAP:` | Applies explicit file moves, renames, or deletions with behavior and security verification. |
+| `IMPL <slug> [.01.impl]` | Uses the prepared plan. Managed verification and commits require `impl` or `all`. |
+| `ITERATE <change>` | Managed follow-up (`impl` or `all`). |
+| `MIGRATION_MAP:` | Managed file moves, renames or deletions (`impl` or `all`). |
 
 ## Workflow UI
 

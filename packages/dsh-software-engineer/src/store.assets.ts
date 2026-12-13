@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  ALL_GATES,
   ALL_WORKER_ROLES,
   err,
   ok,
@@ -19,12 +20,20 @@ export type { WorkerRole, WorktreeStage };
 
 export interface CanonicalPrompt {
   readonly coordinator: string;
-  coordinatorForStage(stage: WorktreeStage): string;
+  idleForStage(stage: WorktreeStage): string;
+  coordinatorForStage(stage: WorktreeStage, preserveDesignCache?: boolean): string;
   workerForRole(role: WorkerRole): string;
 }
 
 const ROUTE_MARKER = "<!-- ROLE_ROUTE_ROWS -->";
-const MARKER_PATTERN = /^<!-- PROMPT:(COORDINATOR|COMMON|ROLE:([^:]+)):(BEGIN|END) -->$/;
+const MARKER_PATTERN = /^<!-- PROMPT:(IDLE|COORDINATOR|COMMON|POLICY:(?:CODE|TEST|GATE|WARM)|ROLE:([^:]+)):(BEGIN|END) -->$/;
+const WORKER_POLICIES: Readonly<Record<string, readonly WorkerRole[]>> = {
+  COMMON: ALL_WORKER_ROLES,
+  "POLICY:CODE": ["W2.HARNESS", "Ui.code", "Ui.repair.code", "Ui.repair.sec", "GATE_BEH"],
+  "POLICY:TEST": ["Ui.tests", "Ui.repair.code", "Ui.repair.sec", "GATE_BEH"],
+  "POLICY:GATE": ALL_GATES,
+  "POLICY:WARM": ["Ui.code", "Ui.repair.code"],
+};
 
 function splitSections(
   source: string
@@ -47,49 +56,36 @@ function splitSections(
   };
 }
 
+function renderIdle(source: string, stage: WorktreeStage): string {
+  const { preamble, sections } = splitSections(source);
+  const routes = sections.filter(({ heading }) => heading.split(" ").includes(stage));
+  return [preamble, `Stage: ${stage}.`, ...routes.map(({ body }) => body.slice(body.indexOf("\n") + 1))].join("\n");
+}
+
+// Keep the wire contract, not the worker's procedure or worked examples.
+function dispatchContract(role: string, lines: readonly string[]): string {
+  const inputs = lines.slice(0, lines.indexOf("TASK"))
+    .filter(line => /^[A-Z_0-9]+\s*:/.test(line) && !/^ROLE\s*:/.test(line));
+  const outputs = lines.slice(lines.findIndex(line => /^RETURN\b/.test(line)) + 1)
+    .flatMap(line => /^\s*(?!TASK_INPUTS:)([A-Z_0-9]+)\s*:/.exec(line)?.[1] ?? []);
+  const observe = lines.find(line => line.startsWith("EMIT OBSERVE:"));
+  return ["```text", `Dispatch: ${role}`, ...inputs, `Result fields: ${outputs.join(", ")}`, observe, "```"].filter(Boolean).join("\n");
+}
+
 function renderStageCoordinator(fullCoordinator: string, stage: WorktreeStage): string {
   if (stage === "all") return fullCoordinator;
   const { preamble, sections } = splitSections(fullCoordinator);
-  if (stage === "context") {
-    const keep = sections.filter(
-      ({ heading }) =>
-        heading === "Identity" || heading.startsWith("Multi-Worktree Split") || heading === "File Layout"
-    );
-    const step0 = sections.find(({ heading }) => heading.startsWith("Step 0"));
-    const subBlocks: string[] = [];
-    if (step0) {
-      for (const sub of step0.body.split(/\n(?=### )/)) {
-        if (sub.startsWith("### 0b.") || sub.startsWith("### 0c.")) subBlocks.push(sub.trimEnd());
-      }
-    }
-    const banner = [
-      "## Active Worktree Stage: `context`",
-      "",
-      "This worktree is scoped strictly to the **context** stage (human-generated or AI-generated `.wave/<CURRENT_NAME>/.context`).",
-      "- Inspect the repository (read-only) and author or validate `.wave/<CURRENT_NAME>/.context` using the Step 0c schema below.",
-      "- Do **not** start W0–W4 (`StartPipeline`), W5 (`StartImplUnit`), or edit permanent repository files here; the host enforces this boundary.",
-      "- Once `.wave/<CURRENT_NAME>/.context` is ready, instruct the user to copy it into their `trigger` worktree and run `EXECUTE`.",
-    ].join("\n");
-    const parts = [
-      preamble,
-      banner,
-      ...keep.map((s) => s.body),
-      ...(subBlocks.length > 0 ? ["## Step 0 — Context Preparation", ...subBlocks] : []),
-    ].filter(Boolean);
-    return `${parts.join("\n\n")}\n`;
-  }
   if (stage === "trigger") {
     const drop = (heading: string): boolean =>
       heading.startsWith("W5 ") ||
       heading.startsWith("Migration Mode") ||
-      heading === "Canonical Implementation Role Templates";
+      heading.startsWith("Completion —") ||
+      heading === "Implementation Dispatch Contracts";
     const banner = [
       "## Active Worktree Stage: `trigger`",
       "",
       "This worktree is scoped strictly to the **trigger** stage (W0–W4 design pipeline -> ADRs, harnesses, proofs, and `.wave/<CURRENT_NAME>/.NN.impl`).",
-      "- Reuse an existing human- or AI-generated `.wave/<CURRENT_NAME>/.context` if present; otherwise create it in Step 0c.",
-      "- Stop at W4 after `EnterWaitingSignOff` (`READY_FOR_IMPL`). Do **not** start W5 (`StartImplUnit`) here; the host enforces this boundary.",
-      "- After `READY_FOR_IMPL`, give the user the exact paths to copy into their `impl` worktree (`.wave/<CURRENT_NAME>/.NN.impl` plus any generated permanent `benchmarks/`, `fitness/`, `provness/`, `adr/`).",
+      "- W4 EnterWaitingSignOff releases the slot. Report artifact paths and stop; no managed W5, migration, commit or cleanup.",
     ].join("\n");
     const kept = sections.filter(({ heading }) => !drop(heading)).map((s) => s.body);
     return `${[preamble, banner, ...kept].filter(Boolean).join("\n\n")}\n`;
@@ -144,6 +140,7 @@ export function parseCanonicalPrompt(
         if (stack.pop() !== section) {
           return err(parseError(`Mismatched canonical prompt marker: ${section}`, "INVALID_PROMPT"));
         }
+        if (marker[2]) coordinatorLines.push(dispatchContract(marker[2], sections.get(section)!));
       }
       continue;
     }
@@ -158,14 +155,14 @@ export function parseCanonicalPrompt(
       continue;
     }
     sections.get(current)!.push(line);
-    if (stack[0] === "COORDINATOR") coordinatorLines.push(line);
+    if (current === "COORDINATOR") coordinatorLines.push(line);
   }
 
   if (stack.length !== 0) {
     return err(parseError(`Unclosed canonical prompt section: ${stack.at(-1)}`, "INVALID_PROMPT"));
   }
 
-  const required = ["COORDINATOR", "COMMON", ...ALL_WORKER_ROLES.map((role) => `ROLE:${role}`)];
+  const required = ["IDLE", "COORDINATOR", ...Object.keys(WORKER_POLICIES), ...ALL_WORKER_ROLES.map((role) => `ROLE:${role}`)];
   for (const section of required) {
     if (!sections.get(section)?.join("\n").trim()) {
       return err(parseError(`Missing or empty canonical prompt section: ${section}`, "INVALID_PROMPT"));
@@ -177,8 +174,11 @@ export function parseCanonicalPrompt(
     return err(parseError("Canonical coordinator requires exactly one route table marker", "INVALID_PROMPT"));
   }
 
-  const common = sections.get("COMMON")!.join("\n").trim();
-  if (/^ROLE\s*:/m.test(common) || common.includes(ROUTE_MARKER)) {
+  const policies = Object.entries(WORKER_POLICIES).map(([section, roles]) => ({
+    roles,
+    text: sections.get(section)!.join("\n").trim(),
+  }));
+  if (policies.some(({ text }) => /^ROLE\s*:/m.test(text) || text.includes(ROUTE_MARKER))) {
     return err(parseError("Shared worker contract contains dispatch syntax", "INVALID_PROMPT"));
   }
 
@@ -193,26 +193,37 @@ export function parseCanonicalPrompt(
       return err(parseError(`Invalid canonical role header: ${role}`, "INVALID_PROMPT"));
     }
     const instructions = template.replace(/^ROLE\s*:\s*.+$/gm, `Assigned role: ${role}`);
-    workers[role] = `${common}\n\n${instructions}\n`;
+    const prefix = policies.filter(policy => policy.roles.includes(role)).map(policy => policy.text);
+    workers[role] = [...prefix, instructions].join("\n\n") + "\n";
   }
 
   const fullCoordinator = `${coordinatorSource.replace(ROUTE_MARKER, () => routeTable)}\n`;
-  const stagePrompts: Readonly<Record<WorktreeStage, string>> = {
+  const idleSource = sections.get("IDLE")!.join("\n");
+  const idle = {
+    context: renderIdle(idleSource, "context"), trigger: renderIdle(idleSource, "trigger"),
+    impl: renderIdle(idleSource, "impl"), all: renderIdle(idleSource, "all"),
+  };
+  const stagePrompts = {
     all: fullCoordinator,
-    context: renderStageCoordinator(fullCoordinator, "context"),
+    context: idle.context,
     trigger: renderStageCoordinator(fullCoordinator, "trigger"),
     impl: renderStageCoordinator(fullCoordinator, "impl"),
   };
+  function coordinatorForStage(stage: WorktreeStage, preserveDesignCache = false): string {
+    if (!Object.hasOwn(stagePrompts, stage)) throw new Error(`Unknown worktree stage: ${stage}`);
+    return stagePrompts[stage].replace("<!-- CLEANUP_TARGET -->", preserveDesignCache
+      ? "preserveDesignCache=true: remove ONLY '.wave/<active-slot>/scratchs'; never delete the slot or retained documents."
+      : "preserveDesignCache=false: remove only '.wave/<active-slot>'.");
+  }
 
   return ok(
     Object.freeze({
-      coordinator: fullCoordinator,
-      coordinatorForStage(stage: WorktreeStage): string {
-        if (!Object.hasOwn(stagePrompts, stage)) {
-          throw new Error(`Unknown worktree stage: ${stage}`);
-        }
-        return stagePrompts[stage];
+      coordinator: coordinatorForStage("all"),
+      idleForStage(stage: WorktreeStage): string {
+        if (!Object.hasOwn(idle, stage)) throw new Error(`Unknown worktree stage: ${stage}`);
+        return idle[stage];
       },
+      coordinatorForStage,
       workerForRole(role: WorkerRole): string {
         if (!Object.hasOwn(workers, role)) {
           throw new Error(`Unknown worker role: ${role}`);

@@ -16,6 +16,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+export function cleanupTarget(slot: string, preserveDesignCache = false): string {
+  return preserveDesignCache ? `${slot}/scratchs` : slot;
+}
+
 export function parseWorktreeStage(raw: unknown): WorktreeStage {
   return typeof raw === "string" && VALID_WORKTREE_STAGES.has(raw)
     ? (raw as WorktreeStage)
@@ -91,7 +95,7 @@ export function checkWorktreeStage(stage: WorktreeStage | undefined, tag: string
   }
   if (stage === "trigger" && TRIGGER_STAGE_DENIED_TAGS.has(tag)) {
     return stageDeniedError(
-      "Worktree stage 'trigger' stops at W4 handoff/sign-off; copy .wave/<slot>/.NN.impl (and generated harnesses/ADRs/proofs) into an 'impl' worktree to run W5."
+      "Worktree stage 'trigger' stops at W4 handoff/sign-off; use ReadHandoff from Idle for ordinary work, or opt into 'impl' for managed W5."
     );
   }
   if (stage === "impl" && IMPL_STAGE_DENIED_TAGS.has(tag)) {

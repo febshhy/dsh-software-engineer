@@ -295,7 +295,7 @@ export function isExpectedWorkflowError(error: unknown): error is ExpectedWorkfl
 export const DEFAULT_MAX_OPENAI_PAYLOAD_BYTES = 600_000;
 export const DEFAULT_POLL_COOLDOWN_MS = 15_000;
 export const DEFAULT_MIN_WAIT_TIMEOUT_MS = 30_000;
-export const DEFAULT_WORKTREE_STAGE: WorktreeStage = "all";
+export const DEFAULT_WORKTREE_STAGE: WorktreeStage = "trigger";
 
 export const ALL_WORKTREE_STAGES: readonly WorktreeStage[] = [
   "all",

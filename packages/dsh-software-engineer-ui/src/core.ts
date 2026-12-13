@@ -112,6 +112,7 @@ export type StreamState =
   | { readonly tag: "Reconnecting"; readonly attempt: number };
 
 export type CopyNotice =
+  | { readonly tag: "CopyPending"; readonly noticeId: string; readonly label: string }
   | { readonly tag: "None" }
   | { readonly tag: "Copied"; readonly noticeId: string; readonly label: string }
   | { readonly tag: "CopyFailed"; readonly noticeId: string }
@@ -155,6 +156,7 @@ export type UiInput =
   | { readonly tag: "SnapshotErr"; readonly reqId: string; readonly reason: string }
   | { readonly tag: "StreamPush"; readonly snapshot: WorkflowUiSnapshot }
   | { readonly tag: "StreamDropped" }
+  | { readonly tag: "CopySucceeded"; readonly noticeId: string }
   | { readonly tag: "CopyFailed"; readonly noticeId: string }
   | { readonly tag: "OpenResourceFailed"; readonly noticeId: string }
   | { readonly tag: "CopyNoticeExpired"; readonly noticeId: string };
@@ -163,7 +165,7 @@ export type UiInput =
 
 export type UiEffect =
   | { readonly tag: "FetchSnapshot"; readonly key: "fetch-snapshot"; readonly sessionId: string; readonly reqId: string }
-  | { readonly tag: "CopyToClipboard"; readonly text: string }
+  | { readonly tag: "CopyToClipboard"; readonly text: string; readonly noticeId: string }
   | { readonly tag: "ScheduleCopyNoticeExpiry"; readonly key: "copy-notice"; readonly noticeId: string }
   | { readonly tag: "OpenResource"; readonly address: string }
   | { readonly tag: "Focus"; readonly target: "guide-modal" | "guide-trigger" };
@@ -322,15 +324,16 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
 export function createInitialUiState(
   sessionId: string,
   reqId: string,
-  opts?: { paneWidth?: number; reducedMotion?: boolean; defaultTab?: ActiveTab }
+  opts?: { paneWidth?: number; reducedMotion?: boolean; defaultTab?: ActiveTab; panelVisibility?: UiState["panelVisibility"] }
 ): UiStepOutcome {
+  const panelVisibility = opts?.panelVisibility ?? "Foreground";
   const state: UiState = {
     sessionId,
     activeTab: opts?.defaultTab ?? "Status",
     selection: { tag: "None" },
-    panelVisibility: "Foreground",
+    panelVisibility,
     remote: { tag: "Loading", reqId },
-    stream: { tag: "Subscribing" },
+    stream: panelVisibility === "Foreground" ? { tag: "Subscribing" } : { tag: "Idle" },
     locksDrawer: "Collapsed",
     guideModal: "Closed",
     copyNotice: { tag: "None" },
@@ -339,7 +342,7 @@ export function createInitialUiState(
   };
   return {
     state,
-    effects: [{ tag: "FetchSnapshot", key: "fetch-snapshot", sessionId, reqId }],
+    effects: panelVisibility === "Foreground" ? [{ tag: "FetchSnapshot", key: "fetch-snapshot", sessionId, reqId }] : [],
   };
 }
 
@@ -391,16 +394,19 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
 
     case "CopyCommand":
       return {
-        state: { ...state, copyNotice: { tag: "Copied", noticeId: input.noticeId, label: input.label } },
-        effects: [
-          { tag: "CopyToClipboard", text: input.text },
-          { tag: "ScheduleCopyNoticeExpiry", key: "copy-notice", noticeId: input.noticeId },
-        ],
+        state: { ...state, copyNotice: { tag: "CopyPending", noticeId: input.noticeId, label: input.label } },
+        effects: [{ tag: "CopyToClipboard", text: input.text, noticeId: input.noticeId }],
       };
 
+    case "CopySucceeded":
     case "CopyFailed":
+      if (state.copyNotice.tag !== "CopyPending" || state.copyNotice.noticeId !== input.noticeId) {
+        return { state, effects: [] };
+      }
       return {
-        state: { ...state, copyNotice: { tag: "CopyFailed", noticeId: input.noticeId } },
+        state: { ...state, copyNotice: input.tag === "CopySucceeded"
+          ? { tag: "Copied", noticeId: input.noticeId, label: state.copyNotice.label }
+          : { tag: "CopyFailed", noticeId: input.noticeId } },
         effects: [{ tag: "ScheduleCopyNoticeExpiry", key: "copy-notice", noticeId: input.noticeId }],
       };
 
@@ -458,9 +464,11 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
         state: {
           ...state,
           panelVisibility: input.visibility,
-          stream: input.visibility === "Hidden-Preserved" ? { tag: "Idle" } : { tag: "Subscribing" },
+          stream: input.visibility === "Hidden-Preserved" || state.remote.tag === "Failed" ? { tag: "Idle" } : { tag: "Subscribing" },
         },
-        effects: [],
+        effects: input.visibility === "Foreground" && state.remote.tag === "Loading"
+          ? [{ tag: "FetchSnapshot", key: "fetch-snapshot", sessionId: state.sessionId, reqId: state.remote.reqId }]
+          : [],
       };
 
     case "PaneResized":
