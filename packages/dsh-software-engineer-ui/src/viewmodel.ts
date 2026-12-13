@@ -10,12 +10,6 @@ import type {
 
 // ── §3 & §4: Pure ViewModel Derivation (View(S) -> Screen) ──────────────────
 
-export interface CommandChip {
-  readonly label: string;
-  readonly command: string;
-  readonly emphasis: "primary" | "secondary";
-}
-
 export interface AlertBannerView {
   readonly tone: "info" | "warning" | "danger";
   readonly glyph: string;
@@ -29,7 +23,6 @@ export interface UiViewModel {
   readonly bodyPresence: PresenceMode;
   readonly guideModalPresence: PresenceMode;
   readonly headerBadge: { readonly glyph: string; readonly label: string; readonly tone: "neutral" | "active" | "warning" | "danger" };
-  readonly commandStrip: readonly CommandChip[];
   readonly alertBanner: AlertBannerView | null;
   readonly freshnessBanner: string | null;
   readonly notice: CopyNotice;
@@ -41,48 +34,6 @@ export interface UiViewModel {
   readonly selection: Selection;
 }
 
-function buildCommandStrip(snap: WorkflowUiSnapshot | null): readonly CommandChip[] {
-  const slot = snap?.slotDir ? snap.slotDir.replace(/^\.wave\//, "") : "<slot>";
-  const handoffFile = snap?.handoffFile ?? ".01.impl";
-  if (!snap || snap.stateTag === "Idle") {
-    const stage = snap?.worktreeStage ?? "all";
-    if (stage === "context") {
-      return [{ label: "CONTEXT", command: `CONTEXT ${slot}`, emphasis: "primary" }];
-    }
-    if (stage === "trigger") {
-      return [{ label: "EXECUTE", command: `EXECUTE ${slot}`, emphasis: "primary" }];
-    }
-    if (stage === "impl") {
-      return [
-        { label: "IMPL", command: `IMPL ${slot} ${handoffFile}`, emphasis: "primary" },
-        { label: "MIGRATE", command: `MIGRATE ${slot}`, emphasis: "secondary" },
-      ];
-    }
-    return [
-      { label: "CONTEXT", command: `CONTEXT ${slot}`, emphasis: "secondary" },
-      { label: "EXECUTE", command: `EXECUTE ${slot}`, emphasis: "primary" },
-      { label: "IMPL", command: `IMPL ${slot} ${handoffFile}`, emphasis: "secondary" },
-    ];
-  }
-  switch (snap.stateTag) {
-    case "WaitingSignOff":
-      return [
-        { label: "GO", command: "GO", emphasis: "primary" },
-        { label: "REVISE", command: "REVISE ", emphasis: "secondary" },
-      ];
-    case "Pipeline":
-      return [{ label: "RESET", command: "RESET", emphasis: "secondary" }];
-    case "Impl":
-      return [
-        { label: "IMPL", command: `IMPL ${slot} ${handoffFile}`, emphasis: "secondary" },
-        { label: "RESET", command: "RESET", emphasis: "secondary" },
-      ];
-    case "Migration":
-    case "Halted":
-      return [{ label: "RESET", command: "RESET", emphasis: "primary" }];
-  }
-}
-
 function buildAlertBanner(snap: WorkflowUiSnapshot | null): AlertBannerView | null {
   if (!snap) return null;
   if (snap.stateTag === "Halted") {
@@ -90,36 +41,27 @@ function buildAlertBanner(snap: WorkflowUiSnapshot | null): AlertBannerView | nu
       tone: "danger",
       glyph: "✕",
       title: "Run Halted",
-      detail: snap.haltReason ?? "Inspect failure history or reset the run.",
+      detail: snap.haltReason ?? "No halt reason reported.",
     };
   }
   if (snap.stateTag === "WaitingSignOff") {
-    const evidence = snap.artifacts.filter((a) => a.exists && (a.kind === "review" || a.kind === "handoff"));
-    const review = evidence.find((a) => snap.afterWave === undefined || a.wave === snap.afterWave);
+    const review = snap.artifacts.find((a) => a.exists && (a.kind === "review" || a.kind === "handoff") &&
+      (snap.afterWave === undefined || a.wave === snap.afterWave));
     return {
       tone: "info",
       glyph: "⏸",
-      title: `Sign-Off Required${snap.afterWave !== undefined ? ` (After W${snap.afterWave})` : ""}`,
-      detail: "Inspect evidence artifacts, then reply GO or REVISE in chat.",
+      title: `Waiting for sign-off${snap.afterWave !== undefined ? ` after W${snap.afterWave}` : ""}`,
+      detail: review?.path ?? "",
       ...(review ? { actionArtifactPath: review.path } : {}),
     };
   }
-  const fs = snap.failureSummary;
-  if (fs.lastFailedGate === "GATE_SEC") {
+  const { lastFailedGate, consecutiveFailureCount, lastErrorSig } = snap.failureSummary;
+  if (lastFailedGate || consecutiveFailureCount > 0 || lastErrorSig) {
     return {
-      tone: "danger",
+      tone: "warning",
       glyph: "▲",
-      title: `GATE_SEC Failed (${fs.consecutiveFailureCount}/3)`,
-      detail: `Warm repair locked; fresh Ui.repair.sec required.${fs.lastErrorSig ? ` (${fs.lastErrorSig})` : ""}`,
-    };
-  }
-  if (fs.consecutiveFailureCount > 0) {
-    const escalated = fs.consecutiveFailureCount >= 2 ? " High effort unlocked; 3rd failure triggers halt/evolve." : "";
-    return {
-      tone: fs.consecutiveFailureCount >= 2 ? "danger" : "warning",
-      glyph: "▲",
-      title: `Failure Streak ${fs.consecutiveFailureCount}/3`,
-      detail: `${fs.lastErrorSig ?? "Verification failure"}.${escalated}`,
+      title: lastFailedGate ? `Last failed gate: ${lastFailedGate}` : "Last failure",
+      detail: [consecutiveFailureCount > 0 ? `Consecutive failures: ${consecutiveFailureCount}` : null, lastErrorSig].filter(Boolean).join(" · "),
     };
   }
   return null;
@@ -139,18 +81,19 @@ function buildHeaderBadge(snap: WorkflowUiSnapshot | null): UiViewModel["headerB
     const running = snap.attempts.filter((a) => a.status === "running").length;
     return {
       glyph: running > 0 ? "◐" : "●",
-      label: `W${snap.wave ?? 0}${running > 0 ? ` · ${running} running` : ""}`,
+      label: `${snap.wave === undefined ? "Pipeline" : `W${snap.wave}`}${running > 0 ? ` · ${running} running` : ""}`,
       tone: snap.failureSummary.consecutiveFailureCount > 0 ? "warning" : "active",
     };
   }
+  const epoch = snap.epoch === undefined ? "" : ` · E${snap.epoch}`;
   if (snap.stateTag === "Impl") {
     return {
       glyph: snap.failureSummary.lastFailedGate ? "▲" : "◐",
-      label: `${snap.unitId ?? "U?"} · E${snap.epoch ?? 1}`,
+      label: `${snap.unitId ?? "Implementation"}${epoch}`,
       tone: snap.failureSummary.lastFailedGate ? "danger" : "active",
     };
   }
-  return { glyph: "◐", label: `Migration · E${snap.epoch ?? 1}`, tone: "active" };
+  return { glyph: "◐", label: `Migration${epoch}`, tone: "active" };
 }
 
 function formatNoticeAnnouncement(notice: CopyNotice): string | null {
@@ -189,7 +132,6 @@ export function deriveViewModel(state: UiState): UiViewModel {
     bodyPresence,
     guideModalPresence,
     headerBadge: buildHeaderBadge(snap),
-    commandStrip: buildCommandStrip(snap),
     alertBanner: buildAlertBanner(snap),
     freshnessBanner,
     notice: state.copyNotice,

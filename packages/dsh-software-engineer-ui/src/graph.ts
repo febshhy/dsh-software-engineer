@@ -1,11 +1,8 @@
 import type {
-  ActiveTab,
   Selection,
-  UiArtifactLink,
   UiAttemptView,
   UiBandSummary,
   UiHandoffUnit,
-  UiStateTag,
   WorkflowUiSnapshot,
 } from "./core.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
@@ -46,37 +43,6 @@ function statusGlyphFor(status: BandVisualStatus): string {
     case "skipped": return "⊘";
     case "pending": return "○";
   }
-}
-
-export function renderLifecycleFlow(activeTab: ActiveTab, stateTag: UiStateTag | null, msg: MsgFn): string {
-  const steps: ReadonlyArray<{
-    readonly tab: ActiveTab;
-    readonly title: string;
-    readonly sub: string;
-    readonly current: boolean;
-  }> = [
-    { tab: "Context", title: msg("phaseStepContext"), sub: msg("phaseSubContext"), current: activeTab === "Context" },
-    {
-      tab: "Execute",
-      title: msg("phaseStepExecute"),
-      sub: msg("phaseSubExecute"),
-      current: activeTab === "Execute" || stateTag === "Pipeline" || stateTag === "WaitingSignOff",
-    },
-    {
-      tab: "Impl",
-      title: msg("phaseStepImpl"),
-      sub: msg("phaseSubImpl"),
-      current: activeTab === "Impl" || stateTag === "Impl" || stateTag === "Migration",
-    },
-  ];
-  const nodes = steps
-    .map((step, i) => {
-      const arrow = i > 0 ? `<span class="lifecycleArrow" aria-hidden="true">→</span>` : "";
-      const cls = `lifecycleNode${step.current ? " lifecycleNodeActive" : ""}`;
-      return `${arrow}<button type="button" class="${cls}" data-action="select-tab" data-tab="${step.tab}" aria-current="${step.current ? "step" : "false"}"><span class="lifecycleTitle">${escapeHtml(step.title)}</span><span class="lifecycleSub">${escapeHtml(step.sub)}</span></button>`;
-    })
-    .join("");
-  return `<section class="graphCard" aria-label="${escapeHtml(msg("lifecycleFlow"))}"><div class="graphHeader"><h3 class="graphTitle">${escapeHtml(msg("lifecycleFlow"))}</h3></div><div class="lifecycleFlow" role="group" aria-label="${escapeHtml(msg("lifecycleFlow"))}">${nodes}</div></section>`;
 }
 
 export function renderPipelineGraph(
@@ -153,21 +119,7 @@ export function renderPipelineGraph(
       const nodesLine = band.nodeIds.length > 0
         ? `<div class="inspectorRow"><span class="inspectorLabel">${escapeHtml(msg("bandNodes"))}</span><div class="nodePillList">${band.nodeIds.map((id) => `<code class="routePill">${escapeHtml(id)}</code>`).join("")}</div></div>`
         : "";
-      const preferredKinds: ReadonlyArray<UiArtifactLink["kind"]> =
-        band.band === "W2_VERIFY" || band.band === "FVi" ? ["proof"]
-        : band.band === "W2_DESIGN" || band.band === "W1_OVERVIEW" ? ["design"]
-        : band.band === "W3_REVIEW" || band.band === "W3_FIX" ? ["review", "adr"]
-        : band.band === "W4_HANDOFF" || band.band === "W4_VERIFY" ? ["handoff"]
-        : band.band === "W0_CHALLENGE" || band.band === "W0_RESEARCH" ? ["output", "context"]
-        : [];
-      const waveArtifacts = snap.artifacts
-        .filter((a) => a.wave === band.wave)
-        .slice()
-        .sort((a, b) => {
-          const ap = preferredKinds.includes(a.kind) ? 0 : 1;
-          const bp = preferredKinds.includes(b.kind) ? 0 : 1;
-          return ap - bp;
-        });
+      const waveArtifacts = snap.artifacts.filter((a) => a.wave === band.wave);
       const artifactsLine = waveArtifacts.length > 0
         ? `<div class="inspectorRow"><span class="inspectorLabel">${escapeHtml(msg("bandArtifacts"))} (${waveArtifacts.length})</span><div class="inspectorArtifacts">${waveArtifacts.map((a) => {
             const updated = snap.lastSignOffRewindAtMs !== undefined && a.mtimeMs !== undefined && a.mtimeMs > snap.lastSignOffRewindAtMs;
@@ -265,27 +217,6 @@ function computeUnitDagLayout(units: readonly UiHandoffUnit[]): {
   return { positions, width, height, nodeW, nodeH };
 }
 
-function resolveUnitStatus(
-  unit: UiHandoffUnit,
-  unitIdx: number,
-  snap: WorkflowUiSnapshot
-): BandVisualStatus {
-  const isActiveUnit = unit.id === snap.unitId;
-  if (isActiveUnit) {
-    if (snap.unitOutcome === "Committed") return "done";
-    if (snap.unitOutcome === "Skipped") return "skipped";
-    if (snap.failureSummary.lastFailedGate) return "failed";
-    if (snap.requiredGates.length > 0 && snap.requiredGates.every((g) => snap.passedGates.includes(g))) {
-      return "done";
-    }
-    return "running";
-  }
-  if (snap.handoffUnitIndex !== undefined && unitIdx >= 0 && unitIdx < snap.handoffUnitIndex) {
-    return "done";
-  }
-  return "pending";
-}
-
 export function renderUnitDependencyGraph(
   snap: WorkflowUiSnapshot,
   selectedUnitId: string | undefined,
@@ -297,9 +228,6 @@ export function renderUnitDependencyGraph(
   const layout = computeUnitDagLayout(snap.handoffUnits);
   const posById = new Map<string, DagNodePos>();
   for (const p of layout.positions) posById.set(p.unit.id, p);
-  const indexById = new Map<string, number>();
-  snap.handoffUnits.forEach((u, idx) => indexById.set(u.id, idx));
-
   const downstreamIds = selectedUnitId
     ? snap.handoffUnits.filter((u) => u.dependsOn.includes(selectedUnitId)).map((u) => u.id)
     : [];
@@ -336,10 +264,14 @@ export function renderUnitDependencyGraph(
       const isActiveUnit = u.id === snap.unitId;
       const isSelected = u.id === selectedUnitId;
       const isRelated = relatedIds.has(u.id);
-      const status = resolveUnitStatus(u, indexById.get(u.id) ?? -1, snap);
+      // The snapshot reports an outcome only for the active unit, not its neighbors.
+      const status = !isActiveUnit ? null
+        : snap.unitOutcome === "Committed" ? "done"
+        : snap.unitOutcome === "Skipped" ? "skipped"
+        : snap.unitOutcome === "Active" ? "running" : null;
       const cls = [
         "dagNode",
-        `graphNode-${status}`,
+        status ? `graphNode-${status}` : "",
         isSelected ? "graphNodeSelected" : "",
         selectedUnitId && !isRelated ? "dagNodeDim" : "",
       ]
@@ -356,7 +288,7 @@ export function renderUnitDependencyGraph(
               : u.waveGroup !== undefined
                 ? `G${u.waveGroup}`
                 : "";
-      return `<button type="button" class="${cls}" style="left:${pos.x}px;top:${pos.y}px;width:${layout.nodeW}px;height:${layout.nodeH}px" data-action="select-unit" data-unit="${escapeHtml(u.id)}" aria-pressed="${isSelected ? "true" : "false"}"><span class="graphNodeTop">${glyphNode(statusGlyphFor(status))}<span class="graphNodeName">${escapeHtml(u.id)}</span></span>${meta ? `<span class="graphNodeMeta">${escapeHtml(meta)}</span>` : ""}</button>`;
+      return `<button type="button" class="${cls}" style="left:${pos.x}px;top:${pos.y}px;width:${layout.nodeW}px;height:${layout.nodeH}px" data-action="select-unit" data-unit="${escapeHtml(u.id)}" aria-pressed="${isSelected ? "true" : "false"}"><span class="graphNodeTop">${status ? glyphNode(statusGlyphFor(status)) : ""}<span class="graphNodeName">${escapeHtml(u.id)}</span></span>${meta ? `<span class="graphNodeMeta">${escapeHtml(meta)}</span>` : ""}</button>`;
     })
     .join("");
 

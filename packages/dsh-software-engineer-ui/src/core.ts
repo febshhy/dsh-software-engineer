@@ -7,7 +7,7 @@ export const err = <E>(error: E): Result<never, E> => ({ ok: false, error });
 export type UiStateTag = "Idle" | "Pipeline" | "WaitingSignOff" | "Impl" | "Migration" | "Halted";
 export type WorktreeStage = "all" | "context" | "trigger" | "impl";
 export type GateName = "GATE_BEH" | "GATE_PERF" | "GATE_RUN" | "GATE_SEC" | "GATE_DOCS";
-export type ActiveTab = "Status" | "Context" | "Execute" | "Impl" | "Artifacts";
+export type ActiveTab = "Status" | "Artifacts";
 export type PresenceMode = "Foreground" | "Inert" | "Hidden-Preserved" | "Unmounted";
 
 export interface UiAttemptView {
@@ -364,7 +364,7 @@ function dataEqual(a: unknown, b: unknown): boolean {
 }
 
 function snapshotRemote(snap: WorkflowUiSnapshot): RemoteData {
-  // An idle run can still carry indexed files, stage-specific commands or history.
+  // An idle run can still carry indexed files, worktree metadata or history.
   const empty = snap.stateTag === "Idle" && snap.runId === null && !snap.slotDir &&
     snap.worktreeStage === "all" && snap.wave === undefined && snap.afterWave === undefined &&
     snap.unitId === undefined && snap.epoch === undefined && !snap.haltReason &&
@@ -544,18 +544,16 @@ export function subscriptionsOf(state: UiState): readonly UiSubscription[] {
   return [{ tag: "WorkflowStream", sessionId: state.sessionId }];
 }
 
-const TAB_CYCLE: readonly ActiveTab[] = ["Context", "Execute", "Impl", "Status", "Artifacts"];
-
 export function mapKeyToInput(state: UiState, key: string): UiInput | null {
   if (state.guideModal === "Open") {
     return key === "Escape" ? { tag: "CloseGuide" } : null;
   }
   if (key === "?") return { tag: "OpenGuide" };
-  const idx = TAB_CYCLE.indexOf(state.activeTab);
-  if (key === "ArrowRight") return { tag: "SelectTab", tab: TAB_CYCLE[(idx + 1) % TAB_CYCLE.length]! };
-  if (key === "ArrowLeft") return { tag: "SelectTab", tab: TAB_CYCLE[(idx - 1 + TAB_CYCLE.length) % TAB_CYCLE.length]! };
-  if (key === "Home") return { tag: "SelectTab", tab: TAB_CYCLE[0]! };
-  if (key === "End") return { tag: "SelectTab", tab: TAB_CYCLE[TAB_CYCLE.length - 1]! };
+  if (key === "ArrowRight" || key === "ArrowLeft") {
+    return { tag: "SelectTab", tab: state.activeTab === "Status" ? "Artifacts" : "Status" };
+  }
+  if (key === "Home") return { tag: "SelectTab", tab: "Status" };
+  if (key === "End") return { tag: "SelectTab", tab: "Artifacts" };
   return null;
 }
 
@@ -567,7 +565,7 @@ export function mapActionToInput(
   switch (action) {
     case "select-tab": {
       const tab = dataset.tab;
-      return tab === "Context" || tab === "Execute" || tab === "Status" || tab === "Impl" || tab === "Artifacts" ? { tag: "SelectTab", tab } : null;
+      return tab === "Status" || tab === "Artifacts" ? { tag: "SelectTab", tab } : null;
     }
     case "copy-command":
       return typeof dataset.label === "string" && typeof dataset.text === "string" && dataset.text.length > 0

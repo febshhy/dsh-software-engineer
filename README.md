@@ -114,7 +114,9 @@ done
 
 ## Workflow UI
 
-Select **Workflow** at the top of the conversation to monitor the active session across five views (**Context**, **Execute**, **Impl**, **Overview**, **Files**) plus the **`?`** command guide modal.
+Select **Workflow** at the top of the conversation. The inspector is read-only: **Workflow** shows the run and **Files** filters artifacts by name or path.
+
+**Prompt guide** is available in both views, even without an active run. Select it or press `?` while the inspector has focus. Copy an example, edit it in chat, and send it there. Copying never submits a prompt.
 
 - Inspect pipeline progress, implementation unit dependencies, and active write scopes.
 - Open design docs, proofs, reviews, ADRs, and handoff files directly from the pipeline inspector or **Files**.

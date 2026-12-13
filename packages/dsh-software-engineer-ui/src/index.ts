@@ -529,5 +529,5 @@ export {
   type UiSubscription,
   type WorkflowUiSnapshot,
 } from "./core.js";
-export { deriveViewModel, type AlertBannerView, type CommandChip, type UiViewModel } from "./viewmodel.js";
+export { deriveViewModel, type AlertBannerView, type UiViewModel } from "./viewmodel.js";
 export { renderOperatorPanelHtml } from "./view.js";

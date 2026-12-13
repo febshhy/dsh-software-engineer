@@ -64,6 +64,7 @@ test('only the latest confirmed clipboard write announces success', async () => 
     writes.push(write);
     return write.promise;
   }});
+  c.handleAction('open-guide');
   const copy = label => c.handleAction('copy-command', { label, text: label });
   copy('GO');
   copy('REVISE');
@@ -89,51 +90,59 @@ test('sign-off prioritizes existing wave evidence and omits the restart prompt',
     { kind: 'review', exists: true, path: 'current.md', wave: 3 },
   ].map(a => ({ ...a, label: a.path }));
   c.dispatch({ tag: 'StreamPush', snapshot: { ...snapshot, stateTag: 'WaitingSignOff', afterWave: 3, artifacts } });
-  c.handleAction('select-tab', { tab: 'Execute' });
   const html = c.renderHtml();
-  assert.match(html, /data-path="current.md">Inspect Evidence<.*Copy GO.*Copy REVISE/);
-  assert.doesNotMatch(html, /data-text="EXECUTE/);
+  assert.match(html, /data-action="open-artifact"[^>]*data-path="current\.md"/);
+  assert.doesNotMatch(html, /data-path="(?:missing|older)\.md"|\b(?:GO|REVISE|RESET)\b/);
   c.dispatch({ tag: 'StreamPush', snapshot: { ...snapshot, sequence: 2, stateTag: 'WaitingSignOff', afterWave: 4, artifacts } });
   assert.match(c.renderHtml(), /No evidence available for this wave/);
   assert.doesNotMatch(c.renderHtml(), /Inspect Evidence/);
   c.dispose();
 });
 
-test('every workflow phase is navigable independently of clipboard actions', () => {
+test('only Workflow and Files participate in tab navigation', () => {
   const copied = [];
   const c = createUiController('session-1', { copyText: text => copied.push(text) });
-  for (const [tab, title, command] of [
-    ['Context', 'Prepare context', 'CONTEXT <slot>'],
-    ['Execute', 'Design &amp; review', 'EXECUTE <slot>'],
-    ['Impl', 'Implement &amp; verify', 'IMPL <slot> .01.impl'],
-  ]) {
-    assert.equal(c.handleAction('select-tab', { tab }), true);
-    assert.equal(c.getViewModel().activeTab, tab);
-    assert.match(c.renderHtml(), new RegExp(title));
-    assert.match(c.renderHtml(), new RegExp(`data-tab="${tab}"`));
-    assert.equal(copied.length, 0, 'navigation never copies or executes a command');
-    c.handleAction('copy-command', { label: tab, text: command });
-    assert.equal(copied.pop(), command);
+  const tabs = [...c.renderHtml().matchAll(/data-tab="([^"]+)"[^>]*>([^<]+)</g)];
+  assert.deepEqual(tabs.map(match => match.slice(1)), [['Status', 'Workflow'], ['Artifacts', 'Files']]);
+  assert.equal(c.getViewModel().activeTab, 'Status');
+  for (const tab of ['Context', 'Execute', 'Impl']) {
+    assert.equal(c.handleAction('select-tab', { tab }), false);
   }
-  c.handleKeyDown('Home');
-  assert.equal(c.getViewModel().activeTab, 'Context');
-  c.handleKeyDown('ArrowRight');
-  assert.equal(c.getViewModel().activeTab, 'Execute');
-  c.handleKeyDown('ArrowRight');
-  assert.equal(c.getViewModel().activeTab, 'Impl');
+  for (const [key, expected] of [
+    ['ArrowRight', 'Artifacts'], ['ArrowRight', 'Status'], ['ArrowLeft', 'Artifacts'],
+    ['Home', 'Status'], ['End', 'Artifacts'],
+  ]) {
+    assert.equal(c.handleKeyDown(key), true);
+    assert.equal(c.getViewModel().activeTab, expected);
+  }
+  assert.deepEqual(copied, []);
+  c.dispose();
+});
+
+test('both inspector views omit commands and workflow advice in every run state', () => {
+  const c = createUiController('session-1', {});
+  for (const [sequence, stateTag] of ['Idle', 'Pipeline', 'WaitingSignOff', 'Impl', 'Migration', 'Halted'].entries()) {
+    c.dispatch({ tag: 'StreamPush', snapshot: { ...snapshot, sequence, stateTag } });
+    assert.equal(c.getViewModel().remote.snapshot.stateTag, stateTag);
+    assert.equal('commandStrip' in c.getViewModel(), false);
+    for (const tab of ['Status', 'Artifacts']) {
+      c.handleAction('select-tab', { tab });
+      assert.doesNotMatch(c.renderHtml(), /commandStrip|lifecycleFlow|copy-command|commandPreview|\b(?:CONTEXT|EXECUTE|IMPL|RESET|GO|REVISE)\b|reset the run/);
+    }
+  }
   c.dispose();
 });
 
 test('failed connection remains visible in Files and never claims Idle', () => {
   const c = createUiController('session-1', {});
   c.handleAction('select-tab', { tab: 'Artifacts' });
-  assert.match(c.renderHtml(), /Disconnected/);
+  assert.match(c.renderHtml(), /data-action="retry-fetch"/);
   assert.match(c.renderHtml(), /Connection Error/);
   assert.doesNotMatch(c.renderHtml(), /No workflow artifacts|stage:all|>Idle</);
   c.dispose();
 });
 
-test('phase files filter correctly and implementation uses the indexed handoff', async () => {
+test('Files provides a search field and exposes artifacts across all phases', async () => {
   const c = createUiController('session-1', { rpc: {
     fetchSnapshot: async () => ({ ...snapshot, slotDir: '.wave/example', artifacts: [
       { kind: 'context', label: 'Context notes', path: '.wave/example/.context', exists: true, wave: 0 },
@@ -142,16 +151,13 @@ test('phase files filter correctly and implementation uses the indexed handoff',
     ] }), subscribe: () => () => {},
   } });
   await Promise.resolve(); await Promise.resolve();
-  c.handleAction('select-tab', { tab: 'Context' });
-  assert.match(c.renderHtml(), /Context notes/);
-  assert.doesNotMatch(c.renderHtml(), /Handoff 03/);
-  c.handleAction('select-tab', { tab: 'Execute' });
-  assert.match(c.renderHtml(), /Proof INV-1\/v1/);
-  c.handleAction('select-tab', { tab: 'Impl' });
-  assert.match(c.renderHtml(), /Handoff 03/);
-  assert.match(c.renderHtml(), /IMPL example .03.impl/);
-  assert.doesNotMatch(c.renderHtml(), /Context notes/);
-  assert.doesNotMatch(c.renderHtml(), /Proof INV-1\/v1/);
+  assert.doesNotMatch(c.renderHtml(), /data-file-filter/);
+  c.handleAction('select-tab', { tab: 'Artifacts' });
+  const html = c.renderHtml();
+  assert.match(html, /<input\b(?=[^>]*type="search")(?=[^>]*data-file-filter)[^>]*>/);
+  assert.match(html, /data-path="\.wave\/example\/\.context"/);
+  assert.match(html, /data-path="provness\/example\/INV-1\/v1\/result\.md"/);
+  assert.match(html, /data-path="\.wave\/example\/\.03\.impl"/);
   c.dispose();
 });
 
@@ -412,7 +418,7 @@ test('stale evidence warning and refresh remain visible in every operator view',
   } });
   await flush();
   c.dispatch({ tag: 'StreamDropped' });
-  for (const tab of ['Status', 'Artifacts', 'Context', 'Execute', 'Impl']) {
+  for (const tab of ['Status', 'Artifacts']) {
     c.handleAction('select-tab', { tab });
     assert.match(c.renderHtml(), /Showing the last received state/);
     assert.equal((c.renderHtml().match(/data-action="retry-fetch"/g) ?? []).length, 1);
@@ -420,10 +426,27 @@ test('stale evidence warning and refresh remain visible in every operator view',
   c.dispose();
 });
 
-test('command guide uses a native dialog and makes panel background inert', () => {
-  const c = createUiController('session-1', {});
-  c.handleAction('open-guide');
-  assert.match(c.renderHtml(), /<dialog class="guideModal"/);
+test('Prompt guide opens with ? and confines copyable literal examples to its native dialog', () => {
+  const copied = [];
+  const c = createUiController('session-1', { copyText: text => copied.push(text) });
+  assert.match(c.renderHtml(), /<button[^>]*data-action="open-guide"[^>]*>[^<]*Prompt guide/);
+  assert.equal(c.handleKeyDown('?'), true);
+  const html = c.renderHtml();
+  const dialog = html.match(/<dialog\b[^>]*>[\s\S]*?<\/dialog>/)?.[0];
+  assert.ok(dialog);
+  assert.doesNotMatch(html.replace(dialog, ''), /copy-command/);
+  const prompts = [...dialog.matchAll(/<button\b(?=[^>]*data-action="copy-command")[^>]*data-text="([^"]+)"/g)].map(m => m[1]);
+  for (const command of ['CONTEXT', 'EXECUTE', 'IMPL', 'REVISE']) {
+    const text = prompts.find(p => p.startsWith(`${command} `));
+    assert.ok(text, `missing ${command} example`);
+    assert.doesNotMatch(text, /&lt;|&gt;/);
+    if (command === 'CONTEXT' || command === 'EXECUTE') assert.match(text, / invoice-currencies \S+/);
+    if (command === 'IMPL') assert.match(text, / invoice-currencies \.\d+\.impl$/);
+    c.handleAction('copy-command', { label: command, text });
+    assert.equal(copied.pop(), text);
+  }
+  assert.ok(prompts.includes('GO'));
+  assert.doesNotMatch(dialog, /\bMIGRATE\b/);
   assert.match(c.renderHtml(), /<header class="stickyHeader" inert>/);
   assert.match(c.renderHtml(), /role="tablist"[^>]* inert>/);
   assert.doesNotMatch(c.renderHtml(), /modalBackdrop/);
@@ -437,15 +460,14 @@ test('localized views keep commands and untrusted evidence escaped and instance 
     fetchSnapshot: async () => ({ ...snapshot, slotDir: '.wave/<script>alert(1)</script>' }), subscribe: () => () => {},
   } });
   await flush();
-  c.handleAction('select-tab', { tab: 'Context' });
   const zh = (key, fallback) => VIEW_MESSAGES.zh[key] ?? fallback;
   const first = renderOperatorPanelHtml(c.getViewModel(), zh, 'pane-a');
   const second = renderOperatorPanelHtml(c.getViewModel(), zh, 'pane-b');
-  assert.match(first, /准备上下文/);
-  assert.match(first, /CONTEXT &lt;script&gt;/);
+  assert.ok(first.includes(VIEW_MESSAGES.zh.files));
+  assert.match(first, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.doesNotMatch(first, /<script>/);
-  assert.match(first, /id="pane-a-tab-context"/);
-  assert.match(second, /aria-labelledby="pane-b-tab-context"/);
+  assert.match(first, /id="pane-a-tab-status"/);
+  assert.match(second, /aria-labelledby="pane-b-tab-status"/);
   assert.doesNotMatch(second, /pane-a/);
   c.handleAction('open-guide');
   const guideModal = renderOperatorPanelHtml(c.getViewModel(), zh, 'pane-b');
@@ -539,7 +561,7 @@ test('pipeline graph renders wave topology and band inspector with clear-selecti
   c.dispose();
 });
 
-test('unit dependency graph renders directed SVG edges, completion states, and downstream unlocks', async () => {
+test('unit graph shows dependencies without inferring statuses for inactive units', async () => {
   const c = createUiController('session-1', { rpc: {
     fetchSnapshot: async () => ({
       ...snapshot,
@@ -563,9 +585,12 @@ test('unit dependency graph renders directed SVG edges, completion states, and d
   assert.match(initial, /<svg class="dagEdges"/);
   assert.match(initial, /class="dagEdge dagEdgeActive"/);
   assert.match(initial, /Unlocks: U3/);
-  assert.match(initial, /graphNode-done[^"]*"[^>]*data-unit="U1"/);
   assert.match(initial, /graphNode-running[^"]*"[^>]*data-unit="U2"/);
-  assert.match(initial, /graphNode-pending[^"]*"[^>]*data-unit="U3"/);
+  for (const unit of ['U1', 'U3']) {
+    const button = initial.match(new RegExp(`<button[^>]*data-unit="${unit}"[^>]*>`))?.[0];
+    assert.ok(button);
+    assert.doesNotMatch(button, /graphNode-(?:done|pending|running|failed|skipped)/);
+  }
   assert.match(initial, /2 FRs covered/);
   assert.match(initial, /1 invariants verified/);
 
@@ -675,13 +700,13 @@ test('cold-start RunJournal hydration reads verified frames and rejects tampered
   }
 });
 
-test('empty state shows clickable lifecycle flow and wide panes activate split-column layout', async () => {
+test('empty state omits lifecycle prompts and wide panes activate split-column layout', async () => {
   const c = createUiController('session-1', { rpc: {
     fetchSnapshot: async () => idleSnapshot,
     subscribe: () => () => {},
   } });
   await flush();
-  assert.match(c.renderHtml(), /class="lifecycleFlow"/);
+  assert.doesNotMatch(c.renderHtml(), /lifecycleFlow|copy-command|Choose a phase/);
   assert.doesNotMatch(c.renderHtml(), /class="body bodySplit"/);
   c.dispatch({ tag: 'PaneResized', width: 600 });
   assert.match(c.renderHtml(), /class="body bodySplit"/);
@@ -751,7 +776,7 @@ test('host observer resets sequence watermark when a new run starts or returns t
   assert.equal(observer.getLatestSnapshot('s1')?.stateTag, 'Idle');
 });
 
-test('band inspector cross-links wave artifacts with preferred kind ordering and updated markers', async () => {
+test('band inspector preserves host order for wave artifacts and shows updated markers', async () => {
   const opened = [];
   const c = createUiController('session-1', {
     sidebarRight: { openResource: (addr) => opened.push(addr) },
@@ -780,9 +805,11 @@ test('band inspector cross-links wave artifacts with preferred kind ordering and
   assert.doesNotMatch(html, /\.wave\/s\/\.context/);
   const proofPos = html.indexOf('provness/s/INV-1/v2/result.md');
   const designPos = html.indexOf('.wave/s/designs/02-state.md');
-  assert.ok(proofPos > 0 && designPos > proofPos, 'W2_VERIFY should prioritize proof artifacts first');
+  assert.ok(designPos > 0 && proofPos > designPos, 'The inspector should preserve the snapshot order');
   assert.match(html, /data-updated-since-signoff="true"/);
-  assert.match(html, /data-updated-count="1"/);
+  assert.doesNotMatch(html, /data-updated-count/);
+  c.handleAction('select-tab', { tab: 'Artifacts' });
+  assert.match(c.renderHtml(), /data-updated-count="1"/);
   c.handleAction('open-artifact', { path: 'provness/s/INV-1/v2/result.md' });
   assert.equal(opened[0], 'dsh-resource://file/session/session-1/provness/s/INV-1/v2/result.md');
   c.dispose();
@@ -817,6 +844,8 @@ test('gate matrix pills open gate worker outputFile or EXECUTION.md fallback and
   assert.match(html, /<button[^>]*data-gate="GATE_SEC"[^>]*data-action="open-artifact" data-path="tests\/EXECUTION\.md"/);
   assert.match(html, /<span[^>]*data-gate="GATE_DOCS" data-status="PENDING"/);
   assert.doesNotMatch(html, /<button[^>]*data-gate="GATE_DOCS"/);
+  assert.match(html, /sec-err/);
+  assert.doesNotMatch(html, /repair|effort unlocked|triggers halt/i);
   c.handleAction('open-artifact', { path: '.wave/s/scratchs/beh-pass.md' });
   assert.equal(opened[0], 'dsh-resource://file/session/session-1/.wave/s/scratchs/beh-pass.md');
   c.dispose();

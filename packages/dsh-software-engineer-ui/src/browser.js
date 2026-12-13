@@ -70,18 +70,46 @@ function datasetKey(el) {
   return Object.keys(el.dataset).sort().map(k => `${k}=${el.dataset[k] ?? ''}`).join('&');
 }
 
+// Files is local to this session. Only capture user folds outside search;
+// opening matching groups temporarily must not change their saved state.
+function captureFiles(panel, files, input) {
+  if (!files.value.trim()) {
+    for (const group of panel.querySelectorAll('details[data-wave-group]')) {
+      files.expanded.set(group.dataset.waveGroup, group.open);
+    }
+  }
+  files.value = input.value;
+  files.selection = [input.selectionStart, input.selectionEnd, input.selectionDirection];
+}
+
+function filterFiles(panel, files) {
+  const query = files.value.trim().toLowerCase();
+  let matches = 0;
+  for (const row of panel.querySelectorAll('.artifactButton')) {
+    row.hidden = Boolean(query) && !row.dataset.path.toLowerCase().includes(query)
+      && !row.querySelector('.artifactLabel')?.textContent.toLowerCase().includes(query);
+    if (!row.hidden) matches++;
+  }
+  for (const group of panel.querySelectorAll('[data-wave-group]')) {
+    group.hidden = !group.querySelector('.artifactButton:not([hidden])');
+    group.open = Boolean(query) || (files.expanded.get(group.dataset.waveGroup) ?? true);
+  }
+  const empty = panel.querySelector('[data-no-matches]');
+  if (empty) empty.hidden = matches !== 0;
+}
+
 function applyBrowser(ctx, config) {
   const h = React.createElement;
   const en = {
     workflow: 'Workflow',
-    copied: 'Command copied. Paste it into chat; replace placeholders before sending.',
-    copyFailed: 'Copy failed. Select and copy the command from the Guide.',
+    copied: 'Example copied to clipboard.',
+    copyFailed: 'Copy failed. Select the example text and copy it manually.',
     openFailed: 'Could not open this file in the sidebar viewer.',
   };
   const zh = {
     workflow: '工作流',
-    copied: '命令已复制。请粘贴到聊天中，发送前替换占位符。',
-    copyFailed: '复制失败。请在指南中选择并复制命令。',
+    copied: '示例已复制到剪贴板。',
+    copyFailed: '复制失败。请选中示例文本并手动复制。',
     openFailed: '无法在侧栏查看器中打开此文件。',
   };
   ctx.effect(() => ctx.locale.register('softwareEngineer', { en: { ...en, ...VIEW_MESSAGES.en }, zh: { ...zh, ...VIEW_MESSAGES.zh } }));
@@ -93,6 +121,7 @@ function applyBrowser(ctx, config) {
     const focusIdentity = React.useRef(null);
     const focusSelectedTab = React.useRef(false);
     const historyOpen = React.useRef(false);
+    const files = React.useRef(null);
     const tabPositions = React.useRef(new Map());
     const lastHtmlRef = React.useRef('');
     const [controller, setController] = React.useState(null);
@@ -100,9 +129,8 @@ function applyBrowser(ctx, config) {
     const [feedback, setFeedback] = React.useState(null);
     const noticeToFeedback = notice => {
       if (!notice || notice.tag === 'None' || notice.tag === 'CopyPending') return null;
-      if (notice.tag === 'Copied') return { text: t('copied', 'Command copied. Paste it into chat; replace placeholders before sending.'), id: notice.noticeId };
-      if (notice.tag === 'CopyFailed') return { text: t('copyFailed', 'Copy failed. Select and copy the command from the Guide.'), id: notice.noticeId };
-      return { text: t('openFailed', 'Could not open this file in the sidebar viewer.'), id: notice.noticeId };
+      const key = notice.tag === 'Copied' ? 'copied' : notice.tag === 'CopyFailed' ? 'copyFailed' : 'openFailed';
+      return { text: t(key, en[key]), id: notice.noticeId };
     };
     React.useEffect(() => {
       let alive = true;
@@ -131,6 +159,7 @@ function applyBrowser(ctx, config) {
       setHtml(initialHtml);
       tabPositions.current.clear();
       historyOpen.current = false;
+      files.current = { value: '', selection: null, expanded: new Map() };
       focusIdentity.current = null;
       focusSelectedTab.current = false;
       setFeedback(null);
@@ -151,6 +180,8 @@ function applyBrowser(ctx, config) {
         const active = document.activeElement;
         const history = root.current?.querySelector('.workerHistory');
         if (history) historyOpen.current = history.open;
+        const input = root.current?.querySelector('input[data-file-filter]');
+        if (input) captureFiles(root.current, files.current, input);
         focusIdentity.current = root.current?.contains(active)
           ? active.matches('main') ? 'main' : datasetKey(active) : null;
         setHtml(nextHtml);
@@ -196,6 +227,12 @@ function applyBrowser(ctx, config) {
       }
       const history = root.current?.querySelector('.workerHistory');
       if (history) history.open = historyOpen.current;
+      const input = root.current?.querySelector('input[data-file-filter]');
+      if (input) {
+        input.value = files.current.value;
+        if (files.current.selection) input.setSelectionRange(...files.current.selection);
+        filterFiles(root.current, files.current);
+      }
       const selected = root.current?.querySelector('[role="tab"][aria-selected="true"]');
       if (focusSelectedTab.current) {
         selected?.focus();
@@ -203,7 +240,7 @@ function applyBrowser(ctx, config) {
       } else if (focusIdentity.current === 'main') {
         root.current?.querySelector('main')?.focus({ preventScroll: true });
       } else if (focusIdentity.current) {
-        [...(root.current?.querySelectorAll('[data-action],[data-focus-key],[data-focus-target]') ?? [])]
+        [...(root.current?.querySelectorAll('[data-action],[data-focus-key],[data-focus-target],input[data-file-filter]') ?? [])]
           .find(item => datasetKey(item) === focusIdentity.current)?.focus();
       }
       focusIdentity.current = null;
@@ -222,6 +259,11 @@ function applyBrowser(ctx, config) {
       const status = root.current?.querySelector('[data-copy-feedback]');
       if (status) status.textContent = feedback?.text ?? '';
     }, [feedback, html]);
+    const onInput = event => {
+      if (!event.target.matches('input[data-file-filter]')) return;
+      captureFiles(event.currentTarget, files.current, event.target);
+      filterFiles(event.currentTarget, files.current);
+    };
     const click = event => {
       const target = event.target.closest('[data-action]');
       if (!target || !root.current?.contains(target) || target.tagName === 'SELECT' || target.disabled) return;
@@ -243,7 +285,7 @@ function applyBrowser(ctx, config) {
     };
     return h('div', { 'data-se-workflow': true, style: { height: '100%', minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' } },
       h('style', null, PANEL_CSS),
-      h('div', { ref: root, style: { flex: '1 1 auto', minHeight: 0 }, onClick: click, onKeyDown: keyDown,
+      h('div', { ref: root, style: { flex: '1 1 auto', minHeight: 0 }, onClick: click, onKeyDown: keyDown, onInput,
         dangerouslySetInnerHTML: { __html: html } }),
       h('div', { className: 'se-feedback', 'data-visible': feedback ? 'true' : 'false', role: 'status', 'aria-live': 'polite', 'aria-atomic': true }, feedback ? h('span', { key: feedback.id }, feedback.text) : null));
   }
