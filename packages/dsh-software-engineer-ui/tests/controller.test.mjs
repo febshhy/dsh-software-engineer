@@ -188,7 +188,14 @@ test('selected unit shows its scope without claiming another units gate results'
   assert.match(c.renderHtml(), /src\/second.ts/);
   assert.match(c.renderHtml(), /Live gate results belong to U1/);
   assert.doesNotMatch(c.renderHtml(), /data-status="PASS"/);
+  const current = c.getState().remote.snapshot;
+  c.dispatch({ tag: 'StreamPush', snapshot: { ...current, sequence: 2 } });
+  assert.match(c.renderHtml(), /Live gate results belong to U1/);
+  c.dispatch({ tag: 'StreamPush', snapshot: { ...current, sequence: 3, handoffUnits: current.handoffUnits.slice(0, 1) } });
+  assert.match(c.renderHtml(), /data-status="PASS"/);
   c.handleAction('select-unit', { unit: 'U1' });
+  c.dispatch({ tag: 'StreamPush', snapshot: { ...current, runId: 'run-2' } });
+  assert.deepEqual(c.getState().selection, { tag: 'None' });
   assert.match(c.renderHtml(), /data-status="PASS"/);
   c.dispose();
 });

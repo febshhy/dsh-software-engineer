@@ -363,6 +363,15 @@ function dataEqual(a: unknown, b: unknown): boolean {
   return ak.length === Object.keys(br).length && ak.every((k) => Object.prototype.hasOwnProperty.call(br, k) && dataEqual(ar[k], br[k]));
 }
 
+function retainedSelection(state: UiState, snap: WorkflowUiSnapshot): Selection {
+  const { selection, remote } = state;
+  if (remote.tag === "Ready" && remote.snapshot.runId === snap.runId) {
+    if (selection.tag === "Unit" && snap.handoffUnits.some(unit => unit.id === selection.unitId)) return selection;
+    if (selection.tag === "Band" && snap.bands.some(band => band.band === selection.band)) return selection;
+  }
+  return { tag: "None" };
+}
+
 function snapshotRemote(snap: WorkflowUiSnapshot): RemoteData {
   // An idle run can still carry indexed files, worktree metadata or history.
   const empty = snap.stateTag === "Idle" && snap.runId === null && !snap.slotDir &&
@@ -488,6 +497,7 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
         state: {
           ...state,
           remote: snapshotRemote(snap),
+          selection: retainedSelection(state, snap),
           stream: { tag: "Live", lastSeq: snap.sequence, runId: snap.runId },
         },
         effects: [],
@@ -521,6 +531,7 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
         state: {
           ...state,
           remote,
+          selection: retainedSelection(state, input.snapshot),
           stream: { tag: "Live", lastSeq: input.snapshot.sequence, runId: input.snapshot.runId },
         },
         effects: [],
