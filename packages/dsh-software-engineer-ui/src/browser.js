@@ -126,6 +126,9 @@ function applyBrowser(ctx, config) {
     const lastHtmlRef = React.useRef('');
     const [controller, setController] = React.useState(null);
     const [html, setHtml] = React.useState('');
+    // React compares the innerHTML prop by identity. Notice-only updates must
+    // not replace the open dialog, file input, or focused graph nodes.
+    const markup = React.useMemo(() => ({ __html: html }), [html]);
     const [feedback, setFeedback] = React.useState(null);
     const noticeToFeedback = notice => {
       if (!notice || notice.tag === 'None' || notice.tag === 'CopyPending') return null;
@@ -175,7 +178,7 @@ function applyBrowser(ctx, config) {
           for (const el of root.current.querySelectorAll('[data-scroll-key]')) {
             graphs.set(el.dataset.scrollKey, el.scrollLeft);
           }
-          tabPositions.current.set(visibleTab, { top: root.current.querySelector('main')?.scrollTop ?? 0, graphs });
+          tabPositions.current.set(visibleTab, { top: root.current.querySelector('[role=tabpanel]:not([hidden])')?.scrollTop ?? 0, graphs });
         }
         const active = document.activeElement;
         const history = root.current?.querySelector('.workerHistory');
@@ -183,7 +186,7 @@ function applyBrowser(ctx, config) {
         const input = root.current?.querySelector('input[data-file-filter]');
         if (input) captureFiles(root.current, files.current, input);
         focusIdentity.current = root.current?.contains(active)
-          ? active.matches('main') ? 'main' : datasetKey(active) : null;
+          ? active.matches('[role=tabpanel]') ? 'main' : datasetKey(active) : null;
         setHtml(nextHtml);
       };
       const off = c.subscribeViewModel(render);
@@ -238,13 +241,13 @@ function applyBrowser(ctx, config) {
         selected?.focus();
         focusSelectedTab.current = false;
       } else if (focusIdentity.current === 'main') {
-        root.current?.querySelector('main')?.focus({ preventScroll: true });
+        root.current?.querySelector('[role=tabpanel]:not([hidden])')?.focus({ preventScroll: true });
       } else if (focusIdentity.current) {
         [...(root.current?.querySelectorAll('[data-action],[data-focus-key],[data-focus-target],input[data-file-filter]') ?? [])]
           .find(item => datasetKey(item) === focusIdentity.current)?.focus();
       }
       focusIdentity.current = null;
-      const body = root.current?.querySelector('main');
+      const body = root.current?.querySelector('[role=tabpanel]:not([hidden])');
       const position = tabPositions.current.get(selected?.dataset.tab);
       if (body) body.scrollTop = position?.top ?? 0;
       if (position && root.current) {
@@ -285,8 +288,8 @@ function applyBrowser(ctx, config) {
     };
     return h('div', { 'data-se-workflow': true, style: { height: '100%', minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' } },
       h('style', null, PANEL_CSS),
-      h('div', { ref: root, style: { flex: '1 1 auto', minHeight: 0 }, onClick: click, onKeyDown: keyDown, onInput,
-        dangerouslySetInnerHTML: { __html: html } }),
+      h('div', { ref: root, style: { flex: '1 1 auto', minHeight: 0, minWidth: 0 }, onClick: click, onKeyDown: keyDown, onInput,
+        dangerouslySetInnerHTML: markup }),
       h('div', { className: 'se-feedback', 'data-visible': feedback ? 'true' : 'false', role: 'status', 'aria-live': 'polite', 'aria-atomic': true }, feedback ? h('span', { key: feedback.id }, feedback.text) : null));
   }
   ctx.effect(() => ctx.slots.inject('conversation.view', () => ctx.slots.register({

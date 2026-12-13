@@ -121,7 +121,8 @@ export function deriveViewModel(state: UiState): UiViewModel {
         : "Foreground";
   const guideModalPresence: PresenceMode = state.guideModal === "Open" ? "Foreground" : "Unmounted";
   const freshnessBanner =
-    state.remote.tag === "Ready" && state.remote.freshness === "Stale"
+    (state.remote.tag === "Ready" && state.remote.freshness === "Stale") ||
+    (state.remote.tag === "Empty" && state.stream.tag === "Reconnecting")
       ? state.stream.tag === "Reconnecting"
         ? `Stale snapshot · Reconnecting (attempt ${state.stream.attempt})`
         : "Stale snapshot"

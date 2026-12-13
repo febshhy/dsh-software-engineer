@@ -903,3 +903,32 @@ test('host observer and cold-start RunJournal track lastSignOffRewindAtMs across
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('idle disconnection exposes Refresh and an unconfigured pipeline is not blank', async () => {
+  const rpc = controlledRpc();
+  const c = createUiController('session-1', { rpc });
+  rpc.requests[0].resolve(idleSnapshot);
+  await flush();
+  c.dispatch({ tag: 'StreamDropped' });
+  assert.match(c.renderHtml(), /data-action="retry-fetch"/);
+  c.dispatch({ tag: 'StreamPush', snapshot });
+  assert.doesNotMatch(c.renderHtml(), /data-action="retry-fetch"/);
+  assert.ok(c.renderHtml().includes(VIEW_MESSAGES.en.preparing));
+  c.dispose();
+});
+
+test('both workflow tabs have panel targets, with only the selected panel exposed', () => {
+  const c = createUiController('session-1', {});
+  for (const tab of ['Status', 'Artifacts']) {
+    c.handleAction('select-tab', { tab });
+    const html = c.renderHtml();
+    const targets = [...html.matchAll(/role="tab" id="([^"]+)" aria-controls="([^"]+)"[^>]+aria-selected="(true|false)"/g)];
+    assert.equal(targets.length, 2);
+    for (const [, id, panel, selected] of targets) {
+      const tag = html.match(new RegExp(`<div id="${panel}" role="tabpanel" aria-labelledby="${id}"[^>]*>`));
+      assert.ok(tag);
+      assert.equal(tag[0].includes(' hidden'), selected === 'false');
+    }
+  }
+  c.dispose();
+});
