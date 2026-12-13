@@ -1,6 +1,6 @@
 {
   "name": "dsh-software-engineer-ui",
-  "version": "0.0.100",
+  "version": "0.0.101",
   "type": "module",
   "main": "./dist/src/index.js",
   "exports": {
