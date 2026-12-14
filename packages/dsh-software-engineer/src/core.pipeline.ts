@@ -146,10 +146,10 @@ export function configureBandResult(
     return err(parseError("Invalid bounded band node declaration.", "INVALID_BAND"));
   }
   const nodes = candidate.nodes as BandNode[];
-  const minimum = band === "Ci" ? 3 : band === "Pi" ? 2 : band === "FVi" || band === "Si" || band === "AFVi" ? 0 : 1;
+  const minimum = band === "FVi" || band === "Si" || band === "AFVi" || band === "HARNESS" ? 0 : 1;
   if (
     nodes.length < minimum ||
-    (band === "HARNESS" && nodes.length !== 2) ||
+    (band === "HARNESS" && nodes.length !== 0 && nodes.length !== 2) ||
     (SINGLE_NODE_BANDS.has(band) && nodes.length !== 1)
   ) {
     return err(bandContractError("Band cardinality does not satisfy the pipeline contract."));

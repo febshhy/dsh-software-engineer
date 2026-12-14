@@ -62,6 +62,9 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     const statusCls = isPass ? "badge badgeSuccess" : a.status === "running" ? "badge badgeActive" : isFail ? "badge badgeDanger" : "badge";
     const routeText = a.provider && a.model ? `${a.provider}/${a.model}${a.effort ? ` · ${a.effort}` : ""}` : "";
     const route = routeText ? `<span class="routePill" title="${escapeHtml(routeText)}">${escapeHtml(routeText)}</span>` : "";
+    const scopePill = (a.status === "running" || a.status === "reserved") && a.writeScope
+      ? `<span class="routePill" title="${escapeHtml(a.writeScope)}">${escapeHtml(a.writeScope)}</span>`
+      : "";
     const contentBadge = a.contentVerdict && a.contentVerdict !== statusLabel
       ? `<span class="routePill">${escapeHtml(a.contentVerdict)}</span>`
       : "";
@@ -69,7 +72,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     const openBtn = a.outputFile
       ? `<button type="button" class="commandChip workerAction" data-action="open-artifact" data-path="${escapeHtml(a.outputFile)}" aria-label="${label("openOutput", { path: a.outputFile })}">${label("open")}</button>`
       : "";
-    return `<li class="workerRow"><div class="bandRow"><span>${glyphSpan(glyph)} <strong>${escapeHtml(a.nodeId)}</strong> <code>${escapeHtml(a.role)}</code></span><span class="${statusCls}">${escapeHtml(statusLabel)}</span></div><div class="workerMeta">${route}${contentBadge}${invalidated}${openBtn}</div></li>`;
+    return `<li class="workerRow"><div class="bandRow"><span>${glyphSpan(glyph)} <strong>${escapeHtml(a.nodeId)}</strong> <code>${escapeHtml(a.role)}</code></span><span class="${statusCls}">${escapeHtml(statusLabel)}</span></div><div class="workerMeta">${scopePill}${route}${contentBadge}${invalidated}${openBtn}</div></li>`;
   }
 
   function renderWorkersSection(attempts: readonly UiAttemptView[]): string {
@@ -139,12 +142,34 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
         : snap.stateTag === "WaitingSignOff" ? `<span class="sectionMeta">${label("evidenceUnavailable")}</span>` : "";
       parts.push(`<div class="${cls}" role="status"><p class="alertTitle">${glyphSpan(vm.alertBanner.glyph)} ${escapeHtml(vm.alertBanner.title)}</p>${vm.alertBanner.detail ? `<p class="alertDetail">${escapeHtml(vm.alertBanner.detail)}</p>` : ""}${evidence}</div>`);
     }
+    if (snap.stateTag === "Pipeline" && snap.lastRewind) {
+      parts.push(`<div class="alert alertWarning graphSpanFull" role="status"><p class="alertDetail">${glyphSpan("↺")} ${label("rewoundToWave", { wave: snap.lastRewind.wave, reason: snap.lastRewind.reason })}</p></div>`);
+    }
     if (snap.handoffSummary) {
-      const { frCoverage, verifiedInvariants } = snap.handoffSummary;
-      const counts = [frCoverage.length && label("frCoverageCount", { count: frCoverage.length }), verifiedInvariants.length && label("invariantCount", { count: verifiedInvariants.length })].filter(Boolean);
-      if (counts.length) parts.push(`<p class="sectionMeta graphSpanFull">${counts.join(" · ")}</p>`);
+      const { summary, frCoverage, verifiedInvariants, deferredFrs } = snap.handoffSummary;
+      const counts = [
+        frCoverage.length && label("frCoverageCount", { count: frCoverage.length }),
+        verifiedInvariants.length && label("invariantCount", { count: verifiedInvariants.length }),
+        deferredFrs.length && label("deferredFrCount", { count: deferredFrs.length }),
+      ].filter(Boolean);
+      if (summary || counts.length) {
+        parts.push(`<section class="panelCard graphSpanFull">${summary ? `<p class="alertDetail">${escapeHtml(summary)}</p>` : ""}${counts.length ? `<p class="sectionMeta">${counts.join(" · ")}</p>` : ""}</section>`);
+      }
     }
     if (snap.stateTag === "Impl" || snap.stateTag === "Migration") {
+      if (snap.handoffFile) {
+        const current = snap.handoffUnitIndex !== undefined ? snap.handoffUnitIndex + 1 : undefined;
+        const total = snap.handoffUnits.length;
+        const progress = current !== undefined && total > 0
+          ? label("handoffProgress", { file: snap.handoffFile, current, total })
+          : escapeHtml(snap.handoffFile);
+        const contKey =
+          snap.continuation === "NextUnit" ? "continuationNextUnit"
+          : snap.continuation === "NextImplFile" ? "continuationNextImplFile"
+          : snap.continuation === "Final" ? "continuationFinal" : undefined;
+        const contPill = contKey ? `<span class="stagePill">${label(contKey)}</span>` : "";
+        parts.push(`<div class="bandRow graphSpanFull"><span class="sectionMeta">${progress}</span>${contPill}</div>`);
+      }
       if (snap.handoffUnits.length > 0) {
         const selectedUnit = vm.selection.tag === "Unit" ? vm.selection.unitId : snap.unitId;
         const unitGraph = renderUnitDependencyGraph(snap, selectedUnit, message, prefix);
@@ -165,16 +190,6 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     if (snap.attempts.length > 0) {
       parts.push(renderWorkersSection(snap.attempts));
     }
-    if (snap.activeScopes.length > 0) {
-      const expanded = vm.locksDrawer === "Expanded";
-      const lockPanelId = `${prefix}-active-locks-panel`;
-      const lockRows = expanded
-        ? snap.activeScopes.map((l) => `<li class="bandRow"><code>${escapeHtml(l.role)}</code><span class="artifactPath">${escapeHtml(l.scope)}</span></li>`).join("")
-        : "";
-      parts.push(
-        `<section class="accordionCard"><button type="button" class="accordionTrigger" data-action="toggle-locks" aria-expanded="${expanded ? "true" : "false"}" aria-controls="${lockPanelId}"><span>${label("activeLocks")} (${snap.activeScopes.length})</span>${glyphSpan(expanded ? "▾" : "▸")}</button><ul id="${lockPanelId}" class="accordionList"${expanded ? "" : " hidden"}>${lockRows}</ul></section>`
-      );
-    }
     return parts.join("") || `<section class="emptyState graphSpanFull" role="status"><p class="alertDetail">${label("preparing")}</p></section>`;
   }
 
@@ -184,13 +199,15 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     return renderArtifactsList(snap?.artifacts ?? [], snap?.lastSignOffRewindAtMs);
   }
 
-  function renderGuideBody(): string {
+  function renderGuideBody(snap: WorkflowUiSnapshot | null): string {
+    const slug = snap?.slotDir ? snap.slotDir.replace(/^\.wave\//, "").replace(/\/+$/, "") || "invoice-currencies" : "invoice-currencies";
+    const handoff = snap?.handoffFile ?? ".01.impl";
     const examples = [
-      ["CONTEXT", `CONTEXT invoice-currencies ${message("exampleProblem")}`, "guideContext"],
-      ["EXECUTE", `EXECUTE invoice-currencies ${message("exampleProblem")}`, "guideExecute"],
+      ["CONTEXT", `CONTEXT ${slug} ${message("exampleProblem")}`, "guideContext"],
+      ["EXECUTE", `EXECUTE ${slug} ${message("exampleProblem")}`, "guideExecute"],
       ["GO", "GO", "guideSignoff"],
       ["REVISE", `REVISE ${message("exampleFeedback")}`, "guideRevise"],
-      ["IMPL", "IMPL invoice-currencies .01.impl", "guideImpl"],
+      ["IMPL", `IMPL ${slug} ${handoff}`, "guideImpl"],
     ] as const;
     return `<p class="alertDetail">${label("guideIntro")}</p>` + examples.map(([name, example, description]) =>
       `<div class="guideCard"><p class="alertDetail">${label(description)}</p><code class="commandPreview">${escapeHtml(example)}</code><div><button type="button" class="commandChip" data-action="copy-command" data-label="${name}" data-text="${escapeHtml(example)}">${label("copyLabel", { label: name })}</button></div></div>`
@@ -226,7 +243,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
   const snap = vm.remote.tag === "Ready" ? vm.remote.snapshot : null;
   const modal =
     vm.guideModalPresence === "Foreground"
-      ? `<dialog class="guideModal" aria-modal="true" aria-labelledby="${prefix}-guide-title" tabindex="-1" data-focus-target="guide-modal"><div class="modalHeader"><h2 id="${prefix}-guide-title" class="modalTitle">${label("commandGuide")}</h2><div class="modalActions"><kbd class="kbd" aria-hidden="true">Esc</kbd><button type="button" class="iconButton" data-action="close-guide" aria-label="${label("closeGuide")}">${glyphSpan("✕")}</button></div></div><p class="guideFeedback" data-copy-feedback role="status" aria-live="polite" aria-atomic="true"></p>${renderGuideBody()}</dialog>`
+      ? `<dialog class="guideModal" aria-modal="true" aria-labelledby="${prefix}-guide-title" tabindex="-1" data-focus-target="guide-modal"><div class="modalHeader"><h2 id="${prefix}-guide-title" class="modalTitle">${label("commandGuide")}</h2><div class="modalActions"><kbd class="kbd" aria-hidden="true">Esc</kbd><button type="button" class="iconButton" data-action="close-guide" aria-label="${label("closeGuide")}">${glyphSpan("✕")}</button></div></div><p class="guideFeedback" data-copy-feedback role="status" aria-live="polite" aria-atomic="true"></p>${renderGuideBody(snap)}</dialog>`
       : "";
   return `<section class="root" role="region" aria-label="${label("monitor")}" data-layout="${vm.layout}" data-reduced-motion="${vm.reducedMotion ? "true" : "false"}">
   <header class="stickyHeader"${vm.guideModalPresence === "Foreground" ? " inert" : ""}>
@@ -234,6 +251,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       <div class="headerBadges">
         ${snap && snap.stateTag !== "Idle" ? `<span class="${badgeCls}">${glyphSpan(vm.headerBadge.glyph)} ${escapeHtml(vm.headerBadge.label)}</span>` : ""}
         ${snap?.slotDir ? `<code class="artifactPath">${escapeHtml(snap.slotDir)}</code>` : ""}
+        ${snap?.verificationTier ? `<span class="stagePill">${escapeHtml(snap.verificationTier)}</span>` : ""}
         ${snap && snap.worktreeStage !== "all" ? `<span class="stagePill">${label("worktree")}: ${escapeHtml(snap.worktreeStage)}</span>` : ""}
       </div>
       <button type="button" class="guideTrigger" data-action="open-guide" data-focus-target="guide-trigger" aria-keyshortcuts="?" aria-haspopup="dialog">${label("commandGuide")} <kbd class="kbd" aria-hidden="true">?</kbd></button>

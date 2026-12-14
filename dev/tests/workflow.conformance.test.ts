@@ -195,7 +195,8 @@ test("Conformance C1: Full W0-W4 band topology (all 14 bands), rewind laws, sign
 
   assert.equal(configureBandResult(plan, 3, { band: "AFVi", nodes: [], skipReason: "" }).ok, false);
   declareAndComplete(3, "AFVi", [], "No formal properties");
-  assert.equal(configureBandResult(plan, 3, { band: "Pi", nodes: [{ nodeId: "P1", role: "W3.Pi", dependsOn: [] }] }).ok, false, "Pi requires >= 2 nodes");
+  assert.equal(configureBandResult(plan, 3, { band: "Pi", nodes: [] }).ok, false, "Pi requires >= 1 node");
+  assert.equal(configureBandResult(plan, 3, { band: "Pi", nodes: [{ nodeId: "P1", role: "W3.Pi", dependsOn: [] }] }).ok, true, "Pi allows single node");
   declareAndComplete(3, "Pi", [{ nodeId: "P1", role: "W3.Pi", dependsOn: [] }, { nodeId: "P2", role: "W3.Pi", dependsOn: [] }]);
   assert.equal(
     configureBandResult(plan, 3, { band: "REVIEW", nodes: [{ nodeId: "RV1", role: "W3.REVIEW", dependsOn: [] }, { nodeId: "RV2", role: "W3.REVIEW", dependsOn: [] }] }).ok,
@@ -524,7 +525,7 @@ test("Conformance C5: Commit-gate, cleanup-gate, warm-repair send_message, spawn
   assertDeny(check(preGate, { sessionId: "root", isCoordinator: true, operation: "message", targetPath: "", message: { agent: "w-code", message: "x".repeat(MAX_WARM_REPAIR_MESSAGE_BYTES + 1) } }), /at most/);
 
   // 4. Spawn delegation: valid allow, subagent_fork ban, ROLE header check, .wave/ ban, exact OpenAI byte limit
-  const codeRoute = routesForRole("Ui.code").find((r) => r.model.startsWith("gpt-6.1-"))!;
+  const codeRoute = routesForRole("Ui.code").find((r) => r.model === "gpt-6.3-astra")!;
   const validPrompt = "ROLE: Ui.code\nImplement src/core.ts";
   assert.equal(
     check(preGate, { sessionId: "root", isCoordinator: true, operation: "spawn", targetPath: "", spawn: { toolName: "subagent", subagentName: "w-code", provider: codeRoute.provider, model: codeRoute.model, reasoningEffort: codeRoute.minEffort, prompt: validPrompt } }).kind,
@@ -753,6 +754,33 @@ test("Conformance C10: Boundary 2<->3 parity — prompts/meta.md, stage prompts,
     assert.ok(s.description.trim().length > 10, `skill ${s.name} must have a non-empty description`);
     assert.ok(s.content.trim().length > 100, `skill ${s.name} must have non-empty content`);
   }
+});
+
+test("Rendered contracts challenge shared premises without relaxing isolation or retry rules", () => {
+  const source = fs.readFileSync(path.join(MAIN_PKG, "prompts/meta.md"), "utf8");
+  const prompts = loadCanonicalPrompt(source, "ROUTES");
+  for (const stage of ["all", "trigger", "impl"] as const) {
+    for (const preserve of [true, false]) {
+      const root = prompts.coordinatorForStage(stage, preserve);
+      assert.match(root, /Consensus is not independent evidence/);
+      assert.match(root, /never reuse invalidated conclusions/);
+      assert.match(root, /independently re-derive the diagnosis/);
+      assert.match(root, /Preserve identical retry inputs/);
+      assert.match(root, /first matching rule wins:[\s\S]*host permits escalation[\s\S]*retry identical subgraph at default effort/);
+      assert.doesNotMatch(root, /^CHALLENGE\s*:/m);
+    }
+  }
+  const common = source.match(/<!-- PROMPT:COMMON:BEGIN -->([\s\S]*?)<!-- PROMPT:COMMON:END -->/)?.[1]?.trim();
+  assert.ok(common);
+  assert.match(common, /stress-test every assumption/);
+  assert.match(common, /never cross boundaries/);
+  for (const role of ALL_WORKER_ROLES) {
+    const worker = prompts.workerForRole(role);
+    assert.ok(worker.startsWith(common), `${role} must inherit the same challenge policy`);
+    assert.doesNotMatch(worker, /trust supplied facts by default|^ROLE\s*:/m);
+    assert.equal(worker.includes("Reassess the previous diagnosis"), role === "Ui.code" || role === "Ui.repair.code");
+  }
+  assert.match(prompts.workerForRole("W3.REVIEW"), /Preserve dissent and counterexamples/);
 });
 
 test("Conformance C11: UI core parser, true reducer immutability, monotonic sequence, visibility subscriptions, and action mapping", () => {

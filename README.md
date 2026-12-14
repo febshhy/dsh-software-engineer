@@ -79,16 +79,16 @@ npx playwright install chromium
 
 | Tool | Purpose | Binaries |
 | :--- | :--- | :--- |
-| `ast-grep` (`sg`) | Structural code search, outlines, and refactors | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fast-grep%2Fast-grep%2Freleases) |
-| `gitleaks` | Secret scanning | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fgitleaks%2Fgitleaks%2Freleases) |
-| `osv-scanner` | Dependency vulnerability auditing | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fgoogle%2Fosv-scanner%2Freleases) |
-| `hyperfine` | CLI benchmarking | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fsharkdp%2Fhyperfine%2Freleases) |
-| `oha` | HTTP load and latency benchmarking | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fhatoo%2Foha%2Freleases) |
-| `bend` (`bend2`) | Pure and algebraic formal proofs | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fbendlang%2Fbend%2Freleases) |
-| `quint` | Stateful and protocol formal verification | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Finformalsystems%2Fquint%2Freleases) |
+| `ast-grep` (`sg`) | Structural code search, outlines, and refactors | [Releases](https://github.com/ast-grep/ast-grep/releases) |
+| `gitleaks` | Secret scanning | [Releases](https://github.com/gitleaks/gitleaks/releases) |
+| `osv-scanner` | Dependency vulnerability auditing | [Releases](https://github.com/google/osv-scanner/releases) |
+| `hyperfine` | CLI benchmarking | [Releases](https://github.com/sharkdp/hyperfine/releases) |
+| `oha` | HTTP load and latency benchmarking | [Releases](https://github.com/hatoo/oha/releases) |
+| `bend` (`bend2`) | Pure and algebraic formal proofs | [Releases](https://github.com/bendlang/bend/releases) |
+| `quint` | Stateful and protocol formal verification | [Releases](https://github.com/informalsystems/quint/releases) |
 | `opengrep` | Static security analysis | [Releases](https://github.com/opengrep/opengrep/releases) |
-| `samply` | CPU and off-CPU flamegraph profiling | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fmstange%2Fsamply%2Freleases) |
-| `bombadil` | Autonomous property-based web UI testing | [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fantithesishq%2Fbombadil%2Freleases) |
+| `samply` | CPU and off-CPU flamegraph profiling | [Releases](https://github.com/mstange/samply/releases) |
+| `bombadil` | Autonomous property-based web UI testing | [Releases](https://github.com/antithesishq/bombadil/releases) |
 | `playwright` + `@axe-core/playwright` | Web UI end-to-end and accessibility verification | Installed via `npm` above |
 
 **Verify:**
@@ -176,4 +176,4 @@ MIGRATION_MAP:
 
 ## Guide
 
-See [docs/DETAIL.md](https://www.google.com/search?q=docs%2FDETAIL.md) for the in-app reference.
+See [docs/DETAIL.md](docs/DETAIL.md) for the in-app reference.

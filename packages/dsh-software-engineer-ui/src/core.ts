@@ -24,6 +24,7 @@ export interface UiAttemptView {
   readonly effort?: string;
   readonly outputFile?: string;
   readonly invalidated?: boolean;
+  readonly writeScope?: string;
 }
 
 export interface UiBandSummary {
@@ -76,8 +77,10 @@ export interface WorkflowUiSnapshot {
   readonly runId: string | null;
   readonly stateTag: UiStateTag;
   readonly worktreeStage: WorktreeStage;
+  readonly verificationTier?: "pbt_fuzz" | "targeted_fv" | "fv_fuzz";
   readonly slotDir?: string;
   readonly wave?: number;
+  readonly lastRewind?: { readonly wave: number; readonly reason: string };
   readonly afterWave?: number;
   readonly unitId?: string;
   readonly epoch?: number;
@@ -89,6 +92,8 @@ export interface WorkflowUiSnapshot {
   readonly handoffFile?: string;
   readonly handoffUnitIndex?: number;
   readonly unitOutcome?: "Active" | "Committed" | "Skipped";
+  readonly continuation?: "NextUnit" | "NextImplFile" | "Final";
+  readonly unitStatuses?: Readonly<Record<string, "Active" | "Committed" | "Skipped">>;
   readonly handoffSummary?: UiHandoffSummary;
   readonly lastSignOffRewindAtMs?: number;
   readonly handoffUnits: readonly UiHandoffUnit[];
@@ -245,6 +250,7 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
           ...(asString(a.effort) ? { effort: asString(a.effort)! } : {}),
           ...(asString(a.outputFile) ? { outputFile: asString(a.outputFile)! } : {}),
           ...(a.invalidated === true ? { invalidated: true } : {}),
+          ...(asString(a.writeScope) ? { writeScope: asString(a.writeScope)! } : {}),
         }))
     : [];
   const handoffUnits: UiHandoffUnit[] = Array.isArray(raw.handoffUnits)
@@ -284,14 +290,37 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
     lastErrorSig: typeof fsRaw.lastErrorSig === "string" ? fsRaw.lastErrorSig : null,
     ...(isGateName(fsRaw.lastFailedGate) ? { lastFailedGate: fsRaw.lastFailedGate } : {}),
   };
+  const verificationTier =
+    raw.verificationTier === "pbt_fuzz" || raw.verificationTier === "targeted_fv" || raw.verificationTier === "fv_fuzz"
+      ? raw.verificationTier
+      : undefined;
+  const lastRewind =
+    isRecord(raw.lastRewind) && typeof raw.lastRewind.wave === "number" && asString(raw.lastRewind.reason)
+      ? { wave: raw.lastRewind.wave, reason: asString(raw.lastRewind.reason)! }
+      : undefined;
+  const continuation =
+    raw.continuation === "NextUnit" || raw.continuation === "NextImplFile" || raw.continuation === "Final"
+      ? raw.continuation
+      : undefined;
+  const unitStatusesRaw = isRecord(raw.unitStatuses) ? raw.unitStatuses : undefined;
+  const unitStatuses: Record<string, "Active" | "Committed" | "Skipped"> | undefined = unitStatusesRaw
+    ? Object.fromEntries(
+        Object.entries(unitStatusesRaw).filter(
+          (entry): entry is [string, "Active" | "Committed" | "Skipped"] =>
+            entry[0].length > 0 && (entry[1] === "Active" || entry[1] === "Committed" || entry[1] === "Skipped")
+        )
+      )
+    : undefined;
   return ok({
     schemaVersion: 1,
     sequence: raw.sequence,
     runId,
     stateTag: raw.stateTag as UiStateTag,
     worktreeStage,
+    ...(verificationTier ? { verificationTier } : {}),
     ...(asString(raw.slotDir) ? { slotDir: asString(raw.slotDir)! } : {}),
     ...(typeof raw.wave === "number" ? { wave: raw.wave } : {}),
+    ...(lastRewind ? { lastRewind } : {}),
     ...(typeof raw.afterWave === "number" ? { afterWave: raw.afterWave } : {}),
     ...(asString(raw.unitId) ? { unitId: asString(raw.unitId)! } : {}),
     ...(typeof raw.epoch === "number" ? { epoch: raw.epoch } : {}),
@@ -302,6 +331,8 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
     ...(asString(raw.handoffFile) ? { handoffFile: asString(raw.handoffFile)! } : {}),
     ...(typeof raw.handoffUnitIndex === "number" && Number.isInteger(raw.handoffUnitIndex) && raw.handoffUnitIndex >= 0 ? { handoffUnitIndex: raw.handoffUnitIndex } : {}),
     ...(raw.unitOutcome === "Active" || raw.unitOutcome === "Committed" || raw.unitOutcome === "Skipped" ? { unitOutcome: raw.unitOutcome } : {}),
+    ...(continuation ? { continuation } : {}),
+    ...(unitStatuses && Object.keys(unitStatuses).length > 0 ? { unitStatuses } : {}),
     ...(isRecord(raw.handoffSummary) ? {
       handoffSummary: {
         ...(asString(raw.handoffSummary.summary) ? { summary: asString(raw.handoffSummary.summary)! } : {}),

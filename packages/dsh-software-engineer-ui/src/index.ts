@@ -342,11 +342,16 @@ export function hydrateSnapshotFromJournalReadOnly(
           ...(typeof entry.skipReason === "string" ? { skipReason: entry.skipReason } : {}),
         }];
       });
+      const scopesMap = isRecord(st.workerScopes) ? st.workerScopes : {};
       const attemptsObj = isRecord(rec.attempts) ? rec.attempts : {};
       const attempts = Object.entries(attemptsObj).flatMap(([attemptId, v]) => {
         if (!isRecord(v) || typeof v.nodeId !== "string" || typeof v.role !== "string") return [];
         const binding = isRecord(v.binding) ? v.binding : undefined;
         const settled = v.status === "settled";
+        const active = v.status === "running" || v.status === "reserved";
+        const wsEntry = active && typeof v.name === "string" && isRecord(scopesMap[v.name]) ? (scopesMap[v.name] as Record<string, unknown>) : undefined;
+        const ws = wsEntry && isRecord(wsEntry.writeScope) ? wsEntry.writeScope : undefined;
+        const writeScope = ws ? (ws.tag === "ReadOnly" ? "read-only" : asStringArray(ws.prefixes).join(", ")) : undefined;
         return [{
           attemptId,
           name: typeof v.name === "string" ? v.name : v.nodeId,
@@ -361,9 +366,9 @@ export function hydrateSnapshotFromJournalReadOnly(
           ...(binding && typeof binding.reasoningEffort === "string" ? { effort: binding.reasoningEffort } : {}),
           ...(settled && typeof v.outputFile === "string" ? { outputFile: v.outputFile } : {}),
           ...(v.invalidated === true ? { invalidated: true } : {}),
+          ...(writeScope ? { writeScope } : {}),
         }];
       });
-      const scopesMap = isRecord(st.workerScopes) ? st.workerScopes : {};
       const activeScopes = Object.entries(attemptsObj)
         .filter(([, v]) => isRecord(v) && (v.status === "running" || v.status === "reserved"))
         .map(([attemptId, v]) => {
@@ -383,16 +388,25 @@ export function hydrateSnapshotFromJournalReadOnly(
         });
       const handoff = isRecord(rec.handoff) ? rec.handoff : undefined;
       const unitOutcome = st.tag === "Impl" && isRecord(st.unitOutcome) && typeof st.unitOutcome.tag === "string" ? st.unitOutcome.tag : undefined;
+      const verificationTier = typeof st.verificationTier === "string" ? st.verificationTier : undefined;
+      const lastRewind = st.tag === "Pipeline" && isRecord(st.lastRewind) && typeof st.lastRewind.wave === "number" && typeof st.lastRewind.reason === "string"
+        ? { wave: st.lastRewind.wave, reason: st.lastRewind.reason }
+        : undefined;
+      const continuation = st.tag === "Impl" && typeof st.continuation === "string" ? st.continuation : undefined;
+      const unitStatuses = st.tag === "Impl" && typeof st.activeUnit === "string" && unitOutcome
+        ? { [st.activeUnit]: unitOutcome }
+        : undefined;
       const parsed = parseSnapshot({
         schemaVersion: 1,
         sequence: frame.sequence,
         runId: st.tag === "Idle" ? null : (typeof rec.runId === "string" ? rec.runId : null),
         stateTag: st.tag,
         worktreeStage: "all",
+        ...(verificationTier ? { verificationTier } : {}),
         ...(typeof st.slotDir === "string" ? { slotDir: st.slotDir } : {}),
-        ...(st.tag === "Pipeline" && typeof st.wave === "number" ? { wave: st.wave } : {}),
+        ...(st.tag === "Pipeline" && typeof st.wave === "number" ? { wave: st.wave, ...(lastRewind ? { lastRewind } : {}) } : {}),
         ...(st.tag === "WaitingSignOff" && typeof st.afterWave === "number" ? { afterWave: st.afterWave } : {}),
-        ...(st.tag === "Impl" && typeof st.activeUnit === "string" ? { unitId: st.activeUnit, ...(unitOutcome ? { unitOutcome } : {}) } : st.tag === "Migration" ? { unitId: MIGRATION_UNIT_ID } : {}),
+        ...(st.tag === "Impl" && typeof st.activeUnit === "string" ? { unitId: st.activeUnit, ...(unitOutcome ? { unitOutcome } : {}), ...(continuation ? { continuation } : {}), ...(unitStatuses ? { unitStatuses } : {}) } : st.tag === "Migration" ? { unitId: MIGRATION_UNIT_ID } : {}),
         ...(handoff && typeof handoff.fileName === "string" ? { handoffFile: handoff.fileName } : {}),
         ...(handoff && typeof handoff.unitIndex === "number" ? { handoffUnitIndex: handoff.unitIndex } : {}),
         ...(typeof st.gateEpoch === "number" ? { epoch: st.gateEpoch } : {}),
@@ -419,6 +433,13 @@ export function hydrateSnapshotFromJournalReadOnly(
   }
 }
 
+const MAX_OBSERVER_CACHE_ENTRIES = 256;
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max = MAX_OBSERVER_CACHE_ENTRIES): void {
+  if (!map.has(key) && map.size >= max) map.delete(map.keys().next().value!);
+  map.set(key, value);
+}
+
 export function apply(ctx: HostCordisContext): void {
   const latestBySession = new Map<string, WorkflowUiSnapshot>();
   const lastRewindAtBySession = new Map<string, number>();
@@ -433,7 +454,7 @@ export function apply(ctx: HostCordisContext): void {
     if (cached && now - cached.at < INDEX_CACHE_TTL_MS) return cached.result;
     const fresh = indexSlotArtifactsReadOnly(workspace, slotDir, handoffFile);
     if (fresh.handoffUnits.length > 0) {
-      lastGoodHandoff.set(key, { units: fresh.handoffUnits, ...(fresh.handoffSummary ? { summary: fresh.handoffSummary } : {}) });
+      setBounded(lastGoodHandoff, key, { units: fresh.handoffUnits, ...(fresh.handoffSummary ? { summary: fresh.handoffSummary } : {}) });
     }
     const fallback = fresh.handoffUnits.length === 0 ? lastGoodHandoff.get(key) : undefined;
     const result: SlotIndexResult = fallback
@@ -443,7 +464,7 @@ export function apply(ctx: HostCordisContext): void {
           ...(fallback.summary ? { handoffSummary: fallback.summary } : {}),
         }
       : fresh;
-    indexCache.set(key, { at: now, result });
+    setBounded(indexCache, key, { at: now, result });
     return result;
   };
 
@@ -493,13 +514,17 @@ export function apply(ctx: HostCordisContext): void {
       if (parsed.value.stateTag === "Idle" || (prev && prev.runId !== parsed.value.runId)) {
         lastRewindAtBySession.delete(record.sessionId);
       } else if (prev?.stateTag === "WaitingSignOff" && parsed.value.stateTag === "Pipeline") {
-        lastRewindAtBySession.set(record.sessionId, Date.now());
+        setBounded(lastRewindAtBySession, record.sessionId, Date.now());
+      }
+      if (parsed.value.slotDir && (prev?.stateTag !== parsed.value.stateTag || prev?.handoffFile !== parsed.value.handoffFile)) {
+        const needle = `\0${parsed.value.slotDir}\0`;
+        for (const key of indexCache.keys()) if (key.includes(needle)) indexCache.delete(key);
       }
       const rewindAt = parsed.value.lastSignOffRewindAtMs ?? lastRewindAtBySession.get(record.sessionId);
       const nextSnap: WorkflowUiSnapshot = rewindAt !== undefined && parsed.value.lastSignOffRewindAtMs === undefined
         ? { ...parsed.value, lastSignOffRewindAtMs: rewindAt }
         : parsed.value;
-      latestBySession.set(record.sessionId, nextSnap);
+      setBounded(latestBySession, record.sessionId, nextSnap);
       for (const fn of listenersBySession.get(record.sessionId) ?? []) fn(nextSnap);
     });
     return () => {

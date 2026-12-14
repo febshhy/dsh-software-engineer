@@ -264,11 +264,11 @@ export function renderUnitDependencyGraph(
       const isActiveUnit = u.id === snap.unitId;
       const isSelected = u.id === selectedUnitId;
       const isRelated = relatedIds.has(u.id);
-      // The snapshot reports an outcome only for the active unit, not its neighbors.
-      const status = !isActiveUnit ? null
-        : snap.unitOutcome === "Committed" ? "done"
-        : snap.unitOutcome === "Skipped" ? "skipped"
-        : snap.unitOutcome === "Active" ? "running" : null;
+      const explicitOutcome = snap.unitStatuses?.[u.id] ?? (isActiveUnit ? snap.unitOutcome : undefined);
+      const status =
+        explicitOutcome === "Committed" ? "done"
+        : explicitOutcome === "Skipped" ? "skipped"
+        : explicitOutcome === "Active" ? "running" : null;
       const cls = [
         "dagNode",
         status ? `graphNode-${status}` : "",
