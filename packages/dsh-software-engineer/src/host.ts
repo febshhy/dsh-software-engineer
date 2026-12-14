@@ -44,6 +44,7 @@ import {
   IDLE,
   deny,
   errorText,
+  evictIdleRuns,
   implementationReady,
   inFlight,
   inspectHandoff,
@@ -328,9 +329,14 @@ export class WorkflowHost {
       const plan = record.pipelinePlan ?? {};
       if (tag === "ConfigureBand") {
         if (state.verificationTier === "fv_fuzz" && value.band === "FVi" && Array.isArray(value.nodes) && value.nodes.length === 0) deny("Verification tier 'fv_fuzz' requires non-empty FVi formal verification nodes.");
-        const configured = configureBandResult(plan, state.wave, value);
+        const rawNodes = Array.isArray(value.nodes) ? value.nodes : [];
+        const planNodes = rawNodes.map(n => isRecord(n) ? { nodeId: n.nodeId, role: n.role, dependsOn: n.dependsOn } : n);
+        const configured = configureBandResult(plan, state.wave, { ...value, nodes: planNodes });
         if (!configured.ok) deny(configured.error.message);
+        const toPrepare = rawNodes.filter((n): n is Record<string, unknown> => isRecord(n) && n.writeScope !== undefined);
+        toPrepare.forEach(n => workerScope(n.writeScope));
         this.publish(cell, { ...record, pipelinePlan: configured.value }, { tag, band: value.band });
+        if (toPrepare.length > 0) return { ...this.view(cell, false), prepared: toPrepare.map(n => this.prepare(cell, cell.record!, { tag: "PrepareWorker", nodeId: n.nodeId, role: n.role, writeScope: n.writeScope })) };
       } else {
         const band = value.band as BandName;
         const completed = completeBandDecision(plan, state.wave, band, record.attempts, phaseKey(record), record.pipelineRevision ?? 0);
@@ -498,17 +504,17 @@ export class WorkflowHost {
   }
 
   private cell(rootId: string, workspace: string): RunCell {
-    const paths = this.runs.get(rootId) ?? new Map<string, RunCell>();
+    const existingPaths = this.runs.get(rootId);
+    if (existingPaths?.has(workspace)) return existingPaths.get(workspace)!;
+    if (!existingPaths) evictIdleRuns(this.runs);
+    const paths = existingPaths ?? new Map<string, RunCell>();
     this.runs.set(rootId, paths);
-    const existing = paths.get(workspace);
-    if (existing) return existing;
     const journal = new RunJournal(workspace, rootId);
     const cell: RunCell = { rootId, journal, workspace, record: undefined, recovering: new Set() };
     try {
       cell.record = journal.load();
       for (const [id, attempt] of Object.entries(cell.record?.attempts ?? {})) if (inFlight(attempt)) cell.recovering.add(id);
-    }
-    catch (error) { cell.fault = `Cannot load workflow journal: ${errorText(error)}`; }
+    } catch (error) { cell.fault = `Cannot load workflow journal: ${errorText(error)}`; }
     paths.set(workspace, cell);
     return cell;
   }
@@ -718,11 +724,10 @@ export class WorkflowHost {
     const manager = this.ctx.get("subagents");
     const hasRunning = Object.values(before?.attempts ?? {}).some(a => a.status === "running");
     if (!before || !manager?.listDescendants || (cell.recovering.size === 0 && !hasRunning)) return;
-    // Decouple shared reconcile job from Caller A's signal so Caller A aborting cannot fail coalesced waiters.
-    const sharedController = new AbortController();
+    // Decouple shared reconcile job from Caller A's signal and bound liveness with a timeout.
     const job = (async () => {
-      const descendants = await manager.listDescendants!(access.root.id, sharedController.signal);
-      if (cell.record !== before || descendants.some(row => row.kind !== "child")) return;
+      const descendants = await manager.listDescendants!(access.root.id, AbortSignal.timeout(10_000));
+      if (cell.record?.runId !== before.runId || descendants.some(row => row.kind !== "child")) return;
       for (const attemptId of Object.keys(before.attempts)) {
         const current = cell.record;
         const attempt = current?.attempts[attemptId];
@@ -749,6 +754,7 @@ export class WorkflowHost {
       throw error;
     }
     cell.record = record;
+    if (record.state.tag === "Idle") delete cell.readPlan;
     if (this.ctx.emit) {
       try {
         this.ctx.emit("workflow/snapshot-updated", {

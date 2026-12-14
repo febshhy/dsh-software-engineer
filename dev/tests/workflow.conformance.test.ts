@@ -195,7 +195,8 @@ test("Conformance C1: Full W0-W4 band topology (all 14 bands), rewind laws, sign
 
   assert.equal(configureBandResult(plan, 3, { band: "AFVi", nodes: [], skipReason: "" }).ok, false);
   declareAndComplete(3, "AFVi", [], "No formal properties");
-  assert.equal(configureBandResult(plan, 3, { band: "Pi", nodes: [{ nodeId: "P1", role: "W3.Pi", dependsOn: [] }] }).ok, false, "Pi requires >= 2 nodes");
+  assert.equal(configureBandResult(plan, 3, { band: "Pi", nodes: [] }).ok, false, "Pi requires >= 1 node");
+  assert.equal(configureBandResult(plan, 3, { band: "Pi", nodes: [{ nodeId: "P1", role: "W3.Pi", dependsOn: [] }] }).ok, true, "Pi allows single node");
   declareAndComplete(3, "Pi", [{ nodeId: "P1", role: "W3.Pi", dependsOn: [] }, { nodeId: "P2", role: "W3.Pi", dependsOn: [] }]);
   assert.equal(
     configureBandResult(plan, 3, { band: "REVIEW", nodes: [{ nodeId: "RV1", role: "W3.REVIEW", dependsOn: [] }, { nodeId: "RV2", role: "W3.REVIEW", dependsOn: [] }] }).ok,
@@ -524,7 +525,7 @@ test("Conformance C5: Commit-gate, cleanup-gate, warm-repair send_message, spawn
   assertDeny(check(preGate, { sessionId: "root", isCoordinator: true, operation: "message", targetPath: "", message: { agent: "w-code", message: "x".repeat(MAX_WARM_REPAIR_MESSAGE_BYTES + 1) } }), /at most/);
 
   // 4. Spawn delegation: valid allow, subagent_fork ban, ROLE header check, .wave/ ban, exact OpenAI byte limit
-  const codeRoute = routesForRole("Ui.code").find((r) => r.model.startsWith("gpt-6.1-"))!;
+  const codeRoute = routesForRole("Ui.code").find((r) => r.model === "gpt-6.3-astra")!;
   const validPrompt = "ROLE: Ui.code\nImplement src/core.ts";
   assert.equal(
     check(preGate, { sessionId: "root", isCoordinator: true, operation: "spawn", targetPath: "", spawn: { toolName: "subagent", subagentName: "w-code", provider: codeRoute.provider, model: codeRoute.model, reasoningEffort: codeRoute.minEffort, prompt: validPrompt } }).kind,

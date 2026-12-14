@@ -125,6 +125,16 @@ export function inFlight(attempt: WorkerAttempt): boolean {
   return attempt.status === "running" || attempt.status === "reserved";
 }
 
+export function evictIdleRuns(runs: Map<string, Map<string, RunCell>>, max = 128): void {
+  if (runs.size < max) return;
+  for (const [id, cells] of runs) {
+    if ([...cells.values()].every(c => !c.reconciling && !c.fault && (!c.record || c.record.state.tag === "Idle"))) {
+      runs.delete(id);
+      if (runs.size < max) break;
+    }
+  }
+}
+
 export function scopeState(state: PluginState): state is Extract<PluginState, { workerScopes: object }> {
   return state.tag === "Pipeline" || state.tag === "Impl" || state.tag === "Migration";
 }
@@ -343,22 +353,27 @@ export function buildUiSnapshot(cell: RunCell, worktreeStage: WorktreeStage, seq
       ...(entry.skipReason !== undefined ? { skipReason: entry.skipReason } : {}),
     }];
   });
-  const attempts = Object.entries(record?.attempts ?? {}).map(([attemptId, a]) => ({
-    attemptId,
-    name: a.name,
-    nodeId: a.nodeId,
-    role: a.role,
-    status: a.status,
-    ...(a.status === "settled" && a.verdict !== undefined ? { verdict: a.verdict } : {}),
-    ...(a.status === "settled" && a.result !== undefined ? { result: a.result } : {}),
-    ...(a.status === "settled" && a.contentVerdict !== undefined ? { contentVerdict: a.contentVerdict } : {}),
-    ...(a.binding?.provider !== undefined ? { provider: a.binding.provider } : {}),
-    ...(a.binding?.model !== undefined ? { model: a.binding.model } : {}),
-    ...(a.binding?.reasoningEffort !== undefined ? { effort: a.binding.reasoningEffort } : {}),
-    ...(a.status === "settled" && a.outputFile !== undefined ? { outputFile: a.outputFile } : {}),
-    ...(a.invalidated !== undefined ? { invalidated: a.invalidated } : {}),
-  }));
   const scopesMap = scopeState(state) ? state.workerScopes : {};
+  const attempts = Object.entries(record?.attempts ?? {}).map(([attemptId, a]) => {
+    const ws = inFlight(a) ? scopesMap[a.name]?.writeScope : undefined;
+    const writeScope = ws ? (ws.tag === "ReadOnly" ? "read-only" : ws.prefixes.join(", ")) : undefined;
+    return {
+      attemptId,
+      name: a.name,
+      nodeId: a.nodeId,
+      role: a.role,
+      status: a.status,
+      ...(a.status === "settled" && a.verdict !== undefined ? { verdict: a.verdict } : {}),
+      ...(a.status === "settled" && a.result !== undefined ? { result: a.result } : {}),
+      ...(a.status === "settled" && a.contentVerdict !== undefined ? { contentVerdict: a.contentVerdict } : {}),
+      ...(a.binding?.provider !== undefined ? { provider: a.binding.provider } : {}),
+      ...(a.binding?.model !== undefined ? { model: a.binding.model } : {}),
+      ...(a.binding?.reasoningEffort !== undefined ? { effort: a.binding.reasoningEffort } : {}),
+      ...(a.status === "settled" && a.outputFile !== undefined ? { outputFile: a.outputFile } : {}),
+      ...(a.invalidated !== undefined ? { invalidated: a.invalidated } : {}),
+      ...(writeScope !== undefined ? { writeScope } : {}),
+    };
+  });
   const activeScopes = Object.entries(record?.attempts ?? {})
     .filter(([, a]) => inFlight(a))
     .map(([attemptId, a]) => {
@@ -375,16 +390,30 @@ export function buildUiSnapshot(cell: RunCell, worktreeStage: WorktreeStage, seq
       };
     });
   const lastFailedGate = state.tag === "Impl" && state.lastFailedGate !== undefined ? state.lastFailedGate : undefined;
+  const verificationTier =
+    state.tag === "Pipeline" || state.tag === "WaitingSignOff" || state.tag === "Impl"
+      ? state.verificationTier
+      : undefined;
   return {
     schemaVersion: 1,
     sequence,
     runId: state.tag === "Idle" ? null : (record?.runId ?? null),
     stateTag: state.tag,
     worktreeStage,
+    ...(verificationTier !== undefined ? { verificationTier } : {}),
     ...(state.tag !== "Idle" ? { slotDir: state.slotDir } : {}),
-    ...(state.tag === "Pipeline" ? { wave: state.wave } : {}),
+    ...(state.tag === "Pipeline" ? { wave: state.wave, ...(state.lastRewind ? { lastRewind: state.lastRewind } : {}) } : {}),
     ...(state.tag === "WaitingSignOff" && state.afterWave !== undefined ? { afterWave: state.afterWave } : {}),
-    ...(state.tag === "Impl" ? { unitId: state.activeUnit, unitOutcome: state.unitOutcome.tag } : state.tag === "Migration" ? { unitId: MIGRATION_UNIT_ID } : {}),
+    ...(state.tag === "Impl"
+      ? {
+          unitId: state.activeUnit,
+          unitOutcome: state.unitOutcome.tag,
+          continuation: state.continuation,
+          unitStatuses: { [state.activeUnit]: state.unitOutcome.tag },
+        }
+      : state.tag === "Migration"
+        ? { unitId: MIGRATION_UNIT_ID }
+        : {}),
     ...(record?.handoff ? { handoffFile: record.handoff.fileName, handoffUnitIndex: record.handoff.unitIndex } : {}),
     ...(state.tag === "Impl" || state.tag === "Migration" ? { epoch: state.gateEpoch } : {}),
     requiredGates: state.tag === "Impl" ? state.requiredGates : state.tag === "Migration" ? MIGRATION_GATES : [],
