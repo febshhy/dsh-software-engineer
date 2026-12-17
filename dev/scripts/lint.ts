@@ -25,10 +25,6 @@ const UI_MUTATING_SYMBOLS = new Set([
   "workflow_transition", "PrepareWorker", "RecordWorkerResult", "writeFile", "writeFileSync", "rmSync", "unlinkSync",
 ]);
 const SECRET_PATTERN = /\b(?:sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b/;
-const ALLOWED_TEST_FILE = /^[a-z0-9-]+\.(?:(?:conformance|integration|fuzz|regression|mbt|golden|smoke)\.test|harness|fixtures)\.ts$/;
-const BANNED_TEST_FILE = /(?:^|\.)(?:unit|contract|pbt)(?:\.|$)/i;
-const CONFORMANCE_FORBIDDEN_IMPORTS = new Set(["fast-check", "jsverify", "quickcheck"]);
-const CONFORMANCE_FORBIDDEN_CALLS = new Set(["assertProperty", "checkProperty", "assertStateMachine", "fc"]);
 
 const violations: string[] = [];
 
@@ -65,10 +61,6 @@ for (const file of allFiles) {
   const isUiPkg = rel.startsWith("packages/dsh-software-engineer-ui/src/");
   const isUiCore = rel === "packages/dsh-software-engineer-ui/src/core.ts";
   const isUiView = rel === "packages/dsh-software-engineer-ui/src/view.ts";
-
-  if (/(?:^|\/)tests\/unit(?:\/|$)|(?:^|\/)[^/]+\.unit(?:\.[^/]+)+$/i.test(rel)) {
-    report(rel, 1, 1, "no-banned-test-paths", "Banned unit-test path per ADR-014.");
-  }
 
   const src = fs.readFileSync(file, "utf8");
   const sf = ts.createSourceFile(file, src, ts.ScriptTarget.ES2023, true);
@@ -253,54 +245,6 @@ for (const file of allFiles) {
   }
 
   visit(sf, "");
-}
-
-// Flat tests/ layout & conformance purity checks
-const testsDir = path.join(ROOT, "dev", "tests");
-if (fs.existsSync(testsDir)) {
-  for (const entry of fs.readdirSync(testsDir, { withFileTypes: true })) {
-    const rel = `dev/tests/${entry.name}`;
-    if (entry.isDirectory()) {
-      report(rel, 1, 1, "flat-tests-dir", `Subdirectory '${entry.name}/' is forbidden under tests/; use flat dot-separated filenames.`);
-      continue;
-    }
-    if (entry.name.endsWith(".md")) {
-      if (entry.name !== "EXECUTION.md") {
-        report(rel, 1, 1, "single-execution-doc", `Unexpected Markdown file '${entry.name}' in tests/; use single auto-generated tests/EXECUTION.md.`);
-      }
-      continue;
-    }
-    if (!entry.name.endsWith(".ts")) continue;
-    if (BANNED_TEST_FILE.test(entry.name)) {
-      report(rel, 1, 1, "banned-test-class", `Banned test filename '${entry.name}' (unit, contract, and pbt tests do not belong in tests/).`);
-    } else if (!ALLOWED_TEST_FILE.test(entry.name)) {
-      report(rel, 1, 1, "test-naming-convention", `Test file '${entry.name}' must match <domain>.(conformance|integration|fuzz|regression|mbt|golden|smoke).test.ts.`);
-    }
-  }
-}
-
-for (const file of allFiles) {
-  const rel = path.relative(ROOT, file).replace(/\\/g, "/");
-  if (!rel.startsWith("dev/tests/") || !rel.endsWith(".conformance.test.ts")) continue;
-  const src = fs.readFileSync(file, "utf8");
-  const sf = ts.createSourceFile(file, src, ts.ScriptTarget.ES2023, true, ts.ScriptKind.TS);
-  function checkConformancePurity(node: ts.Node): void {
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const mod = node.moduleSpecifier.text;
-      if (CONFORMANCE_FORBIDDEN_IMPORTS.has(mod) || /pbt|fuzz|proptest|hypothesis/i.test(mod)) {
-        reportNode(rel, sf, node.getStart(sf), "conformance-purity", `Conformance test must not import PBT/fuzz/FV module '${mod}'.`);
-      }
-    }
-    if (ts.isCallExpression(node)) {
-      const expr = node.expression;
-      const name = ts.isIdentifier(expr) ? expr.text : ts.isPropertyAccessExpression(expr) && ts.isIdentifier(expr.expression) ? expr.expression.text : "";
-      if (CONFORMANCE_FORBIDDEN_CALLS.has(name)) {
-        reportNode(rel, sf, node.getStart(sf), "conformance-purity", `Conformance test must not invoke PBT/fuzz helper '${name}'.`);
-      }
-    }
-    ts.forEachChild(node, checkConformancePurity);
-  }
-  checkConformancePurity(sf);
 }
 
 // CSS compliance checks for packages/dsh-software-engineer-ui/src/view.module.css

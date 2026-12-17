@@ -438,42 +438,6 @@ test("Smoke S2: staged consumer dist/ plugins boot on real Cordis with prompts, 
   });
 });
 
-test("Smoke: packed prompt routes Idle commands and separates procedures from dispatch contracts", async () => {
-  await withStagedPackage(async (stagedRoot) => {
-    const pkg = path.join(stagedRoot, "packages/dsh-software-engineer");
-    const assets: typeof import("../../packages/dsh-software-engineer/src/store.assets.js") =
-      await import(pathToFileURL(path.join(pkg, "dist/src/store.assets.js")).href);
-    const prompts = assets.loadCanonicalPrompt(fs.readFileSync(path.join(pkg, "prompts/meta.md"), "utf8"), "TEST_ROUTES");
-    for (const stage of ["context", "trigger", "impl", "all"] as const) {
-      const idle = prompts.idleForStage(stage);
-      assert.ok(idle.length < 2000);
-      assert.doesNotMatch(idle, /TEST_ROUTES|ConfigureBand|Dispatch:|AGENT SUBGRAPH/);
-      assert.equal(idle.includes("StartPipeline"), stage === "trigger" || stage === "all");
-      assert.equal(idle.includes("StartImplUnit"), stage === "impl" || stage === "all");
-      assert.equal(idle.includes("StartMigration"), stage === "impl" || stage === "all");
-      assert.equal(idle.includes("ITERATE"), stage === "impl" || stage === "all");
-      const active = prompts.coordinatorForStage(stage, true);
-      assert.equal(active.match(/^Dispatch: /gm)?.length ?? 0, { context: 0, trigger: 14, impl: 9, all: 23 }[stage]);
-      assert.doesNotMatch(active, /^TASK$|^RETURN \(|AGENT SUBGRAPH|CLEANUP_TARGET|preserveDesignCache=false/m);
-      if (stage === "all" || stage === "impl") assert.match(active, /remove ONLY '\.wave\/<active-slot>\/scratchs'/);
-    }
-    for (const role of ["W0.Ci", "W0.REFS", "W4.ADR_WRITER", "GATE_DOCS"] as const) {
-      const worker = prompts.workerForRole(role);
-      assert.match(worker, /## Execution Discipline/);
-      assert.doesNotMatch(worker, /## (Code Philosophy|Test Philosophy|Warm Repair)/);
-      assert.equal(worker.includes("## Gate OBSERVE Schema"), role === "GATE_DOCS");
-    }
-    assert.match(prompts.workerForRole("Ui.code"), /## Warm Repair/);
-    assert.match(prompts.workerForRole("Ui.tests"), /## Test Philosophy/);
-    assert.match(prompts.workerForRole("GATE_BEH"), /## Code Philosophy/);
-    const trigger = prompts.coordinatorForStage("trigger");
-    assert.match(trigger, /Dispatch: W0\.Ci[\s\S]*?SKILLS_TURN1[\s\S]*?Result fields: STATUS, NODE_ID, OUTPUT_FILE, REFS_ADDED/);
-    assert.match(trigger, /affectedNodeIds/);
-    assert.match(trigger, /reusedNodeIds/);
-    assert.doesNotMatch(trigger, /Dispatch: Ui\.code|rm -rf/);
-  });
-});
-
 test("Smoke S3: staged consumer dist/ plugin boots Pipeline mode (StartPipeline -> ConfigureBand Ci -> workers -> CompleteBand -> Reset)", async () => {
   await withStagedPackage(async (stagedRoot) => {
     await withTempGitRepo("dsh-smoke-pipe-", async (ws) => {

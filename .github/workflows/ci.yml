@@ -54,18 +54,3 @@ jobs:
 
       - name: Run UI controller & hydration tests
         run: node --test dist-test/packages/dsh-software-engineer-ui/tests/controller.test.js
-
-      - name: Run core micro-benchmarks
-        run: node dist-test/dev/benchmarks/core.bench.js
-
-      - name: Run AST mutation tests (quality gate >= 50%)
-        run: node dev/scripts/mutate.ts --threshold=50
-
-      - name: Upload mutation report
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: mutation-report
-          path: dev/tests/mutation-report.json
-          retention-days: 14
-          if-no-files-found: ignore

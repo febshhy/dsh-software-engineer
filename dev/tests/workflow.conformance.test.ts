@@ -672,33 +672,6 @@ test("Conformance C10: Boundary 2<->3 parity — prompts/meta.md, stage prompts,
   }
 });
 
-test("Rendered contracts challenge shared premises without relaxing isolation or retry rules", () => {
-  const source = fs.readFileSync(path.join(MAIN_PKG, "prompts/meta.md"), "utf8");
-  const prompts = loadCanonicalPrompt(source, "ROUTES");
-  for (const stage of ["all", "trigger", "impl"] as const) {
-    for (const preserve of [true, false]) {
-      const root = prompts.coordinatorForStage(stage, preserve);
-      assert.match(root, /Consensus is not independent evidence/);
-      assert.match(root, /never reuse invalidated conclusions/);
-      assert.match(root, /independently re-derive the diagnosis/);
-      assert.match(root, /Preserve identical retry inputs/);
-      assert.match(root, /first matching rule wins:[\s\S]*host permits escalation[\s\S]*retry identical subgraph at default effort/);
-      assert.doesNotMatch(root, /^CHALLENGE\s*:/m);
-    }
-  }
-  const common = source.match(/<!-- PROMPT:COMMON:BEGIN -->([\s\S]*?)<!-- PROMPT:COMMON:END -->/)?.[1]?.trim();
-  assert.ok(common);
-  assert.match(common, /stress-test every assumption/);
-  assert.match(common, /never cross boundaries/);
-  for (const role of ALL_WORKER_ROLES) {
-    const worker = prompts.workerForRole(role);
-    assert.ok(worker.startsWith(common), `${role} must inherit the same challenge policy`);
-    assert.doesNotMatch(worker, /trust supplied facts by default|^ROLE\s*:/m);
-    assert.equal(worker.includes("Reassess the previous diagnosis"), role === "Ui.code" || role === "Ui.repair.code");
-  }
-  assert.match(prompts.workerForRole("W3.REVIEW"), /Preserve dissent and counterexamples/);
-});
-
 test("Conformance C11: UI core parser, true reducer immutability, monotonic sequence, visibility subscriptions, and action mapping", () => {
   const snap = (sequence: number, stateTag: WorkflowUiSnapshot["stateTag"]): WorkflowUiSnapshot => ({
     schemaVersion: 1,

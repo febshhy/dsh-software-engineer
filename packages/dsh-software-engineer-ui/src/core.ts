@@ -80,6 +80,8 @@ export interface UiWaveTask {
   readonly problem?: string;
   readonly artifactCount: number;
   readonly handoffFiles: readonly string[];
+  readonly hasContext?: boolean;
+  readonly hasReview?: boolean;
   readonly unitCount?: number;
   readonly mtimeMs?: number;
 }
@@ -333,6 +335,8 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
           ...(asString(t.problem) ? { problem: asString(t.problem)! } : {}),
           artifactCount: typeof t.artifactCount === "number" && Number.isInteger(t.artifactCount) && t.artifactCount >= 0 ? t.artifactCount : 0,
           handoffFiles: Array.isArray(t.handoffFiles) ? t.handoffFiles.filter((x): x is string => typeof x === "string" && x.length > 0) : [],
+          ...(t.hasContext === true ? { hasContext: true } : {}),
+          ...(t.hasReview === true ? { hasReview: true } : {}),
           ...(typeof t.unitCount === "number" && Number.isInteger(t.unitCount) && t.unitCount >= 0 ? { unitCount: t.unitCount } : {}),
           ...(typeof t.mtimeMs === "number" && Number.isFinite(t.mtimeMs) && t.mtimeMs >= 0 ? { mtimeMs: Math.floor(t.mtimeMs) } : {}),
         }))

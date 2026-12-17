@@ -390,7 +390,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
     };
     return h("div", { "data-se-workflow": true, style: { height: "100%", minHeight: 0, position: "relative", display: "flex", flexDirection: "column" } },
       h("style", null, PANEL_CSS),
-      h("div", { ref: root, style: { flex: "1 1 auto", minHeight: 0, minWidth: 0 }, onClick: click, onKeyDown: keyDown, onInput,
+      h("div", { ref: root, style: { flex: "1 1 auto", minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column" }, onClick: click, onKeyDown: keyDown, onInput,
         dangerouslySetInnerHTML: markup }),
       h("div", { className: "se-feedback", "data-visible": feedback ? "true" : "false", role: "status", "aria-live": "polite", "aria-atomic": true }, feedback ? h("span", { key: feedback.id }, feedback.text) : null));
   }
