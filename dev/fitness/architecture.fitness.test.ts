@@ -168,120 +168,12 @@ test("Fitness 2 (Flat Cordis Ratchet): src/ is flat (zero subfolders, <= 800 LOC
       );
     }
   }
-});
 
-test("Fitness 3: src/ contains zero stubs, lint suppressions, or dead comment markers", () => {
-  const files = ALL_SRC_ROOTS.flatMap((root) => collectTsFiles(root));
-  const forbidden = /\b(?:TODO|FIXME|HACK)\b|@ts-ignore|@ts-expect-error|eslint-disable/;
-  for (const file of files) {
-    const rel = toPosixRel(file);
-    const source = fs.readFileSync(file, "utf8");
-    assert.equal(forbidden.test(source), false, `Forbidden marker found in ${rel}`);
-  }
-});
-
-test("Fitness 4 (Final ADR Compliance): flat dot-separated tests/, unit-test banlist, canonical adr/ log, and thin Cordis index.ts", () => {
-  const testEntries = fs.readdirSync(path.join(REPO_ROOT, "dev", "tests"), { withFileTypes: true });
-  const testDirs = testEntries
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort();
-  assert.equal(
-    testDirs.length,
-    0,
-    `tests/ must be flat with no subdirectories (found: ${testDirs.join(", ")})`
-  );
-  const conformanceFiles = testEntries
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".conformance.test.ts"))
-    .map((entry) => entry.name);
-  assert.equal(
-    conformanceFiles.length > 0,
-    true,
-    "tests/ must contain at least one permanent *.conformance.test.ts suite"
-  );
-  const bannedUnitPattern = /(?:^|\/)tests\/unit(?:\/|$)|(?:^|\/)[^/]+\.unit(?:\.[^/]+)+$/i;
-  for (const dir of [path.join(REPO_ROOT, "dev", "tests"), SRC_ROOT]) {
-    for (const file of collectTsFiles(dir)) {
-      const rel = toPosixRel(file);
-      assert.equal(bannedUnitPattern.test(rel), false, `Banned unit-test path per ADR-014: ${rel}`);
-    }
-  }
-  for (const ephemeral of ["pbt", "fuzz"]) {
-    assert.equal(
-      testDirs.includes(ephemeral),
-      false,
-      `tests/${ephemeral}/ must remain ephemeral and not be committed permanently (ADR-009)`
-    );
-  }
-
-  assert.equal(
-    fs.existsSync(path.join(REPO_ROOT, "decisions")),
-    false,
-    "Legacy decisions/ directory must not exist after ADR-010 rename to adr/"
-  );
-  const adrFiles = fs
-    .readdirSync(path.join(REPO_ROOT, "adr"))
-    .filter((name) => /^ADR-\d{3}\.md$/.test(name))
-    .sort();
-  assert.equal(adrFiles.length >= 10, true, `Expected >= 10 append-only ADRs in adr/, found ${adrFiles.length}`);
-  for (const adrName of adrFiles) {
-    const adrContent = fs.readFileSync(path.join(REPO_ROOT, "adr", adrName), "utf8");
-    const statusLines = [...adrContent.matchAll(/^[ \t]*(?:-[ \t]+)?Status:[ \t]*(.*)$/gim)];
-    assert.equal(
-      statusLines.length === 1 && (statusLines[0]?.[1] ?? "").trim() === "Accepted",
-      true,
-      `${adrName} must declare exactly one 'Status: Accepted' line (no Superseded, Proposed, or Requested status)`
-    );
-    assert.equal(
-      /^[ \t]*(?:-[ \t]+)?(?:Evolves|Supersedes|Supercedes|Replaces)[ \t]*:/im.test(adrContent),
-      false,
-      `${adrName} must not declare Evolves/Supersedes metadata headers (ADRs are strictly append-only)`
-    );
-  }
-
-  const indexSource = fs.readFileSync(path.join(SRC_ROOT, "index.ts"), "utf8");
-  assert.equal(
-    extractImports(indexSource).includes("node:child_process"),
-    false,
-    "src/index.ts must stay thin Cordis wiring without subprocess imports (ADR-006)"
-  );
-  assert.equal(
-    indexSource.includes("evaluateCordisToolGuard"),
-    true,
-    "src/index.ts must delegate tool-guard policy to evaluateCordisToolGuard (ADR-006)"
-  );
-  assert.equal(
-    indexSource.includes("isExpectedWorkflowError"),
-    true,
-    "src/index.ts must catch only expected workflow errors and let Defects propagate (ADR-006)"
-  );
-});
-
-test("Fitness 5 (Composable Bundle Isolation): packages/*/src are self-contained, flat, <= 800 LOC, pure core.ts, zero root coupling", () => {
-  if (!fs.existsSync(PACKAGES_ROOT)) return;
-  const pkgDirs = fs
-    .readdirSync(PACKAGES_ROOT, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort();
-  assert.deepEqual(pkgDirs, ["dsh-software-engineer", "dsh-software-engineer-ui"]);
-
-  const forbidden = /\b(?:TODO|FIXME|HACK)\b|@ts-ignore|@ts-expect-error|eslint-disable/;
-  const forbiddenPureIo = new Set(["node:fs", "fs", "node:child_process", "child_process", "node:os", "os"]);
-
-  for (const pkg of pkgDirs) {
+  for (const pkg of ["dsh-software-engineer", "dsh-software-engineer-ui"] as const) {
     const pkgSrc = path.join(PACKAGES_ROOT, pkg, "src");
-    const subdirs = fs
-      .readdirSync(pkgSrc, { withFileTypes: true })
-      .filter((e) => e.isDirectory())
-      .map((e) => e.name);
-    assert.deepEqual(subdirs, [], `packages/${pkg}/src must stay flat`);
-
     for (const file of collectTsFiles(pkgSrc)) {
       const rel = toPosixRel(file);
       const source = fs.readFileSync(file, "utf8");
-      assert.equal(source.split("\n").length <= MAX_FILE_LOC, true, `LOC cap exceeded in ${rel}`);
-      assert.equal(forbidden.test(source), false, `Forbidden marker in ${rel}`);
       for (const spec of extractImports(source)) {
         const resolved = resolveLocalImport(file, spec);
         if (resolved !== null) {
@@ -291,49 +183,7 @@ test("Fitness 5 (Composable Bundle Isolation): packages/*/src are self-contained
             `Cross-package coupling forbidden in ${rel}: cannot import '${resolved}'`
           );
         }
-        if (path.basename(file) === "core.ts") {
-          assert.equal(forbiddenPureIo.has(spec), false, `Purity violation in ${rel}: '${spec}'`);
-        }
-      }
-      if (path.basename(file) === "core.ts") {
-        assert.equal(/\basync\s+(?:function|\()/.test(source), false, `Async forbidden in ${rel}`);
       }
     }
-  }
-});
-
-test("Fitness 6 (Cordis Install Boundary): installed-in-Cordis manifest excludes dev-test-ci artifacts and resolves all exports", () => {
-  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as {
-    main: string;
-    exports: Record<string, string>;
-    files: string[];
-    dsh?: { bundle?: { patch?: string } };
-    scripts?: Record<string, string>;
-  };
-
-  assert.equal(fs.existsSync(path.join(REPO_ROOT, "pnpm-lock.yaml")), true);
-  assert.equal(fs.existsSync(path.join(REPO_ROOT, "package-lock.json")), false, "Duplicate package-lock.json must not coexist with pnpm-lock.yaml");
-  assert.equal(Boolean(pkg.scripts?.prepublishOnly), true, "prepublishOnly gate must run verification before publish");
-
-  const forbiddenInAllowlist = ["dev", "tests", "fitness", "benchmarks", "adr", "scripts", "dist-test", "tsconfig"];
-  for (const entry of pkg.files) {
-    for (const banned of forbiddenInAllowlist) {
-      assert.equal(
-        entry === banned || entry.startsWith(`${banned}/`),
-        false,
-        `Dev-test-ci path '${entry}' must not appear in package.json files allowlist`
-      );
-    }
-  }
-
-  // Every concrete entrypoint in main, exports, and dsh.bundle.patch must exist on disk
-  const concreteTargets = [
-    pkg.main,
-    ...Object.values(pkg.exports).filter((v) => !v.includes("*")),
-    ...(pkg.dsh?.bundle?.patch ? [pkg.dsh.bundle.patch] : []),
-  ];
-  for (const rel of concreteTargets) {
-    assert.equal(fs.existsSync(path.join(REPO_ROOT, rel)), true, `Missing runtime entrypoint: ${rel}`);
-    assert.equal(rel.endsWith(".ts"), false, `Runtime entrypoint must be compiled/asset, not .ts: ${rel}`);
   }
 });

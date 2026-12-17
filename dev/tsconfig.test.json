@@ -12,7 +12,6 @@
     "../packages/dsh-software-engineer-ui/tests/**/*.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts",
-    "fitness/**/*.ts",
-    "benchmarks/**/*.ts"
+    "fitness/**/*.ts"
   ]
 }
