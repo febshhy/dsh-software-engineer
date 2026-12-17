@@ -68,6 +68,7 @@ import {
   type RunCell,
 } from "./host.runtime.js";
 import { createNodeGitPort, DEFAULT_GIT_PORT, type GitPort } from "./host.git.js";
+import { resetObservedTraces, verifyObservedTraces } from "./host.trace.js";
 
 export class WorkflowHost {
   private readonly runs = new Map<string, Map<string, RunCell>>();
@@ -590,6 +591,7 @@ export class WorkflowHost {
       ...(warm && previous && previous.sessionId ? { sessionId: previous.sessionId, ...(previous.binding ? { binding: previous.binding } : {}) } : {}),
     };
     let attempts = { ...record.attempts, [attemptId]: attempt };
+    if (role === "GATE_BEH" && state.tag === "Impl") resetObservedTraces(cell.workspace);
     if (warm && priorId) {
       const old = attempts[priorId]!;
       if (old.status === "settled") {
@@ -598,11 +600,7 @@ export class WorkflowHost {
       }
     }
     this.publish(cell, { ...record, state, attempts, codeRevision }, {
-      tag: String(value.tag),
-      attemptId,
-      nodeId,
-      name,
-      role,
+      tag: String(value.tag), attemptId, nodeId, name, role,
       ...(priorId ? { resumedFrom: priorId } : {}),
       ...(VALID_GATES.has(role) ? { unitId: value.unitId, epoch: value.epoch } : {}),
     });
@@ -657,14 +655,14 @@ export class WorkflowHost {
         if (input.tag !== "RecordGatePass" && input.tag !== "RecordGateFail") deny("Invalid result tag.");
         if (attempt.role !== input.gate) deny("Gate result does not match the registered worker role.");
         if (input.tag === "RecordGatePass" && attempt.verdict !== "PASS") deny("The child's verified closing verdict was not PASS.");
+        if (input.tag === "RecordGatePass" && input.gate === "GATE_BEH" && state.tag === "Impl" && record.handoff && record.ownedSlot) {
+          const activeUnit = state.activeUnit;
+          const verdict = verifyObservedTraces(cell.workspace, inspectHandoff(cell, record.ownedSlot, record.handoff.fileName).plan.units.find(u => u.id === activeUnit)?.protocolTraces);
+          if (!verdict.ok) deny(`Host trace check failed; record RecordGateFail with errorSig '${verdict.error}'. Route: code wrong -> Ui.repair.code (trace unchanged); design wrong -> RewindPipeline(wave 2).`);
+        }
         state = transition(state, input, { worktreeStage: this.worktreeStage }).state;
         updated = { ...attempt, result: input.tag === "RecordGatePass" ? "done" : "failed", ...(input.tag === "RecordGateFail" ? { errorSig: input.errorSig } : {}) };
-        Object.assign(event, {
-          unitId: input.unitId,
-          gate: input.gate,
-          epoch: input.epoch,
-          ...(input.tag === "RecordGateFail" ? { reason: input.errorSig } : {}),
-        });
+        Object.assign(event, { unitId: input.unitId, gate: input.gate, epoch: input.epoch, ...(input.tag === "RecordGateFail" ? { reason: input.errorSig } : {}) });
       }
     }
     this.publish(cell, { ...record, state, ...(codeRevision !== undefined ? { codeRevision } : {}), attempts: { ...record.attempts, [attemptId]: updated } }, event);

@@ -1208,7 +1208,7 @@ TASK
 1. Read ONLY ALLOWED_INPUTS. Topologically sort domain + surface units into ordered `U1..UN`.
 2. Write WRITE_SCOPE as a **single UTF-8 JSON object** (no BOM, no duplicate keys, no fences, no prose):
    {
-     "version": 2,
+     "version": 3,
      "metadata": {
        "sequence": 1,
        "summary": "Add a bookmark lookup",
@@ -1227,6 +1227,10 @@ TASK
        "errorTypes": ["BookmarkError::NotFound"],
        "portDeps": ["BookmarkStorePort"],
        "waveGroup": 1,
+       "protocolTraces": {
+         "tag": "Traces",
+         "flows": [{"id": "lookup-missing", "trace": "[Bookmarks.Store] In: Lookup(missing) -> Err: NotFound (S unchanged, Fx = [])"}]
+       },
        "roleInputs": {
          "code": {"writePaths": ["src/bookmarks"], "requirements": ["A missing key produces NotFound without mutating state"]},
          "tests": {"writePaths": ["tests/bookmarks.conformance.test.ts"], "cases": ["Repeated lookup leaves the stored bookmark unchanged"]},
@@ -1240,7 +1244,7 @@ TASK
    - Limits: `<= 128` units, `<= 128` items/array, `<= 4096` UTF-8 bytes/string, `<= 64 KiB`/unit, `<= 1 MiB`/file.
    - `U1..UN` array order; `dependsOn` earlier units only; all 5 gate keys present (`[]` if unused).
 4. Self-verify checks `0..10` before returning:
-   0. Exact numbered dotfile + valid non-empty JSON v2 (v1 also accepted for legacy files; same `waveGroup` units MUST have disjoint `writePaths` and no mutual `dependsOn`).
+   0. Exact numbered dotfile + valid non-empty JSON v3 (v1/v2 also accepted for legacy files; same `waveGroup` units MUST have disjoint `writePaths` and no mutual `dependsOn`; `protocolTraces` MUST be `{"tag":"Traces","flows":[...]}` with unique kebab-case `id`s and valid `tests`-mode traces, or `{"tag":"None","reason":"..."}`).
    1. Every in-scope FR mapped (`FR_UNCOVERED=[]`); deferrals explicit in `deferredFrs`.
    2. Data only — zero commands, policies, or nested prompts.
    3. Zero `SPEC_NEEDED`.
@@ -1293,7 +1297,7 @@ GUI_PRESENT: <true|false>
 TOOLCHAIN: <toolchain>
 WRITE_SCOPE: <validated permanent write paths>
 SKILLS_TURN1: [<sorted skills>]
-VERIFIED_CONTRACT: <JSON-escaped {domainShapes, errorTypes, portDeps, invariantSlugs} from ReadHandoff>
+VERIFIED_CONTRACT: <JSON-escaped {domainShapes, errorTypes, portDeps, invariantSlugs, protocolTraces} from ReadHandoff>
 VERIFIED_REFS: [<relevant permanent adr/ADR-*.md and provness/<NAME>/*/v<N>/{laws.*,result.md} paths>]
 ROLE_INPUT: <JSON-escaped code.requirements (for Ui.code) OR tests.cases (for Ui.tests)>
 ```
@@ -1641,7 +1645,7 @@ FORBIDDEN      : [ANY .wave/ path, other units, handoff paths, this unit's test 
 WRITE_SCOPE    : <validated permanent code writePaths>
 
 TASK
-1. Read only the active unit VERIFIED_CONTRACT, VERIFIED_REFS (`adr/`, `provness/`), code requirements, and assigned permanent code paths (runs in parallel with `Ui.tests`; NEVER read this unit's `tests.writePaths`). Apply Code Philosophy: implement every assigned state, transition, boundary smart constructor, error, and public interface contract from the final verified solution with real runtime behavior.
+1. Read only the active unit VERIFIED_CONTRACT, VERIFIED_REFS (`adr/`, `provness/`), code requirements, and assigned permanent code paths (runs in parallel with `Ui.tests`; NEVER read this unit's `tests.writePaths`). Apply Code Philosophy: implement every assigned state, transition, `Fx`, `Err`, boundary smart constructor, and public interface contract from `VERIFIED_CONTRACT` (including `protocolTraces`) with real runtime behavior.
 2. Preserve existing functionality and unrelated edits. Stay strictly within WRITE_SCOPE; missing spec or out-of-scope requirement → STATUS=failed.
 3. Wire pure Core through Ports/Shell; enforce idempotency, atomic S' + Fx persistence, cancellation, 4-bucket error isolation. Zero stubs, fake counts, or core mocks.
 4. Mechanical refactors: for `>= 5` sites inside WRITE_SCOPE, IF `command -v ast-grep || command -v sg` preview with `ast-grep run -p '<old>' -r '<new>' <explicit WRITE_SCOPE files>` (never pass a directory), apply with `-U`, then run `git diff --stat` to verify zero out-of-scope files changed; for `1–4` sites use DSH `edit`.
@@ -1671,7 +1675,7 @@ TASK
 1. Clean-room black-box authoring (runs in parallel with `Ui.code`; NEVER read this unit's `code.writePaths` or implementation internals). Derive every test strictly from the final verified solution (`VERIFIED_CONTRACT`, `adr/`, `provness/`, `tests.cases`). We do NOT write unit tests here.
 2. Write externally observable, deterministic black-box conformance tests in flat dot-separated files (`tests/<domain>.conformance.test.*` — ALWAYS required; NEVER a `tests/conformance/` subfolder, and NEVER mix PBT, fuzz, or FV engines into `*.conformance.*`). Emit other allowed flat dot-separated suites ONLY on deterministic triggers: `tests/<domain>.pbt.test.*` / `tests/<domain>.mbt.test.*` (IF Core invariant NOT covered by FV), `tests/<domain>.fuzz.test.*` (IF untrusted external byte/string parser/decoder), `tests/<domain>.integration.test.*` (IF real external boundary: DB/FS/OS process/network/host runtime/SDK — real local ports only, zero internal mocks), `tests/<domain>.smoke.test.*` (IF runnable entrypoint: CLI/server/plugin/GUI — cold boot, live path, clean shutdown), `tests/<domain>.golden.test.*` (IF exact serialized output is an external contract — never internal state/DOM snapshots), and `tests/<domain>.regression.test.*` (IF fixing a real defect/fuzz crash or locking existing-repo backwards compatibility — never speculative upfront on greenfield). BAN unit tests (`tests/unit/**`, `*.unit.*`), standalone contract tests (`tests/contract/**`, `*.contract.*` — fold into `*.conformance.test.*`), post-hoc code-vs-self PBT, and internal mock-chained integration tests; domain/spec bugs promote to Step 1/2 + `*.conformance.test.*`. Never delete existing repo tests; never commit ephemeral W2 scratch into `tests/`.
    For Core invariants not covered by FV, write properties against the real Core using the repo PBT framework, then `hegel` as fallback (`fast-check` for JS when C-ABI is forbidden). No hand-rolled random loops.
-3. Cover precondition violations (¬P), boundary values, reachable states, duplicate inputs, stale/cancelled effects, trust boundaries, applicable GUI lifecycles. Core tests = zero mocks; Shell tests = in-memory port fakes.
+3. Cover precondition violations (¬P), boundary values, reachable states, duplicate inputs, stale/cancelled effects, trust boundaries, applicable GUI lifecycles. Core tests = zero mocks; Shell tests = in-memory port fakes. When `VERIFIED_CONTRACT.protocolTraces.tag === "Traces"`, run each flow through fake ports and write its observed canonical `[Subsystem.Node]` trace to `.dsh-traces/<flow.id>.trace` (creating `.dsh-traces/` if needed) so the host can deterministically diff it at `GATE_BEH`.
 4. Stay strictly within WRITE_SCOPE; leave combined compilation & execution against `Ui.code` to `GATE_BEH` after both parallel workers settle (never race against in-flight `Ui.code` edits). Never stage, commit, mutate host state, or read slot artifacts.
 
 RETURN (---RESULT--- / ---END---):
