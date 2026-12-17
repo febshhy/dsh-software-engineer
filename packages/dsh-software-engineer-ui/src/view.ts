@@ -122,7 +122,11 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       const paths = u.writePaths.map((p) => {
         const isLocked = lockedScopes.has(p) || snap.activeScopes.some((s) => p.startsWith(s.scope) || s.scope.startsWith(p));
         const lockTag = isLocked ? ` <span class="badge badgeWarning">${label("locked")}</span>` : "";
-        return `<code class="routePill">${escapeHtml(p)}</code>${lockTag}`;
+        const isFile = !p.endsWith("/") && !/[*?[\]{}]/.test(p);
+        const pill = isFile
+          ? `<button type="button" class="routePill scopeFileButton" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">${escapeHtml(p)}</button>`
+          : `<code class="routePill">${escapeHtml(p)}</code>`;
+        return `${pill}${lockTag}`;
       }).join("");
       return `<div class="scopeRow"><strong class="scopeUnitId">${escapeHtml(u.id)}</strong><div class="scopePaths">${paths}</div></div>`;
     }).join("");
@@ -176,7 +180,22 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
         : task.stage === "Review"
           ? "badge badgeWarning"
           : "badge";
-      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div></article>`;
+      const actions: string[] = [];
+      if (task.hasContext) {
+        const p = `${task.slotDir}/.context`;
+        actions.push(`<button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">.context</button>`);
+      }
+      if (task.hasReview) {
+        const p = `${task.slotDir}/REVIEW.md`;
+        actions.push(`<button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">REVIEW.md</button>`);
+      }
+      if (task.handoffFiles.length > 0) {
+        const latest = task.handoffFiles[task.handoffFiles.length - 1]!;
+        const p = `${task.slotDir}/${latest}`;
+        actions.push(`<button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">${escapeHtml(latest)}</button>`);
+      }
+      const actionsHtml = actions.length > 0 ? `<div class="taskCardActions">${actions.join("")}</div>` : "";
+      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${actionsHtml}</article>`;
     }).join("");
     return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-tasks-title"><div class="sectionHeader"><h3 id="${prefix}-tasks-title" class="sectionTitle">${label("projectTasks")}</h3><span class="sectionMeta">${tasks.length}</span></div><p class="graphHint">${label("projectTasksHint")}</p><div class="taskList">${cards}</div></section>`;
   }
@@ -282,6 +301,17 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
   function renderArtifactsBody(vm: UiViewModel): string {
     if (vm.remote.tag === "Loading" || vm.remote.tag === "Failed") return renderStatusBody(vm);
     const snap = vm.remote.tag === "Ready" ? vm.remote.snapshot : null;
+    if (snap && snap.artifacts.length === 0 && snap.tasks && snap.tasks.length > 0) {
+      const taskArtifacts: UiArtifactLink[] = [];
+      for (const task of snap.tasks) {
+        if (task.hasContext) taskArtifacts.push({ kind: "context", label: `${task.slug} · .context`, path: `${task.slotDir}/.context`, exists: true, wave: 0 });
+        if (task.hasReview) taskArtifacts.push({ kind: "review", label: `${task.slug} · REVIEW.md`, path: `${task.slotDir}/REVIEW.md`, exists: true, wave: 3 });
+        for (const hf of task.handoffFiles) {
+          taskArtifacts.push({ kind: "handoff", label: `${task.slug} · ${hf}`, path: `${task.slotDir}/${hf}`, exists: true, wave: 4 });
+        }
+      }
+      if (taskArtifacts.length > 0) return renderArtifactsList(taskArtifacts);
+    }
     return renderArtifactsList(snap?.artifacts ?? [], snap?.lastSignOffRewindAtMs);
   }
 
@@ -336,7 +366,9 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     <div class="headerRow">
       <div class="headerBadges">
         ${snap && snap.stateTag !== "Idle" ? `<span class="${badgeCls}">${glyphSpan(vm.headerBadge.glyph)} ${escapeHtml(vm.headerBadge.label)}</span>` : ""}
-        ${snap?.slotDir ? `<code class="artifactPath">${escapeHtml(snap.slotDir)}</code>` : ""}
+        ${snap?.slotDir ? (snap.artifacts.some((a) => a.path === `${snap.slotDir}/.context` && a.exists)
+          ? `<button type="button" class="stagePill slotLink" data-action="open-artifact" data-path="${escapeHtml(`${snap.slotDir}/.context`)}" title="${escapeHtml(`${snap.slotDir}/.context`)}">${escapeHtml(snap.slotDir)}</button>`
+          : `<code class="artifactPath">${escapeHtml(snap.slotDir)}</code>`) : ""}
         ${snap?.verificationTier ? `<span class="stagePill">${escapeHtml(snap.verificationTier)}</span>` : ""}
         ${snap && snap.worktreeStage !== "all" ? `<span class="stagePill">${label("worktree")}: ${escapeHtml(snap.worktreeStage)}</span>` : ""}
       </div>

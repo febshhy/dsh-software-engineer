@@ -1179,10 +1179,70 @@ test('renders invariant matrix, ADR digest, FR coverage bar, write-scope map, an
     assert.match(html, /INV-1 v2 · PROVED/);
     assert.match(html, /ADR-001 · Use Event Sourcing/);
     assert.match(html, /src\/orders\.ts/);
+    assert.match(html, /data-action="open-artifact" data-path="src\/orders\.ts"/);
     assert.match(html, /LOCKED/);
     assert.match(html, /workerHistoryDimmed/);
     c.dispose();
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('Idle task cards, Idle Files tab, header slotDir, and concrete write-scope paths open artifacts via sidebarRight', async () => {
+  const opened: string[] = [];
+  const idleWithTasks = {
+    schemaVersion: 1, sequence: 0, runId: null, stateTag: 'Idle', worktreeStage: 'all',
+    requiredGates: [], passedGates: [], bands: [], attempts: [], handoffUnits: [], artifacts: [],
+    tasks: [{
+      slug: 'euro-invoices',
+      slotDir: '.wave/euro-invoices',
+      stage: 'Handoff',
+      artifactCount: 3,
+      handoffFiles: ['.01.impl'],
+      hasContext: true,
+      hasReview: true,
+      unitCount: 1,
+    }],
+    activeScopes: [], failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+  };
+  const c = createUiController('session-1', {
+    rpc: { fetchSnapshot: async () => idleWithTasks, subscribe: () => () => {} },
+    sidebarRight: { openResource: (addr) => opened.push(addr) },
+  });
+  await flush();
+  const idleHtml = c.renderHtml();
+  assert.match(idleHtml, /data-action="open-artifact" data-path="\.wave\/euro-invoices\/\.context"/);
+  assert.match(idleHtml, /data-action="open-artifact" data-path="\.wave\/euro-invoices\/REVIEW\.md"/);
+  assert.match(idleHtml, /data-action="open-artifact" data-path="\.wave\/euro-invoices\/\.01\.impl"/);
+  c.handleAction('open-artifact', { path: '.wave/euro-invoices/.context' });
+  assert.deepEqual(opened, ['dsh-resource://file/session/session-1/.wave/euro-invoices/.context']);
+
+  // Idle Files tab exposes discovered task files
+  c.handleAction('select-tab', { tab: 'Artifacts' });
+  const filesHtml = c.renderHtml();
+  assert.match(filesHtml, /euro-invoices · \.context/);
+  assert.match(filesHtml, /euro-invoices · REVIEW\.md/);
+  assert.match(filesHtml, /euro-invoices · \.01\.impl/);
+  c.dispose();
+
+  // Active header slotDir pill & concrete vs directory write-scope paths
+  const active = createUiController('session-1', {
+    rpc: {
+      fetchSnapshot: async () => ({
+        ...snapshot,
+        stateTag: 'Impl',
+        slotDir: '.wave/euro-invoices',
+        artifacts: [{ kind: 'context', label: 'Context', path: '.wave/euro-invoices/.context', exists: true, wave: 0 }],
+        handoffUnits: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], writePaths: ['src/orders.ts', 'src/dir/', 'src/*.spec.ts'] }],
+      }),
+      subscribe: () => () => {},
+    },
+  });
+  await flush();
+  const activeHtml = active.renderHtml();
+  assert.match(activeHtml, /class="stagePill slotLink" data-action="open-artifact" data-path="\.wave\/euro-invoices\/\.context"/);
+  assert.match(activeHtml, /class="routePill scopeFileButton" data-action="open-artifact" data-path="src\/orders\.ts"/);
+  assert.match(activeHtml, /<code class="routePill">src\/dir\/<\/code>/);
+  assert.match(activeHtml, /<code class="routePill">src\/\*\.spec\.ts<\/code>/);
+  active.dispose();
 });

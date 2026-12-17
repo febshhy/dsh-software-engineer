@@ -288,6 +288,8 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
         ...(problem ? { problem } : {}),
         artifactCount,
         handoffFiles,
+        ...(contextInfo.safe ? { hasContext: true } : {}),
+        ...(reviewInfo.safe ? { hasReview: true } : {}),
         ...(unitCount !== undefined ? { unitCount } : {}),
         ...(mtimeMs !== undefined ? { mtimeMs } : {}),
       });
