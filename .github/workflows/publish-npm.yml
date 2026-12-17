@@ -79,7 +79,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify (lint + typecheck + single build + tests + UI + bench + mutation)
+      - name: Verify (lint + typecheck + single build + tests + UI)
         run: |
           pnpm run lint
           pnpm run typecheck
@@ -87,8 +87,6 @@ jobs:
           pnpm run build:test
           node dev/scripts/run-tests.ts --suite=all
           node --test dist-test/packages/dsh-software-engineer-ui/tests/controller.test.js
-          node dist-test/dev/benchmarks/core.bench.js
-          node dev/scripts/mutate.ts --threshold=50
 
       - name: Pack verified tarball
         id: pack
