@@ -71,6 +71,39 @@ export interface UiHandoffSummary {
   readonly deferredFrs: readonly string[];
 }
 
+export type WaveTaskStage = "Empty" | "Context" | "Designing" | "Review" | "Handoff" | "Implementing";
+
+export interface UiWaveTask {
+  readonly slug: string;
+  readonly slotDir: string;
+  readonly stage: WaveTaskStage;
+  readonly problem?: string;
+  readonly artifactCount: number;
+  readonly handoffFiles: readonly string[];
+  readonly unitCount?: number;
+  readonly mtimeMs?: number;
+}
+
+export interface UiProtocolBlock {
+  readonly sourcePath: string;
+  readonly label: string;
+  readonly text: string;
+}
+
+export interface UiInvariantView {
+  readonly id: string;
+  readonly version: string;
+  readonly status: "PROVED" | "FAILED" | "UNKNOWN";
+  readonly path: string;
+}
+
+export interface UiAdrDigest {
+  readonly id: string;
+  readonly title: string;
+  readonly status?: string;
+  readonly path: string;
+}
+
 export interface WorkflowUiSnapshot {
   readonly schemaVersion: 1;
   readonly sequence: number;
@@ -98,6 +131,10 @@ export interface WorkflowUiSnapshot {
   readonly lastSignOffRewindAtMs?: number;
   readonly handoffUnits: readonly UiHandoffUnit[];
   readonly artifacts: readonly UiArtifactLink[];
+  readonly tasks?: readonly UiWaveTask[];
+  readonly protocols?: readonly UiProtocolBlock[];
+  readonly invariants?: readonly UiInvariantView[];
+  readonly adrs?: readonly UiAdrDigest[];
   readonly activeScopes: readonly UiWriteLock[];
   readonly failureSummary: UiFailureSummary;
 }
@@ -189,6 +226,7 @@ const VALID_STATE_TAGS: ReadonlySet<string> = new Set(["Idle", "Pipeline", "Wait
 const VALID_STAGES: ReadonlySet<string> = new Set(["all", "context", "trigger", "impl"]);
 const VALID_GATES: ReadonlySet<string> = new Set(["GATE_BEH", "GATE_PERF", "GATE_RUN", "GATE_SEC", "GATE_DOCS"]);
 const VALID_ARTIFACT_KINDS: ReadonlySet<string> = new Set(["context", "design", "review", "proof", "adr", "handoff", "output"]);
+const VALID_TASK_STAGES: ReadonlySet<string> = new Set(["Empty", "Context", "Designing", "Review", "Handoff", "Implementing"]);
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -215,10 +253,10 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
   if (typeof raw.stateTag !== "string" || !VALID_STATE_TAGS.has(raw.stateTag)) {
     return err("Invalid snapshot stateTag.");
   }
-  const worktreeStage: WorktreeStage =
-    typeof raw.worktreeStage === "string" && VALID_STAGES.has(raw.worktreeStage)
-      ? (raw.worktreeStage as WorktreeStage)
-      : "all";
+  if (raw.worktreeStage !== undefined && (typeof raw.worktreeStage !== "string" || !VALID_STAGES.has(raw.worktreeStage))) {
+    return err("Invalid snapshot worktreeStage.");
+  }
+  const worktreeStage: WorktreeStage = (raw.worktreeStage as WorktreeStage | undefined) ?? "all";
   const runId = raw.runId === null ? null : (asString(raw.runId) ?? null);
   const bands: UiBandSummary[] = Array.isArray(raw.bands)
     ? raw.bands
@@ -232,27 +270,33 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
           ...(asString(b.skipReason) ? { skipReason: asString(b.skipReason)! } : {}),
         }))
     : [];
-  const attempts: UiAttemptView[] = Array.isArray(raw.attempts)
-    ? raw.attempts
-        .filter(isRecord)
-        .filter((a) => typeof a.attemptId === "string" && typeof a.nodeId === "string" && typeof a.role === "string")
-        .map((a) => ({
-          attemptId: a.attemptId as string,
-          name: asString(a.name) ?? (a.nodeId as string),
-          nodeId: a.nodeId as string,
-          role: a.role as string,
-          status: (["reserved", "running", "settled", "cancelled"].includes(String(a.status)) ? a.status : "settled") as UiAttemptView["status"],
-          ...(a.verdict === "PASS" || a.verdict === "FAIL" ? { verdict: a.verdict } : {}),
-          ...(a.result === "done" || a.result === "evolved" || a.result === "failed" ? { result: a.result } : {}),
-          ...(asString(a.contentVerdict) ? { contentVerdict: asString(a.contentVerdict)! } : {}),
-          ...(asString(a.provider) ? { provider: asString(a.provider)! } : {}),
-          ...(asString(a.model) ? { model: asString(a.model)! } : {}),
-          ...(asString(a.effort) ? { effort: asString(a.effort)! } : {}),
-          ...(asString(a.outputFile) ? { outputFile: asString(a.outputFile)! } : {}),
-          ...(a.invalidated === true ? { invalidated: true } : {}),
-          ...(asString(a.writeScope) ? { writeScope: asString(a.writeScope)! } : {}),
-        }))
-    : [];
+  const attempts: UiAttemptView[] = [];
+  if (Array.isArray(raw.attempts)) {
+    for (const a of raw.attempts) {
+      if (!isRecord(a) || typeof a.attemptId !== "string" || typeof a.nodeId !== "string" || typeof a.role !== "string") {
+        return err("Invalid snapshot attempt entry.");
+      }
+      if (a.status !== "reserved" && a.status !== "running" && a.status !== "settled" && a.status !== "cancelled") {
+        return err(`Invalid snapshot attempt status '${String(a.status)}'.`);
+      }
+      attempts.push({
+        attemptId: a.attemptId,
+        name: asString(a.name) ?? a.nodeId,
+        nodeId: a.nodeId,
+        role: a.role,
+        status: a.status,
+        ...(a.verdict === "PASS" || a.verdict === "FAIL" ? { verdict: a.verdict } : {}),
+        ...(a.result === "done" || a.result === "evolved" || a.result === "failed" ? { result: a.result } : {}),
+        ...(asString(a.contentVerdict) ? { contentVerdict: asString(a.contentVerdict)! } : {}),
+        ...(asString(a.provider) ? { provider: asString(a.provider)! } : {}),
+        ...(asString(a.model) ? { model: asString(a.model)! } : {}),
+        ...(asString(a.effort) ? { effort: asString(a.effort)! } : {}),
+        ...(asString(a.outputFile) ? { outputFile: asString(a.outputFile)! } : {}),
+        ...(a.invalidated === true ? { invalidated: true } : {}),
+        ...(asString(a.writeScope) ? { writeScope: asString(a.writeScope)! } : {}),
+      });
+    }
+  }
   const handoffUnits: UiHandoffUnit[] = Array.isArray(raw.handoffUnits)
     ? raw.handoffUnits
         .filter(isRecord)
@@ -278,6 +322,53 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
           ...(typeof f.mtimeMs === "number" && Number.isFinite(f.mtimeMs) && f.mtimeMs >= 0 ? { mtimeMs: Math.floor(f.mtimeMs) } : {}),
         }))
     : [];
+  const tasks: UiWaveTask[] | undefined = Array.isArray(raw.tasks)
+    ? raw.tasks
+        .filter(isRecord)
+        .filter((t) => asString(t.slug) && asString(t.slotDir) && typeof t.stage === "string" && VALID_TASK_STAGES.has(t.stage))
+        .map((t) => ({
+          slug: asString(t.slug)!,
+          slotDir: asString(t.slotDir)!,
+          stage: t.stage as WaveTaskStage,
+          ...(asString(t.problem) ? { problem: asString(t.problem)! } : {}),
+          artifactCount: typeof t.artifactCount === "number" && Number.isInteger(t.artifactCount) && t.artifactCount >= 0 ? t.artifactCount : 0,
+          handoffFiles: Array.isArray(t.handoffFiles) ? t.handoffFiles.filter((x): x is string => typeof x === "string" && x.length > 0) : [],
+          ...(typeof t.unitCount === "number" && Number.isInteger(t.unitCount) && t.unitCount >= 0 ? { unitCount: t.unitCount } : {}),
+          ...(typeof t.mtimeMs === "number" && Number.isFinite(t.mtimeMs) && t.mtimeMs >= 0 ? { mtimeMs: Math.floor(t.mtimeMs) } : {}),
+        }))
+    : undefined;
+  const protocols: UiProtocolBlock[] | undefined = Array.isArray(raw.protocols)
+    ? raw.protocols
+        .filter(isRecord)
+        .filter((p) => asString(p.sourcePath) && asString(p.label) && asString(p.text))
+        .map((p) => ({
+          sourcePath: asString(p.sourcePath)!,
+          label: asString(p.label)!,
+          text: asString(p.text)!,
+        }))
+    : undefined;
+  const invariants: UiInvariantView[] | undefined = Array.isArray(raw.invariants)
+    ? raw.invariants
+        .filter(isRecord)
+        .filter((inv) => asString(inv.id) && asString(inv.version) && asString(inv.path))
+        .map((inv) => ({
+          id: asString(inv.id)!,
+          version: asString(inv.version)!,
+          status: inv.status === "PROVED" || inv.status === "FAILED" ? inv.status : "UNKNOWN",
+          path: asString(inv.path)!,
+        }))
+    : undefined;
+  const adrs: UiAdrDigest[] | undefined = Array.isArray(raw.adrs)
+    ? raw.adrs
+        .filter(isRecord)
+        .filter((a) => asString(a.id) && asString(a.title) && asString(a.path))
+        .map((a) => ({
+          id: asString(a.id)!,
+          title: asString(a.title)!,
+          ...(asString(a.status) ? { status: asString(a.status)! } : {}),
+          path: asString(a.path)!,
+        }))
+    : undefined;
   const activeScopes: UiWriteLock[] = Array.isArray(raw.activeScopes)
     ? raw.activeScopes
         .filter(isRecord)
@@ -345,6 +436,10 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
     attempts,
     handoffUnits,
     artifacts,
+    ...(tasks && tasks.length > 0 ? { tasks } : {}),
+    ...(protocols && protocols.length > 0 ? { protocols } : {}),
+    ...(invariants && invariants.length > 0 ? { invariants } : {}),
+    ...(adrs && adrs.length > 0 ? { adrs } : {}),
     activeScopes,
     failureSummary,
   });
@@ -409,6 +504,7 @@ function snapshotRemote(snap: WorkflowUiSnapshot): RemoteData {
     snap.worktreeStage === "all" && snap.wave === undefined && snap.afterWave === undefined &&
     snap.unitId === undefined && snap.epoch === undefined && !snap.haltReason &&
     snap.attempts.length === 0 && snap.artifacts.length === 0 && snap.handoffUnits.length === 0 &&
+    (!snap.tasks || snap.tasks.length === 0) && (!snap.protocols || snap.protocols.length === 0) &&
     snap.bands.length === 0 && snap.activeScopes.length === 0 && snap.requiredGates.length === 0 &&
     snap.passedGates.length === 0 && snap.failureSummary.consecutiveFailureCount === 0 &&
     snap.failureSummary.lastErrorSig === null && !snap.failureSummary.lastFailedGate;

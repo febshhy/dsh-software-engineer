@@ -62,6 +62,7 @@ import {
 } from "../../packages/dsh-software-engineer-ui/src/core.js";
 import { deriveViewModel } from "../../packages/dsh-software-engineer-ui/src/viewmodel.js";
 import { renderPipelineGraph, renderUnitDependencyGraph } from "../../packages/dsh-software-engineer-ui/src/graph.js";
+import { baseImplState, makeHandoffBytes as validHandoffJson, stepErr, stepOk } from "./workflow.fixtures.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = fs.existsSync(path.resolve(HERE, "../../packages/dsh-software-engineer/package.json"))
@@ -69,94 +70,9 @@ const REPO_ROOT = fs.existsSync(path.resolve(HERE, "../../packages/dsh-software-
   : path.resolve(HERE, "../../..");
 const MAIN_PKG = path.join(REPO_ROOT, "packages/dsh-software-engineer");
 
-function stepOk(
-  state: PluginState,
-  raw: Record<string, unknown>,
-  worktreeStage?: "all" | "context" | "trigger" | "impl"
-): PluginState {
-  const parsed = parsePluginInput(raw);
-  assert.equal(parsed.ok, true, `parsePluginInput(${String(raw.tag)}) failed: ${parsed.ok ? "" : parsed.error.message}`);
-  const res = stepPlugin(state, parsed.value as PluginInput, worktreeStage ? { worktreeStage } : undefined);
-  assert.equal(res.ok, true, `stepPlugin(${String(raw.tag)}) failed: ${res.ok ? "" : JSON.stringify(res.error)}`);
-  return res.value.state;
-}
-
-function stepErr(
-  state: PluginState,
-  raw: Record<string, unknown>,
-  worktreeStage?: "all" | "context" | "trigger" | "impl"
-): void {
-  const parsed = parsePluginInput(raw);
-  if (!parsed.ok) return;
-  const res = stepPlugin(state, parsed.value as PluginInput, worktreeStage ? { worktreeStage } : undefined);
-  assert.equal(res.ok, false, `expected stepPlugin(${String(raw.tag)}) to fail`);
-}
-
 function assertDeny(decision: GuardDecision, reasonPattern: RegExp, label?: string): void {
   assert.equal(decision.kind, "deny", `${label ?? "guard"}: expected deny, got allow`);
   assert.match(decision.reason, reasonPattern, `${label ?? "guard"}: unexpected deny reason '${decision.reason}'`);
-}
-
-function validHandoffJson(overrides?: Partial<{ version: number; sequence: number; units: unknown[] }>): Buffer {
-  return Buffer.from(
-    JSON.stringify({
-      version: overrides?.version ?? 2,
-      metadata: {
-        sequence: overrides?.sequence ?? 1,
-        summary: "Conformance handoff",
-        frCoverage: ["FR-1"],
-        verifiedInvariants: ["INV-1"],
-        deferredFrs: [],
-      },
-      units: overrides?.units ?? [
-        {
-          id: "U1",
-          slug: "core-unit",
-          dependsOn: [],
-          requiredGates: ["GATE_BEH", "GATE_SEC"],
-          frIds: ["FR-1"],
-          invariantSlugs: ["INV-1"],
-          domainShapes: ["Input"],
-          errorTypes: ["InvalidInput"],
-          portDeps: [],
-          roleInputs: {
-            code: { writePaths: ["src/core.ts"], requirements: ["Implement core"] },
-            tests: { writePaths: ["tests/core.conformance.test.ts"], cases: ["Verify core"] },
-            gates: { GATE_BEH: ["Run tests"], GATE_PERF: [], GATE_RUN: [], GATE_SEC: ["Audit"], GATE_DOCS: [] },
-          },
-        },
-      ],
-    }),
-    "utf8"
-  );
-}
-
-function baseImplState(
-  overrides?: Partial<Extract<PluginState, { tag: "Impl" }>>
-): Extract<PluginState, { tag: "Impl" }> {
-  return {
-    tag: "Impl",
-    slotDir: ".wave/c3" as SlotDir,
-    activeUnit: "U1" as UnitId,
-    verificationTier: "pbt_fuzz",
-    workerScopes: {
-      "w-code": { role: "Ui.code", writeScope: { tag: "Prefixes", prefixes: ["src/core.ts"] } },
-      "w-tests": { role: "Ui.tests", writeScope: { tag: "Prefixes", prefixes: ["tests/core.conformance.test.ts"] } },
-      "w-gate": { role: "GATE_BEH", writeScope: { tag: "ReadOnly" } },
-      "w-repair": { role: "Ui.repair.code", writeScope: { tag: "Prefixes", prefixes: ["src/core.ts", "tests/"] } },
-    },
-    requiredGates: ["GATE_BEH"],
-    passedGates: [],
-    gateEpoch: 1 as PositiveEpoch,
-    gateAttempts: {},
-    unitOutcome: { tag: "Active" },
-    continuation: "Final",
-    failureCounts: {},
-    lastErrorSig: null,
-    codeWritePaths: ["src/core.ts"],
-    testWritePaths: ["tests/core.conformance.test.ts"],
-    ...overrides,
-  };
 }
 
 test("Conformance C1: Full W0-W4 band topology (all 14 bands), rewind laws, sign-off gate, and worktreeStage matrix", () => {
@@ -1199,9 +1115,11 @@ test("Selective rewind validates target identity and preserves only verified ind
   }
   const selective = { ...input, affectedNodeIds: ["C1"] };
   assert.deepEqual(parsePluginInput(selective), { ok: true, value: selective });
-  assert.deepEqual(rewindPipelineDecision(plan, 0, undefined, attempts, 0, () => true), { ok: true, value: {} });
-  assert.equal(rewindPipelineDecision(plan, 0, ["app"], attempts, 0, () => true).ok, false);
-  const result = rewindPipelineDecision(plan, 0, ["C1"], attempts, 0, id => id !== "C3");
+  const allCurrent = new Set(Object.keys(attempts));
+  assert.deepEqual(rewindPipelineDecision(plan, 0, undefined, attempts, 0, allCurrent), { ok: true, value: {} });
+  assert.equal(rewindPipelineDecision(plan, 0, ["app"], attempts, 0, allCurrent).ok, false);
+  const withoutC3 = new Set(Object.keys(attempts).filter(id => id !== "C3"));
+  const result = rewindPipelineDecision(plan, 0, ["C1"], attempts, 0, withoutC3);
   assert.ok(result.ok);
   assert.deepEqual(result.value.Ci?.reusedNodeIds, ["C2"]);
   assert.deepEqual(result.value.RCi?.reusedNodeIds, ["RC2"]);
@@ -1216,7 +1134,7 @@ test("Selective rewind validates target identity and preserves only verified ind
   const finished = completeBandDecision(result.value, 0, "Ci", redone, current, 1);
   assert.ok(finished.ok);
   assert.equal(completeBandDecision(finished.value, 0, "RCi", redone, current, 1).ok, false);
-  const reviewOnly = rewindPipelineDecision(plan, 0, ["RC2"], attempts, 0, () => true);
+  const reviewOnly = rewindPipelineDecision(plan, 0, ["RC2"], attempts, 0, allCurrent);
   assert.ok(reviewOnly.ok);
   const failed = { ...attempts, failed: { ...attempts.RC2!, phaseKey: current, contentVerdict: "FAIL" } };
   const retry = retryRejectedResearchDecision(reviewOnly.value, 0, failed, current, "C2", "failed");
@@ -1227,17 +1145,19 @@ test("Selective rewind validates target identity and preserves only verified ind
 
 test("Selective rewind propagates proof changes and still requires fresh W3 and PROVED evidence", () => {
   const { plan, attempts } = rewindFixture();
-  const staleDesign = rewindPipelineDecision(plan, 2, ["s1"], attempts, 0, id => id !== "core");
+  const allCurrent = new Set(Object.keys(attempts));
+  const withoutCore = new Set(Object.keys(attempts).filter(id => id !== "core"));
+  const staleDesign = rewindPipelineDecision(plan, 2, ["s1"], attempts, 0, withoutCore);
   assert.ok(staleDesign.ok);
   assert.equal(staleDesign.value.FVi, undefined);
-  const rerun = rewindPipelineDecision(plan, 2, ["fv1"], attempts, 0, () => true);
+  const rerun = rewindPipelineDecision(plan, 2, ["fv1"], attempts, 0, allCurrent);
   assert.ok(rerun.ok);
   assert.deepEqual(rerun.value.FVi?.reusedNodeIds, ["fv2"]);
   assert.deepEqual(rerun.value.APP_DESIGN?.reusedNodeIds, []);
   assert.deepEqual(rerun.value.Si?.reusedNodeIds, []);
   assert.equal(checkWaveComplete(rerun.value, 2).ok, false);
   assert.equal(rerun.value.Pi, undefined);
-  const localized = rewindPipelineDecision(plan, 2, ["s1"], attempts, 0, () => true);
+  const localized = rewindPipelineDecision(plan, 2, ["s1"], attempts, 0, allCurrent);
   assert.ok(localized.ok);
   assert.equal(localized.value.FVi?.completed, true);
   assert.deepEqual(localized.value.Si?.reusedNodeIds, ["s2"]);
@@ -1251,13 +1171,13 @@ test("Selective rewind propagates proof changes and still requires fresh W3 and 
   for (const stale of [{ invalidated: true }, { contentVerdict: "COUNTEREXAMPLE" }, { contentVerdict: "UNVERIFIED" }, { result: "failed" }]) {
     const changed = { ...fresh, latest: { ...attempts.fv2!, ...stale } };
     assert.equal(completeBandDecision(review, 3, "REVIEW", changed, phase, 1).ok, false);
-    const rejected = rewindPipelineDecision(plan, 2, ["s1"], changed, 0, () => true);
+    const rejected = rewindPipelineDecision(plan, 2, ["s1"], changed, 0, new Set(Object.keys(changed)));
     assert.ok(rejected.ok);
     assert.deepEqual(rejected.value.FVi?.reusedNodeIds, ["fv1"]);
     assert.equal(rejected.value.APP_DESIGN?.completed, false);
   }
   plan.APP_DESIGN!.nodes[0]!.dependsOn = [];
-  const ambiguous = rewindPipelineDecision(plan, 2, ["s1"], attempts, 0, () => true);
+  const ambiguous = rewindPipelineDecision(plan, 2, ["s1"], attempts, 0, allCurrent);
   assert.ok(ambiguous.ok);
   assert.equal(ambiguous.value.APP_DESIGN?.completed, false);
   assert.deepEqual(ambiguous.value.Si?.reusedNodeIds, []);

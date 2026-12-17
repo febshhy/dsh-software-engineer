@@ -32,8 +32,6 @@ export interface ClientUiConfig {
 }
 
 export const name = "dsh-software-engineer-ui-client";
-export const TAB_ID = "dsh-software-engineer-ui";
-export const TAB_KIND = "se-workflow-monitor";
 
 // ── Thin Shell Runtime (FIFO Dispatch, Fx, Sub(S), Focus Ownership) ─────────
 

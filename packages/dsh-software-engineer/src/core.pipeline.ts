@@ -85,13 +85,6 @@ export function bandRole(band: BandName): WorkerRole {
   return `W${BAND_WAVE[band]}.${band}` as WorkerRole;
 }
 
-export function bandStatusOf(band: PipelineBand): BandStatus {
-  if (band.nodes.length === 0 && band.skipReason !== undefined) {
-    return { tag: "Skipped", reason: band.skipReason };
-  }
-  return band.completed ? { tag: "Completed" } : { tag: "Declared" };
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -248,7 +241,7 @@ export function rewindPipelineDecision(
   affectedNodeIds: readonly string[] | undefined,
   attempts: Readonly<Record<string, AttemptEvidence>>,
   revision: number,
-  artifactCurrent: (attemptId: string) => boolean
+  currentArtifactAttemptIds: ReadonlySet<string>
 ): Result<PipelinePlan, BandContractError> {
   const next: PipelinePlan = {};
   for (const band of BAND_ORDER) {
@@ -267,7 +260,7 @@ export function rewindPipelineDecision(
   if (wave === 2) {
     const design = plan.DESIGN_CORE?.nodes[0];
     const source = design && latest.get(design.nodeId);
-    if (!design || !source || !successful(source.a, design) || !artifactCurrent(source.id)) return ok(next);
+    if (!design || !source || !successful(source.a, design) || !currentArtifactAttemptIds.has(source.id)) return ok(next);
   }
   let pending = false;
   for (const band of target) {
@@ -280,7 +273,7 @@ export function rewindPipelineDecision(
       if (dirty.has(node.nodeId) || node.dependsOn.some(id => dirty.has(id)) || !explicitInputs(plan, band, node) ||
           !evidence || !phaseMatches(evidence.a, declared, phase) || !successful(evidence.a, node) ||
           evidence.a.result !== "done" || (band === "RCi" && evidence.a.contentVerdict !== "PASS") ||
-          (band === "FVi" && evidence.a.contentVerdict !== "PROVED") || !artifactCurrent(evidence.id)) {
+          (band === "FVi" && evidence.a.contentVerdict !== "PROVED") || !currentArtifactAttemptIds.has(evidence.id)) {
         dirty.add(node.nodeId);
       } else {
         reusedNodeIds.push(node.nodeId);

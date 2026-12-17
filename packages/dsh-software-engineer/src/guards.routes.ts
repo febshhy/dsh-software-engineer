@@ -4,9 +4,7 @@ import {
   DEFAULT_MAX_OPENAI_PAYLOAD_BYTES,
   DEFAULT_MIN_WAIT_TIMEOUT_MS,
   DEFAULT_POLL_COOLDOWN_MS,
-  HANDOFF_FILE_PATTERN,
   MIGRATION_GATES,
-  STRICT_KEBAB_SLOT_PATTERN,
   VALID_ROLES,
   type EffortLevel,
   type GuardConfig,
@@ -163,26 +161,6 @@ export const INLINE_EVAL_RUNTIMES: ReadonlySet<string> = new Set([
   "python",
   "python3",
 ]);
-export const OPINIONATED_TOOL_TIERS = {
-  tier0Unix: [
-    "command -v",
-    "git",
-    "timeout",
-    "/usr/bin/time",
-    "du",
-    "wc",
-    "stat",
-    "head",
-    "tail",
-    "awk",
-    "sort",
-    "uniq",
-    "ss",
-    "ps",
-  ],
-  tier1: ["ast-grep", "gitleaks", "osv-scanner", "hyperfine", "oha"],
-  tier2: ["quint", "playwright", "axe-core", "bombadil", "opengrep", "samply", "bend2", "hegel"],
-} as const;
 export const VERIFICATION_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "run",
   "verify",

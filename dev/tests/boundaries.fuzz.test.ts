@@ -29,6 +29,7 @@ import {
   type WorkflowUiSnapshot,
 } from "../../packages/dsh-software-engineer-ui/src/core.js";
 import { deriveViewModel } from "../../packages/dsh-software-engineer-ui/src/viewmodel.js";
+import { baseImplState } from "./workflow.fixtures.js";
 
 const BASE_SEED = (() => {
   const raw = process.env.DSH_FUZZ_SEED;
@@ -79,32 +80,6 @@ function assertNoPrototypePollution(): void {
   const proto = Object.prototype as Record<string, unknown>;
   assert.equal(proto.polluted, undefined, "Object.prototype was polluted");
   assert.equal(proto.isAdmin, undefined, "Object.prototype was polluted");
-}
-
-function baseImplState(
-  overrides?: Partial<Extract<PluginState, { tag: "Impl" }>>
-): Extract<PluginState, { tag: "Impl" }> {
-  return {
-    tag: "Impl",
-    slotDir: ".wave/fuzz-slot" as SlotDir,
-    activeUnit: "U1" as UnitId,
-    verificationTier: "pbt_fuzz",
-    workerScopes: {
-      "w-code": { role: "Ui.code", writeScope: { tag: "Prefixes", prefixes: ["src/core.ts"] } },
-      "w-tests": { role: "Ui.tests", writeScope: { tag: "Prefixes", prefixes: ["tests/core.conformance.test.ts"] } },
-    },
-    requiredGates: ["GATE_BEH"],
-    passedGates: [],
-    gateEpoch: 1 as PositiveEpoch,
-    gateAttempts: {},
-    unitOutcome: { tag: "Active" },
-    continuation: "Final",
-    failureCounts: {},
-    lastErrorSig: null,
-    codeWritePaths: ["src/core.ts"],
-    testWritePaths: ["tests/core.conformance.test.ts"],
-    ...overrides,
-  };
 }
 
 test("Fuzz F1: Adversarial path canonicalization never crashes, never escapes workspace, and preserves idempotence", () => {

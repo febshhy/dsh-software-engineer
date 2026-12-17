@@ -18,6 +18,7 @@ import {
   type WorkflowStrategy,
   type WorkflowVariant,
 } from "./core.types.js";
+import { parseTrace, TRACE_FLOW_ID_PATTERN } from "./core.trace.js";
 
 // ── Strict Handoff Codec & Filesystem Loader ────────────────────────────────
 
@@ -42,6 +43,20 @@ export interface HandoffRoleInputs {
   readonly gates: Readonly<Record<GateName, readonly string[]>>;
 }
 
+export interface ProtocolTraceFlow {
+  /** Kebab-case flow id; the recorded test run writes `.dsh-traces/<id>.trace`. */
+  readonly id: string;
+  /** Tests-mode message-protocol trace (fake ports only), validated by parseTrace. */
+  readonly trace: string;
+}
+
+/** Explicit presence: a unit either carries its call graph or states why it has none. */
+export type ProtocolTraces =
+  | { readonly tag: "Traces"; readonly flows: readonly ProtocolTraceFlow[] }
+  | { readonly tag: "None"; readonly reason: string };
+
+export const MAX_TRACE_FLOWS = 16;
+
 export interface HandoffUnit {
   readonly id: string;
   readonly slug?: string;
@@ -53,11 +68,12 @@ export interface HandoffUnit {
   readonly errorTypes?: readonly string[];
   readonly portDeps?: readonly string[];
   readonly waveGroup?: number;
+  readonly protocolTraces?: ProtocolTraces;
   readonly roleInputs: HandoffRoleInputs;
 }
 
 export interface HandoffPlan {
-  readonly version: 1 | 2;
+  readonly version: 1 | 2 | 3;
   readonly metadata: {
     readonly sequence: number;
     readonly summary: string;
@@ -226,16 +242,20 @@ function decodeUnit(
   index: number,
   earlier: Set<string>,
   maxBytes: number,
-  version: 1 | 2
+  version: 1 | 2 | 3,
+  flowIds: Set<string>
 ): HandoffUnit {
-  const requiredKeys = version === 2
-    ? ["id", "slug", "dependsOn", "requiredGates", "frIds", "invariantSlugs", "domainShapes", "errorTypes", "portDeps", "roleInputs"]
-    : ["id", "dependsOn", "requiredGates", "roleInputs"];
+  const v2Keys = ["id", "slug", "dependsOn", "requiredGates", "frIds", "invariantSlugs", "domainShapes", "errorTypes", "portDeps", "roleInputs"];
+  const requiredKeys = version === 3
+    ? [...v2Keys, "protocolTraces"]
+    : version === 2
+      ? v2Keys
+      : ["id", "dependsOn", "requiredGates", "roleInputs"];
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     fail(`${field} must be a JSON object`);
   }
   const unit = value as Record<string, unknown>;
-  const allowedKeys = version === 2 ? [...requiredKeys, "waveGroup"] : requiredKeys;
+  const allowedKeys = version === 1 ? requiredKeys : [...requiredKeys, "waveGroup"];
   for (const key of Object.keys(unit)) {
     if (!allowedKeys.includes(key)) fail(`${field} contains unknown field '${key}'`);
   }
@@ -320,6 +340,7 @@ function decodeUnit(
     }
     waveGroup = unit.waveGroup;
   }
+  const protocolTraces = version === 3 ? decodeProtocolTraces(unit.protocolTraces, `${field}.protocolTraces`, flowIds) : undefined;
   return {
     id,
     slug,
@@ -331,8 +352,42 @@ function decodeUnit(
     errorTypes,
     portDeps,
     ...(waveGroup !== undefined ? { waveGroup } : {}),
+    ...(protocolTraces !== undefined ? { protocolTraces } : {}),
     roleInputs,
   };
+}
+
+function decodeProtocolTraces(value: unknown, field: string, flowIds: Set<string>): ProtocolTraces {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) fail(`${field} must be a JSON object`);
+  const record = value as Record<string, unknown>;
+  if (record.tag === "None") {
+    for (const key of Object.keys(record)) if (key !== "tag" && key !== "reason") fail(`${field} contains unknown field '${key}'`);
+    return { tag: "None", reason: decodeUnitText(record.reason, `${field}.reason`) };
+  }
+  if (record.tag !== "Traces") fail(`${field}.tag must be 'Traces' or 'None'`);
+  for (const key of Object.keys(record)) if (key !== "tag" && key !== "flows") fail(`${field} contains unknown field '${key}'`);
+  const flows = decodeArray(record.flows, `${field}.flows`, (item, itemField) => {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) fail(`${itemField} must be a JSON object`);
+    const flow = item as Record<string, unknown>;
+    for (const key of Object.keys(flow)) if (key !== "id" && key !== "trace") fail(`${itemField} contains unknown field '${key}'`);
+    if (typeof flow.id !== "string" || flow.id.length > 64 || !TRACE_FLOW_ID_PATTERN.test(flow.id)) {
+      fail(`${itemField}.id must be a 1-64 char kebab-case identifier`);
+    }
+    if (flowIds.has(flow.id)) fail(`${itemField}.id '${flow.id}' is not unique in the plan`);
+    flowIds.add(flow.id);
+    if (
+      typeof flow.trace !== "string" ||
+      CONTROL_CHARACTERS.test(flow.trace.replaceAll("\n", "")) ||
+      CONTROL_MARKERS.test(flow.trace) ||
+      WAVE_REFERENCE.test(flow.trace)
+    ) {
+      fail(`${itemField}.trace must be plain trace text without control characters, policy markers or slot references`);
+    }
+    const parsed = parseTrace(flow.trace, "tests");
+    if (!parsed.ok) fail(`${itemField}.trace line ${parsed.error.line}: ${parsed.error.reason}`);
+    return { id: flow.id, trace: flow.trace };
+  }, MAX_TRACE_FLOWS, 1);
+  return { tag: "Traces", flows };
 }
 
 function validateWaveGroups(units: readonly HandoffUnit[]): void {
@@ -376,7 +431,7 @@ export function parseHandoffBytes(
   }
   try {
     const parsed = decodeRecord(parseStrictJson(source), "plan", ["version", "metadata", "units"]);
-    if (parsed.version !== 1 && parsed.version !== 2) fail("version must be 1 or 2");
+    if (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3) fail("version must be 1, 2 or 3");
     const version = parsed.version;
     if (typeof parsed.metadata !== "object" || parsed.metadata === null || Array.isArray(parsed.metadata)) {
       fail("metadata must be a JSON object");
@@ -422,15 +477,16 @@ export function parseHandoffBytes(
       ...(strategies !== undefined ? { strategies } : {}),
     };
     const earlier = new Set<string>();
+    const flowIds = new Set<string>();
     const unitByteLimit = Math.min(maxUnitBytes, MAX_UNIT_BYTES);
     const units = decodeArray(
       parsed.units,
       "units",
-      (value, field, index) => decodeUnit(value, field, index, earlier, unitByteLimit, version),
+      (value, field, index) => decodeUnit(value, field, index, earlier, unitByteLimit, version, flowIds),
       MAX_UNITS,
       1
     );
-    if (version === 2) validateWaveGroups(units);
+    if (version !== 1) validateWaveGroups(units);
     return ok({ version, metadata, units });
   } catch (error) {
     if (error instanceof ParseFailure) {
@@ -565,10 +621,6 @@ export function createHandoffReader() {
     previous = next;
     return next;
   };
-}
-
-export function readHandoff(workspace: string, slotDir: string, fileName: string, maxUnitBytes = MAX_UNIT_BYTES): ParsedHandoff {
-  return loadHandoff(workspace, slotDir, fileName, maxUnitBytes);
 }
 
 function loadHandoff(

@@ -50,16 +50,16 @@ jobs:
         run: pnpm run build && pnpm run build:test
 
       - name: Run composed test & fitness suites
-        run: node dev/scripts/run-tests.mjs --suite=all
+        run: node dev/scripts/run-tests.ts --suite=all
 
       - name: Run UI controller & hydration tests
-        run: node --test packages/dsh-software-engineer-ui/tests/controller.test.mjs
+        run: node --test dist-test/packages/dsh-software-engineer-ui/tests/controller.test.js
 
       - name: Run core micro-benchmarks
         run: node dist-test/dev/benchmarks/core.bench.js
 
       - name: Run AST mutation tests (quality gate >= 50%)
-        run: node dev/scripts/mutate.mjs --threshold=50
+        run: node dev/scripts/mutate.ts --threshold=50
 
       - name: Upload mutation report
         if: ${{ always() }}

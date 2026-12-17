@@ -8,6 +8,9 @@ const SCAN_DIRS = [
   "packages/dsh-software-engineer-ui/src",
   "dev/tests",
   "dev/fitness",
+  "dev/scripts",
+  "packages/dsh-software-engineer-ui/scripts",
+  "packages/dsh-software-engineer-ui/tests",
 ];
 
 const FORBIDDEN_PURE_IMPORTS = new Set([
@@ -22,17 +25,17 @@ const UI_MUTATING_SYMBOLS = new Set([
   "workflow_transition", "PrepareWorker", "RecordWorkerResult", "writeFile", "writeFileSync", "rmSync", "unlinkSync",
 ]);
 const SECRET_PATTERN = /\b(?:sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b/;
-const ALLOWED_TEST_FILE = /^[a-z0-9-]+\.(?:conformance|integration|fuzz|regression|mbt|golden|smoke)\.test\.ts$/;
+const ALLOWED_TEST_FILE = /^[a-z0-9-]+\.(?:(?:conformance|integration|fuzz|regression|mbt|golden|smoke)\.test|harness|fixtures)\.ts$/;
 const BANNED_TEST_FILE = /(?:^|\.)(?:unit|contract|pbt)(?:\.|$)/i;
 const CONFORMANCE_FORBIDDEN_IMPORTS = new Set(["fast-check", "jsverify", "quickcheck"]);
 const CONFORMANCE_FORBIDDEN_CALLS = new Set(["assertProperty", "checkProperty", "assertStateMachine", "fc"]);
 
-const violations = [];
+const violations: string[] = [];
 
-function collectTsFiles(dir) {
+function collectTsFiles(dir: string): string[] {
   const full = path.join(ROOT, dir);
   if (!fs.existsSync(full)) return [];
-  const out = [];
+  const out: string[] = [];
   for (const entry of fs.readdirSync(full, { withFileTypes: true })) {
     const p = path.join(full, entry.name);
     if (entry.isDirectory()) continue;
@@ -41,11 +44,11 @@ function collectTsFiles(dir) {
   return out.sort();
 }
 
-function report(rel, line, col, rule, msg) {
+function report(rel: string, line: number, col: number, rule: string, msg: string): void {
   violations.push(`${rel}:${line}:${col} [${rule}] ${msg}`);
 }
 
-function reportNode(rel, sf, pos, rule, msg) {
+function reportNode(rel: string, sf: ts.SourceFile, pos: number, rule: string, msg: string): void {
   const { line, character } = sf.getLineAndCharacterOfPosition(pos);
   report(rel, line + 1, character + 1, rule, msg);
 }
@@ -55,7 +58,7 @@ const allFiles = SCAN_DIRS.flatMap(collectTsFiles);
 for (const file of allFiles) {
   const rel = path.relative(ROOT, file).replace(/\\/g, "/");
   const base = path.basename(rel);
-  const isProd = rel.startsWith("packages/");
+  const isProd = rel.startsWith("packages/") && rel.includes("/src/");
   const isFitness = rel.startsWith("dev/fitness/");
   const isPureCore =
     isProd && (base.startsWith("core.") || base.startsWith("guards.") || base === "core.ts");
@@ -73,7 +76,7 @@ for (const file of allFiles) {
   // Comment & raw-source checks
   if (!isFitness) {
     const suppression = /\/\/\s*(?:@ts-ignore|@ts-nocheck|@ts-expect-error|eslint-disable)/g;
-    let m;
+    let m: RegExpExecArray | null;
     while ((m = suppression.exec(src)) !== null) {
       reportNode(rel, sf, m.index, "no-suppression", `Disallowed lint/TS suppression: ${m[0]}`);
     }
@@ -87,10 +90,12 @@ for (const file of allFiles) {
 
   if (SECRET_PATTERN.test(src)) {
     const m = SECRET_PATTERN.exec(src);
-    reportNode(rel, sf, m.index, "no-secret-literals", "Potential hardcoded secret literal detected.");
+    if (m) {
+      reportNode(rel, sf, m.index, "no-secret-literals", "Potential hardcoded secret literal detected.");
+    }
   }
 
-  function visit(node, enclosingFnName = "") {
+  function visit(node: ts.Node, enclosingFnName = ""): void {
     let fnName = enclosingFnName;
     if (ts.isFunctionDeclaration(node) && node.name) {
       fnName = node.name.text;
@@ -279,7 +284,7 @@ for (const file of allFiles) {
   if (!rel.startsWith("dev/tests/") || !rel.endsWith(".conformance.test.ts")) continue;
   const src = fs.readFileSync(file, "utf8");
   const sf = ts.createSourceFile(file, src, ts.ScriptTarget.ES2023, true, ts.ScriptKind.TS);
-  function checkConformancePurity(node) {
+  function checkConformancePurity(node: ts.Node): void {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       const mod = node.moduleSpecifier.text;
       if (CONFORMANCE_FORBIDDEN_IMPORTS.has(mod) || /pbt|fuzz|proptest|hypothesis/i.test(mod)) {
@@ -318,6 +323,24 @@ if (fs.existsSync(cssPath)) {
   ]) {
     if (!css.includes(required)) {
       report(cssRel, 1, 1, "require-a11y-css-guards", `Missing required DSH/WCAG CSS guard: ${required}`);
+    }
+  }
+}
+
+// Disallow .js/.mjs/.cjs source files in workspace source/dev/package trees (TypeScript-first)
+for (const rootDir of ["dev", "packages"]) {
+  const stack = [path.join(ROOT, rootDir)];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    if (!dir || !fs.existsSync(dir)) continue;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === "dist") continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(full);
+      } else if (/\.(?:js|mjs|cjs)$/.test(entry.name)) {
+        report(path.relative(ROOT, full).replace(/\\/g, "/"), 1, 1, "ts-first-class", "Use .ts instead of .js/.mjs/.cjs for workspace source, scripts, and tests.");
+      }
     }
   }
 }

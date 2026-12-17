@@ -5,23 +5,22 @@ import {
   assertNever,
   DEFAULT_WORKTREE_STAGE,
   NODE_ID_PATTERN,
+  parseNodeId,
+  parseSlotDir,
   STRICT_KEBAB_SLOT_PATTERN,
   VALID_GATES,
   VALID_ROLES,
   type AgentLike,
   type CordisContext,
   type GateName,
-  type ImplContinuation,
   type NodeId,
   type PluginEffect,
   type PluginInput,
-  type PluginState,
   type RunId,
   type SessionId,
   type SlotDir,
   type WorkerRole,
   type WorktreeStage,
-  type WriteScope,
 } from "./core.types.js";
 import {
   BAND_ORDER,
@@ -39,8 +38,8 @@ import {
 import { formatRunGraphFbp } from "./core.graph.js";
 import { RunJournal, type PersistedRun, type RouteBinding, type WorkerAttempt } from "./store.journal.js";
 import {
-  artifactCurrent,
   checkedInput,
+  currentArtifactIds,
   IDLE,
   deny,
   errorText,
@@ -67,7 +66,8 @@ import {
   type RunAccess,
   type RunCell,
 } from "./host.runtime.js";
-import { createNodeGitPort, DEFAULT_GIT_PORT, type GitPort } from "./host.git.js";
+import { DEFAULT_GIT_PORT, type GitPort } from "./host.git.js";
+import { resetObservedTraces, verifyGateBehHostChecks } from "./host.trace.js";
 
 export class WorkflowHost {
   private readonly runs = new Map<string, Map<string, RunCell>>();
@@ -412,7 +412,8 @@ export class WorkflowHost {
         codeWritePaths: unit.roleInputs.code.writePaths,
         testWritePaths: unit.roleInputs.tests.writePaths,
       });
-      next = { ...next, ownedSlot: slot as SlotDir, handoff: { fileName, digest, unitIndex, baselineHead } };
+      const parsedSlot = parseSlotDir(slot);
+      next = { ...next, ownedSlot: parsedSlot.ok ? parsedSlot.value : deny(parsedSlot.error.message), handoff: { fileName, digest, unitIndex, baselineHead } };
       event = { tag, fileName, unitId: unit.id, digest, requiredGates: unit.requiredGates };
     } else {
       input = checkedInput(value);
@@ -451,7 +452,7 @@ export class WorkflowHost {
         case "RewindPipeline": {
           const revision = next.pipelineRevision ?? 0;
           const decision = rewindPipelineDecision(next.pipelinePlan ?? {}, input.wave, input.affectedNodeIds,
-            next.attempts, revision, id => artifactCurrent(workspace, next.attempts[id]));
+            next.attempts, revision, currentArtifactIds(workspace, next.attempts));
           if (!decision.ok) deny(decision.error.message);
           next = { ...next, pipelineRevision: revision + 1, pipelinePlan: decision.value };
           event = { ...input };
@@ -579,10 +580,11 @@ export class WorkflowHost {
       state = transition(state, checkedInput({ tag: "RegisterGateAttempt", gate: role, attemptId, unitId: value.unitId, epoch: value.epoch }), { worktreeStage: this.worktreeStage }).state;
     }
     const codeRevision = (record.codeRevision ?? 0) + (state.tag === "Impl" && (role === "Ui.code" || role.startsWith("Ui.repair.")) ? 1 : 0);
+    const parsedNodeId = parseNodeId(nodeId);
     const attempt: WorkerAttempt = {
       role,
       name,
-      nodeId: nodeId as NodeId,
+      nodeId: parsedNodeId.ok ? parsedNodeId.value : deny(parsedNodeId.error.message),
       phaseKey: phaseKey(record),
       status: "reserved",
       codeRevision,
@@ -590,6 +592,7 @@ export class WorkflowHost {
       ...(warm && previous && previous.sessionId ? { sessionId: previous.sessionId, ...(previous.binding ? { binding: previous.binding } : {}) } : {}),
     };
     let attempts = { ...record.attempts, [attemptId]: attempt };
+    if (role === "GATE_BEH" && state.tag === "Impl") resetObservedTraces(cell.workspace);
     if (warm && priorId) {
       const old = attempts[priorId]!;
       if (old.status === "settled") {
@@ -598,11 +601,7 @@ export class WorkflowHost {
       }
     }
     this.publish(cell, { ...record, state, attempts, codeRevision }, {
-      tag: String(value.tag),
-      attemptId,
-      nodeId,
-      name,
-      role,
+      tag: String(value.tag), attemptId, nodeId, name, role,
       ...(priorId ? { resumedFrom: priorId } : {}),
       ...(VALID_GATES.has(role) ? { unitId: value.unitId, epoch: value.epoch } : {}),
     });
@@ -657,14 +656,14 @@ export class WorkflowHost {
         if (input.tag !== "RecordGatePass" && input.tag !== "RecordGateFail") deny("Invalid result tag.");
         if (attempt.role !== input.gate) deny("Gate result does not match the registered worker role.");
         if (input.tag === "RecordGatePass" && attempt.verdict !== "PASS") deny("The child's verified closing verdict was not PASS.");
+        if (input.tag === "RecordGatePass" && input.gate === "GATE_BEH" && state.tag === "Impl" && record.handoff && record.ownedSlot) {
+          const activeUnit = state.activeUnit;
+          const check = verifyGateBehHostChecks(cell.workspace, inspectHandoff(cell, record.ownedSlot, record.handoff.fileName).plan.units.find(u => u.id === activeUnit));
+          if (!check.ok) deny(check.error);
+        }
         state = transition(state, input, { worktreeStage: this.worktreeStage }).state;
         updated = { ...attempt, result: input.tag === "RecordGatePass" ? "done" : "failed", ...(input.tag === "RecordGateFail" ? { errorSig: input.errorSig } : {}) };
-        Object.assign(event, {
-          unitId: input.unitId,
-          gate: input.gate,
-          epoch: input.epoch,
-          ...(input.tag === "RecordGateFail" ? { reason: input.errorSig } : {}),
-        });
+        Object.assign(event, { unitId: input.unitId, gate: input.gate, epoch: input.epoch, ...(input.tag === "RecordGateFail" ? { reason: input.errorSig } : {}) });
       }
     }
     this.publish(cell, { ...record, state, ...(codeRevision !== undefined ? { codeRevision } : {}), attempts: { ...record.attempts, [attemptId]: updated } }, event);

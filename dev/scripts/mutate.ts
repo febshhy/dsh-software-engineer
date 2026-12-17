@@ -20,11 +20,82 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import ts from "typescript";
 
+interface MutationSpec {
+  op: string;
+  orig: string;
+  mut: string;
+}
+
+interface CliOptions {
+  maxPerFile: number;
+  fileFilter: string | null;
+  sinceRef: string | null;
+  threshold: number | null;
+  workers: number;
+  bail: boolean;
+  timeoutFactor: number;
+  jsonOut: string;
+}
+
+interface Position {
+  line: number;
+  column: number;
+}
+
+interface Location {
+  start: Position;
+  end: Position;
+}
+
+interface Mutant {
+  id: string;
+  numericId: number;
+  file: string;
+  mutatorName: string;
+  original: string;
+  replacement: string;
+  location: Location;
+}
+
+type MutantStatus = "Killed" | "Timeout" | "Survived" | "NoCoverage";
+
+interface MutantResult extends Mutant {
+  status: MutantStatus;
+  coveredBy: string[];
+  killedBy: string[];
+}
+
+interface TestRunResult {
+  status: "Passed" | "Failed" | "Timeout";
+  durationMs: number;
+  output: string;
+}
+
+interface ReportMutant {
+  id: string;
+  mutatorName: string;
+  replacement: string;
+  location: Location;
+  status: MutantStatus;
+  coveredBy: string[];
+  killedBy: string[];
+}
+
+interface ReportFile {
+  language: string;
+  source: string;
+  mutants: ReportMutant[];
+}
+
+interface SourceFileWithDiagnostics extends ts.SourceFile {
+  parseDiagnostics?: readonly ts.Diagnostic[];
+}
+
 const ROOT = process.cwd();
 const DIST_TEST = path.join(ROOT, "dist-test");
 const DEFAULT_JSON_REPORT = path.join(ROOT, "dev", "tests", "mutation-report.json");
 
-const EAGER_BINARY_MUTATIONS = new Map([
+const EAGER_BINARY_MUTATIONS = new Map<ts.SyntaxKind, MutationSpec[]>([
   [ts.SyntaxKind.EqualsEqualsEqualsToken, [{ op: "EqualityOperator", orig: "===", mut: "!==" }]],
   [ts.SyntaxKind.ExclamationEqualsEqualsToken, [{ op: "EqualityOperator", orig: "!==", mut: "===" }]],
   [ts.SyntaxKind.EqualsEqualsToken, [{ op: "EqualityOperator", orig: "==", mut: "!=" }]],
@@ -40,13 +111,13 @@ const EAGER_BINARY_MUTATIONS = new Map([
   [ts.SyntaxKind.PercentToken, [{ op: "ArithmeticOperator", orig: "%", mut: "*" }]],
 ]);
 
-const LOGICAL_MUTATIONS = new Map([
+const LOGICAL_MUTATIONS = new Map<ts.SyntaxKind, MutationSpec>([
   [ts.SyntaxKind.AmpersandAmpersandToken, { op: "LogicalOperator", orig: "&&", mut: "||" }],
   [ts.SyntaxKind.BarBarToken, { op: "LogicalOperator", orig: "||", mut: "&&" }],
   [ts.SyntaxKind.QuestionQuestionToken, { op: "LogicalOperator", orig: "??", mut: "&&" }],
 ]);
 
-const METHOD_SWAPS = new Map([
+const METHOD_SWAPS = new Map<string, string>([
   ["some", "every"],
   ["every", "some"],
   ["startsWith", "endsWith"],
@@ -113,12 +184,12 @@ function __makeRuntime(active, hits) {
 
 const FILE_PRELUDE = `const __M = globalThis.__DSH_MUT__;\n`;
 
-function parseArgs() {
+function parseArgs(): CliOptions {
   const args = process.argv.slice(2);
-  let maxPerFile = null;
-  let fileFilter = null;
-  let sinceRef = null;
-  let threshold = null;
+  let maxPerFile: number | null = null;
+  let fileFilter: string | null = null;
+  let sinceRef: string | null = null;
+  let threshold: number | null = null;
   let workers = Math.max(2, Math.min(6, os.cpus().length));
   let bail = true;
   let timeoutFactor = 4;
@@ -127,13 +198,13 @@ function parseArgs() {
   for (const a of args) {
     if (a === "--all") maxPerFile = Infinity;
     else if (a === "--no-bail") bail = false;
-    else if (a.startsWith("--max-per-file=")) maxPerFile = Math.max(1, Number(a.split("=")[1]));
-    else if (a.startsWith("--file=")) fileFilter = a.split("=")[1];
-    else if (a.startsWith("--since=")) sinceRef = a.split("=")[1];
-    else if (a.startsWith("--threshold=")) threshold = Number(a.split("=")[1]);
-    else if (a.startsWith("--workers=")) workers = Math.max(1, Number(a.split("=")[1]));
-    else if (a.startsWith("--timeout-factor=")) timeoutFactor = Math.max(2, Number(a.split("=")[1]));
-    else if (a.startsWith("--json=")) jsonOut = path.resolve(a.split("=")[1]);
+    else if (a.startsWith("--max-per-file=")) maxPerFile = Math.max(1, Number(a.slice("--max-per-file=".length)));
+    else if (a.startsWith("--file=")) fileFilter = a.slice("--file=".length);
+    else if (a.startsWith("--since=")) sinceRef = a.slice("--since=".length);
+    else if (a.startsWith("--threshold=")) threshold = Number(a.slice("--threshold=".length));
+    else if (a.startsWith("--workers=")) workers = Math.max(1, Number(a.slice("--workers=".length)));
+    else if (a.startsWith("--timeout-factor=")) timeoutFactor = Math.max(2, Number(a.slice("--timeout-factor=".length)));
+    else if (a.startsWith("--json=")) jsonOut = path.resolve(a.slice("--json=".length));
   }
 
   if (maxPerFile === null) {
@@ -142,8 +213,8 @@ function parseArgs() {
   return { maxPerFile, fileFilter, sinceRef, threshold, workers, bail, timeoutFactor, jsonOut };
 }
 
-function walkJsFiles(dir, baseDir = DIST_TEST) {
-  const out = [];
+function walkJsFiles(dir: string, baseDir: string = DIST_TEST): string[] {
+  const out: string[] = [];
   if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -155,7 +226,7 @@ function walkJsFiles(dir, baseDir = DIST_TEST) {
   return out.sort();
 }
 
-function discoverTargets(fileFilter, sinceRef) {
+function discoverTargets(fileFilter: string | null, sinceRef: string | null): string[] {
   const all = walkJsFiles(path.join(DIST_TEST, "packages")).filter((rel) => {
     if (!rel.includes("/src/")) return false;
     // Skip browser-only DOM entrypoints that require a browser runtime
@@ -163,7 +234,7 @@ function discoverTargets(fileFilter, sinceRef) {
     return true;
   });
 
-  let changedSet = null;
+  let changedSet: Set<string> | null = null;
   if (sinceRef) {
     const diff = spawnSync("git", ["diff", "--name-only", sinceRef], { cwd: ROOT, encoding: "utf8" });
     if (diff.status === 0) {
@@ -183,18 +254,18 @@ function discoverTargets(fileFilter, sinceRef) {
   });
 }
 
-function discoverTestFiles() {
+function discoverTestFiles(): string[] {
   const files = walkJsFiles(path.join(DIST_TEST, "dev", "tests")).filter(
     (rel) => rel.endsWith(".test.js") && !rel.endsWith(".smoke.test.js")
   );
-  const uiControllerTest = path.join(ROOT, "packages/dsh-software-engineer-ui/tests/controller.test.mjs");
+  const uiControllerTest = path.join(DIST_TEST, "packages/dsh-software-engineer-ui/tests/controller.test.js");
   if (fs.existsSync(uiControllerTest)) {
-    files.push("packages/dsh-software-engineer-ui/tests/controller.test.mjs");
+    files.push("dist-test/packages/dsh-software-engineer-ui/tests/controller.test.js");
   }
   return files;
 }
 
-function isStringLike(node) {
+function isStringLike(node: ts.Node): boolean {
   return (
     ts.isStringLiteral(node) ||
     ts.isNoSubstitutionTemplateLiteral(node) ||
@@ -202,9 +273,9 @@ function isStringLike(node) {
   );
 }
 
-function containsAwaitOrYield(node) {
+function containsAwaitOrYield(node: ts.Node): boolean {
   let found = false;
-  function walk(n) {
+  function walk(n: ts.Node): void {
     if (found) return;
     if (ts.isAwaitExpression(n) || ts.isYieldExpression(n)) {
       found = true;
@@ -217,8 +288,8 @@ function containsAwaitOrYield(node) {
   return found;
 }
 
-function isInsideAssertNever(node) {
-  let cur = node.parent;
+function isInsideAssertNever(node: ts.Node): boolean {
+  let cur: ts.Node | undefined = node.parent;
   while (cur) {
     if (ts.isCallExpression(cur) && ts.isIdentifier(cur.expression) && cur.expression.text === "assertNever") {
       return true;
@@ -228,7 +299,7 @@ function isInsideAssertNever(node) {
   return false;
 }
 
-function isSafeExpressionPosition(node) {
+function isSafeExpressionPosition(node: ts.Node): boolean {
   const p = node.parent;
   if (!p) return false;
   if (
@@ -253,7 +324,7 @@ function isSafeExpressionPosition(node) {
   return true;
 }
 
-function canEmptyBlock(block) {
+function canEmptyBlock(block: ts.Block): boolean {
   if (block.statements.length === 0) return false;
   const p = block.parent;
   if (!p) return false;
@@ -275,11 +346,15 @@ function canEmptyBlock(block) {
  * Every child expression is emitted at most once, guaranteeing linear code growth even on
  * deeply nested boolean/arithmetic chains.
  */
-function instrumentFile(relFile, src, nextIdRef) {
+function instrumentFile(
+  relFile: string,
+  src: string,
+  nextIdRef: { value: number }
+): { instrumented: string; mutants: Mutant[] } {
   const sf = ts.createSourceFile(relFile, src, ts.ScriptTarget.ES2023, true, ts.ScriptKind.JS);
-  const mutants = [];
+  const mutants: Mutant[] = [];
 
-  function register(node, mutatorName, replacement) {
+  function register(node: ts.Node, mutatorName: string, replacement: string): number {
     const id = nextIdRef.value++;
     const startPos = sf.getLineAndCharacterOfPosition(node.getStart(sf));
     const endPos = sf.getLineAndCharacterOfPosition(node.getEnd());
@@ -299,8 +374,8 @@ function instrumentFile(relFile, src, nextIdRef) {
     return id;
   }
 
-  function renderChildren(node) {
-    const children = [];
+  function renderChildren(node: ts.Node): string {
+    const children: ts.Node[] = [];
     ts.forEachChild(node, (child) => {
       children.push(child);
     });
@@ -322,7 +397,7 @@ function instrumentFile(relFile, src, nextIdRef) {
     return out;
   }
 
-  function transform(node) {
+  function transform(node: ts.Node): string {
     if (isInsideAssertNever(node)) {
       return src.slice(node.getStart(sf), node.getEnd());
     }
@@ -371,14 +446,18 @@ function instrumentFile(relFile, src, nextIdRef) {
         const rightText = transform(node.right);
         if (eagerSpecs.length === 1) {
           const s = eagerSpecs[0];
-          const id = register(node.operatorToken, s.op, s.mut);
-          return `__M.bin(${id}, ${JSON.stringify(s.orig)}, ${JSON.stringify(s.mut)}, (${leftText}), (${rightText}))`;
+          if (s) {
+            const id = register(node.operatorToken, s.op, s.mut);
+            return `__M.bin(${id}, ${JSON.stringify(s.orig)}, ${JSON.stringify(s.mut)}, (${leftText}), (${rightText}))`;
+          }
         }
         const s1 = eagerSpecs[0];
         const s2 = eagerSpecs[1];
-        const id1 = register(node.operatorToken, s1.op, s1.mut);
-        const id2 = register(node.operatorToken, s2.op, s2.mut);
-        return `__M.bin2(${id1}, ${id2}, ${JSON.stringify(s1.orig)}, ${JSON.stringify(s1.mut)}, ${JSON.stringify(s2.mut)}, (${leftText}), (${rightText}))`;
+        if (s1 && s2) {
+          const id1 = register(node.operatorToken, s1.op, s1.mut);
+          const id2 = register(node.operatorToken, s2.op, s2.mut);
+          return `__M.bin2(${id1}, ${id2}, ${JSON.stringify(s1.orig)}, ${JSON.stringify(s1.mut)}, ${JSON.stringify(s2.mut)}, (${leftText}), (${rightText}))`;
+        }
       }
 
       const logSpec = LOGICAL_MUTATIONS.get(node.operatorToken.kind);
@@ -457,27 +536,34 @@ function instrumentFile(relFile, src, nextIdRef) {
 
   const instrumented = mutants.length > 0 ? FILE_PRELUDE + body : src;
 
-  const checkSf = ts.createSourceFile(relFile, instrumented, ts.ScriptTarget.ES2023, false, ts.ScriptKind.JS);
-  if (checkSf.parseDiagnostics && checkSf.parseDiagnostics.length > 0) {
-    const diag = checkSf.parseDiagnostics[0];
+  const checkSf = ts.createSourceFile(
+    relFile,
+    instrumented,
+    ts.ScriptTarget.ES2023,
+    false,
+    ts.ScriptKind.JS
+  ) as SourceFileWithDiagnostics;
+  const diag = checkSf.parseDiagnostics?.[0];
+  if (diag) {
     throw new Error(`Invalid instrumented JS in ${relFile}: ${ts.flattenDiagnosticMessageText(diag.messageText, "\n")}`);
   }
 
   return { instrumented, mutants };
 }
 
-function stratifiedSample(mutants, limit) {
+function stratifiedSample(mutants: Mutant[], limit: number): Mutant[] {
   if (mutants.length <= limit) return mutants;
   const step = mutants.length / limit;
-  const out = [];
+  const out: Mutant[] = [];
   for (let i = 0; i < limit; i++) {
-    out.push(mutants[Math.floor(i * step)]);
+    const m = mutants[Math.floor(i * step)];
+    if (m) out.push(m);
   }
   return out;
 }
 
-function writePreloadScript(dir) {
-  const preloadPath = path.join(dir, "__dsh_mut_preload.mjs");
+function writePreloadScript(dir: string): string {
+  const preloadPath = path.join(dir, "__dsh_mut_preload.js");
   const code = `import fs from "node:fs";
 ${RUNTIME_HELPERS_CODE}
 const active = process.env.DSH_MUT_ACTIVE !== undefined ? Number(process.env.DSH_MUT_ACTIVE) : -1;
@@ -496,7 +582,14 @@ if (collectFile) {
   return preloadPath;
 }
 
-function runTestFile(sandboxDir, preloadPath, relTestFile, envExtra, timeoutMs, captureOutput = false) {
+function runTestFile(
+  sandboxDir: string,
+  preloadPath: string,
+  relTestFile: string,
+  envExtra: Record<string, string>,
+  timeoutMs: number,
+  captureOutput: boolean = false
+): Promise<TestRunResult> {
   return new Promise((resolve) => {
     const started = Date.now();
     const child = spawn(
@@ -510,8 +603,8 @@ function runTestFile(sandboxDir, preloadPath, relTestFile, envExtra, timeoutMs, 
     );
     let output = "";
     if (captureOutput) {
-      child.stdout?.on("data", (d) => { output += d.toString("utf8"); });
-      child.stderr?.on("data", (d) => { output += d.toString("utf8"); });
+      child.stdout?.on("data", (d: Buffer | string) => { output += d.toString("utf8"); });
+      child.stderr?.on("data", (d: Buffer | string) => { output += d.toString("utf8"); });
     }
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -527,7 +620,7 @@ function runTestFile(sandboxDir, preloadPath, relTestFile, envExtra, timeoutMs, 
   });
 }
 
-async function main() {
+async function main(): Promise<void> {
   const opts = parseArgs();
   const targets = discoverTargets(opts.fileFilter, opts.sinceRef);
   const testFiles = discoverTestFiles();
@@ -556,7 +649,7 @@ async function main() {
       "packages/dsh-software-engineer-ui/package.json",
       "packages/dsh-software-engineer-ui/tests",
       "packages/dsh-software-engineer-ui/dist",
-      "packages/dsh-software-engineer-ui/src/browser.js",
+      "packages/dsh-software-engineer-ui/dist/src/browser.js",
       "packages/dsh-software-engineer-ui/src/view.module.css",
     ]) {
       const srcAsset = path.join(ROOT, relAsset);
@@ -566,7 +659,7 @@ async function main() {
         fs.cpSync(srcAsset, dstAsset, { recursive: true });
       }
     }
-    // Point UI dist/src -> instrumented UI src/ so controller.test.mjs executes Mutant Schemata directly
+    // Point UI dist/src -> instrumented UI src/ so controller.test.ts executes Mutant Schemata directly
     const uiDistSrc = path.join(schemaDir, "packages/dsh-software-engineer-ui/dist/src");
     const uiInstrSrc = path.join(schemaDir, "packages/dsh-software-engineer-ui/src");
     if (fs.existsSync(uiInstrSrc)) {
@@ -577,9 +670,9 @@ async function main() {
 
     // 1. Single-pass O(N) AST Mutant Schemata instrumentation
     const nextIdRef = { value: 1 };
-    const sourcesByFile = new Map();
-    const discoveredByFile = new Map();
-    const selectedMutants = [];
+    const sourcesByFile = new Map<string, string>();
+    const discoveredByFile = new Map<string, Mutant[]>();
+    const selectedMutants: Mutant[] = [];
 
     for (const rel of targets) {
       const full = path.join(schemaDir, rel);
@@ -592,8 +685,8 @@ async function main() {
     }
 
     // 2. Phase 1: Baseline + Exact Per-Test-File Coverage Matrix
-    const coveredBy = new Map();
-    const testDurationMs = new Map();
+    const coveredBy = new Map<number, string[]>();
+    const testDurationMs = new Map<string, number>();
 
     for (const tf of testFiles) {
       const covFile = path.join(covDir, `${path.basename(tf)}.json`);
@@ -603,7 +696,8 @@ async function main() {
         process.exit(1);
       }
       testDurationMs.set(tf, res.durationMs);
-      const hitIds = fs.existsSync(covFile) ? JSON.parse(fs.readFileSync(covFile, "utf8")) : [];
+      const parsed: unknown = fs.existsSync(covFile) ? JSON.parse(fs.readFileSync(covFile, "utf8")) : [];
+      const hitIds = Array.isArray(parsed) ? parsed.filter((x): x is number => typeof x === "number") : [];
       for (const id of hitIds) {
         let list = coveredBy.get(id);
         if (!list) {
@@ -618,8 +712,8 @@ async function main() {
       list.sort((a, b) => (testDurationMs.get(a) ?? 9999) - (testDurationMs.get(b) ?? 9999));
     }
 
-    const resultsById = new Map();
-    const toRun = [];
+    const resultsById = new Map<number, MutantResult>();
+    const toRun: Array<{ mutant: Mutant; cov: string[] }> = [];
     for (const m of selectedMutants) {
       const cov = coveredBy.get(m.numericId) ?? [];
       if (cov.length === 0) {
@@ -633,12 +727,13 @@ async function main() {
     let cursor = 0;
     const workerCount = Math.min(opts.workers, Math.max(1, toRun.length));
 
-    async function workerLoop() {
+    async function workerLoop(): Promise<void> {
       while (true) {
         const idx = cursor++;
-        if (idx >= toRun.length) break;
-        const { mutant, cov } = toRun[idx];
-        const killedBy = [];
+        const item = toRun[idx];
+        if (!item) break;
+        const { mutant, cov } = item;
+        const killedBy: string[] = [];
         let timedOut = false;
 
         for (const tf of cov) {
@@ -653,7 +748,7 @@ async function main() {
           }
         }
 
-        const status = killedBy.length > 0 ? "Killed" : timedOut ? "Timeout" : "Survived";
+        const status: MutantStatus = killedBy.length > 0 ? "Killed" : timedOut ? "Timeout" : "Survived";
         resultsById.set(mutant.numericId, { ...mutant, status, coveredBy: cov, killedBy });
       }
     }
@@ -666,8 +761,8 @@ async function main() {
     let totTimeout = 0;
     let totSurvived = 0;
     let totNoCov = 0;
-    const survivors = [];
-    const reportFiles = {};
+    const survivors: MutantResult[] = [];
+    const reportFiles: Record<string, ReportFile> = {};
 
     console.log(`\n=== AST MUTANT SCHEMATA REPORT (${elapsedSec}s, ${workerCount} workers, O(N) linear, coverage-guided) ===`);
     console.log(
@@ -678,7 +773,10 @@ async function main() {
     for (const rel of targets) {
       const allInFile = discoveredByFile.get(rel) ?? [];
       if (allInFile.length === 0) continue;
-      const testedInFile = selectedMutants.filter((m) => m.file === rel).map((m) => resultsById.get(m.numericId));
+      const testedInFile = selectedMutants
+        .filter((m) => m.file === rel)
+        .map((m) => resultsById.get(m.numericId))
+        .filter((r): r is MutantResult => r !== undefined);
       const killed = testedInFile.filter((r) => r.status === "Killed").length;
       const timeout = testedInFile.filter((r) => r.status === "Timeout").length;
       const survived = testedInFile.filter((r) => r.status === "Survived").length;
@@ -758,7 +856,7 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+main().catch((err: unknown) => {
   console.error(err);
   process.exit(1);
 });

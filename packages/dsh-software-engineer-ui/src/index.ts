@@ -1,13 +1,18 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { registerUiRemote, type UiRemoteContext } from "./remote.js";
+import { idleSnapshot, registerUiRemote, type UiRemoteContext } from "./remote.js";
 import {
   isGateName,
   parseSnapshot,
+  type UiAdrDigest,
   type UiArtifactLink,
   type UiHandoffSummary,
   type UiHandoffUnit,
+  type UiInvariantView,
+  type UiProtocolBlock,
+  type UiWaveTask,
+  type WaveTaskStage,
   type WorkflowUiSnapshot,
 } from "./core.js";
 
@@ -136,6 +141,161 @@ export interface SlotIndexResult {
   readonly artifacts: readonly UiArtifactLink[];
   readonly handoffUnits: readonly UiHandoffUnit[];
   readonly handoffSummary?: UiHandoffSummary;
+  readonly protocols: readonly UiProtocolBlock[];
+  readonly invariants: readonly UiInvariantView[];
+  readonly adrs: readonly UiAdrDigest[];
+}
+
+const MAX_PROTOCOL_FILE_BYTES = 65_536;
+const MAX_PROTOCOL_BLOCKS = 8;
+const MAX_PROTOCOL_BLOCK_CHARS = 4_000;
+const MAX_CONTEXT_READ_BYTES = 8_192;
+const MAX_WAVE_TASKS = 24;
+
+function extractProtocolBlocksFromMarkdown(sourcePath: string, label: string, content: string): UiProtocolBlock[] {
+  const blocks: UiProtocolBlock[] = [];
+  const fenceRe = /```(?:text|txt|protocol)?[ \t]*\r?\n([\s\S]*?)```/g;
+  let match: RegExpExecArray | null;
+  let idx = 0;
+  while ((match = fenceRe.exec(content)) !== null) {
+    const body = match[1]?.trim();
+    if (!body || body.length > MAX_PROTOCOL_BLOCK_CHARS) continue;
+    if (!/\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\]/.test(body)) continue;
+    if (!/(?:->|→)/.test(body)) continue;
+    idx += 1;
+    blocks.push({
+      sourcePath,
+      label: idx === 1 ? label : `${label} #${idx}`,
+      text: body,
+    });
+    if (blocks.length >= MAX_PROTOCOL_BLOCKS) break;
+  }
+  return blocks;
+}
+
+function extractSlotProtocolsReadOnly(rootReal: string, slotFull: string, slotDir: string): readonly UiProtocolBlock[] {
+  const designsDir = path.join(slotFull, "designs");
+  const files = listDirFilesSafe(rootReal, designsDir, (f) => f.endsWith(".md")).slice(0, 6);
+  const results: UiProtocolBlock[] = [];
+  for (const file of files) {
+    if (results.length >= MAX_PROTOCOL_BLOCKS) break;
+    const full = path.join(designsDir, file);
+    const info = statSafeRegularFile(rootReal, full);
+    if (!info.safe || info.size > MAX_PROTOCOL_FILE_BYTES) continue;
+    try {
+      const content = fs.readFileSync(full, "utf8");
+      const found = extractProtocolBlocksFromMarkdown(`${slotDir}/designs/${file}`, file.replace(/\.md$/, ""), content);
+      for (const b of found) {
+        if (results.length >= MAX_PROTOCOL_BLOCKS) break;
+        results.push(b);
+      }
+    } catch {
+      // Ignore unreadable design files.
+    }
+  }
+  return results;
+}
+
+function parseInvariantStatusReadOnly(rootReal: string, fullPath: string): "PROVED" | "FAILED" | "UNKNOWN" {
+  const info = statSafeRegularFile(rootReal, fullPath);
+  if (!info.safe || info.size > MAX_CONTEXT_READ_BYTES) return "UNKNOWN";
+  try {
+    const text = fs.readFileSync(fullPath, "utf8");
+    if (/\b(?:FAIL(?:ED)?|COUNTEREXAMPLE|VIOLAT(?:ED|ION)|DISPROVED)\b/i.test(text)) return "FAILED";
+    if (/\b(?:PROVED|PASS(?:ED)?|VERIFIED|QED|NO\s+COUNTEREXAMPLE)\b/i.test(text)) return "PROVED";
+    return "UNKNOWN";
+  } catch {
+    return "UNKNOWN";
+  }
+}
+
+function parseAdrDigestReadOnly(rootReal: string, fullPath: string, id: string, relPath: string): UiAdrDigest {
+  const info = statSafeRegularFile(rootReal, fullPath);
+  if (!info.safe || info.size > MAX_CONTEXT_READ_BYTES) return { id, title: id, path: relPath };
+  try {
+    const text = fs.readFileSync(fullPath, "utf8");
+    const heading = text.match(/^#\s+(?:ADR-\d+[:\s—–-]+)?(.+)$/m)?.[1]?.trim();
+    const status = text.match(/^(?:\*\*)?Status(?:\*\*)?:\s*(.+)$/im)?.[1]?.trim();
+    const title = heading ? (heading.length > 100 ? `${heading.slice(0, 97)}...` : heading) : id;
+    return {
+      id,
+      title,
+      ...(status ? { status: status.slice(0, 32) } : {}),
+      path: relPath,
+    };
+  } catch {
+    return { id, title: id, path: relPath };
+  }
+}
+
+function readContextProblemReadOnly(rootReal: string, contextPath: string): string | undefined {
+  const info = statSafeRegularFile(rootReal, contextPath);
+  if (!info.safe || info.size > MAX_CONTEXT_READ_BYTES) return undefined;
+  try {
+    const text = fs.readFileSync(contextPath, "utf8");
+    const match = text.match(/^PROBLEM:\s*(.+)$/m);
+    const raw = match?.[1]?.trim();
+    if (!raw) return undefined;
+    return raw.length > 160 ? `${raw.slice(0, 157)}...` : raw;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Read-only workspace .wave/<slug> task discovery. */
+export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveTask[] {
+  try {
+    const rootReal = fs.realpathSync(workspace);
+    const waveRoot = path.join(rootReal, ".wave");
+    if (!isSafeDir(rootReal, waveRoot)) return [];
+    const entries = fs.readdirSync(waveRoot).filter((name) => !name.startsWith(".")).sort();
+    const tasks: UiWaveTask[] = [];
+    for (const slug of entries) {
+      if (tasks.length >= MAX_WAVE_TASKS) break;
+      const slotFull = path.join(waveRoot, slug);
+      if (!isSafeDir(rootReal, slotFull)) continue;
+      const slotDir = `.wave/${slug}`;
+      const contextPath = path.join(slotFull, ".context");
+      const contextInfo = statSafeRegularFile(rootReal, contextPath);
+      const problem = contextInfo.safe ? readContextProblemReadOnly(rootReal, contextPath) : undefined;
+      const designFiles = listDirFilesSafe(rootReal, path.join(slotFull, "designs"), (f) => f.endsWith(".md"));
+      const reviewInfo = statSafeRegularFile(rootReal, path.join(slotFull, "REVIEW.md"));
+      const handoffFiles = listDirFilesSafe(rootReal, slotFull, (f) => /^\.\d{2}\.impl$/.test(f));
+      let unitCount: number | undefined;
+      if (handoffFiles.length > 0) {
+        const latestHandoff = handoffFiles[handoffFiles.length - 1]!;
+        const parsed = parseHandoffJsonReadOnly(path.join(slotFull, latestHandoff));
+        if (parsed.ok) unitCount = parsed.units.length;
+      }
+      const stage: WaveTaskStage =
+        handoffFiles.length > 0 ? "Handoff"
+          : reviewInfo.safe ? "Review"
+            : designFiles.length > 0 ? "Designing"
+              : contextInfo.safe ? "Context"
+                : "Empty";
+      const artifactCount =
+        (contextInfo.safe ? 1 : 0) + designFiles.length + (reviewInfo.safe ? 1 : 0) + handoffFiles.length;
+      let mtimeMs: number | undefined;
+      try {
+        mtimeMs = Math.floor(fs.lstatSync(slotFull).mtimeMs);
+      } catch {
+        mtimeMs = undefined;
+      }
+      tasks.push({
+        slug,
+        slotDir,
+        stage,
+        ...(problem ? { problem } : {}),
+        artifactCount,
+        handoffFiles,
+        ...(unitCount !== undefined ? { unitCount } : {}),
+        ...(mtimeMs !== undefined ? { mtimeMs } : {}),
+      });
+    }
+    return tasks.sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0) || a.slug.localeCompare(b.slug));
+  } catch {
+    return [];
+  }
 }
 
 /** Lazy, strictly read-only wave-attributed .wave/<slot>/ artifact & handoff indexer. */
@@ -147,7 +307,7 @@ export function indexSlotArtifactsReadOnly(
   try {
     const rootReal = fs.realpathSync(workspace);
     const slotFull = path.resolve(rootReal, slotDir);
-    if (!slotFull.startsWith(`${rootReal}${path.sep}`)) return { artifacts: [], handoffUnits: [] };
+    if (!slotFull.startsWith(`${rootReal}${path.sep}`)) return { artifacts: [], handoffUnits: [], protocols: [], invariants: [], adrs: [] };
 
     const artifacts: UiArtifactLink[] = [];
     const pushIfSafe = (full: string, link: Omit<UiArtifactLink, "exists" | "mtimeMs">) => {
@@ -190,6 +350,7 @@ export function indexSlotArtifactsReadOnly(
     }
 
     // W2: Formal proofs, benchmarks, fitness functions
+    const invariants: UiInvariantView[] = [];
     const slotName = path.basename(slotDir);
     const provSlotDir = path.join(rootReal, "provness", slotName);
     if (slotName && isSafeDir(rootReal, provSlotDir)) {
@@ -199,12 +360,22 @@ export function indexSlotArtifactsReadOnly(
         const versions = fs.readdirSync(invDir).filter((v) => /^v\d+$/.test(v)).sort();
         const latest = versions[versions.length - 1];
         if (!latest) continue;
-        pushIfSafe(path.join(invDir, latest, "result.md"), {
+        const resultFull = path.join(invDir, latest, "result.md");
+        const relPath = `provness/${slotName}/${inv}/${latest}/result.md`;
+        pushIfSafe(resultFull, {
           kind: "proof",
           label: `Proof ${inv}/${latest}`,
-          path: `provness/${slotName}/${inv}/${latest}/result.md`,
+          path: relPath,
           wave: 2,
         });
+        if (isSafeRegularFile(rootReal, resultFull)) {
+          invariants.push({
+            id: inv,
+            version: latest,
+            status: parseInvariantStatusReadOnly(rootReal, resultFull),
+            path: relPath,
+          });
+        }
       }
     }
     for (const file of listDirFilesSafe(rootReal, path.join(rootReal, "benchmarks"), (f) => !f.startsWith(".")).slice(0, 8)) {
@@ -236,13 +407,20 @@ export function indexSlotArtifactsReadOnly(
       }
     }
     pushIfSafe(path.join(slotFull, "REVIEW.md"), { kind: "review", label: "Review", path: `${slotDir}/REVIEW.md`, wave: 3 });
+    const adrs: UiAdrDigest[] = [];
     for (const file of listDirFilesSafe(rootReal, path.join(rootReal, "adr"), (f) => /^ADR-\d+\.md$/.test(f)).slice(-5)) {
-      pushIfSafe(path.join(rootReal, "adr", file), {
+      const id = file.replace(/\.md$/, "");
+      const relPath = `adr/${file}`;
+      const fullPath = path.join(rootReal, "adr", file);
+      pushIfSafe(fullPath, {
         kind: "adr",
-        label: file.replace(/\.md$/, ""),
-        path: `adr/${file}`,
+        label: id,
+        path: relPath,
         wave: 3,
       });
+      if (isSafeRegularFile(rootReal, fullPath)) {
+        adrs.push(parseAdrDigestReadOnly(rootReal, fullPath, id, relPath));
+      }
     }
 
     // W4: Implementation handoffs (.<NN>.impl)
@@ -274,9 +452,10 @@ export function indexSlotArtifactsReadOnly(
       wave: 5,
     });
 
-    return { artifacts, handoffUnits, ...(handoffSummary ? { handoffSummary } : {}) };
+    const protocols = extractSlotProtocolsReadOnly(rootReal, slotFull, slotDir);
+    return { artifacts, handoffUnits, protocols, invariants, adrs, ...(handoffSummary ? { handoffSummary } : {}) };
   } catch {
-    return { artifacts: [], handoffUnits: [] };
+    return { artifacts: [], handoffUnits: [], protocols: [], invariants: [], adrs: [] };
   }
 }
 
@@ -461,6 +640,9 @@ export function apply(ctx: HostCordisContext): void {
       ? {
           artifacts: fresh.artifacts,
           handoffUnits: fallback.units,
+          protocols: fresh.protocols,
+          invariants: fresh.invariants,
+          adrs: fresh.adrs,
           ...(fallback.summary ? { handoffSummary: fallback.summary } : {}),
         }
       : fresh;
@@ -472,19 +654,42 @@ export function apply(ctx: HostCordisContext): void {
     readOnly: true,
     getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null {
       const base = latestBySession.get(sessionId) ?? (workspace ? hydrateSnapshotFromJournalReadOnly(workspace, sessionId) : null);
-      if (!base) return null;
+      if (!base) {
+        if (!workspace) return null;
+        const tasks = indexWorkspaceTasksReadOnly(workspace);
+        return tasks.length > 0 ? { ...idleSnapshot(), tasks } : null;
+      }
       const rewindAt = base.lastSignOffRewindAtMs ?? lastRewindAtBySession.get(sessionId);
       const snap: WorkflowUiSnapshot = rewindAt !== undefined && base.lastSignOffRewindAtMs === undefined
         ? { ...base, lastSignOffRewindAtMs: rewindAt }
         : base;
-      if (!workspace || !snap.slotDir) return snap;
-      if (snap.artifacts.length > 0 && snap.handoffUnits.length > 0 && snap.handoffSummary) return snap;
+      if (!workspace) return snap;
+      const tasks = snap.stateTag === "Idle" && (!snap.tasks || snap.tasks.length === 0)
+        ? indexWorkspaceTasksReadOnly(workspace)
+        : snap.tasks;
+      if (!snap.slotDir) {
+        return tasks && tasks.length > 0 ? { ...snap, tasks } : snap;
+      }
+      const needsSlotIndex =
+        snap.artifacts.length === 0 ||
+        snap.handoffUnits.length === 0 ||
+        !snap.handoffSummary ||
+        !snap.protocols ||
+        !snap.invariants ||
+        !snap.adrs;
+      if (!needsSlotIndex) {
+        return tasks && tasks.length > 0 ? { ...snap, tasks } : snap;
+      }
       const indexed = getCachedSlotIndex(workspace, snap.slotDir, snap.handoffFile);
       return {
         ...snap,
         artifacts: snap.artifacts.length > 0 ? snap.artifacts : indexed.artifacts,
         handoffUnits: snap.handoffUnits.length > 0 ? snap.handoffUnits : indexed.handoffUnits,
         ...(snap.handoffSummary ? {} : indexed.handoffSummary ? { handoffSummary: indexed.handoffSummary } : {}),
+        ...(snap.protocols && snap.protocols.length > 0 ? {} : indexed.protocols.length > 0 ? { protocols: indexed.protocols } : {}),
+        ...(snap.invariants && snap.invariants.length > 0 ? {} : indexed.invariants.length > 0 ? { invariants: indexed.invariants } : {}),
+        ...(snap.adrs && snap.adrs.length > 0 ? {} : indexed.adrs.length > 0 ? { adrs: indexed.adrs } : {}),
+        ...(tasks && tasks.length > 0 ? { tasks } : {}),
       };
     },
     subscribe(sessionId: string, listener: (snapshot: WorkflowUiSnapshot) => void): () => void {

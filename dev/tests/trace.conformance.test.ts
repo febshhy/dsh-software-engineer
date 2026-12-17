@@ -1,0 +1,263 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { diffTrace, parseTrace, renderTrace, type Trace, type TraceFlag, type TraceNode, type TraceStep } from "../../packages/dsh-software-engineer/src/core.trace.js";
+import { resetObservedTraces, verifyCoreImportBoundary, verifyObservedTraces } from "../../packages/dsh-software-engineer/src/host.trace.js";
+import { parseHandoffBytes } from "../../packages/dsh-software-engineer/src/store.handoff.js";
+import { makeHandoffBytes } from "./workflow.fixtures.js";
+
+const CHECKOUT_TESTS = `[Web.Checkout] In: Click(Submit)
+  → Ready -> Submitting
+  → Fx(charge): POST /orders/:id/submit
+    → [Orders.Order] In: Submit
+      → Draft -> AwaitingPayment
+      → Fx: ChargeCard
+        → paymentPort.fake
+          → [Orders.Order] In: PaymentSucceeded (Fact)
+            → AwaitingPayment -> Paid
+            → Fx: SendReceipt -> emailPort.fake
+            → Fx: ReserveStock -> [Inventory.Stock] In: Reserve -> Available -> Reserved
+            → Fx: NotifyPaid -> [Web.Checkout] In: ChargeOk(id)
+              → Submitting -> Done
+              → Fx: Navigate(/receipt/:id) -> routerPort.fake`;
+
+const CHECKOUT_PRODUCTION = `[Web.Checkout] State: Ready(tab = Payment)
+  → View: Foreground(PaymentForm: enabled) | Hidden(ShippingForm)
+  → Sub: BeforeUnload (while dirty)
+  → In: Click(Submit)
+    → Ready -> Submitting
+    → View: Foreground(PaymentForm: disabled)
+    → Fx(charge): POST /orders/:id/submit
+      → paymentPort.live (retry, timeout)`;
+
+const ERRORS = `[Orders.Order] In: Submit -> Err: EmptyOrder (S unchanged, Fx = [])
+[Orders.Order] In: PaymentSucceeded (duplicate) -> Paid -> Paid (Fx = [])
+[Orders.Order] Query: GetById -> readRepo.db -> OrderView`;
+
+function parsed(text: string, mode: "tests" | "any" = "any"): Trace {
+  const result = parseTrace(text, mode);
+  assert.ok(result.ok, result.ok ? "" : `line ${result.error.line}: ${result.error.reason}`);
+  return result.value;
+}
+
+test("Conformance TRACE-1: skill Tests, Production and DomainError examples parse", () => {
+  assert.equal(parsed(CHECKOUT_TESTS, "tests").roots.length, 1);
+  assert.equal(parsed(CHECKOUT_PRODUCTION).roots[0]!.step.kind, "State");
+  const errors = parsed(ERRORS, "tests");
+  assert.equal(errors.roots.length, 3);
+  const submit = errors.roots[0]!;
+  assert.deepEqual(submit.children[0]!.step, { kind: "Err", reason: "EmptyOrder" });
+  assert.deepEqual(submit.children[0]!.flags, ["noFx", "unchanged"]);
+  const duplicate = errors.roots[1]!;
+  assert.deepEqual(duplicate.flags, ["duplicate"]);
+  assert.deepEqual(duplicate.children[0]!.step, { kind: "Transition", from: "Paid", to: "Paid" });
+  assert.deepEqual(duplicate.children[0]!.flags, ["noFx"]);
+});
+
+test("Conformance TRACE-2: render is canonical and round-trips", () => {
+  for (const text of [CHECKOUT_TESTS, CHECKOUT_PRODUCTION, ERRORS]) {
+    const once = renderTrace(parsed(text));
+    assert.equal(renderTrace(parsed(once)), once);
+  }
+});
+
+test("Conformance TRACE-3: inline chain equals the indented form", () => {
+  const inline = parsed("[Inventory.Stock] In: Reserve -> Available -> Reserved");
+  const indented = parsed("[Inventory.Stock] In: Reserve\n  → Available -> Reserved");
+  assert.ok(diffTrace(inline, indented).ok);
+});
+
+test("Conformance TRACE-4: diff reports the first divergent step with its path", () => {
+  const expected = parsed(CHECKOUT_TESTS, "tests");
+  const wrongTransition = parsed(CHECKOUT_TESTS.replace("Draft -> AwaitingPayment", "Draft -> Paid"), "tests");
+  const result = diffTrace(expected, wrongTransition);
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.error.path, "0/1/0/0");
+    assert.equal(result.error.expected, "Draft -> AwaitingPayment");
+    assert.equal(result.error.observed, "Draft -> Paid");
+  }
+  const missingFx = parsed(CHECKOUT_TESTS.replace("            → Fx: SendReceipt -> emailPort.fake\n", ""), "tests");
+  assert.equal(diffTrace(expected, missingFx).ok, false);
+  const extra = parsed(`${CHECKOUT_TESTS}\n[Orders.Order] In: Cancel -> Paid -> Cancelled`, "tests");
+  const extraResult = diffTrace(expected, extra);
+  assert.equal(extraResult.ok, false);
+  if (!extraResult.ok) assert.equal(extraResult.error.expected, null);
+  assert.ok(diffTrace(expected, parsed(CHECKOUT_TESTS, "tests")).ok);
+});
+
+test("Conformance TRACE-5: descriptive annotations are ignored, semantic ones are not", () => {
+  assert.ok(diffTrace(parsed("[A.B] In: X -> p.fake (retry, timeout)"), parsed("[A.B] In: X -> p.fake")).ok);
+  assert.equal(diffTrace(parsed("[A.B] In: X (Fact) -> S -> T"), parsed("[A.B] In: X -> S -> T")).ok, false);
+  assert.ok(diffTrace(parsed("[A.B] In: Click(Submit) -> S -> T"), parsed("[A.B] In: Click(Submit) -> S -> T")).ok);
+});
+
+test("Conformance TRACE-6: malformed traces are rejected with a line number", () => {
+  const cases: [string, number][] = [
+    ["", 0],
+    ["→ Ready -> Done", 1],
+    ["[A.B] In: X\nReady -> Done", 2],
+    ["[A.B] In: X\n\t→ Ready -> Done", 2],
+    ["Ready -> Done", 1],
+    ["[A.B] View: Foreground", 1],
+    ["[A.B] In: X\n  → [C.D] View: x", 2],
+    ["[A.B] In: X\n  → Fx(): Y", 2],
+    ["[A.B] In: X ->  -> Y", 1],
+  ];
+  for (const [text, line] of cases) {
+    const result = parseTrace(text);
+    assert.equal(result.ok, false, text);
+    if (!result.ok) assert.equal(result.error.line, line, text);
+  }
+  const live = parseTrace("[A.B] In: X -> paymentPort.live", "tests");
+  assert.equal(live.ok, false);
+  assert.ok(parseTrace("[A.B] In: X -> paymentPort.live", "any").ok);
+});
+
+test("Conformance TRACE-7: size and depth bounds", () => {
+  assert.equal(parseTrace(`[A.B] In: ${"x".repeat(17 * 1024)}`).ok, false);
+  assert.equal(parseTrace(Array.from({ length: 300 }, () => "[A.B] In: X").join("\n")).ok, false);
+  const deep = Array.from({ length: 40 }, (_, i) => (i === 0 ? "[A.B] In: X" : `${" ".repeat(i * 2)}→ S${i} -> S${i + 1}`)).join("\n");
+  assert.equal(parseTrace(deep).ok, false);
+});
+
+function makeV3Plan(protocolTraces: unknown): Uint8Array {
+  return makeHandoffBytes({ version: 3, summary: "Trace handoff test", protocolTraces });
+}
+
+test("Conformance TRACE-8: handoff v3 decodes protocolTraces (Traces | None) and rejects invalid", () => {
+  const validTraces = parseHandoffBytes(makeV3Plan({
+    tag: "Traces",
+    flows: [{ id: "checkout-ok", trace: CHECKOUT_TESTS }],
+  }), 1);
+  assert.equal(validTraces.ok, true);
+
+  const validNone = parseHandoffBytes(makeV3Plan({ tag: "None", reason: "pure math helper" }), 1);
+  assert.equal(validNone.ok, true);
+
+  assert.equal(parseHandoffBytes(makeV3Plan(undefined), 1).ok, false);
+  assert.equal(parseHandoffBytes(makeV3Plan({
+    tag: "Traces",
+    flows: [{ id: "bad-live", trace: "[A.B] In: X -> paymentPort.live" }],
+  }), 1).ok, false);
+});
+
+test("Conformance TRACE-9: host verifyObservedTraces and resetObservedTraces are deterministic", () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-trace-"));
+  try {
+    const traces = {
+      tag: "Traces" as const,
+      flows: [{ id: "checkout-ok", trace: CHECKOUT_TESTS }],
+    };
+
+    const missing = verifyObservedTraces(ws, traces);
+    assert.equal(missing.ok, false);
+    if (!missing.ok) assert.match(missing.error, /^TRACE_UNCOVERED:checkout-ok/);
+
+    const dir = path.join(ws, ".dsh-traces");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "checkout-ok.trace"), CHECKOUT_TESTS, "utf8");
+    const matched = verifyObservedTraces(ws, traces);
+    assert.equal(matched.ok, true);
+
+    fs.writeFileSync(path.join(dir, "checkout-ok.trace"), CHECKOUT_TESTS.replace("Draft -> AwaitingPayment", "Draft -> Paid"), "utf8");
+    const mismatched = verifyObservedTraces(ws, traces);
+    assert.equal(mismatched.ok, false);
+    if (!mismatched.ok) assert.match(mismatched.error, /^TRACE_MISMATCH:checkout-ok@0\/1\/0\/0/);
+
+    resetObservedTraces(ws);
+    assert.equal(fs.existsSync(dir), false);
+    assert.equal(verifyObservedTraces(ws, { tag: "None", reason: "no flows" }).ok, true);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("Conformance TRACE-10 (Property): generated valid Trace trees round-trip through renderTrace/parseTrace/diffTrace", () => {
+  let seed = 0x5eed1234;
+  const next = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed;
+  };
+  const pick = <T,>(items: readonly T[]): T => items[next() % items.length]!;
+  const SUBSYSTEMS = ["Web", "Orders", "Inventory", "Billing", "Auth"] as const;
+  const NODES = ["Checkout", "Order", "Stock", "Ledger", "Session"] as const;
+  const STATES = ["Draft", "Ready", "Submitting", "Paid", "Done", "Failed"] as const;
+  const FLAGS: readonly TraceFlag[] = ["fact", "duplicate", "unchanged", "noFx"];
+
+  const genFlags = (): TraceFlag[] => {
+    const out: TraceFlag[] = [];
+    for (const f of FLAGS) if (next() % 5 === 0) out.push(f);
+    return out.sort();
+  };
+
+  const genStep = (isRoot: boolean): TraceStep => {
+    const addr = `${pick(SUBSYSTEMS)}.${pick(NODES)}`;
+    if (isRoot) {
+      const k = next() % 3;
+      if (k === 0) return { kind: "State", node: addr, state: pick(STATES) };
+      if (k === 1) return { kind: "In", node: addr, input: `Cmd${next() % 50}` };
+      return { kind: "Query", node: addr, query: `Get${next() % 50}` };
+    }
+    switch (next() % 9) {
+      case 0: return { kind: "State", node: addr, state: pick(STATES) };
+      case 1: return { kind: "In", node: next() % 2 === 0 ? addr : null, input: `Evt${next() % 50}` };
+      case 2: return { kind: "Query", node: next() % 2 === 0 ? addr : null, query: `Q${next() % 50}` };
+      case 3: return { kind: "Transition", from: pick(STATES), to: pick(STATES) };
+      case 4: return { kind: "Err", reason: `Err${next() % 20}` };
+      case 5: return { kind: "Fx", key: next() % 2 === 0 ? `k${next() % 9}` : null, intent: `Do${next() % 50}` };
+      case 6: return { kind: "Port", port: `port${next() % 5}.fake` };
+      case 7: return { kind: "View", text: `Foreground(Panel${next() % 5})` };
+      default: return { kind: "Sub", text: `Sub${next() % 5}` };
+    }
+  };
+
+  const genNode = (depth: number): TraceNode => {
+    const childCount = depth >= 4 ? 0 : next() % 3;
+    const children: TraceNode[] = [];
+    for (let i = 0; i < childCount; i++) children.push(genNode(depth + 1));
+    return { step: genStep(depth === 0), flags: genFlags(), children };
+  };
+
+  for (let trial = 0; trial < 200; trial++) {
+    const rootCount = 1 + (next() % 3);
+    const trace: Trace = { roots: Array.from({ length: rootCount }, () => genNode(0)) };
+    const rendered = renderTrace(trace);
+    const reparsed = parseTrace(rendered, "any");
+    assert.equal(reparsed.ok, true, `trial ${trial} failed to parse:\n${rendered}`);
+    if (reparsed.ok) {
+      assert.equal(renderTrace(reparsed.value), rendered, `trial ${trial} render mismatch`);
+      assert.equal(diffTrace(trace, reparsed.value).ok, true, `trial ${trial} diff mismatch`);
+    }
+  }
+});
+
+test("Conformance TRACE-11: host verifyCoreImportBoundary enforces pure Core across toolchains", () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-boundary-"));
+  try {
+    fs.mkdirSync(path.join(ws, "src"), { recursive: true });
+    fs.writeFileSync(path.join(ws, "src/core.order.ts"), `export const x = 1;\n`, "utf8");
+    fs.writeFileSync(path.join(ws, "src/shell.order.ts"), `import fs from "node:fs";\nexport const read = fs.readFileSync;\n`, "utf8");
+    assert.equal(verifyCoreImportBoundary(ws, ["src/core.order.ts", "src/shell.order.ts"]).ok, true);
+
+    fs.writeFileSync(path.join(ws, "src/core.order.ts"), `import fs from "node:fs";\nexport const f = fs;\n`, "utf8");
+    const tsBad = verifyCoreImportBoundary(ws, ["src/core.order.ts"]);
+    assert.equal(tsBad.ok, false);
+    if (!tsBad.ok) assert.match(tsBad.error, /^CORE_BOUNDARY_VIOLATION:src\/core\.order\.ts:node:fs$/);
+
+    fs.writeFileSync(path.join(ws, "src/core.order.ts"), `import { run } from "./shell.order.js";\nexport const r = run;\n`, "utf8");
+    const layerBad = verifyCoreImportBoundary(ws, ["src/core.order.ts"]);
+    assert.equal(layerBad.ok, false);
+    if (!layerBad.ok) assert.match(layerBad.error, /^CORE_BOUNDARY_VIOLATION:src\/core\.order\.ts:\.\/shell\.order\.js$/);
+
+    fs.writeFileSync(path.join(ws, "src/core_order.rs"), `use std::fs::read_to_string;\n`, "utf8");
+    assert.equal(verifyCoreImportBoundary(ws, ["src/core_order.rs"]).ok, false);
+
+    fs.writeFileSync(path.join(ws, "src/core_order.py"), `import subprocess\n`, "utf8");
+    assert.equal(verifyCoreImportBoundary(ws, ["src/core_order.py"]).ok, false);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});

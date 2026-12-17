@@ -222,10 +222,6 @@ export function stageDeniedError(message: string): StageDeniedError {
   return { tag: "StageDeniedError", message };
 }
 
-export function scopeExceededError(message: string): ScopeExceededError {
-  return { tag: "ScopeExceededError", message };
-}
-
 export function domainRuleError(message: string): DomainRuleError {
   return { tag: "DomainRuleError", message };
 }
@@ -383,18 +379,6 @@ export function canonicalizeWorkspacePathPure(raw: string): string | null {
   return normalized;
 }
 
-export function parseRepoRelativePath(raw: unknown): Result<RepoRelativePath, ParseError> {
-  const str = asNonEmptyString(raw);
-  if (str === null) {
-    return err(parseError("Expected a non-empty repository-relative path.", "INVALID_PATH"));
-  }
-  const normalized = canonicalizeWorkspacePathPure(str);
-  if (normalized === null) {
-    return err(parseError(`Invalid repository-relative path: '${str}'.`, "INVALID_PATH"));
-  }
-  return ok(normalized as RepoRelativePath);
-}
-
 export function normalizeSlotDir(raw: unknown): SlotDir | null {
   const str = asNonEmptyString(raw);
   if (str === null) return null;
@@ -414,16 +398,29 @@ export function normalizeSlotDir(raw: unknown): SlotDir | null {
 export function parseSlotDir(raw: unknown): Result<SlotDir, ParseError> {
   const normalized = normalizeSlotDir(raw);
   if (normalized === null) {
-    return err(parseError("Expected slotDir matching '.wave/<name>'.", "INVALID_SLOT_DIR"));
+    return err(parseError("Expected a canonical .wave/<slug> slotDir.", "INVALID_SLOT_DIR"));
   }
   return ok(normalized);
 }
 
 export function parseStrictKebabSlotDir(raw: unknown): Result<StrictKebabSlotDir, ParseError> {
-  if (typeof raw !== "string" || !STRICT_KEBAB_SLOT_PATTERN.test(raw)) {
-    return err(parseError("Invalid workflow slot.", "INVALID_SLOT_DIR"));
+  const normalized = normalizeSlotDir(raw);
+  if (normalized === null || !STRICT_KEBAB_SLOT_PATTERN.test(normalized)) {
+    return err(parseError("Expected a canonical kebab-case .wave/<slug> slotDir.", "INVALID_SLOT_DIR"));
   }
-  return ok(raw as StrictKebabSlotDir);
+  return ok(normalized as StrictKebabSlotDir);
+}
+
+export function parseRepoRelativePath(raw: unknown): Result<RepoRelativePath, ParseError> {
+  const s = asNonEmptyString(raw);
+  if (s === null) {
+    return err(parseError("Expected a non-empty repository-relative path.", "INVALID_PATH"));
+  }
+  const normalized = canonicalizeWorkspacePathPure(s);
+  if (normalized === null) {
+    return err(parseError(`Invalid repository-relative path '${s}'.`, "INVALID_PATH"));
+  }
+  return ok(normalized as RepoRelativePath);
 }
 
 export function isNodeId(value: unknown): value is NodeId {
@@ -432,7 +429,7 @@ export function isNodeId(value: unknown): value is NodeId {
 
 export function parseNodeId(raw: unknown): Result<NodeId, ParseError> {
   if (!isNodeId(raw)) {
-    return err(parseError("Invalid node ID.", "INVALID_INPUT"));
+    return err(parseError("Expected a valid nodeId.", "INVALID_INPUT"));
   }
   return ok(raw);
 }
@@ -459,14 +456,6 @@ export function parseSessionId(raw: unknown): Result<SessionId, ParseError> {
     return err(parseError("Expected non-empty sessionId.", "INVALID_INPUT"));
   }
   return ok(s as SessionId);
-}
-
-export function parseRunId(raw: unknown): Result<RunId, ParseError> {
-  const s = asNonEmptyString(raw);
-  if (s === null) {
-    return err(parseError("Expected non-empty runId.", "INVALID_INPUT"));
-  }
-  return ok(s as RunId);
 }
 
 export function parsePositiveEpoch(raw: unknown): Result<PositiveEpoch, ParseError> {

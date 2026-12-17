@@ -1,12 +1,16 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "outDir": "../dist-test",
     "rootDir": ".."
   },
   "include": [
     "../packages/dsh-software-engineer/src/**/*.ts",
     "../packages/dsh-software-engineer-ui/src/**/*.ts",
+    "../packages/dsh-software-engineer-ui/scripts/**/*.ts",
+    "../packages/dsh-software-engineer-ui/tests/**/*.ts",
+    "scripts/**/*.ts",
     "tests/**/*.ts",
     "fitness/**/*.ts",
     "benchmarks/**/*.ts"

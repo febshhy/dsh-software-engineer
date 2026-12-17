@@ -107,7 +107,7 @@ test("Fitness 2 (Flat Cordis Ratchet): src/ is flat (zero subfolders, <= 800 LOC
     .filter((rel) => rel.startsWith("packages/dsh-software-engineer/src/guards."));
   const pureUiFiles = files
     .map(toPosixRel)
-    .filter((rel) => /^packages\/dsh-software-engineer-ui\/src\/(?:core|viewmodel|messages|graph|view)\.ts$/.test(rel));
+    .filter((rel) => /^packages\/dsh-software-engineer-ui\/src\/(?:core|viewmodel|messages|graph|protocol|view)\.ts$/.test(rel));
   const pureFiles = [...pureCoreFiles, ...pureGuardFiles, ...pureUiFiles];
   const forbiddenNodeModules = new Set([
     "node:fs",
