@@ -107,7 +107,7 @@ Read:   Parse -> Query -> Return
 ```
 
 - **Writes** run the same 5-step pipeline for every Request: parse raw input, load current `S` (or `None` if absent), run pure `Step(S, In)`, persist `S'`, and dispatch `Fx[]` via exhaustive matching so no `Fx` can be forgotten.
-- **Reads** parse the query, read the view directly from storage, and return it. No state transition, no `Save`, no `Fx`.
+- **Reads** parse the query, read the view directly from storage, and return it. No state transition, no `Save`, no `Fx` — and no hydrating full aggregates through a generic Repository.
 
 If a Shell write path grows nested business branches, logic has leaked out of `Step`.
 
@@ -139,7 +139,7 @@ Resource lifecycle lives strictly in the shell around `Load -> Step -> Save`. Th
 
 What cross-cutting concerns wrap outside work? Retry policies, timeouts, circuit breakers, caching, logging, tracing.
 
-Put every external dependency behind a small typed interface (a port) and wrap those interfaces orthogonally. Neither `Step` nor the 5-step shell changes when operational policies change. The core says WHAT transitions occur. The port wrappers say HOW I/O behaves under pressure.
+Put every external dependency behind a small typed interface (a port) and wrap those interfaces orthogonally. Prefer narrow, capability-scoped ports (e.g., atomic `Load` + versioned `Commit` for writes, direct projections for reads) over generic `IRepository<T>` / CRUD facades, which blur read/write boundaries and hide transaction or concurrency semantics; only keep a Repository layer when an existing codebase or framework genuinely requires it. Neither `Step` nor the 5-step shell changes when operational policies change. The core says WHAT transitions occur. The port wrappers say HOW I/O behaves under pressure.
 
 ## 10. Separate Core, Ports, Shell, and Subsystems
 
