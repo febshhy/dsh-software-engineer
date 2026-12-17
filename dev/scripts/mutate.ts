@@ -260,7 +260,7 @@ function discoverTestFiles(): string[] {
   );
   const uiControllerTest = path.join(DIST_TEST, "packages/dsh-software-engineer-ui/tests/controller.test.js");
   if (fs.existsSync(uiControllerTest)) {
-    files.push("dist-test/packages/dsh-software-engineer-ui/tests/controller.test.js");
+    files.push("packages/dsh-software-engineer-ui/tests/controller.test.js");
   }
   return files;
 }
@@ -692,7 +692,7 @@ async function main(): Promise<void> {
       const covFile = path.join(covDir, `${path.basename(tf)}.json`);
       const res = await runTestFile(schemaDir, preloadPath, tf, { DSH_MUT_ACTIVE: "-1", DSH_MUT_COLLECT: covFile }, 30_000, true);
       if (res.status !== "Passed") {
-        console.error(`Baseline test failed unmutated: ${tf} (${res.status}). Aborting mutation run.\n${res.output.slice(0, 1500)}`);
+        console.error(`Baseline test failed unmutated: ${tf} (${res.status}). Aborting mutation run.\n${res.output.slice(-2500)}`);
         process.exit(1);
       }
       testDurationMs.set(tf, res.durationMs);
