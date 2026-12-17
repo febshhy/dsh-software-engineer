@@ -846,6 +846,7 @@ test('browser uses one visible request, slows idle polling, and refreshes once o
   let calls = 0;
   const rpc = vm.runInNewContext(`${source}\ncreateBrowserRpc()`, {
     AbortController, AbortSignal,
+    __DSH_MUT__: (globalThis as Record<string, unknown>).__DSH_MUT__,
     fetch: async () => ({ ok: true, json: async () => ++calls === 1 ? idleSnapshot : snapshot }),
     setTimeout(fn: () => void, delay: number) { timers.set(fn, delay); return fn; },
     clearTimeout(fn: () => void) { timers.delete(fn); },

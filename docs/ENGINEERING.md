@@ -26,7 +26,7 @@ Before a single line of production code is written, the hardest bugs are already
 Once the design is approved, code is structured so that business logic is easy to reason about, easy to test, and impossible to tangle with infrastructure.
 
 - **Functional Core, Imperative Shell**: Business rules live in a pure, deterministic core—data in, new state and declarative side-effect intents out. All messy I/O (databases, HTTP calls, clocks, file systems) lives in a thin outer shell.
-- **Hexagonal Architecture (Ports & Adapters)**: External dependencies sit behind typed interfaces (ports). Cross-cutting concerns like retries, timeouts, logging, and caching wrap those ports orthogonally rather than leaking into business logic.
+- **Hexagonal Architecture (Ports & Adapters)**: External dependencies sit behind narrow, capability-scoped interfaces (ports) rather than generic `Repository` / CRUD facades that blur read/write boundaries and hide transaction semantics. Cross-cutting concerns like retries, timeouts, logging, and caching wrap those ports orthogonally rather than leaking into business logic.
 - **Command–Query Separation (CQS) & Domain Boundaries**: Reads don't mutate state, subsystems don't reach into each other's internals, and errors are strictly separated into distinct buckets (parse errors, domain rejections, infrastructure failures, and unexpected defects).
 - **Model–View–Update (MVU) for User Interfaces**: Frontends follow the same discipline as backends—pure state transitions paired with a thin declarative view. State is separated by lifetime (remote data, navigation, persistent UI drafts, and ephemeral widget state), with explicit support for optimistic updates, rollback snapshots, and offline conflict resolution.
 
