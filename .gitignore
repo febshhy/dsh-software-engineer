@@ -34,17 +34,8 @@
 !dev/fitness/*.ts
 !locale/
 !locale/*.json
-!prompts/
-!prompts/*.md
-!skills/
-!skills/*/
-!skills/*/SKILL.md
-!src/
-!src/*.ts
 !dev/tests/
 !dev/tests/*.ts
-!ref/
-!ref/*.md
 
 
 !packages/
