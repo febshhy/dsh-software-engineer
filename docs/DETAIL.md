@@ -1,6 +1,17 @@
 # Software Engineer
 
-Turn a software request into a reviewed architecture and reusable implementation plan in DeepSeek Harness.
+**Stop fixing AI-generated architectural mistakes.** Turn complex engineering requests into reviewed, human-approved designs and thoroughly verified code in DeepSeek Harness.
+
+## Why Software Engineer?
+
+Most AI coding tools jump straight into editing files—leaving you to untangle flawed architecture, missed edge cases, and drifting chat context. Software Engineer enforces real engineering discipline:
+
+- **Design before code, with your sign-off**: Researches your codebase, drafts and reviews the architecture, and pauses for your `GO` or `REVISE` before implementation begins.
+- **Proof-grade verification, not just happy-path tests**: Backs critical logic with edge-case stress testing, static security scanning, performance benchmarking, and targeted formal proofs—catching bugs before they ship.
+- **Zero context rot**: Saves crisp, reusable design docs, ADRs, and implementation plans so you can build cleanly across sessions without replaying long chat histories.
+- **Live visibility in your sidebar**: Follow progress, inspect quality checks, open generated docs, and use the built-in prompt guide without interrupting the run.
+
+Read [Engineering Principles](ENGINEERING.md) to see the software engineering and computer science foundations behind the workflow.
 
 ## Install
 
