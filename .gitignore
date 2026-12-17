@@ -34,17 +34,8 @@
 !dev/fitness/*.ts
 !locale/
 !locale/*.json
-!prompts/
-!prompts/*.md
-!skills/
-!skills/*/
-!skills/*/SKILL.md
-!src/
-!src/*.ts
 !dev/tests/
-!dev/tests/*.test.ts
-!ref/
-!ref/*.md
+!dev/tests/*.ts
 
 
 !packages/
@@ -63,7 +54,7 @@
 !packages/*/src/*.ts
 !packages/*/src/*.css
 !packages/dsh-software-engineer-ui/tests/
-!packages/dsh-software-engineer-ui/tests/*.test.ts
+!packages/dsh-software-engineer-ui/tests/*.ts
 
 # Explicitly keep build, runtime, and downloaded binary dirs ignored
 /node_modules/
