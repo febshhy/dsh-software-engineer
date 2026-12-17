@@ -35,6 +35,23 @@ function resolveBandStatus(band: UiBandSummary, attempts: readonly UiAttemptView
   return { status: "pending", activeCount: 0, bandAttempts };
 }
 
+const BAND_SUBTITLES: Readonly<Record<string, string>> = {
+  Ci: "Explore",
+  RCi: "Critique",
+  REFS: "Refs",
+  RSi: "Research",
+  DESIGN_CORE: "Core",
+  APP_DESIGN: "App",
+  FVi: "Proofs",
+  Si: "Perf",
+  HARNESS: "Harness",
+  AFVi: "Audit",
+  Pi: "Review",
+  REVIEW: "Synthesis",
+  ADR_WRITER: "ADRs",
+  IMPL_PROMPT: "Handoff",
+};
+
 function statusGlyphFor(status: BandVisualStatus): string {
   switch (status) {
     case "done": return "✓";
@@ -68,11 +85,14 @@ export function renderPipelineGraph(
           const info = resolveBandStatus(band, snap.attempts);
           const isSelected = selectedBand === band.band;
           const connector = rowIdx > 0 ? `<span class="bandEdge" aria-hidden="true"></span>` : "";
+          const subtitle = BAND_SUBTITLES[band.band];
           const meta = info.activeCount > 0
             ? `${info.activeCount}↻`
             : band.skipReason
               ? msg("statusSkipped")
-              : `${band.nodeIds.length}`;
+              : subtitle
+                ? `${subtitle} · ${band.nodeIds.length}`
+                : `${band.nodeIds.length}`;
           return `${connector}<button type="button" class="graphNode graphNode-${info.status}${isSelected ? " graphNodeSelected" : ""}" data-action="select-band" data-band="${escapeHtml(band.band)}" aria-pressed="${isSelected ? "true" : "false"}" title="${escapeHtml(`${band.band} · ${msg("nodeCount", { count: band.nodeIds.length })}`)}"><span class="graphNodeTop">${glyphNode(statusGlyphFor(info.status))}<span class="graphNodeName">${escapeHtml(band.band)}</span></span><span class="graphNodeMeta">${escapeHtml(meta)}</span></button>`;
         })
         .join("");

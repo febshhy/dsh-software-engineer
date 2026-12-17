@@ -1,6 +1,6 @@
 {
   "name": "dsh-software-engineer",
-  "version": "0.0.103",
+  "version": "0.0.200",
   "type": "module",
   "main": "./packages/dsh-software-engineer/dist/src/index.js",
   "exports": {
@@ -43,20 +43,20 @@
     }
   },
   "scripts": {
-    "build": "tsc -p packages/dsh-software-engineer/tsconfig.json && tsc -p packages/dsh-software-engineer-ui/tsconfig.json && node packages/dsh-software-engineer-ui/scripts/build-client.mjs",
+    "build": "tsc -p packages/dsh-software-engineer/tsconfig.json && tsc -p packages/dsh-software-engineer-ui/tsconfig.json && node packages/dsh-software-engineer-ui/scripts/build-client.ts",
     "build:all": "npm run build",
     "prepare": "npm run build",
-    "build:test": "tsc -p dev/tsconfig.test.json && node dev/scripts/build-test-assets.mjs",
+    "build:test": "tsc -p dev/tsconfig.test.json && node dev/scripts/build-test-assets.ts",
     "typecheck": "tsc -p dev/tsconfig.test.json --noEmit && tsc -p packages/dsh-software-engineer-ui/tsconfig.json --noEmit",
-    "test:smoke": "npm run build:all && npm run build:test && node dev/scripts/run-tests.mjs --suite=smoke",
-    "test:conformance": "npm run build:all && npm run build:test && node dev/scripts/run-tests.mjs --suite=conformance",
-    "test:fitness": "npm run build:test && node dev/scripts/run-tests.mjs --suite=fitness",
+    "test:smoke": "npm run build:all && npm run build:test && node dev/scripts/run-tests.ts --suite=smoke",
+    "test:conformance": "npm run build:all && npm run build:test && node dev/scripts/run-tests.ts --suite=conformance",
+    "test:fitness": "npm run build:test && node dev/scripts/run-tests.ts --suite=fitness",
     "bench": "npm run build:test && node dist-test/dev/benchmarks/core.bench.js",
-    "test": "npm run build:all && npm run build:test && node dev/scripts/run-tests.mjs --suite=all --write-doc && node --test packages/dsh-software-engineer-ui/tests/controller.test.mjs",
-    "version:sync": "node dev/scripts/sync-version.mjs",
-    "version": "node dev/scripts/sync-version.mjs --stage",
-    "lint": "node dev/scripts/lint.mjs",
-    "test:mutate": "npm run build:all && npm run build:test && node dev/scripts/mutate.mjs",
+    "test": "npm run build:all && npm run build:test && node dev/scripts/run-tests.ts --suite=all --write-doc && node --test dist-test/packages/dsh-software-engineer-ui/tests/controller.test.js",
+    "version:sync": "node dev/scripts/sync-version.ts",
+    "version": "node dev/scripts/sync-version.ts --stage",
+    "lint": "node dev/scripts/lint.ts",
+    "test:mutate": "npm run build:all && npm run build:test && node dev/scripts/mutate.ts",
     "prepublishOnly": "npm run lint && npm run typecheck && npm test"
   },
   "engines": {

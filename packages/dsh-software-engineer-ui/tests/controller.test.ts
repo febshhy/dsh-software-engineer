@@ -4,19 +4,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createUiController } from '../dist/src/client.js';
-import { renderOperatorPanelHtml } from '../dist/src/view.js';
-import { VIEW_MESSAGES } from '../dist/src/messages.js';
-import { createInitialUiState, stepUi } from '../dist/src/core.js';
-import { hydrateSnapshotFromJournalReadOnly, indexSlotArtifactsReadOnly } from '../dist/src/index.js';
+import { createUiController } from '../src/client.js';
+import type { ClientRpcLike } from '../src/client.js';
+import { renderOperatorPanelHtml } from '../src/view.js';
+import { VIEW_MESSAGES } from '../src/messages.js';
+import { createInitialUiState, stepUi } from '../src/core.js';
+import type { UiArtifactLink, UiStateTag, WorkflowUiSnapshot } from '../src/core.js';
+import type { UiViewModel } from '../src/viewmodel.js';
+import { hydrateSnapshotFromJournalReadOnly, indexSlotArtifactsReadOnly, indexWorkspaceTasksReadOnly } from '../src/index.js';
+import type { WorkflowUiObserverService } from '../src/index.js';
+import { parseMessageProtocol } from '../src/protocol.js';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
-
-const snapshot = {
-  schemaVersion: 1, sequence: 1, runId: 'run-1', stateTag: 'Pipeline', worktreeStage: 'all',
-  requiredGates: [], passedGates: [], bands: [], attempts: [], handoffUnits: [], artifacts: [],
-  activeScopes: [], failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
-};
+import { BASE_SNAPSHOT as snapshot, createDeferred as createDeferredVoid, type Deferred as DeferredVoid } from './controller.harness.js';
 
 test('missing transport reports actionable failure instead of loading forever', () => {
   const c = createUiController('session-1', {});
@@ -26,14 +26,15 @@ test('missing transport reports actionable failure instead of loading forever', 
 });
 
 test('late snapshot and actions cannot recreate disposed subscriptions', async () => {
-  let resolve;
+  let resolve: ((value: unknown) => void) | undefined;
   let subscribed = 0;
   let unsubscribed = 0;
   const c = createUiController('session-1', { rpc: {
-    fetchSnapshot: () => new Promise(done => { resolve = done; }),
+    fetchSnapshot: () => new Promise<unknown>(done => { resolve = done; }),
     subscribe: () => { subscribed++; return () => { unsubscribed++; }; },
   }});
   c.dispose();
+  assert.ok(resolve);
   resolve(snapshot);
   await Promise.resolve(); await Promise.resolve();
   c.dispatch({ tag: 'SessionChanged', sessionId: 'other', reqId: 'late' });
@@ -45,8 +46,8 @@ test('late snapshot and actions cannot recreate disposed subscriptions', async (
 });
 
 test('artifact navigation is session-scoped and component encoded', () => {
-  const opened = [];
-  const c = createUiController('session 1', { sidebarRight: { openResource: x => opened.push(x) } });
+  const opened: string[] = [];
+  const c = createUiController('session 1', { sidebarRight: { openResource: (x: string) => { opened.push(x); } } });
   c.handleAction('open-artifact', { path: 'adr/my notes#1.md' });
   c.handleAction('open-artifact', { path: '/tmp/output.md' });
   c.handleAction('open-artifact', { path: '../private' });
@@ -58,36 +59,42 @@ test('artifact navigation is session-scoped and component encoded', () => {
 });
 
 test('only the latest confirmed clipboard write announces success', async () => {
-  const writes = [];
+  const writes: DeferredVoid[] = [];
   const c = createUiController('s', { copyText: () => {
-    const write = Promise.withResolvers();
+    const write = createDeferredVoid();
     writes.push(write);
     return write.promise;
   }});
   c.handleAction('open-guide');
-  const copy = label => c.handleAction('copy-command', { label, text: label });
+  const copy = (label: string) => c.handleAction('copy-command', { label, text: label });
   copy('GO');
   copy('REVISE');
   assert.equal(c.getViewModel().copyAnnouncement, null);
-  writes[1].resolve();
+  const w1 = writes[1];
+  assert.ok(w1);
+  w1.resolve();
   await Promise.resolve();
-  assert.match(c.getViewModel().copyAnnouncement, /Copied REVISE/);
-  writes[0].reject(new Error('late failure'));
+  assert.match(c.getViewModel().copyAnnouncement ?? '', /Copied REVISE/);
+  const w0 = writes[0];
+  assert.ok(w0);
+  w0.reject(new Error('late failure'));
   await Promise.resolve();
-  assert.match(c.getViewModel().copyAnnouncement, /Copied REVISE/);
+  assert.match(c.getViewModel().copyAnnouncement ?? '', /Copied REVISE/);
   copy('GO');
-  writes[2].reject(new Error('blocked'));
+  const w2 = writes[2];
+  assert.ok(w2);
+  w2.reject(new Error('blocked'));
   await Promise.resolve();
-  assert.match(c.getViewModel().copyAnnouncement, /Copy failed/);
+  assert.match(c.getViewModel().copyAnnouncement ?? '', /Copy failed/);
   c.dispose();
 });
 
 test('sign-off prioritizes existing wave evidence and omits the restart prompt', () => {
   const c = createUiController('s', {});
-  const artifacts = [
-    { kind: 'review', exists: false, path: 'missing.md', wave: 3 },
-    { kind: 'review', exists: true, path: 'older.md', wave: 2 },
-    { kind: 'review', exists: true, path: 'current.md', wave: 3 },
+  const artifacts: UiArtifactLink[] = [
+    { kind: 'review' as const, exists: false, path: 'missing.md', wave: 3 },
+    { kind: 'review' as const, exists: true, path: 'older.md', wave: 2 },
+    { kind: 'review' as const, exists: true, path: 'current.md', wave: 3 },
   ].map(a => ({ ...a, label: a.path }));
   c.dispatch({ tag: 'StreamPush', snapshot: { ...snapshot, stateTag: 'WaitingSignOff', afterWave: 3, artifacts } });
   const html = c.renderHtml();
@@ -100,18 +107,19 @@ test('sign-off prioritizes existing wave evidence and omits the restart prompt',
 });
 
 test('only Workflow and Files participate in tab navigation', () => {
-  const copied = [];
-  const c = createUiController('session-1', { copyText: text => copied.push(text) });
+  const copied: string[] = [];
+  const c = createUiController('session-1', { copyText: (text: string) => { copied.push(text); } });
   const tabs = [...c.renderHtml().matchAll(/data-tab="([^"]+)"[^>]*>([^<]+)</g)];
   assert.deepEqual(tabs.map(match => match.slice(1)), [['Status', 'Workflow'], ['Artifacts', 'Files']]);
   assert.equal(c.getViewModel().activeTab, 'Status');
   for (const tab of ['Context', 'Execute', 'Impl']) {
     assert.equal(c.handleAction('select-tab', { tab }), false);
   }
-  for (const [key, expected] of [
+  const navCases: ReadonlyArray<readonly [string, string]> = [
     ['ArrowRight', 'Artifacts'], ['ArrowRight', 'Status'], ['ArrowLeft', 'Artifacts'],
     ['Home', 'Status'], ['End', 'Artifacts'],
-  ]) {
+  ];
+  for (const [key, expected] of navCases) {
     assert.equal(c.handleKeyDown(key), true);
     assert.equal(c.getViewModel().activeTab, expected);
   }
@@ -121,9 +129,12 @@ test('only Workflow and Files participate in tab navigation', () => {
 
 test('both inspector views omit commands and workflow advice in every run state', () => {
   const c = createUiController('session-1', {});
-  for (const [sequence, stateTag] of ['Idle', 'Pipeline', 'WaitingSignOff', 'Impl', 'Migration', 'Halted'].entries()) {
+  const stateTags: readonly UiStateTag[] = ['Idle', 'Pipeline', 'WaitingSignOff', 'Impl', 'Migration', 'Halted'];
+  for (const [sequence, stateTag] of stateTags.entries()) {
     c.dispatch({ tag: 'StreamPush', snapshot: { ...snapshot, sequence, stateTag } });
-    assert.equal(c.getViewModel().remote.snapshot.stateTag, stateTag);
+    const remote = c.getViewModel().remote;
+    assert.equal(remote.tag, 'Ready');
+    assert.equal(remote.snapshot.stateTag, stateTag);
     assert.equal('commandStrip' in c.getViewModel(), false);
     for (const tab of ['Status', 'Artifacts']) {
       c.handleAction('select-tab', { tab });
@@ -167,9 +178,13 @@ test('successful unchanged polling clears stale connection feedback', async () =
   } });
   await Promise.resolve(); await Promise.resolve();
   c.dispatch({ tag: 'StreamDropped' });
-  assert.equal(c.getViewModel().remote.freshness, 'Stale');
+  const staleRemote = c.getViewModel().remote;
+  assert.equal(staleRemote.tag, 'Ready');
+  assert.equal(staleRemote.freshness, 'Stale');
   c.dispatch({ tag: 'StreamPush', snapshot });
-  assert.equal(c.getViewModel().remote.freshness, 'Live');
+  const liveRemote = c.getViewModel().remote;
+  assert.equal(liveRemote.tag, 'Ready');
+  assert.equal(liveRemote.freshness, 'Live');
   assert.equal(c.getViewModel().freshnessBanner, null);
   c.dispose();
 });
@@ -188,7 +203,9 @@ test('selected unit shows its scope without claiming another units gate results'
   assert.match(c.renderHtml(), /src\/second.ts/);
   assert.match(c.renderHtml(), /Live gate results belong to U1/);
   assert.doesNotMatch(c.renderHtml(), /data-status="PASS"/);
-  const current = c.getState().remote.snapshot;
+  const remote = c.getState().remote;
+  assert.equal(remote.tag, 'Ready');
+  const current = remote.snapshot;
   c.dispatch({ tag: 'StreamPush', snapshot: { ...current, sequence: 2 } });
   assert.match(c.renderHtml(), /Live gate results belong to U1/);
   c.dispatch({ tag: 'StreamPush', snapshot: { ...current, sequence: 3, handoffUnits: current.handoffUnits.slice(0, 1) } });
@@ -200,19 +217,38 @@ test('selected unit shows its scope without claiming another units gate results'
   c.dispose();
 });
 
-const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
-const idleSnapshot = { ...snapshot, sequence: 0, runId: null, stateTag: 'Idle' };
+const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve(); };
+const idleSnapshot: WorkflowUiSnapshot = { ...snapshot, sequence: 0, runId: null, stateTag: 'Idle' };
 
-function controlledRpc() {
-  const requests = [];
-  const subscriptions = [];
+interface ControlledRequest {
+  sessionId: string;
+  signal: AbortSignal | undefined;
+  resolve: (value: unknown) => void;
+  reject: (reason?: unknown) => void;
+}
+
+interface ControlledSubscription {
+  sessionId: string;
+  push: (raw: unknown) => void;
+  drop: () => void;
+  disposals: number;
+}
+
+interface ControlledRpc extends ClientRpcLike {
+  requests: ControlledRequest[];
+  subscriptions: ControlledSubscription[];
+}
+
+function controlledRpc(): ControlledRpc {
+  const requests: ControlledRequest[] = [];
+  const subscriptions: ControlledSubscription[] = [];
   return {
     requests, subscriptions,
-    fetchSnapshot(sessionId, signal) {
-      return new Promise((resolve, reject) => requests.push({ sessionId, signal, resolve, reject }));
+    fetchSnapshot(sessionId: string, signal?: AbortSignal) {
+      return new Promise<unknown>((resolve, reject) => requests.push({ sessionId, signal, resolve, reject }));
     },
-    subscribe(sessionId, push, drop) {
-      const sub = { sessionId, push, drop, disposals: 0 };
+    subscribe(sessionId: string, push: (raw: unknown) => void, drop: () => void) {
+      const sub: ControlledSubscription = { sessionId, push, drop, disposals: 0 };
       subscriptions.push(sub);
       return () => { sub.disposals++; };
     },
@@ -220,18 +256,24 @@ function controlledRpc() {
 }
 
 test('superseded fetches abort and cannot overwrite or stale the latest result', async () => {
-  for (const settleOld of ['resolve', 'reject']) {
+  for (const settleOld of ['resolve', 'reject'] as const) {
     const rpc = controlledRpc();
     const c = createUiController('session-1', { rpc });
     c.dispatch({ tag: 'RetryFetch', reqId: 'latest' });
-    assert.equal(rpc.requests[0].signal.aborted, true);
-    rpc.requests[1].resolve({ ...snapshot, sequence: 8 });
+    const req0 = rpc.requests[0];
+    const req1 = rpc.requests[1];
+    assert.ok(req0 && req1);
+    assert.equal(req0.signal?.aborted, true);
+    req1.resolve({ ...snapshot, sequence: 8 });
     await flush();
     const latest = c.getState();
-    rpc.requests[0][settleOld](settleOld === 'resolve' ? snapshot : new Error('obsolete failure'));
+    if (settleOld === 'resolve') req0.resolve(snapshot);
+    else req0.reject(new Error('obsolete failure'));
     await flush();
     assert.equal(c.getState(), latest);
-    assert.equal(c.getViewModel().remote.freshness, 'Live');
+    const remote = c.getViewModel().remote;
+    assert.equal(remote.tag, 'Ready');
+    assert.equal(remote.freshness, 'Live');
     c.dispose();
   }
 });
@@ -239,10 +281,13 @@ test('superseded fetches abort and cannot overwrite or stale the latest result',
 test('a stream snapshot wins over a pending fetch, including its late failure', async () => {
   const rpc = controlledRpc();
   const c = createUiController('session-1', { rpc });
-  rpc.subscriptions[0].push({ ...snapshot, sequence: 5 });
+  const sub0 = rpc.subscriptions[0];
+  const req0 = rpc.requests[0];
+  assert.ok(sub0 && req0);
+  sub0.push({ ...snapshot, sequence: 5 });
   const live = c.getState();
-  assert.equal(rpc.requests[0].signal.aborted, true);
-  rpc.requests[0].reject(new Error('late failure'));
+  assert.equal(req0.signal?.aborted, true);
+  req0.reject(new Error('late failure'));
   await flush();
   assert.equal(c.getState(), live);
   c.dispose();
@@ -252,12 +297,15 @@ test('session changes and disposal cancel pending requests', async () => {
   const rpc = controlledRpc();
   const c = createUiController('session-1', { rpc });
   c.dispatch({ tag: 'SessionChanged', sessionId: 'session-2', reqId: 'session-2' });
-  assert.equal(rpc.requests[0].signal.aborted, true);
-  assert.equal(rpc.requests[1].sessionId, 'session-2');
+  const req0 = rpc.requests[0];
+  const req1 = rpc.requests[1];
+  assert.ok(req0 && req1);
+  assert.equal(req0.signal?.aborted, true);
+  assert.equal(req1.sessionId, 'session-2');
   c.dispose();
-  assert.equal(rpc.requests[1].signal.aborted, true);
-  rpc.requests[0].resolve(snapshot);
-  rpc.requests[1].reject(new Error('aborted'));
+  assert.equal(req1.signal?.aborted, true);
+  req0.resolve(snapshot);
+  req1.reject(new Error('aborted'));
   await flush();
   assert.equal(c.getState().sessionId, 'session-2');
 });
@@ -266,6 +314,7 @@ test('callbacks from removed subscriptions stay invalid even after resubscribing
   const rpc = controlledRpc();
   const c = createUiController('session-1', { rpc });
   const old = rpc.subscriptions[0];
+  assert.ok(old);
   c.dispatch({ tag: 'PanelVisibilityChanged', visibility: 'Hidden-Preserved' });
   c.dispatch({ tag: 'PanelVisibilityChanged', visibility: 'Foreground' });
   const current = c.getState();
@@ -273,11 +322,13 @@ test('callbacks from removed subscriptions stay invalid even after resubscribing
   old.drop();
   assert.equal(c.getState(), current);
   assert.equal(old.disposals, 1);
-  rpc.subscriptions[1].push(idleSnapshot);
+  const sub1 = rpc.subscriptions[1];
+  assert.ok(sub1);
+  sub1.push(idleSnapshot);
   assert.equal(c.getState().remote.tag, 'Empty');
   c.dispose();
   const disposed = c.getState();
-  rpc.subscriptions[1].drop();
+  sub1.drop();
   assert.equal(c.getState(), disposed);
 });
 
@@ -286,7 +337,7 @@ test('synchronous first subscription value settles via FIFO queue without redund
   let disposals = 0;
   const c = createUiController('session-1', { rpc: {
     fetchSnapshot: async () => { fetches++; return snapshot; },
-    subscribe(_session, push) {
+    subscribe(_session: string, push: (raw: unknown) => void) {
       push(snapshot);
       return () => { disposals++; };
     },
@@ -304,20 +355,22 @@ test('re-entrant synchronous dispatch coalesces into a single settled notificati
   const c = createUiController('session-1', {
     rpc: {
       fetchSnapshot: async () => snapshot,
-      subscribe(session, push) {
+      subscribe(session: string, push: (raw: unknown) => void) {
         if (session === 'session-2') push({ ...snapshot, runId: 'run-2', sequence: 3 });
         return () => {};
       },
     },
   });
-  c.subscribe((vm) => {
+  c.subscribe((vm: UiViewModel) => {
     notifications++;
     lastTag = vm.remote.tag;
   });
   c.dispatch({ tag: 'SessionChanged', sessionId: 'session-2', reqId: 'req-2' });
   assert.equal(notifications, 1);
   assert.equal(lastTag, 'Ready');
-  assert.equal(c.getState().remote.snapshot.runId, 'run-2');
+  const remote = c.getState().remote;
+  assert.equal(remote.tag, 'Ready');
+  assert.equal(remote.snapshot.runId, 'run-2');
   c.dispose();
 });
 
@@ -326,8 +379,9 @@ test('synchronously throwing fetch transport becomes an actionable failure', () 
     fetchSnapshot: () => { throw new Error('transport closed'); },
     subscribe: () => () => {},
   } });
-  assert.equal(c.getState().remote.tag, 'Failed');
-  assert.equal(c.getState().remote.reason, 'transport closed');
+  const remote = c.getState().remote;
+  assert.equal(remote.tag, 'Failed');
+  assert.equal(remote.reason, 'transport closed');
   c.dispose();
 });
 
@@ -335,14 +389,18 @@ test('identical idle polls preserve state/view references and notify no listener
   for (const first of [idleSnapshot, { ...idleSnapshot, runId: 'idle-run', slotDir: '.wave/idle' }]) {
     const rpc = controlledRpc();
     const c = createUiController('session-1', { rpc });
-    rpc.requests[0].resolve(first);
+    const req0 = rpc.requests[0];
+    assert.ok(req0);
+    req0.resolve(first);
     await flush();
     let renders = 0;
     c.subscribe(() => renders++);
     const state = c.getState();
     const view = c.getViewModel();
     const html = c.renderHtml();
-    for (let i = 0; i < 3; i++) rpc.subscriptions.at(-1).push(structuredClone(first));
+    const lastSub = rpc.subscriptions.at(-1);
+    assert.ok(lastSub);
+    for (let i = 0; i < 3; i++) lastSub.push(structuredClone(first));
     assert.equal(c.getState(), state);
     assert.equal(c.getViewModel(), view);
     assert.equal(c.renderHtml(), html);
@@ -352,21 +410,30 @@ test('identical idle polls preserve state/view references and notify no listener
 });
 
 test('idle snapshot classification is shared by fetch and stream without discarding useful data', async () => {
-  for (const extra of [
+  const extras: ReadonlyArray<Partial<WorkflowUiSnapshot>> = [
     {}, { runId: 'idle-run' }, { slotDir: '.wave/example' }, { worktreeStage: 'context' },
     { artifacts: [{ kind: 'context', label: 'Notes', path: '.wave/example/.context', exists: true }] },
     { handoffUnits: [{ id: 'U1', dependsOn: [], requiredGates: [], writePaths: [] }] },
-  ]) {
-    const value = { ...idleSnapshot, ...extra };
+  ];
+  for (const extra of extras) {
+    const value: WorkflowUiSnapshot = { ...idleSnapshot, ...extra };
     const rpc = controlledRpc();
     const c = createUiController('session-1', { rpc });
-    rpc.requests[0].resolve(value);
+    const req0 = rpc.requests[0];
+    assert.ok(req0);
+    req0.resolve(value);
     await flush();
     const expected = Object.keys(extra).length ? 'Ready' : 'Empty';
     assert.equal(c.getState().remote.tag, expected);
-    rpc.subscriptions.at(-1).push({ ...value, sequence: 1 });
-    assert.equal(c.getState().remote.tag, expected);
-    if (expected === 'Ready') assert.deepEqual(c.getState().remote.snapshot, value.sequence === 1 ? value : { ...value, sequence: 1 });
+    const lastSub = rpc.subscriptions.at(-1);
+    assert.ok(lastSub);
+    lastSub.push({ ...value, sequence: 1 });
+    const remote = c.getState().remote;
+    assert.equal(remote.tag, expected);
+    if (expected === 'Ready') {
+      assert.equal(remote.tag, 'Ready');
+      assert.deepEqual(remote.snapshot, value.sequence === 1 ? value : { ...value, sequence: 1 });
+    }
     c.dispose();
   }
 });
@@ -374,19 +441,28 @@ test('idle snapshot classification is shared by fetch and stream without discard
 test('equal-sequence indexing updates render but older same-run snapshots do not', async () => {
   const rpc = controlledRpc();
   const c = createUiController('session-1', { rpc });
-  rpc.requests[0].resolve(snapshot);
+  const req0 = rpc.requests[0];
+  assert.ok(req0);
+  req0.resolve(snapshot);
   await flush();
   let renders = 0;
   c.subscribe(() => renders++);
-  const indexed = { ...snapshot, artifacts: [{ kind: 'proof', label: 'Proof', path: 'proof.md', exists: true, wave: 2 }],
-    handoffUnits: [{ id: 'U1', dependsOn: [], requiredGates: [], writePaths: ['src/a.ts'] }] };
-  rpc.subscriptions.at(-1).push(indexed);
+  const indexed: WorkflowUiSnapshot = {
+    ...snapshot,
+    artifacts: [{ kind: 'proof', label: 'Proof', path: 'proof.md', exists: true, wave: 2 }],
+    handoffUnits: [{ id: 'U1', dependsOn: [], requiredGates: [], writePaths: ['src/a.ts'] }],
+  };
+  const lastSub = rpc.subscriptions.at(-1);
+  assert.ok(lastSub);
+  lastSub.push(indexed);
   assert.equal(renders, 1);
-  assert.deepEqual(c.getState().remote.snapshot.artifacts, indexed.artifacts);
-  assert.deepEqual(c.getState().remote.snapshot.handoffUnits, indexed.handoffUnits);
+  const remote = c.getState().remote;
+  assert.equal(remote.tag, 'Ready');
+  assert.deepEqual(remote.snapshot.artifacts, indexed.artifacts);
+  assert.deepEqual(remote.snapshot.handoffUnits, indexed.handoffUnits);
   const updated = c.getState();
-  rpc.subscriptions.at(-1).push(structuredClone(indexed));
-  rpc.subscriptions.at(-1).push({ ...snapshot, sequence: 0 });
+  lastSub.push(structuredClone(indexed));
+  lastSub.push({ ...snapshot, sequence: 0 });
   assert.equal(c.getState(), updated);
   assert.equal(renders, 1);
   c.dispose();
@@ -395,15 +471,23 @@ test('equal-sequence indexing updates render but older same-run snapshots do not
 test('sequence watermarks reset across runs and returning to no active run', async () => {
   const rpc = controlledRpc();
   const c = createUiController('session-1', { rpc });
-  rpc.requests[0].resolve({ ...snapshot, sequence: 50 });
+  const req0 = rpc.requests[0];
+  assert.ok(req0);
+  req0.resolve({ ...snapshot, sequence: 50 });
   await flush();
-  rpc.subscriptions.at(-1).push({ ...snapshot, runId: 'run-2', sequence: 1 });
-  assert.equal(c.getState().remote.snapshot.runId, 'run-2');
-  assert.equal(c.getState().remote.snapshot.sequence, 1);
-  rpc.subscriptions.at(-1).push(idleSnapshot);
+  const lastSub = rpc.subscriptions.at(-1);
+  assert.ok(lastSub);
+  lastSub.push({ ...snapshot, runId: 'run-2', sequence: 1 });
+  const r2 = c.getState().remote;
+  assert.equal(r2.tag, 'Ready');
+  assert.equal(r2.snapshot.runId, 'run-2');
+  assert.equal(r2.snapshot.sequence, 1);
+  lastSub.push(idleSnapshot);
   assert.equal(c.getState().remote.tag, 'Empty');
-  rpc.subscriptions.at(-1).push({ ...snapshot, runId: 'run-3', sequence: 0 });
-  assert.equal(c.getState().remote.snapshot.runId, 'run-3');
+  lastSub.push({ ...snapshot, runId: 'run-3', sequence: 0 });
+  const r3 = c.getState().remote;
+  assert.equal(r3.tag, 'Ready');
+  assert.equal(r3.snapshot.runId, 'run-3');
   c.dispose();
 });
 
@@ -434,15 +518,17 @@ test('stale evidence warning and refresh remain visible in every operator view',
 });
 
 test('Prompt guide opens with ? and confines copyable literal examples to its native dialog', () => {
-  const copied = [];
-  const c = createUiController('session-1', { copyText: text => copied.push(text) });
+  const copied: string[] = [];
+  const c = createUiController('session-1', { copyText: (text: string) => { copied.push(text); } });
   assert.match(c.renderHtml(), /<button[^>]*data-action="open-guide"[^>]*>[^<]*Prompt guide/);
   assert.equal(c.handleKeyDown('?'), true);
   const html = c.renderHtml();
   const dialog = html.match(/<dialog\b[^>]*>[\s\S]*?<\/dialog>/)?.[0];
   assert.ok(dialog);
   assert.doesNotMatch(html.replace(dialog, ''), /copy-command/);
-  const prompts = [...dialog.matchAll(/<button\b(?=[^>]*data-action="copy-command")[^>]*data-text="([^"]+)"/g)].map(m => m[1]);
+  const prompts = [...dialog.matchAll(/<button\b(?=[^>]*data-action="copy-command")[^>]*data-text="([^"]+)"/g)]
+    .map(m => m[1])
+    .filter((p): p is string => typeof p === 'string');
   for (const command of ['CONTEXT', 'EXECUTE', 'IMPL', 'REVISE']) {
     const text = prompts.find(p => p.startsWith(`${command} `));
     assert.ok(text, `missing ${command} example`);
@@ -467,7 +553,8 @@ test('localized views keep commands and untrusted evidence escaped and instance 
     fetchSnapshot: async () => ({ ...snapshot, slotDir: '.wave/<script>alert(1)</script>' }), subscribe: () => () => {},
   } });
   await flush();
-  const zh = (key, fallback) => VIEW_MESSAGES.zh[key] ?? fallback;
+  const zhTable: Record<string, string> = VIEW_MESSAGES.zh;
+  const zh = (key: string, fallback: string): string => zhTable[key] ?? fallback;
   const first = renderOperatorPanelHtml(c.getViewModel(), zh, 'pane-a');
   const second = renderOperatorPanelHtml(c.getViewModel(), zh, 'pane-b');
   assert.ok(first.includes(VIEW_MESSAGES.zh.files));
@@ -489,28 +576,52 @@ test('localized views keep commands and untrusted evidence escaped and instance 
 test('invalid polling data marks the last snapshot stale rather than claiming connected', async () => {
   const rpc = controlledRpc();
   const c = createUiController('session-1', { rpc });
-  rpc.requests[0].resolve(snapshot);
+  const req0 = rpc.requests[0];
+  assert.ok(req0);
+  req0.resolve(snapshot);
   await flush();
-  rpc.subscriptions.at(-1).push({ schemaVersion: 999 });
-  assert.equal(c.getState().remote.freshness, 'Stale');
+  const lastSub = rpc.subscriptions.at(-1);
+  assert.ok(lastSub);
+  lastSub.push({ schemaVersion: 999 });
+  const remote = c.getState().remote;
+  assert.equal(remote.tag, 'Ready');
+  assert.equal(remote.freshness, 'Stale');
   c.dispose();
 });
 
 test('panel colors use the currently inspected host theme tokens', async () => {
-  const css = await readFile(new URL('../src/view.module.css', import.meta.url), 'utf8');
+  const css = await readFile(path.join(process.cwd(), 'packages/dsh-software-engineer-ui/src/view.module.css'), 'utf8');
   const supported = new Set(['bg-base', 'bg-layer-1', 'bg-layer-2', 'bg-overlay', 'border-l1', 'border-l2', 'brand-primary', 'label-primary', 'label-secondary', 'state-error-primary', 'state-idle-primary', 'state-success-primary', 'state-warn-primary']);
-  for (const [, token] of css.matchAll(/var\(--dsw-alias-([a-z0-9-]+)/g)) assert.equal(supported.has(token), true, token);
+  for (const [, token] of css.matchAll(/var\(--dsw-alias-([a-z0-9-]+)/g)) {
+    assert.ok(token);
+    assert.equal(supported.has(token), true, token);
+  }
 });
 
+interface LazyModuleDef {
+  id: string;
+  factory: (req: (id: string) => unknown) => {
+    apply: (ctx: {
+      effect: (fn: () => unknown) => unknown;
+      locale: { register: () => void; bind: () => () => undefined };
+      slots: {
+        inject: (name: string, register: () => unknown) => unknown;
+        register: (options: { name: string; id: string; label: () => string }, component: unknown) => void;
+      };
+    }) => void;
+  };
+}
+
 test('distributed browser entry registers a lazy module, not raw ESM', async () => {
-  const source = await readFile(new URL('../dist/client.js', import.meta.url), 'utf8');
-  let captured;
-  vm.runInNewContext(source, { window: { __ModuleLoader__: { load: def => { captured = def; } } } });
+  const source = await readFile(path.join(process.cwd(), 'packages/dsh-software-engineer-ui/dist/client.js'), 'utf8');
+  let captured: LazyModuleDef | undefined;
+  vm.runInNewContext(source, { window: { __ModuleLoader__: { load: (def: LazyModuleDef) => { captured = def; } } } });
+  assert.ok(captured);
   assert.equal(captured.id, 'dsh-software-engineer');
   assert.equal(typeof captured.factory, 'function');
   assert.doesNotMatch(source, /^import /m);
   const plugin = captured.factory(() => ({}));
-  const views = [];
+  const views: Array<[string, string, string]> = [];
   plugin.apply({
     effect: fn => fn(),
     locale: { register() {}, bind: () => () => undefined },
@@ -639,7 +750,7 @@ test('wave-attributed artifact indexer groups W0-W5 docs and parses handoff summ
     }));
 
     const res = indexSlotArtifactsReadOnly(tmp, '.wave/feat');
-    const byWave = (w) => res.artifacts.filter((a) => a.wave === w).map((a) => a.path);
+    const byWave = (w: number): string[] => res.artifacts.filter((a: UiArtifactLink) => a.wave === w).map((a: UiArtifactLink) => a.path);
     assert.ok(byWave(0).includes('.wave/feat/.context'));
     assert.ok(byWave(0).includes('.wave/feat/researchs/01-prior.md'));
     assert.ok(byWave(0).includes('.wave/feat/scratchs/c1.md'));
@@ -655,7 +766,12 @@ test('wave-attributed artifact indexer groups W0-W5 docs and parses handoff summ
     assert.deepEqual(res.handoffSummary?.verifiedInvariants, ['INV-1']);
 
     const c = createUiController('session-1', { rpc: {
-      fetchSnapshot: async () => ({ ...snapshot, slotDir: '.wave/feat', artifacts: res.artifacts, handoffSummary: res.handoffSummary }),
+      fetchSnapshot: async () => ({
+        ...snapshot,
+        slotDir: '.wave/feat',
+        artifacts: res.artifacts,
+        ...(res.handoffSummary ? { handoffSummary: res.handoffSummary } : {}),
+      }),
       subscribe: () => () => {},
     } });
     await flush();
@@ -721,29 +837,33 @@ test('empty state omits lifecycle prompts and wide panes activate split-column l
 });
 
 test('browser uses one visible request, slows idle polling, and refreshes once on resume', async () => {
-  const source = await readFile(new URL('../src/browser.js', import.meta.url), 'utf8');
-  const timers = new Map();
+  const rawSource = await readFile(new URL('../src/browser.js', import.meta.url), 'utf8');
+  const source = rawSource
+    .replace(/^import[\s\S]*?from\s+["'][^"']+["'];\s*/gm, '')
+    .replace(/^export\s+\{\s*\};\s*$/gm, '')
+    .replace(/^export /gm, '');
+  const timers = new Map<() => void, number>();
   let calls = 0;
   const rpc = vm.runInNewContext(`${source}\ncreateBrowserRpc()`, {
     AbortController, AbortSignal,
     fetch: async () => ({ ok: true, json: async () => ++calls === 1 ? idleSnapshot : snapshot }),
-    setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
-    clearTimeout(fn) { timers.delete(fn); },
-  });
+    setTimeout(fn: () => void, delay: number) { timers.set(fn, delay); return fn; },
+    clearTimeout(fn: () => void) { timers.delete(fn); },
+  }) as ClientRpcLike & { dispose: () => void };
   const c = createUiController('session-1', { rpc }, { initialVisibility: 'Hidden-Preserved' });
-  const visible = show => c.dispatch({ tag: 'PanelVisibilityChanged', visibility: show ? 'Foreground' : 'Hidden-Preserved' });
-  const notifications = [];
-  c.subscribeViewModel((...args) => notifications.push(args.length));
+  const visible = (show: boolean) => c.dispatch({ tag: 'PanelVisibilityChanged', visibility: show ? 'Foreground' : 'Hidden-Preserved' });
+  const notifications: number[] = [];
+  c.subscribeViewModel((...args: unknown[]) => notifications.push(args.length));
   await flush();
   assert.equal(calls, 0);
   visible(true);
-  await new Promise(resolve => setImmediate(resolve));
+  await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(calls, 1);
   assert.deepEqual([...timers.values()], [15000]);
   visible(false);
   assert.equal(timers.size, 0);
   visible(true);
-  await new Promise(resolve => setImmediate(resolve));
+  await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(calls, 2);
   assert.deepEqual([...timers.values()], [2000]);
   assert.ok(notifications.length && notifications.every(n => n === 1));
@@ -752,11 +872,11 @@ test('browser uses one visible request, slows idle polling, and refreshes once o
 });
 
 test('distributed browser entry complies with DSH conversation view lifecycle and styling contracts', async () => {
-  const source = await readFile(new URL('../dist/client.js', import.meta.url), 'utf8');
+  const source = await readFile(path.join(process.cwd(), 'packages/dsh-software-engineer-ui/dist/client.js'), 'utf8');
   assert.match(source, /ctx\.sidebarRight\.openResource/);
-  assert.match(source, /c\.dispose\(\); rpc\.dispose\(\)/);
+  assert.match(source, /c\.dispose\(\);\s*rpc\.dispose\(\)/);
   assert.doesNotMatch(source, /@scope|@layer se-panel|require\(['"]@deepseek-ai\/dsh-client/);
-  const css = await readFile(new URL('../src/view.module.css', import.meta.url), 'utf8');
+  const css = await readFile(path.join(process.cwd(), 'packages/dsh-software-engineer-ui/src/view.module.css'), 'utf8');
   assert.ok(source.includes(JSON.stringify(css)));
   assert.match(css, /\[data-se-workflow\]\s*\{\s*--se-space-1:/);
   assert.doesNotMatch(css, /var\(--ds(?!w-alias-)/);
@@ -765,15 +885,16 @@ test('distributed browser entry complies with DSH conversation view lifecycle an
 });
 
 test('host observer resets sequence watermark when a new run starts or returns to idle', async () => {
-  const { apply } = await import('../dist/src/index.js');
-  const handlers = new Map();
-  let observer;
+  const { apply } = await import('../src/index.js');
+  const handlers = new Map<string, (...args: unknown[]) => unknown>();
+  let observer: WorkflowUiObserverService | undefined;
   apply({
-    on: (ev, fn) => { handlers.set(ev, fn); return () => handlers.delete(ev); },
-    effect: (fn) => { const cleanup = fn(); return () => { if (typeof cleanup === 'function') cleanup(); }; },
-    provide: (name, svc) => { if (name === 'workflowUiObserver') observer = svc; },
+    on: (ev: string, fn: (...args: unknown[]) => unknown) => { handlers.set(ev, fn); return () => { handlers.delete(ev); }; },
+    effect: (fn: () => (() => void) | void) => { const cleanup = fn(); return () => { if (typeof cleanup === 'function') cleanup(); }; },
+    provide: (name: string, svc: unknown) => { if (name === 'workflowUiObserver') observer = svc as WorkflowUiObserverService; },
   });
   const emit = handlers.get('workflow/snapshot-updated');
+  assert.ok(emit && observer);
   emit({ sessionId: 's1', snapshot: { ...snapshot, runId: 'run-1', sequence: 50 } });
   assert.equal(observer.getLatestSnapshot('s1')?.sequence, 50);
   emit({ sessionId: 's1', snapshot: { ...snapshot, runId: 'run-1', sequence: 40 } });
@@ -787,9 +908,9 @@ test('host observer resets sequence watermark when a new run starts or returns t
 });
 
 test('band inspector preserves host order for wave artifacts and shows updated markers', async () => {
-  const opened = [];
+  const opened: string[] = [];
   const c = createUiController('session-1', {
-    sidebarRight: { openResource: (addr) => opened.push(addr) },
+    sidebarRight: { openResource: (addr: string) => { opened.push(addr); } },
     rpc: {
       fetchSnapshot: async () => ({
         ...snapshot,
@@ -826,9 +947,9 @@ test('band inspector preserves host order for wave artifacts and shows updated m
 });
 
 test('gate matrix pills open gate worker outputFile or EXECUTION.md fallback and keep pending gates non-interactive', async () => {
-  const opened = [];
+  const opened: string[] = [];
   const c = createUiController('session-1', {
-    sidebarRight: { openResource: (addr) => opened.push(addr) },
+    sidebarRight: { openResource: (addr: string) => { opened.push(addr); } },
     rpc: {
       fetchSnapshot: async () => ({
         ...snapshot,
@@ -862,15 +983,16 @@ test('gate matrix pills open gate worker outputFile or EXECUTION.md fallback and
 });
 
 test('host observer and cold-start RunJournal track lastSignOffRewindAtMs across REVISE rewinds', async () => {
-  const { apply } = await import('../dist/src/index.js');
-  const handlers = new Map();
-  let observer;
+  const { apply } = await import('../src/index.js');
+  const handlers = new Map<string, (...args: unknown[]) => unknown>();
+  let observer: WorkflowUiObserverService | undefined;
   apply({
-    on: (ev, fn) => { handlers.set(ev, fn); return () => handlers.delete(ev); },
-    effect: (fn) => { const cleanup = fn(); return () => { if (typeof cleanup === 'function') cleanup(); }; },
-    provide: (name, svc) => { if (name === 'workflowUiObserver') observer = svc; },
+    on: (ev: string, fn: (...args: unknown[]) => unknown) => { handlers.set(ev, fn); return () => { handlers.delete(ev); }; },
+    effect: (fn: () => (() => void) | void) => { const cleanup = fn(); return () => { if (typeof cleanup === 'function') cleanup(); }; },
+    provide: (name: string, svc: unknown) => { if (name === 'workflowUiObserver') observer = svc as WorkflowUiObserverService; },
   });
   const emit = handlers.get('workflow/snapshot-updated');
+  assert.ok(emit && observer);
   emit({ sessionId: 's-rev', snapshot: { ...snapshot, runId: 'run-r', sequence: 10, stateTag: 'WaitingSignOff', afterWave: 3 } });
   assert.equal(observer.getLatestSnapshot('s-rev')?.lastSignOffRewindAtMs, undefined);
   emit({ sessionId: 's-rev', snapshot: { ...snapshot, runId: 'run-r', sequence: 11, stateTag: 'Pipeline', wave: 2 } });
@@ -889,7 +1011,7 @@ test('host observer and cold-start RunJournal track lastSignOffRewindAtMs across
     const scope = createHash('sha256').update(JSON.stringify([ws, sessionId])).digest('hex');
     const dir = path.join(ws, '.wave', '.dsh-workflows', scope);
     fs.mkdirSync(dir, { recursive: true });
-    const writeFrame = (seq, state, event) => {
+    const writeFrame = (seq: number, state: Record<string, unknown>, event: Record<string, unknown>): void => {
       const data = JSON.stringify({ scope, sequence: seq, record: { runId: 'run-j', state, attempts: {} }, event });
       const digest = createHash('sha256').update(data, 'utf8').digest('hex');
       fs.writeFileSync(path.join(dir, `${String(seq).padStart(16, '0')}.frame`), `v1 ${digest}\n${data}`);
@@ -907,7 +1029,9 @@ test('host observer and cold-start RunJournal track lastSignOffRewindAtMs across
 test('idle disconnection exposes Refresh and an unconfigured pipeline is not blank', async () => {
   const rpc = controlledRpc();
   const c = createUiController('session-1', { rpc });
-  rpc.requests[0].resolve(idleSnapshot);
+  const req0 = rpc.requests[0];
+  assert.ok(req0);
+  req0.resolve(idleSnapshot);
   await flush();
   c.dispatch({ tag: 'StreamDropped' });
   assert.match(c.renderHtml(), /data-action="retry-fetch"/);
@@ -925,10 +1049,139 @@ test('both workflow tabs have panel targets, with only the selected panel expose
     const targets = [...html.matchAll(/role="tab" id="([^"]+)" aria-controls="([^"]+)"[^>]+aria-selected="(true|false)"/g)];
     assert.equal(targets.length, 2);
     for (const [, id, panel, selected] of targets) {
+      assert.ok(id && panel && selected);
       const tag = html.match(new RegExp(`<div id="${panel}" role="tabpanel" aria-labelledby="${id}"[^>]*>`));
       assert.ok(tag);
       assert.equal(tag[0].includes(' hidden'), selected === 'false');
     }
   }
   c.dispose();
+});
+
+test('indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders read-only copyable prompts', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-tasks-'));
+  try {
+    const slot = path.join(tmp, '.wave', 'euro-invoices');
+    fs.mkdirSync(path.join(slot, 'designs'), { recursive: true });
+    fs.writeFileSync(path.join(slot, '.context'), 'PROBLEM: Add euro invoices while keeping USD default.\n');
+    fs.writeFileSync(path.join(slot, 'designs', '01-overview.md'), '# Overview\n```text\n[Orders.Order] In: Submit\n  → Draft -> AwaitingPayment\n  → Err: EmptyOrder\n```\n');
+    fs.writeFileSync(path.join(slot, '.01.impl'), JSON.stringify({
+      units: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], writePaths: ['src/orders.ts'] }],
+    }));
+
+    const tasks = indexWorkspaceTasksReadOnly(tmp);
+    assert.equal(tasks.length, 1);
+    assert.equal(tasks[0]?.slug, 'euro-invoices');
+    assert.equal(tasks[0]?.stage, 'Handoff');
+    assert.equal(tasks[0]?.unitCount, 1);
+    assert.match(tasks[0]?.problem ?? '', /Add euro invoices/);
+
+    const indexed = indexSlotArtifactsReadOnly(tmp, '.wave/euro-invoices');
+    assert.equal(indexed.protocols.length, 1);
+    const parsed = parseMessageProtocol(indexed.protocols[0]!.text);
+    assert.equal(parsed.subsystems.length, 1);
+    assert.equal(parsed.subsystems[0]?.name, 'Orders.Order');
+    assert.deepEqual(parsed.subsystems[0]?.states, ['Draft', 'AwaitingPayment']);
+    assert.deepEqual(parsed.subsystems[0]?.errors, ['EmptyOrder']);
+
+    const c = createUiController('session-1', {
+      rpc: {
+        fetchSnapshot: async () => ({
+          schemaVersion: 1, sequence: 0, runId: null, stateTag: 'Idle', worktreeStage: 'all',
+          requiredGates: [], passedGates: [], bands: [], attempts: [], handoffUnits: [], artifacts: [],
+          tasks, activeScopes: [], failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+        }),
+        subscribe: () => () => {},
+      },
+    });
+    await flush();
+    const html = c.renderHtml();
+    assert.match(html, /euro-invoices/);
+    assert.match(html, /Handoff/);
+    assert.doesNotMatch(html, /data-action="copy-command"/);
+    c.dispose();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('WaitingSignOff renders protocol visualizer without injecting command buttons', async () => {
+  const c = createUiController('session-1', {
+    rpc: {
+      fetchSnapshot: async () => ({
+        ...snapshot,
+        stateTag: 'WaitingSignOff',
+        afterWave: 3,
+        protocols: [{
+          sourcePath: '.wave/feat/designs/02-state.md',
+          label: '02-state',
+          text: '[Web.Checkout] State: Ready\n  → In: Click(Submit)\n    → Ready -> Submitting\n    → Fx(charge): POST /orders -> paymentPort.live',
+        }],
+      }),
+      subscribe: () => () => {},
+    },
+  });
+  await flush();
+  const html = c.renderHtml();
+  assert.doesNotMatch(html, /data-action="copy-command"/);
+  assert.match(html, /Web\.Checkout/);
+  assert.match(html, /Submitting/);
+  assert.match(html, /<svg class="protocolSvg"/);
+  assert.match(html, />LIVE</);
+  c.dispose();
+});
+
+test('renders invariant matrix, ADR digest, FR coverage bar, write-scope map, and dimmed prior-revision attempts', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-viz-'));
+  try {
+    const slot = path.join(tmp, '.wave', 'viz');
+    fs.mkdirSync(path.join(slot, 'designs'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'provness', 'viz', 'INV-1', 'v2'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'adr'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'provness', 'viz', 'INV-1', 'v2', 'result.md'), 'Status: PROVED\n');
+    fs.writeFileSync(path.join(tmp, 'adr', 'ADR-001.md'), '# ADR-001: Use Event Sourcing\nStatus: Accepted\n');
+
+    const indexed = indexSlotArtifactsReadOnly(tmp, '.wave/viz');
+    assert.equal(indexed.invariants.length, 1);
+    assert.equal(indexed.invariants[0]?.status, 'PROVED');
+    assert.equal(indexed.adrs.length, 1);
+    assert.equal(indexed.adrs[0]?.title, 'Use Event Sourcing');
+    assert.equal(indexed.adrs[0]?.status, 'Accepted');
+
+    const c = createUiController('session-1', {
+      rpc: {
+        fetchSnapshot: async () => ({
+          ...snapshot,
+          stateTag: 'Impl',
+          unitId: 'U1',
+          handoffSummary: {
+            summary: 'Checkout core',
+            frCoverage: ['FR-1', 'FR-2'],
+            verifiedInvariants: ['INV-1'],
+            deferredFrs: ['FR-3'],
+          },
+          handoffUnits: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], writePaths: ['src/orders.ts'] }],
+          activeScopes: [{ sessionId: 'session-1', role: 'Ui.code', scope: 'src/orders.ts' }],
+          invariants: indexed.invariants,
+          adrs: indexed.adrs,
+          attempts: [
+            { attemptId: 'a1', name: 'w1', nodeId: 'U1.code', role: 'Ui.code', status: 'settled', result: 'done', invalidated: true },
+            { attemptId: 'a2', name: 'w2', nodeId: 'U1.code', role: 'Ui.code', status: 'settled', result: 'done' },
+          ],
+        }),
+        subscribe: () => () => {},
+      },
+    });
+    await flush();
+    const html = c.renderHtml();
+    assert.match(html, /role="progressbar" aria-valuenow="67"/);
+    assert.match(html, /INV-1 v2 · PROVED/);
+    assert.match(html, /ADR-001 · Use Event Sourcing/);
+    assert.match(html, /src\/orders\.ts/);
+    assert.match(html, /LOCKED/);
+    assert.match(html, /workerHistoryDimmed/);
+    c.dispose();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

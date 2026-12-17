@@ -13,7 +13,7 @@
 !pnpm-workspace.yaml
 !pnpm-lock.yaml
 !dev/scripts/
-!dev/scripts/*.mjs
+!dev/scripts/*.ts
 !.github/
 !.github/workflows/
 !.github/workflows/*.yml
@@ -58,13 +58,12 @@
 !packages/*/locale/
 !packages/*/locale/*.json
 !packages/*/scripts/
-!packages/*/scripts/*.mjs
+!packages/*/scripts/*.ts
 !packages/*/src/
 !packages/*/src/*.ts
 !packages/*/src/*.css
-!packages/dsh-software-engineer-ui/src/browser.js
 !packages/dsh-software-engineer-ui/tests/
-!packages/dsh-software-engineer-ui/tests/*.test.mjs
+!packages/dsh-software-engineer-ui/tests/*.test.ts
 
 # Explicitly keep build, runtime, and downloaded binary dirs ignored
 /node_modules/

@@ -19,7 +19,6 @@ import {
   NOOP_PATH_ORACLE,
   referencesWavePath,
   canonicalizeWorkspacePath,
-  CONTEXT_FILE_PATTERN,
   isCoordinator,
   isReservedWorkflowPath,
   matchesScope,

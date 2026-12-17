@@ -623,10 +623,6 @@ export function createHandoffReader() {
   };
 }
 
-export function readHandoff(workspace: string, slotDir: string, fileName: string, maxUnitBytes = MAX_UNIT_BYTES): ParsedHandoff {
-  return loadHandoff(workspace, slotDir, fileName, maxUnitBytes);
-}
-
 function loadHandoff(
   workspace: string,
   slotDir: string,

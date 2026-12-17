@@ -3,9 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { diffTrace, parseTrace, renderTrace, type Trace } from "../../packages/dsh-software-engineer/src/core.trace.js";
-import { resetObservedTraces, verifyObservedTraces } from "../../packages/dsh-software-engineer/src/host.trace.js";
+import { diffTrace, parseTrace, renderTrace, type Trace, type TraceFlag, type TraceNode, type TraceStep } from "../../packages/dsh-software-engineer/src/core.trace.js";
+import { resetObservedTraces, verifyCoreImportBoundary, verifyObservedTraces } from "../../packages/dsh-software-engineer/src/host.trace.js";
 import { parseHandoffBytes } from "../../packages/dsh-software-engineer/src/store.handoff.js";
+import { makeHandoffBytes } from "./workflow.fixtures.js";
 
 const CHECKOUT_TESTS = `[Web.Checkout] In: Click(Submit)
   → Ready -> Submitting
@@ -123,33 +124,7 @@ test("Conformance TRACE-7: size and depth bounds", () => {
 });
 
 function makeV3Plan(protocolTraces: unknown): Uint8Array {
-  return Buffer.from(JSON.stringify({
-    version: 3,
-    metadata: {
-      sequence: 1,
-      summary: "Trace handoff test",
-      frCoverage: ["FR-1 -> U1"],
-      verifiedInvariants: ["inv-1"],
-      deferredFrs: [],
-    },
-    units: [{
-      id: "U1",
-      slug: "unit-one",
-      dependsOn: [],
-      requiredGates: ["GATE_BEH"],
-      frIds: ["FR-1"],
-      invariantSlugs: ["inv-1"],
-      domainShapes: ["ShapeA"],
-      errorTypes: ["ErrA"],
-      portDeps: ["portA"],
-      ...(protocolTraces !== undefined ? { protocolTraces } : {}),
-      roleInputs: {
-        code: { writePaths: ["src/a.ts"], requirements: ["req"] },
-        tests: { writePaths: ["tests/a.conformance.test.ts"], cases: ["case"] },
-        gates: { GATE_BEH: ["gate"], GATE_PERF: [], GATE_RUN: [], GATE_SEC: [], GATE_DOCS: [] },
-      },
-    }],
-  }), "utf8");
+  return makeHandoffBytes({ version: 3, summary: "Trace handoff test", protocolTraces });
 }
 
 test("Conformance TRACE-8: handoff v3 decodes protocolTraces (Traces | None) and rejects invalid", () => {
@@ -195,6 +170,93 @@ test("Conformance TRACE-9: host verifyObservedTraces and resetObservedTraces are
     resetObservedTraces(ws);
     assert.equal(fs.existsSync(dir), false);
     assert.equal(verifyObservedTraces(ws, { tag: "None", reason: "no flows" }).ok, true);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("Conformance TRACE-10 (Property): generated valid Trace trees round-trip through renderTrace/parseTrace/diffTrace", () => {
+  let seed = 0x5eed1234;
+  const next = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed;
+  };
+  const pick = <T,>(items: readonly T[]): T => items[next() % items.length]!;
+  const SUBSYSTEMS = ["Web", "Orders", "Inventory", "Billing", "Auth"] as const;
+  const NODES = ["Checkout", "Order", "Stock", "Ledger", "Session"] as const;
+  const STATES = ["Draft", "Ready", "Submitting", "Paid", "Done", "Failed"] as const;
+  const FLAGS: readonly TraceFlag[] = ["fact", "duplicate", "unchanged", "noFx"];
+
+  const genFlags = (): TraceFlag[] => {
+    const out: TraceFlag[] = [];
+    for (const f of FLAGS) if (next() % 5 === 0) out.push(f);
+    return out.sort();
+  };
+
+  const genStep = (isRoot: boolean): TraceStep => {
+    const addr = `${pick(SUBSYSTEMS)}.${pick(NODES)}`;
+    if (isRoot) {
+      const k = next() % 3;
+      if (k === 0) return { kind: "State", node: addr, state: pick(STATES) };
+      if (k === 1) return { kind: "In", node: addr, input: `Cmd${next() % 50}` };
+      return { kind: "Query", node: addr, query: `Get${next() % 50}` };
+    }
+    switch (next() % 9) {
+      case 0: return { kind: "State", node: addr, state: pick(STATES) };
+      case 1: return { kind: "In", node: next() % 2 === 0 ? addr : null, input: `Evt${next() % 50}` };
+      case 2: return { kind: "Query", node: next() % 2 === 0 ? addr : null, query: `Q${next() % 50}` };
+      case 3: return { kind: "Transition", from: pick(STATES), to: pick(STATES) };
+      case 4: return { kind: "Err", reason: `Err${next() % 20}` };
+      case 5: return { kind: "Fx", key: next() % 2 === 0 ? `k${next() % 9}` : null, intent: `Do${next() % 50}` };
+      case 6: return { kind: "Port", port: `port${next() % 5}.fake` };
+      case 7: return { kind: "View", text: `Foreground(Panel${next() % 5})` };
+      default: return { kind: "Sub", text: `Sub${next() % 5}` };
+    }
+  };
+
+  const genNode = (depth: number): TraceNode => {
+    const childCount = depth >= 4 ? 0 : next() % 3;
+    const children: TraceNode[] = [];
+    for (let i = 0; i < childCount; i++) children.push(genNode(depth + 1));
+    return { step: genStep(depth === 0), flags: genFlags(), children };
+  };
+
+  for (let trial = 0; trial < 200; trial++) {
+    const rootCount = 1 + (next() % 3);
+    const trace: Trace = { roots: Array.from({ length: rootCount }, () => genNode(0)) };
+    const rendered = renderTrace(trace);
+    const reparsed = parseTrace(rendered, "any");
+    assert.equal(reparsed.ok, true, `trial ${trial} failed to parse:\n${rendered}`);
+    if (reparsed.ok) {
+      assert.equal(renderTrace(reparsed.value), rendered, `trial ${trial} render mismatch`);
+      assert.equal(diffTrace(trace, reparsed.value).ok, true, `trial ${trial} diff mismatch`);
+    }
+  }
+});
+
+test("Conformance TRACE-11: host verifyCoreImportBoundary enforces pure Core across toolchains", () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-boundary-"));
+  try {
+    fs.mkdirSync(path.join(ws, "src"), { recursive: true });
+    fs.writeFileSync(path.join(ws, "src/core.order.ts"), `export const x = 1;\n`, "utf8");
+    fs.writeFileSync(path.join(ws, "src/shell.order.ts"), `import fs from "node:fs";\nexport const read = fs.readFileSync;\n`, "utf8");
+    assert.equal(verifyCoreImportBoundary(ws, ["src/core.order.ts", "src/shell.order.ts"]).ok, true);
+
+    fs.writeFileSync(path.join(ws, "src/core.order.ts"), `import fs from "node:fs";\nexport const f = fs;\n`, "utf8");
+    const tsBad = verifyCoreImportBoundary(ws, ["src/core.order.ts"]);
+    assert.equal(tsBad.ok, false);
+    if (!tsBad.ok) assert.match(tsBad.error, /^CORE_BOUNDARY_VIOLATION:src\/core\.order\.ts:node:fs$/);
+
+    fs.writeFileSync(path.join(ws, "src/core.order.ts"), `import { run } from "./shell.order.js";\nexport const r = run;\n`, "utf8");
+    const layerBad = verifyCoreImportBoundary(ws, ["src/core.order.ts"]);
+    assert.equal(layerBad.ok, false);
+    if (!layerBad.ok) assert.match(layerBad.error, /^CORE_BOUNDARY_VIOLATION:src\/core\.order\.ts:\.\/shell\.order\.js$/);
+
+    fs.writeFileSync(path.join(ws, "src/core_order.rs"), `use std::fs::read_to_string;\n`, "utf8");
+    assert.equal(verifyCoreImportBoundary(ws, ["src/core_order.rs"]).ok, false);
+
+    fs.writeFileSync(path.join(ws, "src/core_order.py"), `import subprocess\n`, "utf8");
+    assert.equal(verifyCoreImportBoundary(ws, ["src/core_order.py"]).ok, false);
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });
   }

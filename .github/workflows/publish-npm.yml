@@ -85,10 +85,10 @@ jobs:
           pnpm run typecheck
           pnpm run build
           pnpm run build:test
-          node dev/scripts/run-tests.mjs --suite=all
-          node --test packages/dsh-software-engineer-ui/tests/controller.test.mjs
+          node dev/scripts/run-tests.ts --suite=all
+          node --test dist-test/packages/dsh-software-engineer-ui/tests/controller.test.js
           node dist-test/dev/benchmarks/core.bench.js
-          node dev/scripts/mutate.mjs --threshold=50
+          node dev/scripts/mutate.ts --threshold=50
 
       - name: Pack verified tarball
         id: pack

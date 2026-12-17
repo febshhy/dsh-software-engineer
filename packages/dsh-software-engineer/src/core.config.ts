@@ -3,11 +3,16 @@ import {
   DEFAULT_MIN_WAIT_TIMEOUT_MS,
   DEFAULT_POLL_COOLDOWN_MS,
   DEFAULT_WORKTREE_STAGE,
+  err,
+  ok,
   stageDeniedError,
   VALID_WORKTREE_STAGES,
   type GuardConfig,
+  type Result,
   type StageDeniedError,
+  type WorkerRole,
   type WorktreeStage,
+  type WriteScope,
 } from "./core.types.js";
 
 // ── Guard & Worktree Config Parsers ─────────────────────────────────────────
@@ -104,4 +109,39 @@ export function checkWorktreeStage(stage: WorktreeStage | undefined, tag: string
     );
   }
   return null;
+}
+
+/**
+ * Pure unit write-scope authorization (Functional Core, Parse-don't-validate).
+ * Enforces unit role write paths and the TRACE_MISMATCH repair lock.
+ */
+export function authorizeUnitWriteScope(params: {
+  readonly stateTag: string;
+  readonly lastErrorSig: string | null | undefined;
+  readonly role: WorkerRole;
+  readonly scope: WriteScope;
+  readonly codeWritePaths: readonly string[];
+  readonly testWritePaths: readonly string[];
+}): Result<WriteScope, string> {
+  const { stateTag, lastErrorSig, role, scope, codeWritePaths, testWritePaths } = params;
+  const traceMismatchLock =
+    stateTag === "Impl" &&
+    role === "Ui.repair.code" &&
+    typeof lastErrorSig === "string" &&
+    lastErrorSig.startsWith("TRACE_MISMATCH:");
+  const allow = role === "Ui.code" || traceMismatchLock
+    ? codeWritePaths
+    : role === "Ui.tests"
+      ? testWritePaths
+      : role === "Ui.repair.code" || role === "Ui.repair.sec"
+        ? [...codeWritePaths, ...testWritePaths]
+        : [];
+  if (scope.tag === "Prefixes" && scope.prefixes.some(prefix => !allow.some(parent => prefix === parent || prefix.startsWith(`${parent}/`)))) {
+    return err(
+      traceMismatchLock
+        ? "TRACE_MISMATCH repair is locked to code.writePaths; trace/test files cannot be edited by Ui.repair.code (rewind to wave 2 if the design trace is wrong)."
+        : "Requested worker scope exceeds the accepted unit contract."
+    );
+  }
+  return ok(scope);
 }

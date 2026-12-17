@@ -4,7 +4,6 @@ import {
   assertNever,
   HANDOFF_FILE_PATTERN,
   MIGRATION_GATES,
-  STRICT_KEBAB_SLOT_PATTERN,
   type CordisGuardSnapshot,
   type GuardConfig,
   type GuardDecision,
@@ -16,8 +15,6 @@ import {
   type StopDecision,
   type ToolCallCheck,
   type ToolExecutionLike,
-  type WorkerRole,
-  type WriteScope,
 } from "./core.types.js";
 import {
   canonicalizeWorkspacePath,
@@ -34,7 +31,6 @@ import {
   MODEL_EFFORT_BOUNDS,
   referencesWavePath,
   isCoordinator,
-  isReservedWorkflowPath,
   matchesScope,
   matchRoleRoute,
   MAX_WARM_REPAIR_MESSAGE_BYTES,
@@ -599,23 +595,6 @@ export function normalizeToolExecution(
     default:
       return null;
   }
-}
-
-/** Always run this check, including for sessions outside an active workflow. */
-export function evaluateReservedToolMutation(
-  call: ToolCallCheck,
-  oracle: PathOraclePort = NOOP_PATH_ORACLE
-): GuardDecision {
-  return evaluateReservedToolMutationPure(call, oracle);
-}
-
-export function evaluatePreTool(
-  state: PluginState,
-  call: ToolCallCheck,
-  oracle: PathOraclePort = NOOP_PATH_ORACLE,
-  config?: GuardConfig
-): GuardDecision {
-  return evaluatePreToolPure(state, call, oracle, config);
 }
 
 export function evaluateCordisToolGuard(

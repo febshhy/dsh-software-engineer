@@ -1,6 +1,7 @@
 import { escapeHtml, VIEW_MESSAGES, type ViewTranslator } from "./messages.js";
 import { renderPipelineGraph, renderUnitDependencyGraph } from "./graph.js";
-import type { ActiveTab, GateName, UiArtifactLink, UiAttemptView, WorkflowUiSnapshot } from "./core.js";
+import { renderProtocolVisualizer } from "./protocol.js";
+import type { ActiveTab, GateName, UiAdrDigest, UiArtifactLink, UiAttemptView, UiInvariantView, UiWaveTask, WorkflowUiSnapshot } from "./core.js";
 import type { UiViewModel } from "./viewmodel.js";
 
 // Escaped, theme-aligned view markup. Browser accessibility needs live testing.
@@ -78,10 +79,54 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
   function renderWorkersSection(attempts: readonly UiAttemptView[]): string {
     if (attempts.length === 0) return "";
     const inFlight = attempts.filter((a) => a.status === "running" || a.status === "reserved");
-    const settled = attempts.filter((a) => a.status !== "running" && a.status !== "reserved").slice(-8);
+    const settled = attempts.filter((a) => a.status !== "running" && a.status !== "reserved");
+    const currentSettled = settled.filter((a) => !a.invalidated).slice(-8).reverse();
+    const priorSettled = settled.filter((a) => a.invalidated).slice(-8).reverse();
     const activeRows = inFlight.map(renderWorkerRow).join("");
-    const history = settled.reverse();
-    return `<section class="accordionCard" aria-labelledby="${prefix}-workers-heading"><div class="sectionHeader"><h3 id="${prefix}-workers-heading" class="sectionTitle">${label("workers")}</h3><span class="sectionMeta">${label("workerCounts", { active: inFlight.length, total: attempts.length })}</span></div>${activeRows ? `<ul class="accordionList">${activeRows}</ul>` : ""}${history.length ? `<details class="workerHistory"><summary data-focus-key="worker-history">${label("recentResults", { shown: history.length, total: attempts.length - inFlight.length })}</summary><ul class="accordionList">${history.map(renderWorkerRow).join("")}</ul></details>` : ""}</section>`;
+    const currentTotal = settled.filter((a) => !a.invalidated).length;
+    const priorTotal = settled.filter((a) => a.invalidated).length;
+    const currentDetails = currentSettled.length
+      ? `<details class="workerHistory"><summary data-focus-key="worker-history">${label("recentResults", { shown: currentSettled.length, total: currentTotal })}</summary><ul class="accordionList">${currentSettled.map(renderWorkerRow).join("")}</ul></details>`
+      : "";
+    const priorDetails = priorSettled.length
+      ? `<details class="workerHistory workerHistoryDimmed"><summary data-focus-key="worker-history-prior">${label("priorRevisionAttempts", { count: priorTotal })}</summary><ul class="accordionList">${priorSettled.map(renderWorkerRow).join("")}</ul></details>`
+      : "";
+    return `<section class="accordionCard" aria-labelledby="${prefix}-workers-heading"><div class="sectionHeader"><h3 id="${prefix}-workers-heading" class="sectionTitle">${label("workers")}</h3><span class="sectionMeta">${label("workerCounts", { active: inFlight.length, total: attempts.length })}</span></div>${activeRows ? `<ul class="accordionList">${activeRows}</ul>` : ""}${currentDetails}${priorDetails}</section>`;
+  }
+
+  function renderInvariantsMatrix(invariants: readonly UiInvariantView[]): string {
+    if (invariants.length === 0) return "";
+    const proved = invariants.filter((i) => i.status === "PROVED").length;
+    const items = invariants.map((inv) => {
+      const cls = inv.status === "PROVED" ? "badge badgeSuccess" : inv.status === "FAILED" ? "badge badgeDanger" : "badge";
+      const glyph = inv.status === "PROVED" ? "✓" : inv.status === "FAILED" ? "✕" : "○";
+      return `<button type="button" class="${cls} gateButton" data-action="open-artifact" data-path="${escapeHtml(inv.path)}" title="${escapeHtml(inv.path)}">${glyphSpan(glyph)} ${escapeHtml(inv.id)} ${escapeHtml(inv.version)} · ${escapeHtml(inv.status)}</button>`;
+    }).join("");
+    return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-invariants-title"><div class="sectionHeader"><h3 id="${prefix}-invariants-title" class="sectionTitle">${label("invariantMatrix")}</h3><span class="sectionMeta">${proved}/${invariants.length}</span></div><div class="gateMatrix">${items}</div></section>`;
+  }
+
+  function renderAdrDigest(adrs: readonly UiAdrDigest[]): string {
+    if (adrs.length === 0) return "";
+    const items = adrs.map((adr) => {
+      const statusPill = adr.status ? `<span class="stagePill">${escapeHtml(adr.status)}</span>` : "";
+      return `<button type="button" class="artifactButton" data-action="open-artifact" data-path="${escapeHtml(adr.path)}"><div class="artifactTop"><span class="artifactLabel">${escapeHtml(adr.id)} · ${escapeHtml(adr.title)}</span>${statusPill}</div></button>`;
+    }).join("");
+    return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-adrs-title"><div class="sectionHeader"><h3 id="${prefix}-adrs-title" class="sectionTitle">${label("adrDigest")}</h3><span class="sectionMeta">${adrs.length}</span></div><div class="adrList">${items}</div></section>`;
+  }
+
+  function renderWriteScopeMap(snap: WorkflowUiSnapshot): string {
+    const unitsWithPaths = snap.handoffUnits.filter((u) => u.writePaths.length > 0);
+    if (unitsWithPaths.length === 0 && snap.activeScopes.length === 0) return "";
+    const lockedScopes = new Set(snap.activeScopes.map((s) => s.scope));
+    const rows = unitsWithPaths.map((u) => {
+      const paths = u.writePaths.map((p) => {
+        const isLocked = lockedScopes.has(p) || snap.activeScopes.some((s) => p.startsWith(s.scope) || s.scope.startsWith(p));
+        const lockTag = isLocked ? ` <span class="badge badgeWarning">${label("locked")}</span>` : "";
+        return `<code class="routePill">${escapeHtml(p)}</code>${lockTag}`;
+      }).join("");
+      return `<div class="scopeRow"><strong class="scopeUnitId">${escapeHtml(u.id)}</strong><div class="scopePaths">${paths}</div></div>`;
+    }).join("");
+    return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-scopes-title"><div class="sectionHeader"><h3 id="${prefix}-scopes-title" class="sectionTitle">${label("writeScopeMap")}</h3><span class="sectionMeta">${unitsWithPaths.length}</span></div><div class="scopeList">${rows}</div></section>`;
   }
 
   function renderLoadingSkeleton(): string {
@@ -120,11 +165,31 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     return `<input type="search" class="fileFilter graphSpanFull" data-file-filter data-focus-key="file-filter" aria-label="${label("filterFiles")}" placeholder="${label("filterFiles")}">${updated}${sections.join("")}<p class="alertDetail graphSpanFull" role="status" data-no-matches hidden>${label("noMatches")}</p>`;
   }
 
+  function renderWaveTasksSection(tasks: readonly UiWaveTask[]): string {
+    const cards = tasks.map((task) => {
+      const counts = [
+        label("taskFilesCount", { count: task.artifactCount }),
+        task.unitCount !== undefined ? label("taskUnitsCount", { count: task.unitCount }) : null,
+      ].filter(Boolean).join(" · ");
+      const stageCls = task.stage === "Handoff" || task.stage === "Implementing"
+        ? "badge badgeActive"
+        : task.stage === "Review"
+          ? "badge badgeWarning"
+          : "badge";
+      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div></article>`;
+    }).join("");
+    return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-tasks-title"><div class="sectionHeader"><h3 id="${prefix}-tasks-title" class="sectionTitle">${label("projectTasks")}</h3><span class="sectionMeta">${tasks.length}</span></div><p class="graphHint">${label("projectTasksHint")}</p><div class="taskList">${cards}</div></section>`;
+  }
+
   function renderStatusBody(vm: UiViewModel): string {
     if (vm.remote.tag === "Loading") {
       return renderLoadingSkeleton();
     }
     if (vm.remote.tag === "Empty" || (vm.remote.tag === "Ready" && vm.remote.snapshot.stateTag === "Idle" && !vm.remote.snapshot.attempts.length && !vm.remote.snapshot.bands.length)) {
+      const tasks = vm.remote.tag === "Ready" ? vm.remote.snapshot.tasks : undefined;
+      if (tasks && tasks.length > 0) {
+        return renderWaveTasksSection(tasks);
+      }
       return `<section class="emptyState graphSpanFull"><p class="alertDetail">${label("empty")}</p></section>`;
     }
     if (vm.remote.tag === "Failed") {
@@ -152,8 +217,16 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
         verifiedInvariants.length && label("invariantCount", { count: verifiedInvariants.length }),
         deferredFrs.length && label("deferredFrCount", { count: deferredFrs.length }),
       ].filter(Boolean);
+      const totalFrs = frCoverage.length + deferredFrs.length;
+      const pct = totalFrs > 0 ? Math.round((frCoverage.length / totalFrs) * 100) : 0;
+      const barHtml = totalFrs > 0
+        ? `<div class="coverageBar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div class="coverageFill" style="width:${pct}%"></div></div>`
+        : "";
+      const pillsHtml = frCoverage.length > 0 || deferredFrs.length > 0
+        ? `<div class="coveragePills">${frCoverage.map((fr) => `<span class="badge badgeSuccess">${escapeHtml(fr)}</span>`).join("")}${deferredFrs.map((fr) => `<span class="badge badgeWarning">${escapeHtml(fr)}</span>`).join("")}</div>`
+        : "";
       if (summary || counts.length) {
-        parts.push(`<section class="panelCard graphSpanFull">${summary ? `<p class="alertDetail">${escapeHtml(summary)}</p>` : ""}${counts.length ? `<p class="sectionMeta">${counts.join(" · ")}</p>` : ""}</section>`);
+        parts.push(`<section class="panelCard graphSpanFull">${summary ? `<p class="alertDetail">${escapeHtml(summary)}</p>` : ""}${counts.length ? `<p class="sectionMeta">${counts.join(" · ")}</p>` : ""}${barHtml}${pillsHtml}</section>`);
       }
     }
     if (snap.stateTag === "Impl" || snap.stateTag === "Migration") {
@@ -186,6 +259,19 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       else parts.push(`<p class="alertDetail">${label("otherUnit", { unit: snap.unitId ?? message("activeUnit") })}</p>`);
     } else if (snap.bands.length > 0) {
       parts.push(renderPipelineGraph(snap, vm.selection, message, prefix, renderWorkerRow));
+    }
+    if (snap.protocols && snap.protocols.length > 0) {
+      parts.push(renderProtocolVisualizer(snap.protocols, message, prefix));
+    }
+    if (snap.invariants && snap.invariants.length > 0) {
+      parts.push(renderInvariantsMatrix(snap.invariants));
+    }
+    if (snap.adrs && snap.adrs.length > 0) {
+      parts.push(renderAdrDigest(snap.adrs));
+    }
+    if (snap.handoffUnits.length > 0 || snap.activeScopes.length > 0) {
+      const scopeHtml = renderWriteScopeMap(snap);
+      if (scopeHtml) parts.push(scopeHtml);
     }
     if (snap.attempts.length > 0) {
       parts.push(renderWorkersSection(snap.attempts));

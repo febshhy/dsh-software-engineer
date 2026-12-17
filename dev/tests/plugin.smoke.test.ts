@@ -13,6 +13,7 @@ import type {
   ToolGuardDenialLike,
 } from "../../packages/dsh-software-engineer/src/core.types.js";
 import type { WorkflowUiObserverService } from "../../packages/dsh-software-engineer-ui/src/index.js";
+import { withTempGitRepo } from "./cordis.harness.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = fs.existsSync(path.resolve(HERE, "../../packages/dsh-software-engineer/package.json"))
@@ -89,18 +90,6 @@ test.after(() => {
 async function withStagedPackage<T>(run: (pkgRoot: string, env: PackedConsumerEnv) => Promise<T> | T): Promise<T> {
   const env = getPackedEnv();
   return run(env.pkgRoot, env);
-}
-
-function withTempGitRepo<T>(prefix: string, run: (ws: string) => Promise<T>): Promise<T> {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-  execFileSync("git", ["init", "-q"], { cwd: dir });
-  execFileSync("git", ["config", "user.email", "smoke@test.local"], { cwd: dir });
-  execFileSync("git", ["config", "user.name", "Smoke Test"], { cwd: dir });
-  fs.writeFileSync(path.join(dir, ".gitignore"), ".wave/\n", "utf8");
-  fs.writeFileSync(path.join(dir, "README.md"), "# Smoke\n", "utf8");
-  execFileSync("git", ["add", ".gitignore", "README.md"], { cwd: dir });
-  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: dir });
-  return run(dir).finally(() => fs.rmSync(dir, { recursive: true, force: true }));
 }
 
 function assertExportsExist(pkgRoot: string): void {

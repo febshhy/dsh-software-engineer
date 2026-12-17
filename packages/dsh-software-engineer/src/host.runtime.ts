@@ -7,6 +7,7 @@ import {
   isExpectedWorkflowError,
   MIGRATION_GATES,
   MIGRATION_UNIT_ID,
+  parseError,
   STRICT_KEBAB_SLOT_PATTERN,
   VALID_GATES,
   WorkflowDomainError,
@@ -23,6 +24,7 @@ import {
   type WorktreeStage,
   type WriteScope,
 } from "./core.types.js";
+import { authorizeUnitWriteScope } from "./core.config.js";
 import { summarizeFailures } from "./core.graph.js";
 import { BAND_ORDER, BAND_WAVE, validateRoleArtifact } from "./core.pipeline.js";
 import { parsePluginInput, stepPlugin } from "./core.state.js";
@@ -77,7 +79,7 @@ export function deny(message: string): never {
 
 export function textField(raw: unknown, field: string, maxBytes = 512): string {
   if (typeof raw !== "string" || !raw.trim() || Buffer.byteLength(raw, "utf8") > maxBytes || raw.includes("\0")) {
-    deny(`Invalid ${field}.`);
+    throw new WorkflowParseError(parseError(`Invalid ${field}.`, "INVALID_INPUT"));
   }
   return raw;
 }
@@ -242,6 +244,10 @@ export function artifactCurrent(workspace: string, attempt: WorkerAttempt | unde
   }
 }
 
+export function currentArtifactIds(workspace: string, attempts: Readonly<Record<string, WorkerAttempt>>): ReadonlySet<string> {
+  return new Set(Object.entries(attempts).filter(([, a]) => artifactCurrent(workspace, a)).map(([id]) => id));
+}
+
 export function verifyReusedArtifacts(workspace: string, record: PersistedRun): void {
   const reused = Object.values(record.pipelinePlan ?? {}).flatMap(b => b.reusedNodeIds ?? []);
   if (!reused.length) return;
@@ -251,18 +257,21 @@ export function verifyReusedArtifacts(workspace: string, record: PersistedRun): 
   }
 }
 
-export function validateUnitScope(cell: RunCell, record: PersistedRun, role: WorkerRole, scope: WriteScope): void {
+export function validateUnitScope(cell: RunCell, record: PersistedRun, role: WorkerRole, scope: WriteScope): WriteScope {
   if (!record.handoff || !record.ownedSlot) deny("Missing validated implementation handoff.");
   const { plan, digest } = inspectHandoff(cell, record.ownedSlot, record.handoff.fileName);
   if (record.handoff.digest !== digest) deny("The accepted handoff changed during execution.");
   const unit = plan.units[record.handoff.unitIndex]!;
-  const allow = role === "Ui.code" ? unit.roleInputs.code.writePaths
-    : role === "Ui.tests" ? unit.roleInputs.tests.writePaths
-    : role === "Ui.repair.code" || role === "Ui.repair.sec" ? [...unit.roleInputs.code.writePaths, ...unit.roleInputs.tests.writePaths]
-    : [];
-  if (scope.tag === "Prefixes" && scope.prefixes.some(prefix => !allow.some(parent => prefix === parent || prefix.startsWith(`${parent}/`)))) {
-    deny("Requested worker scope exceeds the accepted unit contract.");
-  }
+  const authorized = authorizeUnitWriteScope({
+    stateTag: record.state.tag,
+    lastErrorSig: record.state.tag === "Impl" ? record.state.lastErrorSig : undefined,
+    role,
+    scope,
+    codeWritePaths: unit.roleInputs.code.writePaths,
+    testWritePaths: unit.roleInputs.tests.writePaths,
+  });
+  if (!authorized.ok) deny(authorized.error);
+  return authorized.value;
 }
 
 function resumeAttempts(record: PersistedRun | undefined, workers: [string, WorkerAttempt][], phase: string | undefined) {
