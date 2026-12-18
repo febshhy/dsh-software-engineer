@@ -1324,7 +1324,12 @@
   padding-top: var(--se-space-2);
 }
 
+.protocolMachines, .protocolMachine, .protocolBlock, .protocolBody, .protocolSvgWrap {
+  min-width: 0;
+}
+
 .protocolMachines {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: var(--se-space-2);
 }

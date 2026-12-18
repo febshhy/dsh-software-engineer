@@ -68,7 +68,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
     if (!rawLine.trim()) continue;
     const indentMatch = rawLine.match(/^(\s*)/);
     const indent = indentMatch?.[1]?.length ?? 0;
-    const depth = Math.min(6, Math.floor(indent / 2));
+    const depth = Math.floor(indent / 2);
 
     while (scopeStack.length > 0 && scopeStack[scopeStack.length - 1]!.depth > depth) {
       scopeStack.pop();
@@ -83,6 +83,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
       const subName = nodeMatch[1]!;
       const rest = (nodeMatch[2] ?? "").trim();
       const sub = getOrCreateSubsystem(subsystems, subName);
+      if (currentScope()?.depth === depth) scopeStack.pop();
       scopeStack.push({ depth, subsystem: subName });
       steps.push({ depth, kind: "node", subsystem: subName, label: `[${subName}]` });
 
@@ -106,7 +107,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
             const reason = seg.replace(/^Err:\s*/, "").trim();
             addUnique(sub.errors, reason);
             steps.push({ depth: depth + 1, kind: "error", subsystem: subName, label: seg });
-          } else if (i + 1 < segments.length && !segments[i + 1]!.startsWith("Err:") && !segments[i + 1]!.startsWith("Fx")) {
+          } else if (!rest.startsWith("Query:") && i + 1 < segments.length && !segments[i + 1]!.startsWith("Err:") && !segments[i + 1]!.startsWith("Fx")) {
             const from = seg;
             const to = segments[i + 1]!;
             addUnique(sub.states, from);
@@ -171,6 +172,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
         if (hopNode) {
           const targetName = hopNode[1]!;
           const targetSub = getOrCreateSubsystem(subsystems, targetName);
+          scopeStack.push({ depth: depth + 1, subsystem: targetName });
           const hopRest = (hopNode[2] ?? "").trim();
           steps.push({ depth: depth + 1, kind: "node", subsystem: targetName, label: `[${targetName}]${hopRest ? ` ${hopRest}` : ""}` });
           if (i + 2 < parts.length && !parts[i + 1]!.startsWith("Err:")) {
@@ -224,54 +226,138 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
   };
 }
 
-function renderStateDiagramSvg(sub: ParsedSubsystem): string {
-  if (sub.states.length === 0) return "";
-  const nodeW = 108;
-  const nodeH = 26;
-  const gapX = 28;
-  const padX = 8;
-  const topPad = 20;
-  const botPad = 12;
-  const totalW = padX * 2 + sub.states.length * nodeW + Math.max(0, sub.states.length - 1) * gapX;
-  const totalH = topPad + nodeH + botPad;
-  const idxByState = new Map<string, number>();
-  sub.states.forEach((s, i) => idxByState.set(s, i));
+function label(value: string): string {
+  const chars = Array.from(value);
+  return escapeHtml(chars.length > 26 ? `${chars.slice(0, 25).join("")}…` : value);
+}
 
-  const xOf = (i: number) => padX + i * (nodeW + gapX);
-  const cy = topPad + nodeH / 2;
+function textWidth(value: string): number {
+  return Math.min(26, value.length) * 8 + 24;
+}
 
-  const seenEdges = new Set<string>();
-  const edges: string[] = [];
-  for (const t of sub.transitions) {
-    const fi = idxByState.get(t.from);
-    const ti = idxByState.get(t.to);
-    if (fi === undefined || ti === undefined) continue;
-    const key = `${fi}->${ti}`;
-    if (seenEdges.has(key)) continue;
-    seenEdges.add(key);
-    if (fi === ti) {
-      const cx = xOf(fi) + nodeW / 2;
-      edges.push(`<path class="protocolEdge protocolEdgeSelf" d="M ${cx - 10} ${topPad} C ${cx - 14} 4, ${cx + 14} 4, ${cx + 10} ${topPad}" fill="none" />`);
-    } else if (ti === fi + 1) {
-      const x1 = xOf(fi) + nodeW;
-      const x2 = xOf(ti);
-      edges.push(`<path class="protocolEdge" d="M ${x1} ${cy} L ${x2 - 4} ${cy}" fill="none" /><polygon class="protocolEdgeHead" points="${x2},${cy} ${x2 - 5},${cy - 3} ${x2 - 5},${cy + 3}" />`);
+function renderStateDiagramSvg(sub: ParsedSubsystem, title = `${sub.name} state diagram`): string {
+  if (!sub.states.length) return "";
+  const indices = new Map(sub.states.map((state, i) => [state, i]));
+  const widths = sub.states.map((state) => Math.max(108, textWidth(state)));
+  const gaps = sub.states.map(() => 36);
+  const seen = new Set<string>();
+  const straight = new Set<number>();
+  const edges: { from: number; to: number; trigger: string; lane: number }[] = [];
+  let above = 0;
+  let below = 0;
+  for (const transition of sub.transitions) {
+    const from = indices.get(transition.from);
+    const to = indices.get(transition.to);
+    if (from === undefined || to === undefined) continue;
+    const trigger = transition.trigger ?? "";
+    const key = JSON.stringify([from, to, trigger]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    // Keep the first forward chain inline; separate branches and returns vertically.
+    let lane = 0;
+    if (to === from + 1 && !straight.has(from)) {
+      straight.add(from);
+      gaps[from] = Math.max(36, textWidth(trigger));
+    } else if (to < from) {
+      lane = ++below;
     } else {
-      const x1 = xOf(fi) + nodeW / 2;
-      const x2 = xOf(ti) + nodeW / 2;
-      const arcY = ti > fi ? 5 : totalH - 3;
-      const yAnchor = ti > fi ? topPad : topPad + nodeH;
-      edges.push(`<path class="protocolEdge" d="M ${x1} ${yAnchor} Q ${(x1 + x2) / 2} ${arcY}, ${x2} ${yAnchor}" fill="none" />`);
+      lane = -(++above);
+      if (from === to) widths[from] = Math.max(widths[from]!, textWidth(trigger));
     }
+    edges.push({ from, to, trigger, lane });
   }
 
+  let cursor = 8;
+  const centers = widths.map((width, i) => {
+    const center = cursor + width / 2;
+    cursor += width + gaps[i]!;
+    return center;
+  });
+  const width = cursor - gaps[gaps.length - 1]! + 8;
+  const cy = 36 + above * 32;
+  const height = cy + 36 + below * 32;
+  const paths: string[] = [];
+  const labels: string[] = [];
+  for (const { from, to, trigger, lane } of edges) {
+    const loop = from === to;
+    const direction = Math.sign(lane);
+    const x1 = centers[from]! + (lane ? -18 : widths[from]! / 2);
+    const x2 = centers[to]! + (lane ? 18 : -widths[to]! / 2);
+    const y = cy + direction * 15;
+    const track = y + lane * 32;
+    const path = lane ? `M ${x1} ${y} V ${track} H ${x2} V ${y + direction * 6}` : `M ${x1} ${cy} H ${x2 - 6}`;
+    const head = lane
+      ? `${x2},${y} ${x2 - 4},${y + direction * 7} ${x2 + 4},${y + direction * 7}`
+      : `${x2},${cy} ${x2 - 7},${cy - 4} ${x2 - 7},${cy + 4}`;
+    const description = `${sub.states[from]} → ${sub.states[to]}${trigger ? `: ${trigger}` : ""}`;
+    paths.push(`<g><title>${escapeHtml(description)}</title><path class="protocolEdge${loop ? " protocolEdgeSelf" : ""}" d="${path}" fill="none" stroke-linejoin="round" /><polygon class="protocolEdgeHead" points="${head}" /></g>`);
+    if (trigger) {
+      labels.push(`<text x="${(x1 + x2) / 2}" y="${track + (lane > 0 ? 15 : -6)}" text-anchor="middle">${label(trigger)}</text>`);
+    }
+  }
   const nodes = sub.states.map((state, i) => {
-    const x = xOf(i);
-    const label = state.length > 14 ? `${state.slice(0, 13)}…` : state;
-    return `<g class="protocolSvgNode"><rect x="${x}" y="${topPad}" width="${nodeW}" height="${nodeH}" rx="13" /><text x="${x + nodeW / 2}" y="${cy + 4}" text-anchor="middle">${escapeHtml(label)}</text></g>`;
-  }).join("");
+    const x = centers[i]!;
+    const w = widths[i]!;
+    return `<g class="protocolSvgNode"><title>${escapeHtml(state)}</title><rect x="${x - w / 2}" y="${cy - 15}" width="${w}" height="30" rx="15" /><text x="${x}" y="${cy + 4}" text-anchor="middle">${label(state)}</text></g>`;
+  });
+  return `<div class="protocolSvgWrap"><svg class="protocolSvg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${paths.join("")}<g class="protocolSvgNode">${labels.join("")}</g>${nodes.join("")}</svg></div>`;
+}
 
-  return `<div class="protocolSvgWrap"><svg class="protocolSvg" viewBox="0 0 ${totalW} ${totalH}" width="${totalW}" height="${totalH}" role="img" aria-label="${escapeHtml(sub.name)} state diagram">${edges.join("")}${nodes}</svg></div>`;
+// Only nested calls imply communication. Adjacent top-level traces are independent.
+function renderSequenceDiagram(steps: readonly ProtocolStep[], title: string, domains: string, objects: string): string {
+  const links: ProtocolTransition[] = [];
+  const lanes = new Map<string, number>();
+  const stack: { depth: number; name: string; owner: string }[] = [];
+  const rows: { from: string; to: string; label: string }[] = [];
+  for (const [i, step] of steps.entries()) {
+    if (!step.subsystem) continue;
+    while (stack.length && stack.at(-1)!.depth >= step.depth) stack.pop();
+    const target = step.kind === "port" ? step.label : step.subsystem;
+    if (!lanes.has(target)) lanes.set(target, lanes.size);
+    if (step.kind === "node" || step.kind === "port") {
+      const parent = stack.at(-1)?.name;
+      const owner = stack.at(-1)?.owner;
+      if (owner && step.kind === "node" && owner !== target) links.push({ from: owner, to: target });
+      stack.push({ depth: step.depth, name: target, owner: step.subsystem });
+      if (!parent) continue;
+      const next = steps[i + 1];
+      const inline = step.label.slice(target.length + 2).trim();
+      const label = step.kind === "port" ? target : inline ||
+        (next?.kind === "input" && next.subsystem === target ? next.label : step.label);
+      rows.push({ from: parent, to: target, label });
+    } else if (!(step.kind === "input" && steps[i - 1]?.kind === "node" && stack.length > 1)) {
+      rows.push({ from: target, to: target, label: step.label });
+    }
+  }
+  if (!rows.length) return "";
+  const pitch = 204;
+  const width = pitch * lanes.size;
+  const height = 58 + rows.length * 50;
+  const x = (name: string) => (lanes.get(name)! + 0.5) * pitch;
+  const note = (cx: number, y: number, label: string) => {
+    const short = label.length > 23 ? `${label.slice(0, 22)}…` : label;
+    return `<g class="protocolSvgNode"><title>${escapeHtml(label)}</title><rect x="${cx - 92}" y="${y}" width="184" height="26" rx="6"/><text text-anchor="middle" x="${cx}" y="${y + 17}">${escapeHtml(short)}</text></g>`;
+  };
+  const heads = [...lanes.keys()].map(name =>
+    `<path class="protocolEdge" stroke-dasharray="4 4" d="M${x(name)} 32 V${height}"/>${note(x(name), 6, name)}`
+  ).join("");
+  const messages = rows.map(({ from, to, label }, i) => {
+    const a = x(from);
+    const b = x(to);
+    const y = 48 + i * 50;
+    if (a === b) return note(a, y, label);
+    const back = b + Math.sign(a - b) * 8;
+    return `${note((a + b) / 2, y, label)}<path class="protocolEdge" d="M${a} ${y + 34} H${b}"/><polygon class="protocolEdgeHead" points="${b},${y + 34} ${back},${y + 29} ${back},${y + 39}"/>`;
+  }).join("");
+  const graph = (name: string, transitions: ProtocolTransition[]) => {
+    if (!transitions.length) return "";
+    const states = [...new Set(transitions.flatMap(edge => [edge.from, edge.to]))];
+    const svg = renderStateDiagramSvg({ name, states, transitions, errors: [] }, name);
+    return `<div class="protocolMachine"><div class="protocolMachineName">${escapeHtml(name)}</div>${svg}</div>`;
+  };
+  const domainLinks = links.map(({ from, to }) => ({ from: from.split(".")[0]!, to: to.split(".")[0]! }))
+    .filter(edge => edge.from !== edge.to);
+  return graph(domains, domainLinks) + graph(objects, links) + `<div class="protocolMachine"><div class="protocolMachineName">${escapeHtml(title)}</div><div class="protocolSvgWrap"><svg class="protocolSvg" role="img" aria-label="${escapeHtml(title)}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${heads}${messages}</svg></div></div>`;
 }
 
 function renderSubsystemCard(sub: ParsedSubsystem): string {
@@ -283,7 +369,7 @@ function renderSubsystemCard(sub: ParsedSubsystem): string {
 }
 
 function renderProtocolStep(step: ProtocolStep): string {
-  const indentPx = step.depth * 14;
+  const indentPx = Math.min(6, step.depth) * 14;
   const portMode = step.kind === "port"
     ? /\.\blive\b/.test(step.label)
       ? `<span class="stagePill">LIVE</span>`
@@ -303,14 +389,15 @@ export function renderProtocolVisualizer(
   const items = protocols.map((block, index) => {
     const parsed = parseMessageProtocol(block.text);
     const transitionCount = parsed.subsystems.reduce((sum, s) => sum + s.transitions.length, 0);
-    const machinesHtml = parsed.subsystems.length > 0
-      ? `<div class="protocolMachines">${parsed.subsystems.map(renderSubsystemCard).join("")}</div>`
+    const machines = parsed.subsystems.filter(s => s.states.length || s.errors.length);
+    const machinesHtml = machines.length > 0
+      ? `<div class="protocolMachines">${machines.map(renderSubsystemCard).join("")}</div>`
       : "";
     const flowHtml = parsed.steps.length > 0
-      ? `<ul class="protocolFlow">${parsed.steps.map(renderProtocolStep).join("")}</ul>`
+      ? `<details><summary>${escapeHtml(msg("protocolTrace"))}</summary><ul class="protocolFlow">${parsed.steps.map(renderProtocolStep).join("")}</ul></details>`
       : "";
     const meta = msg("protocolMeta", { subsystems: parsed.subsystems.length, transitions: transitionCount });
-    return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="linkButton" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${machinesHtml}${flowHtml}</div></details>`;
+    return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="linkButton" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${machinesHtml}${renderSequenceDiagram(parsed.steps, msg("sequenceDiagram"), msg("domainLinks"), msg("objectLinks"))}${flowHtml}</div></details>`;
   }).join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-protocol-title"><div class="sectionHeader"><h3 id="${prefix}-protocol-title" class="sectionTitle">${escapeHtml(msg("protocolVisualizer"))}</h3><span class="sectionMeta">${protocols.length}</span></div><p class="graphHint">${escapeHtml(msg("protocolHint"))}</p><div class="protocolList">${items}</div></section>`;
 }

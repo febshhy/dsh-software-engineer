@@ -1116,7 +1116,7 @@ test('WaitingSignOff renders protocol visualizer without injecting command butto
         protocols: [{
           sourcePath: '.wave/feat/designs/02-state.md',
           label: '02-state',
-          text: '[Web.Checkout] State: Ready\n  → In: Click(Submit)\n    → Ready -> Submitting\n    → Fx(charge): POST /orders -> paymentPort.live',
+          text: '[Web.Checkout] State: Ready\n  → In: Click(Submit)\n    → Ready -> Submitting\n    → Fx(charge): POST /orders -> paymentPort.live\n    → Fx: Submit -> [Orders.Order] In: Submit -> Draft -> Paid\n        → Fx: Notify -> [Web.Checkout] In: Done -> Submitting -> Ready',
         }],
       }),
       subscribe: () => () => {},
@@ -1128,6 +1128,10 @@ test('WaitingSignOff renders protocol visualizer without injecting command butto
   assert.match(html, /Web\.Checkout/);
   assert.match(html, /Submitting/);
   assert.match(html, /<svg class="protocolSvg"/);
+  assert.match(html, /aria-label="Sequence diagram"[^]*?stroke-dasharray="4 4"[^]*?paymentPort\.live[^]*?<polygon/);
+  assert.match(html, /aria-label="Web\.Checkout state diagram"[^]*?>Click\(Submit\)<\/text>/);
+  assert.match(html, /aria-label="Domain dependencies"><g><title>Web → Orders<\/title>/);
+  assert.match(html, /aria-label="Object interactions"[^]*?<title>Orders\.Order → Web\.Checkout<\/title>/);
   assert.match(html, />LIVE</);
   c.dispose();
 });
