@@ -1,4 +1,4 @@
-import type { UiProtocolBlock } from "./core.js";
+import type { ContextExample, UiProtocolBlock } from "./core.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 
 // Pure declarative Message Protocol state-machine parser & renderer (Zero DOM, Zero I/O).
@@ -63,7 +63,8 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
   const stack: { indent: number; depth: number; subsystem: MutableSubsystem; trigger: string }[] = [];
   const port = /^[a-z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$/;
   const bare = (value: string) => value.replace(/(?: \([^()]*\))+$/, "").trim();
-  const plain = (value: string) => !/^(?:\[|(?:In|State|Query|View|Sub|Err|Fx(?:\([^)]*\))?)\s*:)/.test(value) && !port.test(bare(value));
+  const known = (value: string) => Boolean(value) && !/^\?+$/.test(value);
+  const plain = (value: string) => known(bare(value)) && !/^(?:\[|(?:In|State|Query|View|Sub|Err|Fx(?:\([^)]*\))?)\s*:)/.test(value) && !port.test(bare(value));
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const indent = line.length - line.trimStart().length;
@@ -87,10 +88,12 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
       const fx = /^Fx(?:\(([^)]+)\))?\s*:/.exec(label);
       const next = parts[i + 1];
       if (/^State\s*:/.test(label)) {
-        addUnique(sub.states, bare(label.replace(/^State\s*:\s*/, "")));
+        const state = bare(label.replace(/^State\s*:\s*/, ""));
+        if (known(state)) addUnique(sub.states, state);
         steps.push({ ...base, kind: "transition" });
       } else if (/^(In|Query)\s*:/.test(label)) {
-        trigger = bare(label.replace(/^(In|Query)\s*:\s*/, ""));
+        // Unlike state annotations, input qualifiers distinguish different edges.
+        trigger = label.replace(/^(In|Query)\s*:\s*/, "").trim();
         steps.push({ ...base, kind: "input" });
       } else if (/^Err\s*:/.test(label)) {
         addUnique(sub.errors, label.replace(/^Err\s*:\s*/, ""));
@@ -202,7 +205,7 @@ function renderStateDiagramSvg(sub: ParsedSubsystem, title = `${sub.name} state 
 }
 
 // Only nested calls imply communication. Adjacent top-level traces are independent.
-function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], title: string, domains: string, objects: string): string {
+function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], title: string, domains?: string, objects?: string): string {
   const links: ProtocolTransition[] = [];
   const lanes = new Map<string, number>();
   const stack: { depth: number; name: string; owner: string }[] = [];
@@ -247,8 +250,8 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
     const back = b + Math.sign(a - b) * 8;
     return `${note((a + b) / 2, y, label)}<path class="protocolEdge" d="M${a} ${y + 34} H${b}"/><polygon class="protocolEdgeHead" points="${b},${y + 34} ${back},${y + 29} ${back},${y + 39}"/>`;
   }).join("");
-  const graph = (name: string, transitions: ProtocolTransition[]) => {
-    if (!transitions.length) return "";
+  const graph = (name: string | undefined, transitions: ProtocolTransition[]) => {
+    if (!name || !transitions.length) return "";
     const states = [...new Set(transitions.flatMap(edge => [edge.from, edge.to]))];
     const svg = renderStateDiagramSvg({ name, states, transitions, errors: [] }, name);
     return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="${name === domains ? "domains" : "objects"}:${key}">${escapeHtml(name)}</summary>${svg}</details>`;
@@ -256,6 +259,50 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
   const domainLinks = links.map(({ from, to }) => ({ from: from.split(".")[0]!, to: to.split(".")[0]! }))
     .filter(edge => edge.from !== edge.to);
   return graph(domains, domainLinks) + graph(objects, links) + `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="sequence:${key}">${escapeHtml(title)}</summary><div class="protocolSvgWrap" tabindex="0" role="group" aria-label="${escapeHtml(title)}"><svg class="protocolSvg" role="img" aria-label="${escapeHtml(title)}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${heads}${messages}</svg></div></details>`;
+}
+
+// Context is evidence, not a design. Parse examples independently so an input or
+// effect can never leak from one requirement into another object's transitions.
+export function renderContextMachines(examples: readonly ContextExample[], msg: MsgFn): string {
+  const scopes = new Map<string, MutableSubsystem>();
+  const notes = new Map<string, Set<string>>();
+  const sequences: string[] = [];
+  let budget = 256;
+  for (const { id, acceptance } of examples) {
+    for (const [index, text] of [...new Set(acceptance)].entries()) {
+      const parsed = parseMessageProtocol(text);
+      budget -= parsed.steps.length;
+      if (budget < 0) return `<p class="graphHint">${escapeHtml(msg("protocolFallback"))}</p>`;
+      const title = `${msg("sequenceDiagram")} · ${id} #${index + 1}`;
+      sequences.push(renderSequenceDiagram(`context:${escapeHtml(id)}:${index}`, parsed.steps, title));
+      for (const sub of parsed.subsystems) {
+        const scope = getOrCreateSubsystem(scopes, sub.name);
+        for (const state of sub.states) addUnique(scope.states, state);
+        scope.transitions.push(...sub.transitions);
+        const labels = notes.get(sub.name) ?? new Set<string>();
+        const trace = parsed.steps.filter(s => s.subsystem === sub.name && s.kind !== "node")
+          .map(s => s.label).join(" → ");
+        if (trace) labels.add(`${id} · ${trace}`);
+        notes.set(sub.name, labels);
+      }
+    }
+  }
+  const domains = new Map<string, string[]>();
+  const heading = msg("contextExamples");
+  for (const scope of scopes.values()) {
+    if (!notes.get(scope.name)?.size) continue;
+    const split = scope.name.indexOf(".");
+    const domain = scope.name.slice(0, split);
+    const object = scope.name.slice(split + 1);
+    const cards = domains.get(domain) ?? [];
+    const traces = [...notes.get(scope.name)!].map(note => `<li>${escapeHtml(note)}</li>`).join("");
+    const svg = renderStateDiagramSvg(scope, `${heading} · ${scope.name}`);
+    cards.push(`<div class="protocolMachine"><div class="protocolMachineName">${escapeHtml(object)}</div>${svg}<ul class="contextTraces">${traces}</ul></div>`);
+    domains.set(domain, cards);
+  }
+  if (!domains.size) return "";
+  const groups = [...domains].map(([name, cards]) => `<section class="protocolMachines"><strong class="sectionTitle">${escapeHtml(name)}</strong>${cards.join("")}</section>`);
+  return `<div class="protocolList"><span class="graphHint">${escapeHtml(heading)}</span>${groups.join("")}${sequences.join("")}</div>`;
 }
 
 function renderSubsystemCard(sub: ParsedSubsystem, key: string): string {

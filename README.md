@@ -43,6 +43,17 @@ REVISE Keep the SQLite schema single-table and drop FTS5 for now.
 
 The default `worktreeStage: trigger` stops after writing the design and handoff. `GO` authorizes the final design documents, not implementation. `CONTEXT` can run separately before `EXECUTE` with the same slug.
 
+To separate requirements from design, start with `CONTEXT orders Prevent duplicate payment receipts. Refund policy is undecided.` In a fresh `trigger` session in the same worktree, run `EXECUTE orders`. The saved problem and verification tier carry over unless explicitly updated. Copy `.wave/orders/.context` first if changing worktrees.
+
+The context prompt keeps `KEY: value` metadata and adds single-line JSON arrays for `IN_SCOPE`, `OUT_OF_SCOPE`, `CONSTRAINTS`, `FACTS` (with sources), `ASSUMPTIONS`, `OPEN_QUESTIONS` and `REQUIREMENTS`. For example:
+
+```text
+REQUIREMENTS: [{"id":"FR-001","domain":"Payments","object":"Payment","statement":"Do not resend receipts on duplicate confirmation","source":"user request","acceptance":["[Payments.Payment] In: PaymentSucceeded (duplicate) -> Paid -> Paid (Fx = [])"]}]
+OPEN_QUESTIONS: ["When should a refund be issued?"]
+```
+
+Use `null` for unknown domain or object and `[]` for missing examples. Keep uncertain outcomes as questions for discovery, not requirements. This is a prompt contract, not host-side validation. The Context view renders unverified examples as SVG state diagrams per object and a separate sequence diagram per distinct trace. EXECUTE design traces use fenced `text` blocks for the same visualizer; agents write plain text, not SVG.
+
 In a new session, ask to implement the plan using `.wave/<slug>/`. Start with `ReadHandoff` (supply `slotDir`, `fileName` and optionally `unitId`, without a run ID). Consult the design, ADRs or research only for gaps or changed requirements. Ordinary assistance uses the Harness model settings and needs no reset, copying within the same worktree, mandatory gates, commit or cleanup. Active slots remain private until released.
 
 For localized revisions with unchanged dependencies, `RewindPipeline` accepts `affectedNodeIds` in the target wave. Omit it for a full rewind when the scope or topology changes. `GetRun` performs recovery and runs separately from parallel reads. In managed implementation, set `preserveDesignCache: true` to remove only `scratchs/` at terminal cleanup instead of the entire slot.

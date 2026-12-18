@@ -1,6 +1,6 @@
 import { escapeHtml, VIEW_MESSAGES, type ViewTranslator } from "./messages.js";
 import { renderPipelineGraph, renderUnitDependencyGraph } from "./graph.js";
-import { renderProtocolVisualizer } from "./protocol.js";
+import { renderContextMachines, renderProtocolVisualizer } from "./protocol.js";
 import type { ActiveTab, GateName, UiAdrDigest, UiArtifactLink, UiAttemptView, UiInvariantView, UiWaveTask, WorkflowUiSnapshot } from "./core.js";
 import type { UiViewModel } from "./viewmodel.js";
 
@@ -195,7 +195,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
         actions.push(`<button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">${escapeHtml(latest)}</button>`);
       }
       const actionsHtml = actions.length > 0 ? `<div class="taskCardActions">${actions.join("")}</div>` : "";
-      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${actionsHtml}</article>`;
+      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${task.stage === "Context" && task.examples ? renderContextMachines(task.examples, message) : ""}${actionsHtml}</article>`;
     }).join("");
     return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-tasks-title"><div class="sectionHeader"><h3 id="${prefix}-tasks-title" class="sectionTitle">${label("projectTasks")}</h3><span class="sectionMeta">${tasks.length}</span></div><p class="graphHint">${label("projectTasksHint")}</p><div class="taskList">${cards}</div></section>`;
   }

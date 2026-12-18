@@ -1341,7 +1341,17 @@
   min-width: 0;
 }
 
+.contextTraces {
+  margin: var(--se-space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  font: 12px/1.6 var(--se-code-font);
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-secondary);
+}
+
 .protocolMachines {
+  overflow-wrap: anywhere;
   grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: var(--se-space-2);
