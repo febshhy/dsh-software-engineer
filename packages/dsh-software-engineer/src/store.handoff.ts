@@ -321,6 +321,12 @@ function decodeUnit(
     waveGroup = unit.waveGroup;
   }
   const protocolTraces = version === 3 ? decodeProtocolTraces(unit.protocolTraces, `${field}.protocolTraces`, flowIds) : undefined;
+  if (
+    protocolTraces?.tag === "Traces" &&
+    !roleInputs.tests.writePaths.some((p) => /(?:^|\/)[^/]+\.conformance\.test\.[^/]+$/.test(p) || p === "tests")
+  ) {
+    fail(`${field}.roleInputs.tests.writePaths must include a *.conformance.test.<ext> path when protocolTraces.tag is 'Traces'`);
+  }
   return {
     id,
     slug,
