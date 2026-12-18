@@ -283,7 +283,7 @@ Back-arc & proof contracts (`PASS_WITH_NOTES = FAIL`):
 ### Parallelism & Hardcoded Tiered Worker Dispatch Table
 
 Parallel bands (`Ci`, `RCi`, `RSi`, `FVi`, `Si`, `HARNESS`, `AFVi`, `Pi`, `Ui.code ∥ Ui.tests`, `GATE_*`): prepare all disjoint scopes and spawn all ready peers in ONE turn, then end turn.
-Use `list_subagent_models` once before first dispatch for needed routes, reusing results until availability changes; intersect with table below (preferred first; honor explicit user family intent; halt if none eligible). `ctx.tools.guard` + `agent/pre-step` enforce routes, effort bounds, and rejection of fast/priority aliases.
+Use `list_subagent_models` once before first dispatch (and re-check whenever a route hits usage/quota limits or availability changes) to verify live availability. Deterministically intersect available, non-exhausted routes with the table below (filtering by provider family if the user requested Gemini-only or ChatGPT-only), and ALWAYS select the **first** eligible route (preferred tier first) at its default effort; halt if none eligible. `ctx.tools.guard` + `agent/pre-step` enforce routes, effort bounds, and rejection of fast/priority aliases.
 
 | Role | Approved provider/model routes (preferred first) | Default effort | Max automatic effort |
 | :--- | :--- | :--- | :--- |
