@@ -1515,8 +1515,8 @@
 }
 
 .protocolSvgWrap {
-  max-height: 65vh;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: visible;
   padding: var(--se-space-2);
   margin-top: var(--se-space-1);
   border-radius: var(--se-radius-sm);

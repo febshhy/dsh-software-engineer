@@ -333,13 +333,13 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       }
       const selected = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
       if (focusSelectedTab.current) {
-        selected?.focus();
+        selected?.focus({ preventScroll: true });
         focusSelectedTab.current = false;
       } else if (focusIdentity.current === "main") {
         container?.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.focus({ preventScroll: true });
       } else if (focusIdentity.current && container) {
         [...container.querySelectorAll<HTMLElement>("[data-action],[data-focus-key],[data-focus-target],input[data-file-filter]")]
-          .find((item) => datasetKey(item) === focusIdentity.current)?.focus();
+          .find((item) => datasetKey(item) === focusIdentity.current)?.focus({ preventScroll: true });
       }
       focusIdentity.current = null;
       const body = container?.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])");
