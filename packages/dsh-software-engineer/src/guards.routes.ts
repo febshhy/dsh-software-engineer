@@ -318,48 +318,41 @@ export function underPath(target: string, base: string): boolean {
 }
 
 export const ROLE_ROUTE: Readonly<Record<WorkerRole, RoleRoute>> = {
-  "W0.Ci": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
-  "W0.RCi": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  "W0.Ci": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "low", maxEffort: "low" },
+  "W0.RCi": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "low", maxEffort: "low" },
   "W0.REFS": { provider: "openai-codex", model: "gpt-6-luna", minEffort: "low", maxEffort: "low" },
-  "W0.RSi": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
-  "W1.DESIGN_CORE": { provider: "agy-acp", model: "gemini-4-neon", minEffort: "medium", maxEffort: "medium" },
-  "W2.APP_DESIGN": { provider: "agy-acp", model: "gemini-4-neon", minEffort: "medium", maxEffort: "medium" },
-  "W2.FVi": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
-  "W2.Si": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
-  "W2.HARNESS": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
-  "W3.AFVi": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
-  "W3.Pi": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
-  "W3.REVIEW": { provider: "agy-acp", model: "gemini-4-neon", minEffort: "medium", maxEffort: "medium" },
+  "W0.RSi": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "low", maxEffort: "low" },
+  "W1.DESIGN_CORE": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  "W2.APP_DESIGN": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  "W2.FVi": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "low", maxEffort: "low" },
+  "W2.Si": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "low", maxEffort: "low" },
+  "W2.HARNESS": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "low", maxEffort: "low" },
+  "W3.AFVi": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "low", maxEffort: "low" },
+  "W3.Pi": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "low", maxEffort: "low" },
+  "W3.REVIEW": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
   "W4.ADR_WRITER": { provider: "openai-codex", model: "gpt-6-luna", minEffort: "low", maxEffort: "low" },
-  "W4.IMPL_PROMPT": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
-  "Ui.code": { provider: "openai-codex", model: "gpt-6.3-astra", minEffort: "medium", maxEffort: "medium" },
-  "Ui.tests": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
-  "Ui.repair.code": { provider: "openai-codex", model: "gpt-6.3-astra", minEffort: "medium", maxEffort: "high" },
-  "Ui.repair.sec": { provider: "agy-acp", model: "gemini-4-neon", minEffort: "medium", maxEffort: "medium" },
-  GATE_BEH: { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
-  GATE_PERF: { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  "W4.IMPL_PROMPT": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "low", maxEffort: "low" },
+  "Ui.code": { provider: "openai-codex", model: "gpt-6.3-astra", minEffort: "low", maxEffort: "low" },
+  "Ui.tests": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "low", maxEffort: "low" },
+  "Ui.repair.code": { provider: "openai-codex", model: "gpt-6.3-astra", minEffort: "low", maxEffort: "high" },
+  "Ui.repair.sec": { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  GATE_BEH: { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "low", maxEffort: "low" },
+  GATE_PERF: { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "low", maxEffort: "low" },
   GATE_RUN: { provider: "openai-codex", model: "gpt-6-luna", minEffort: "low", maxEffort: "low" },
-  GATE_SEC: { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "medium", maxEffort: "medium" },
+  GATE_SEC: { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort: "low", maxEffort: "low" },
   GATE_DOCS: { provider: "openai-codex", model: "gpt-6-luna", minEffort: "low", maxEffort: "low" },
 };
 
-export function routesForRole(role: WorkerRole): readonly [RoleRoute, RoleRoute, RoleRoute] {
+export function routesForRole(role: WorkerRole): readonly [RoleRoute, RoleRoute] {
   const preferred = ROLE_ROUTE[role];
   const { minEffort, maxEffort } = preferred;
   const geminiMaxEffort: EffortLevel = maxEffort === "high" ? "medium" : maxEffort;
-  const neon: RoleRoute = { provider: "agy-acp", model: "gemini-4-neon", minEffort, maxEffort: geminiMaxEffort };
   const hydrogen: RoleRoute = { provider: "agy-acp", model: "gemini-4-hydrogen", minEffort, maxEffort: geminiMaxEffort };
-  const astra: RoleRoute = { provider: "openai-codex", model: "gpt-6.3-astra", minEffort, maxEffort };
-  if (preferred.model === "gpt-6.3-astra") {
-    return [preferred, hydrogen, neon];
+  const astra: RoleRoute = { provider: "openai-codex", model: "gpt-6.3-astra", minEffort: "low", maxEffort };
+  if (preferred.model === "gpt-6.3-astra" || preferred.model === "gpt-6-luna") {
+    return [preferred, hydrogen];
   }
-  if (preferred.model === "gpt-6-luna") {
-    return [preferred, hydrogen, astra];
-  }
-  if (preferred.model === "gemini-4-neon") {
-    return [preferred, hydrogen, astra];
-  }
-  return [preferred, neon, astra];
+  return [preferred, astra];
 }
 
 export function matchRoleRoute(role: WorkerRole, provider: string | undefined, model: string): RoleRoute | undefined {
