@@ -1215,7 +1215,7 @@ test('context distinguishes qualified inputs, feedback scopes and repeated edges
   assert.equal(states!.match(/<path class="protocolEdge/g)?.length, 3);
   assert.equal(html.match(/data-focus-key="sequence:context:/g)?.length, 1);
   assert.match(refund!, /Orders.Order.*Payments.Payment.*In: Refund/);
-  assert.equal(refund!.match(/protocolEdgeHead/g)?.length, 1);
+  assert.equal(refund!.match(/class="protocolEdgeHead"/g)?.length, 1);
   assert.doesNotMatch(html, /Cancelled → Captured|Refunded → Paid/);
 });
 

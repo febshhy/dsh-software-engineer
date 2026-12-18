@@ -610,34 +610,30 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
   const laneNames = [...lanes.keys()];
   const boxWidths = laneNames.map((name) => Math.max(118, Math.min(200, textWidth(name, 22))));
   const gapBetween = laneNames.map(() => 34);
+  let rightPad = 20;
   for (const row of rows) {
-    if (row.from === row.to) continue;
-    const a = lanes.get(row.from)!;
-    const b = lanes.get(row.to)!;
-    if (Math.abs(a - b) === 1) {
-      const left = Math.min(a, b);
-      const spanNeeded = Math.min(220, Math.max(120, textWidth(row.label, 24) + 22));
-      const existing = boxWidths[left]! / 2 + boxWidths[left + 1]! / 2 + gapBetween[left]!;
-      if (spanNeeded > existing) gapBetween[left]! += spanNeeded - existing;
+    const a = lanes.get(row.from)!, b = lanes.get(row.to)!;
+    if (a === b) {
+      if (row.kind === "transition") continue;
+      const need = Math.min(196, textWidth(row.label, 24) + 36);
+      if (a + 1 < laneNames.length) {
+        const avail = boxWidths[a]! / 2 + gapBetween[a]! + boxWidths[a + 1]! / 2 - 14;
+        if (need > avail) gapBetween[a]! += need - avail;
+      } else rightPad = Math.max(rightPad, Math.ceil(need - boxWidths[a]! / 2 + 12));
+      continue;
     }
+    const left = Math.min(a, b), right = Math.max(a, b), need = Math.min(220, Math.max(120, textWidth(row.label, 24) + 22));
+    let span = boxWidths[left]! / 2 + boxWidths[right]! / 2;
+    for (let k = left; k < right; k++) span += gapBetween[k]! + (k > left ? boxWidths[k]! : 0);
+    if (need > span) for (let k = left; k < right; k++) gapBetween[k]! += (need - span) / (right - left);
   }
-  const padX = 20;
-  const centers: number[] = [];
+  const padX = 20, centers: number[] = [];
   let cursorX = padX;
-  for (let i = 0; i < laneNames.length; i++) {
-    centers.push(cursorX + boxWidths[i]! / 2);
-    cursorX += boxWidths[i]! + (i + 1 < laneNames.length ? gapBetween[i]! : 0);
-  }
-  const width = Math.ceil(cursorX + padX);
-  const headerTop = 10;
-  const headerH = 34;
-  const rowPitch = 46;
-  const hasAlt = branchStarts.length > 1;
-  const firstRowY = headerTop + headerH + (hasAlt ? 34 : 22);
-  const showFooter = rows.length >= 3;
+  for (let i = 0; i < laneNames.length; i++) { centers.push(cursorX + boxWidths[i]! / 2); cursorX += boxWidths[i]! + (i + 1 < laneNames.length ? gapBetween[i]! : 0); }
+  const width = Math.ceil(cursorX + rightPad), headerTop = 10, headerH = 34, rowPitch = 46;
+  const hasAlt = branchStarts.length > 1, firstRowY = headerTop + headerH + (hasAlt ? 34 : 22), showFooter = rows.length >= 3;
   const rowY = (i: number) => firstRowY + i * rowPitch + (hasAlt ? branchStarts.filter((s) => s > 0 && s <= i).length * 22 : 0);
-  const lifelineEndY = rowY(rows.length - 1) + rowPitch + 8;
-  const height = lifelineEndY + (showFooter ? 38 : 14);
+  const lifelineEndY = rowY(rows.length - 1) + rowPitch + 8, height = lifelineEndY + (showFooter ? 38 : 14);
   const xOf = (name: string) => centers[lanes.get(name)!]!;
 
   // Compute per-call UML activation segments per lane.
@@ -688,11 +684,17 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
   const messages = rows.map(({ from, to, label, kind }, i) => {
     const a = xOf(from), b = xOf(to), y = rowY(i);
     if (a === b) {
-      const display = kind === "transition" ? `{${label.replace(/^State:\s*/, "")}}` : label;
-      const w = Math.max(92, Math.min(204, textWidth(display, 24)));
-      const rx = kind === "transition" ? 13 : 6;
-      const kindCls = kind === "transition" ? "protocolSeqState protocolSeqInvariant" : kind === "error" ? "protocolSeqError" : kind === "view" ? "protocolSeqView" : kind === "sub" ? "protocolSeqSub" : "protocolSeqNote";
-      return `<g class="protocolSvgNode ${kindCls}"><title>${escapeHtml(label)}</title><rect x="${round1(a - w / 2)}" y="${round1(y - 2)}" width="${round1(w)}" height="26" rx="${rx}" /><text text-anchor="middle" x="${round1(a)}" y="${round1(y + 15)}">${diagramLabel(display, 24)}</text></g>`;
+      if (kind === "transition") {
+        const display = `{${label.replace(/^State:\s*/, "")}}`, w = Math.max(92, Math.min(204, textWidth(display, 24)));
+        return `<g class="protocolSvgNode protocolSeqState protocolSeqInvariant"><title>${escapeHtml(label)}</title><rect x="${round1(a - w / 2)}" y="${round1(y - 2)}" width="${round1(w)}" height="26" rx="13" /><text text-anchor="middle" x="${round1(a)}" y="${round1(y + 15)}">${diagramLabel(display, 24)}</text></g>`;
+      }
+      if (kind === "view" || kind === "sub") {
+        const w = Math.max(88, Math.min(184, textWidth(label, 24)));
+        return `<g class="protocolSvgNode ${kind === "view" ? "protocolSeqView" : "protocolSeqSub"}"><title>${escapeHtml(label)}</title><rect x="${round1(a + 12)}" y="${round1(y - 2)}" width="${round1(w)}" height="26" rx="4" /><text text-anchor="start" x="${round1(a + 20)}" y="${round1(y + 15)}">${diagramLabel(label, 24)}</text></g>`;
+      }
+      const x1 = round1(a + 5), x2 = round1(a + 22), y1 = round1(y + 4), y2 = round1(y + 20), isErr = kind === "error";
+      const edgeCls = isErr ? "protocolEdge protocolEdgeBack" : "protocolEdge protocolEdgeSelf", headCls = isErr ? "protocolEdgeHead protocolEdgeHeadBack" : "protocolEdgeHead protocolEdgeHeadSelf";
+      return `<g class="protocolSeqMessage ${isErr ? "protocolSeqError" : "protocolSeqNote"}"><title>${escapeHtml(label)}</title><path class="${edgeCls}" d="M ${x1} ${y1} H ${x2} V ${y2} H ${x1}" fill="none" /><polygon class="${headCls}" points="${arrowHeadPoints(x1, y2, x2, y2, 6.5)}" />${renderEdgeLabelPill(x2 + 6 + Math.min(168, textWidth(label, 24)) / 2, y + 12, label, 24)}</g>`;
     }
     const dir = Math.sign(b - a);
     const startX = round1(a + dir * 5), endX = round1(b - dir * 5), arrowY = round1(y + 20);
