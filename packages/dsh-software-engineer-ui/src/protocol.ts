@@ -581,8 +581,10 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
   const portLanes = new Set<string>();
   const stack: { depth: number; name: string; owner: string }[] = [];
   const rows: { from: string; to: string; label: string; kind: "call" | "return" | "transition" | "error" | "view" | "sub" | "note" }[] = [];
+  const branchStarts: number[] = [0];
   for (const [i, step] of steps.entries()) {
     if (!step.subsystem) continue;
+    if (step.depth === 0 && step.kind === "node" && rows.length > branchStarts.at(-1)!) branchStarts.push(rows.length);
     while (stack.length && stack.at(-1)!.depth >= step.depth) stack.pop();
     const target = step.kind === "port" ? step.label : step.subsystem;
     if (!lanes.has(target)) lanes.set(target, lanes.size);
@@ -630,9 +632,11 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
   const headerTop = 10;
   const headerH = 34;
   const rowPitch = 46;
-  const firstRowY = headerTop + headerH + 22;
+  const hasAlt = branchStarts.length > 1;
+  const firstRowY = headerTop + headerH + (hasAlt ? 34 : 22);
   const showFooter = rows.length >= 3;
-  const lifelineEndY = firstRowY + rows.length * rowPitch + 8;
+  const rowY = (i: number) => firstRowY + i * rowPitch + (hasAlt ? branchStarts.filter((s) => s > 0 && s <= i).length * 22 : 0);
+  const lifelineEndY = rowY(rows.length - 1) + rowPitch + 8;
   const height = lifelineEndY + (showFooter ? 38 : 14);
   const xOf = (name: string) => centers[lanes.get(name)!]!;
 
@@ -658,20 +662,37 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
     const cx = round1(centers[idx]!), w = round1(boxWidths[idx]!);
     const isPort = portLanes.has(name), tone = isPort ? "" : ` ${domainToneClass(name)}`;
     const cls = isPort ? "protocolSvgNode protocolSeqHeader protocolSeqPort" : `protocolSvgNode protocolSeqHeader${tone}`;
-    const activation = (segsByLane.get(name) ?? []).map((seg) => `<rect class="protocolSeqActivation${isPort ? " protocolSeqPortActivation" : tone}" x="${round1(cx - 5)}" y="${round1(firstRowY + seg.start * rowPitch - 8)}" width="10" height="${round1(Math.max(24, (seg.end - seg.start) * rowPitch + 28))}" rx="2" />`).join("");
+    const activation = (segsByLane.get(name) ?? []).map((seg) => `<rect class="protocolSeqActivation${isPort ? " protocolSeqPortActivation" : tone}" x="${round1(cx - 5)}" y="${round1(rowY(seg.start) - 8)}" width="10" height="${round1(Math.max(24, rowY(seg.end) - rowY(seg.start) + 28))}" rx="2" />`).join("");
     const footer = showFooter
       ? `<g class="${cls} protocolSeqFooter"><title>${escapeHtml(name)}</title><rect x="${round1(cx - w / 2)}" y="${lifelineEndY}" width="${w}" height="26" rx="6" /><text text-anchor="middle" x="${cx}" y="${lifelineEndY + 17}">${diagramLabel(name, 22)}</text></g>`
       : "";
     return `<path class="protocolEdge protocolSeqLifeline" stroke-dasharray="4 4" d="M ${cx} ${headerTop + headerH} V ${lifelineEndY}" />${activation}<g class="${cls}"><title>${escapeHtml(name)}</title><rect x="${round1(cx - w / 2)}" y="${headerTop}" width="${w}" height="${headerH}" rx="7" /><text text-anchor="middle" x="${cx}" y="${headerTop + 21}">${diagramLabel(name, 22)}</text></g>${footer}`;
   }).join("");
 
+  const altFrame = hasAlt ? (() => {
+    const x0 = 6, w = width - 12, y0 = firstRowY - 24, yEnd = lifelineEndY - 6;
+    const parts = [`<rect class="protocolSeqAltFrame" x="${x0}" y="${y0}" width="${w}" height="${yEnd - y0}" rx="6" fill="none" /><path class="protocolSeqAltTab" d="M ${x0} ${y0} H ${x0 + 38} L ${x0 + 46} ${y0 + 10} V ${y0 + 18} H ${x0} Z" /><text class="protocolSeqAltTabText" x="${x0 + 19}" y="${y0 + 13}" text-anchor="middle">alt</text>`];
+    branchStarts.forEach((start, bi) => {
+      const end = branchStarts[bi + 1] ?? rows.length;
+      const slice = rows.slice(start, end);
+      const unhappy = slice.some((r) => r.kind === "error" || (r.kind === "transition" && /(?:error|fail|reject|cancel|abort|timeout|denied)/i.test(r.label)));
+      const head = slice.find((r) => r.kind === "error")?.label ?? slice.find((r) => r.kind === "call" || r.kind === "note")?.label ?? `branch ${bi + 1}`;
+      const guard = `[${unhappy ? "unhappy" : "happy"}: ${head.replace(/^(?:In|Query):\s*/, "")}]`;
+      const gy = bi === 0 ? y0 + 13 : rowY(start) - 18;
+      if (bi > 0) parts.push(`<path class="protocolSeqAltDivider" stroke-dasharray="6 4" d="M ${x0} ${gy - 12} H ${x0 + w}" fill="none" />`);
+      parts.push(`<text class="protocolSeqAltGuard${unhappy ? " protocolSeqAltUnhappy" : ""}" x="${bi === 0 ? x0 + 54 : x0 + 10}" y="${gy}">${diagramLabel(guard, 44)}</text>`);
+    });
+    return `<g class="protocolSeqAlt">${parts.join("")}</g>`;
+  })() : "";
+
   const messages = rows.map(({ from, to, label, kind }, i) => {
-    const a = xOf(from), b = xOf(to), y = firstRowY + i * rowPitch;
+    const a = xOf(from), b = xOf(to), y = rowY(i);
     if (a === b) {
-      const w = Math.max(92, Math.min(204, textWidth(label, 24)));
+      const display = kind === "transition" ? `{${label.replace(/^State:\s*/, "")}}` : label;
+      const w = Math.max(92, Math.min(204, textWidth(display, 24)));
       const rx = kind === "transition" ? 13 : 6;
-      const kindCls = kind === "transition" ? "protocolSeqState" : kind === "error" ? "protocolSeqError" : kind === "view" ? "protocolSeqView" : kind === "sub" ? "protocolSeqSub" : "protocolSeqNote";
-      return `<g class="protocolSvgNode ${kindCls}"><title>${escapeHtml(label)}</title><rect x="${round1(a - w / 2)}" y="${round1(y - 2)}" width="${round1(w)}" height="26" rx="${rx}" /><text text-anchor="middle" x="${round1(a)}" y="${round1(y + 15)}">${diagramLabel(label, 24)}</text></g>`;
+      const kindCls = kind === "transition" ? "protocolSeqState protocolSeqInvariant" : kind === "error" ? "protocolSeqError" : kind === "view" ? "protocolSeqView" : kind === "sub" ? "protocolSeqSub" : "protocolSeqNote";
+      return `<g class="protocolSvgNode ${kindCls}"><title>${escapeHtml(label)}</title><rect x="${round1(a - w / 2)}" y="${round1(y - 2)}" width="${round1(w)}" height="26" rx="${rx}" /><text text-anchor="middle" x="${round1(a)}" y="${round1(y + 15)}">${diagramLabel(display, 24)}</text></g>`;
     }
     const dir = Math.sign(b - a);
     const startX = round1(a + dir * 5), endX = round1(b - dir * 5), arrowY = round1(y + 20);
@@ -690,7 +711,7 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
   };
   const domainLinks = links.map(({ from, to }) => ({ from: from.split(".")[0]!, to: to.split(".")[0]! }))
     .filter(edge => edge.from !== edge.to);
-  return graph(domains, domainLinks) + graph(objects, links) + `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="sequence:${key}">${escapeHtml(title)}</summary><div class="protocolSvgWrap" tabindex="0" data-scroll-key="seq:${key}" role="group" aria-label="${escapeHtml(title)}"><svg class="protocolSvg" role="img" aria-label="${escapeHtml(title)}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${lifelines}${messages}</svg></div></details>`;
+  return graph(domains, domainLinks) + graph(objects, links) + `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="sequence:${key}">${escapeHtml(title)}</summary><div class="protocolSvgWrap" tabindex="0" data-scroll-key="seq:${key}" role="group" aria-label="${escapeHtml(title)}"><svg class="protocolSvg" role="img" aria-label="${escapeHtml(title)}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${altFrame}${lifelines}${messages}</svg></div></details>`;
 }
 
 // Context is evidence, not a design. Parse examples independently so an input or
@@ -739,30 +760,17 @@ export function renderContextMachines(examples: readonly ContextExample[], msg: 
 }
 
 function renderSubsystemCard(sub: ParsedSubsystem, key: string): string {
-  const diagramHtml = renderStateDiagramSvg(sub);
-  const errorsHtml = sub.errors.length > 0
-    ? `<div class="protocolErrors">${sub.errors.map((e) => `<span class="badge badgeDanger">Err: ${escapeHtml(e)}</span>`).join("")}</div>`
-    : "";
-  return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="machine:${key}:${escapeHtml(sub.name)}">${escapeHtml(sub.name)}</summary>${diagramHtml}${errorsHtml}</details>`;
+  const errorsHtml = sub.errors.length > 0 ? `<div class="protocolErrors">${sub.errors.map((e) => `<span class="badge badgeDanger">Err: ${escapeHtml(e)}</span>`).join("")}</div>` : "";
+  return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="machine:${key}:${escapeHtml(sub.name)}">${escapeHtml(sub.name)}</summary>${renderStateDiagramSvg(sub)}${errorsHtml}</details>`;
 }
 
 function renderProtocolStep(step: ProtocolStep): string {
   const indentPx = Math.min(6, step.depth) * 14;
-  const portMode = step.kind === "port"
-    ? /\.\blive\b/.test(step.label)
-      ? `<span class="stagePill">LIVE</span>`
-      : /\.\bfake\b/.test(step.label)
-        ? `<span class="stagePill">FAKE</span>`
-        : ""
-    : "";
+  const portMode = step.kind === "port" ? (/\.\blive\b/.test(step.label) ? `<span class="stagePill">LIVE</span>` : /\.\bfake\b/.test(step.label) ? `<span class="stagePill">FAKE</span>` : "") : "";
   return `<li class="protocolStep protocolStep-${step.kind}" style="padding-left:${indentPx}px"><span class="protocolStepText">${escapeHtml(step.label)}</span>${portMode}</li>`;
 }
 
-export function renderProtocolVisualizer(
-  protocols: readonly UiProtocolBlock[],
-  msg: MsgFn,
-  prefix: string
-): string {
+export function renderProtocolVisualizer(protocols: readonly UiProtocolBlock[], msg: MsgFn, prefix: string): string {
   if (protocols.length === 0) return "";
   const items = protocols.map((block, index) => {
     const key = escapeHtml(JSON.stringify([block.sourcePath, block.label]));

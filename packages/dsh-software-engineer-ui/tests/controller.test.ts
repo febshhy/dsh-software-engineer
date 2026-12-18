@@ -1191,6 +1191,19 @@ test('placeholder Before/After states and single-participant traces do not draw 
   assert.doesNotMatch(html, /protocolStateFinal/);
 });
 
+test('sequence diagram models happy/unhappy alt branching and state invariants', () => {
+  const text = [
+    '[Orders.Order] In: Submit -> Draft -> Pending -> Fx: Charge -> paymentPort.live',
+    '[Orders.Order] In: Submit -> Err: EmptyOrder',
+  ].join('\n');
+  const html = renderProtocolVisualizer([{ sourcePath: 'flow.md', label: 'Flow', text }], key => key, 'seq');
+  assert.match(html, /protocolSeqAltFrame/);
+  assert.match(html, /protocolSeqAltDivider/);
+  assert.match(html, /\[happy: Submit\]/);
+  assert.match(html, /protocolSeqAltUnhappy[^>]*>\[unhappy: Err: EmptyOrder\]/);
+  assert.match(html, /protocolSeqInvariant[^>]*><title>Draft → Pending<\/title>.*\{Draft → Pending\}/);
+});
+
 test('context distinguishes qualified inputs, feedback scopes and repeated edges', () => {
   const trace = '[Orders.Order] State: Paid\n  → In: Confirm (duplicate)\n    → Paid -> Paid (Fx = [])';
   const flow = '[Orders.Order] In: Cancel -> Paid -> Cancelled -> Fx: Refund -> [Payments.Payment] In: Refund -> Captured -> Refunded';
