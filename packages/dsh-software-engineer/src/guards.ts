@@ -1,12 +1,14 @@
 import path from "node:path";
-import { cleanupTarget } from "./core.config.js";
+import { checkWorktreeStage, cleanupTarget } from "./core.config.js";
 import {
   assertNever,
+  DEFAULT_MAX_OPENAI_PAYLOAD_BYTES,
   HANDOFF_FILE_PATTERN,
   MIGRATION_GATES,
   type CordisGuardSnapshot,
   type GuardConfig,
   type GuardDecision,
+  type IdleTurnCommand,
   type PluginState,
   type PollCheckDetails,
   type PollToolName,
@@ -15,6 +17,7 @@ import {
   type StopDecision,
   type ToolCallCheck,
   type ToolExecutionLike,
+  type UserMessageLike,
 } from "./core.types.js";
 import {
   canonicalizeWorkspacePath,
@@ -597,6 +600,113 @@ export function normalizeToolExecution(
   }
 }
 
+const IDLE_READ_ONLY_TRANSITION_TAGS = new Set<string>(["GetRun", "ReadGraph", "ReadHandoff"]);
+const IDLE_DELEGATION_TOOLS = new Set<string>(["subagent", "subagent_fork", "workflow", "run_code"]);
+
+export function classifyIdleTurnCommand(messages: readonly UserMessageLike[]): IdleTurnCommand | "other" | null {
+  const parts: string[] = [];
+  for (const message of messages) {
+    if (message.source?.kind === "dsh-software-engineer-guard") continue;
+    for (const block of message.content) {
+      if (block.type === "text" && typeof block.text === "string") {
+        parts.push(block.text);
+      }
+    }
+  }
+  const trimmed = parts.join("\n").trim();
+  if (trimmed.length === 0) return null;
+  if (/^CONTEXT(?:\s|$)/.test(trimmed)) return "context";
+  if (/^EXECUTE(?:\s|$)/.test(trimmed)) return "execute";
+  if (/^IMPL(?:\s|$)/.test(trimmed)) return "impl";
+  if (/^MIGRATION_MAP:(?:\s|$)/.test(trimmed)) return "migration";
+  return "other";
+}
+
+function evaluateIdleCommandGuard(
+  snapshot: CordisGuardSnapshot,
+  check: ToolCallCheck | null,
+  oracle: PathOraclePort,
+  config?: GuardConfig
+): GuardDecision {
+  const command = snapshot.idleTurnCommand;
+  const contextConfig: GuardConfig = config
+    ? { ...config, worktreeStage: "context" }
+    : { maxOpenAiPayloadBytes: DEFAULT_MAX_OPENAI_PAYLOAD_BYTES, worktreeStage: "context" };
+
+  if (snapshot.worktreeStage === "context" || command === "context") {
+    if (snapshot.toolName === "workflow_transition") {
+      const tag = typeof snapshot.args.tag === "string" ? snapshot.args.tag : "";
+      const denied = checkWorktreeStage("context", tag);
+      if (denied) {
+        return {
+          kind: "deny",
+          reason:
+            command === "context" && snapshot.worktreeStage !== "context"
+              ? "CONTEXT only prepares .wave/<slot>/.context and stops; do not start EXECUTE, IMPL, or any workflow transition in a CONTEXT turn."
+              : denied.message,
+        };
+      }
+    }
+    if (IDLE_DELEGATION_TOOLS.has(snapshot.toolName)) {
+      return {
+        kind: "deny",
+        reason: "CONTEXT only prepares .wave/<slot>/.context directly; do not spawn subagents, workflows, or code runners.",
+      };
+    }
+    if (check) return evaluatePreToolPure({ tag: "Idle" }, check, oracle, contextConfig);
+    return { kind: "allow" };
+  }
+
+  if (command === "impl" && snapshot.worktreeStage === "trigger") {
+    if (snapshot.toolName === "workflow_transition") {
+      const tag = typeof snapshot.args.tag === "string" ? snapshot.args.tag : "";
+      if (!IDLE_READ_ONLY_TRANSITION_TAGS.has(tag)) {
+        return {
+          kind: "deny",
+          reason: "Worktree stage 'trigger' treats IMPL as ordinary implementation; do not start StartPipeline, StartImplUnit, or StartMigration.",
+        };
+      }
+    }
+    return { kind: "allow" };
+  }
+
+  if (command === "execute" || command === "impl" || command === "migration") {
+    const expectedTag =
+      command === "execute" ? "StartPipeline" : command === "impl" ? "StartImplUnit" : "StartMigration";
+    const label = command === "execute" ? "EXECUTE" : command === "impl" ? "IMPL" : "MIGRATION_MAP";
+    if (snapshot.toolName === "workflow_transition") {
+      const tag = typeof snapshot.args.tag === "string" ? snapshot.args.tag : "";
+      const stageDenied = checkWorktreeStage(snapshot.worktreeStage, tag);
+      if (stageDenied) return { kind: "deny", reason: stageDenied.message };
+      if (tag !== expectedTag && !IDLE_READ_ONLY_TRANSITION_TAGS.has(tag)) {
+        return {
+          kind: "deny",
+          reason: `${label} must activate the workflow via ${expectedTag}; do not start other workflow transitions in a ${label} turn.`,
+        };
+      }
+    }
+    if (IDLE_DELEGATION_TOOLS.has(snapshot.toolName)) {
+      return {
+        kind: "deny",
+        reason: `${label} must call ${expectedTag} first; do not spawn subagents, workflows, or code runners before activation.`,
+      };
+    }
+    if (check) {
+      if (check.operation === "write" || check.operation === "delete") {
+        return {
+          kind: "deny",
+          reason: `${label} must activate the workflow via ${expectedTag} before writing or deleting files.`,
+        };
+      }
+      if (check.operation === "exec") {
+        return evaluatePreToolPure({ tag: "Idle" }, check, oracle, contextConfig);
+      }
+    }
+  }
+
+  return { kind: "allow" };
+}
+
 export function evaluateCordisToolGuard(
   snapshot: CordisGuardSnapshot,
   check: ToolCallCheck | null,
@@ -617,10 +727,7 @@ export function evaluateCordisToolGuard(
     }
   }
   if (!snapshot.isActive) {
-    if (snapshot.worktreeStage === "context" && check) {
-      return evaluatePreToolPure({ tag: "Idle" }, check, oracle, config);
-    }
-    return { kind: "allow" };
+    return evaluateIdleCommandGuard(snapshot, check, oracle, config);
   }
   if (!snapshot.callerInOwnedWorkspace) {
     return { kind: "deny", reason: "Workflow tools must run in the owned workspace." };

@@ -645,6 +645,8 @@ test("CONTEXT and fresh EXECUTE sessions share a structured, domain-first handof
     assert.match(idle, /id,domain,object,statement,source,acceptance/);
     assert.match(idle, /message-protocol/);
     assert.match(idle, /report its path and stop/);
+    assert.match(idle, /CONTEXT never starts a workflow/);
+    assert.match(idle, /Never call workflow_transition, start EXECUTE or IMPL, spawn subagents/);
   }
   assert.doesNotMatch(canonical.idleForStage("impl"), /CONTEXT <slug>/);
   for (const stage of ["trigger", "all"] as const) {

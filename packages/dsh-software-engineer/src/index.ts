@@ -12,6 +12,7 @@ import {
   type CordisContext,
   type CordisGuardAttemptView,
   type CordisGuardSnapshot,
+  type IdleTurnCommand,
   type JsonSchemaNode,
   type JsonValue,
   type ToolDefinitionLike,
@@ -23,6 +24,7 @@ import { BAND_ORDER } from "./core.pipeline.js";
 import { cleanupTarget, parseGuardConfig } from "./core.config.js";
 import {
   canonicalizeWorkspacePath,
+  classifyIdleTurnCommand,
   evaluateCordisToolGuard,
   evaluatePreStep,
   evaluateStop,
@@ -160,6 +162,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
   const bundledSkills = loadBundledSkills(path.join(rootDir, "skills"), name);
   const stopSteers = new Map<string, { turn: number; count: number }>();
   const pollTimes = new Map<string, Map<string, number>>();
+  const idleTurnCommands = new Map<string, { turn: number; command: IdleTurnCommand }>();
 
   ctx.inject(["systemPrompt"], promptCtx => {
     const idlePrompt = canonicalPrompt.idleForStage(worktreeStage);
@@ -222,6 +225,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         catch { spawnCwdValid = false; }
       }
       const isRunActive = active(access);
+      const idleTurnCommand = !isRunActive && coordinator ? idleTurnCommands.get(agent.id)?.command : undefined;
       const snapshot: CordisGuardSnapshot = {
         toolName: exec.name,
         args,
@@ -229,6 +233,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         isActive: isRunActive,
         state: isRunActive ? access.state : { tag: "Idle" },
         worktreeStage,
+        ...(idleTurnCommand ? { idleTurnCommand } : {}),
         callerInOwnedWorkspace: callerDirectory === workspace,
         spawnCwdValid,
         ownsTargetSlot: target !== null && host.ownsSlot(access, target),
@@ -263,7 +268,22 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       ctx.on("subagent/end", info => host.onEnd(info)),
       ctx.on("agent/pre-step", async (payload, next) => {
         const access = host.access(payload.agent);
-        if (!active(access)) return next();
+        const isRoot = access?.isRoot === true;
+        if (!active(access)) {
+          if (isRoot) {
+            const turnKind = classifyIdleTurnCommand(payload.messages);
+            if (turnKind !== null && turnKind !== "other") {
+              if (!idleTurnCommands.has(payload.agent.id) && idleTurnCommands.size >= 256) {
+                idleTurnCommands.delete(idleTurnCommands.keys().next().value!);
+              }
+              idleTurnCommands.set(payload.agent.id, { turn: payload.turn, command: turnKind });
+            } else if (turnKind === "other" || idleTurnCommands.get(payload.agent.id)?.turn !== payload.turn) {
+              idleTurnCommands.delete(payload.agent.id);
+            }
+          }
+          return next();
+        }
+        idleTurnCommands.delete(payload.agent.id);
         const modeViolation = normalExecutionViolation(payload.modelSelection);
         if (modeViolation) {
           payload.agent.inject?.(notice("Workflow rejected execution mode", modeViolation));
@@ -304,6 +324,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         yield* next();
       }),
       ctx.on("agent/turn-stopping", ({ agent, turn }) => {
+        if (idleTurnCommands.get(agent.id)?.turn === turn) idleTurnCommands.delete(agent.id);
         const access = host.access(agent);
         if (!active(access) || !access.isRoot || host.fault(access) || host.isAwaiting(access) || !agent.steer) return;
         const state = access.state;

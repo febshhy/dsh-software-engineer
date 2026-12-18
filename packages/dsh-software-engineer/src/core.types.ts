@@ -242,6 +242,8 @@ export interface CordisGuardAttemptView {
   readonly hasSession: boolean;
 }
 
+export type IdleTurnCommand = "context" | "execute" | "impl" | "migration";
+
 export interface CordisGuardSnapshot {
   readonly toolName: string;
   readonly args: Readonly<Record<string, unknown>>;
@@ -249,6 +251,7 @@ export interface CordisGuardSnapshot {
   readonly isActive: boolean;
   readonly state: PluginState;
   readonly worktreeStage: WorktreeStage;
+  readonly idleTurnCommand?: IdleTurnCommand;
   readonly callerInOwnedWorkspace: boolean;
   readonly spawnCwdValid: boolean;
   readonly ownsTargetSlot: boolean;
