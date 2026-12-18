@@ -59,7 +59,7 @@ function referencesReservedShellPath(
     return true;
   }
 
-  const mutates = /(?:^|[^\w.-])(?:rm|mv|cp|unlink|rmdir|truncate|tee|ln|chmod|chown)\b|[<>]/.test(text);
+  const mutates = /(?:^|[^\w.-])(?:rm|mv|cp|unlink|rmdir|truncate|tee|ln|chmod|chown)\b|(?:^|[\s\d&])>{1,2}(?!=)/.test(text);
   if (!mutates) return false;
   if (/(?:^|[^\w.-])\.wave\/?(?=$|[\s|;&<>])|(?:^|[^\w.-])\.wave\/[^\s|;&<>]*[?*\[{]/.test(text)) {
     return true;

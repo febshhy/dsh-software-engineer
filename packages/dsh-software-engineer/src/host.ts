@@ -7,7 +7,6 @@ import {
   NODE_ID_PATTERN,
   parseNodeId,
   parseSlotDir,
-  STRICT_KEBAB_SLOT_PATTERN,
   VALID_GATES,
   VALID_ROLES,
   type AgentLike,
@@ -188,13 +187,6 @@ export class WorkflowHost {
     return access?.cell.record?.ownedSlot === slot && access.state.tag !== "Idle";
   }
 
-  hasForeignSlot(access: RunAccess | undefined, workspace: string, target: string): boolean {
-    const slot = target.split("/").slice(0, 2).join("/");
-    if (!STRICT_KEBAB_SLOT_PATTERN.test(slot)) return false;
-    const journal = access?.cell.journal ?? new RunJournal(workspace, "unaffiliated-tool-caller");
-    return journal.slotOwnership(slot) === "foreign";
-  }
-
   onStart(info: ChildStart): void {
     if (!info.local) return;
     const child = this.ctx.get("agents")?.get(info.id);
@@ -264,8 +256,6 @@ export class WorkflowHost {
         }
       }
       await this.reconcile(access, signal);
-      const current = cell.record;
-      if (current?.state.tag === "Idle") this.release(cell, current);
       return this.view(cell);
     }
     if (cell.fault) deny(cell.fault);
@@ -367,7 +357,6 @@ export class WorkflowHost {
 
     let next: PersistedRun = record ?? { runId: crypto.randomUUID() as RunId, state: IDLE, attempts: {} };
     if (starting && record) {
-      this.release(cell, record);
       next = { runId: crypto.randomUUID() as RunId, state: IDLE, attempts: {} };
     }
     let input: PluginInput;
@@ -483,23 +472,11 @@ export class WorkflowHost {
     }
     const stepped = transition(state, input, { worktreeStage: this.worktreeStage });
     next = { ...next, state: stepped.state };
-    const claimEffects = stepped.effects.filter((fx): fx is Extract<PluginEffect, { tag: "ClaimSlot" }> => fx.tag === "ClaimSlot");
-    let claimedSlot: SlotDir | undefined;
-    for (const fx of claimEffects) {
-      this.expectIgnored(workspace, fx.slotDir);
-      if (cell.journal.claimSlot(fx.slotDir)) claimedSlot = fx.slotDir;
+    for (const fx of stepped.effects) {
+      if (fx.tag === "ClaimSlot") this.expectIgnored(workspace, fx.slotDir);
     }
-    try { this.publish(cell, next, event); }
-    catch (error) {
-      if (claimedSlot) {
-        try {
-          const disk = cell.journal.load();
-          if (!disk || disk.state.tag === "Idle") cell.journal.releaseSlot(claimedSlot);
-        } catch { /* Leave ownership intact if durable publication cannot be ruled out. */ }
-      }
-      throw error;
-    }
-    this.dispatchPostEffects(cell, next, stepped.effects);
+    this.publish(cell, next, event);
+    this.dispatchPostEffects(stepped.effects);
     return this.view(cell, false);
   }
 
@@ -770,25 +747,18 @@ export class WorkflowHost {
     catch (error) { cell.fault = `Cannot record worker lifecycle: ${errorText(error)}`; }
   }
 
-  private dispatchPostEffects(cell: RunCell, record: PersistedRun, effects: readonly PluginEffect[]): void {
+  private dispatchPostEffects(effects: readonly PluginEffect[]): void {
     for (const effect of effects) {
       switch (effect.tag) {
         case "ClaimSlot":
-          break; // Claimed prior to durable journal publish.
         case "ReleaseSlot":
-          this.release(cell, record);
-          break;
         case "CancelActiveWorkers":
         case "InvalidateGateWorkers":
-          break; // Worker drain is enforced before phase/epoch transitions; effects remain explicit for audit/outbox parity.
+          break; // Slot gitignore is verified before publish; worker drain is enforced before phase/epoch transitions.
         default:
           assertNever(effect);
       }
     }
-  }
-
-  private release(cell: RunCell, record: PersistedRun): void {
-    if (record.ownedSlot && cell.journal.isCurrent()) cell.journal.releaseSlot(record.ownedSlot, { ignoreForeign: true });
   }
 
   private view(cell: RunCell, includeAttempts = true): Record<string, unknown> {

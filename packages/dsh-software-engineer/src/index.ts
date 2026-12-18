@@ -232,8 +232,6 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         callerInOwnedWorkspace: callerDirectory === workspace,
         spawnCwdValid,
         ownsTargetSlot: target !== null && host.ownsSlot(access, target),
-        targetIsForeignSlot: false,
-        commandHasForeignSlot: false,
         ...(() => {
           const v = isRunActive && (exec.name === "subagent" || exec.name === "subagent_fork") ? attemptView(host.activeAttempt(access, args.name)) : undefined;
           return v ? { spawnAttempt: v } : {};
