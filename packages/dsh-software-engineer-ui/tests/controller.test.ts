@@ -13,7 +13,7 @@ import type { UiArtifactLink, UiStateTag, WorkflowUiSnapshot } from '../src/core
 import type { UiViewModel } from '../src/viewmodel.js';
 import { hydrateSnapshotFromJournalReadOnly, indexSlotArtifactsReadOnly, indexWorkspaceTasksReadOnly } from '../src/index.js';
 import type { WorkflowUiObserverService } from '../src/index.js';
-import { parseMessageProtocol } from '../src/protocol.js';
+import { parseMessageProtocol, renderProtocolVisualizer } from '../src/protocol.js';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { BASE_SNAPSHOT as snapshot, createDeferred as createDeferredVoid, type Deferred as DeferredVoid } from './controller.harness.js';
@@ -1104,6 +1104,18 @@ test('indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('protocol SVG rebuilds deterministically and isolates invalid and oversized traces', () => {
+  const blocks = ['<script>bad</script>', '[Bad.Node] State: ' + 'x'.repeat(4000),
+    '[Orders.Order] In: Retry -> Paid -> Paid\n  → Fx: Send<script>'].map(text => ({ text, label: 'Trace', sourcePath: 'trace.md' }));
+  const render = () => renderProtocolVisualizer(blocks, key => key, 'panel');
+  const html = render();
+  assert.equal(render(), html);
+  assert.equal(html.match(/protocolFallback/g)?.length, 2);
+  assert.match(html, /protocolEdgeSelf/);
+  assert.match(html, /Send&lt;script&gt;/);
+  assert.doesNotMatch(html, /<script>|Bad\.Node|NaN|Infinity/);
 });
 
 test('WaitingSignOff renders protocol visualizer without injecting command buttons', async () => {

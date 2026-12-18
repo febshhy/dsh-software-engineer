@@ -226,13 +226,21 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
   };
 }
 
-function label(value: string): string {
-  const chars = Array.from(value);
-  return escapeHtml(chars.length > 26 ? `${chars.slice(0, 25).join("")}…` : value);
+// Reserve two columns for wide glyphs and never split a surrogate pair.
+function diagramLabel(value: string, columns = 26): string {
+  let width = 0;
+  let prefix = "";
+  for (const char of value) {
+    width += char.charCodeAt(0) > 255 ? 2 : 1;
+    if (width > columns - 1) return escapeHtml(`${prefix}…`);
+    prefix += char;
+  }
+  return escapeHtml(value);
 }
 
 function textWidth(value: string): number {
-  return Math.min(26, value.length) * 8 + 24;
+  const columns = Array.from(value).reduce((sum, char) => sum + (char.charCodeAt(0) > 255 ? 2 : 1), 0);
+  return Math.min(26, columns) * 8 + 24;
 }
 
 function renderStateDiagramSvg(sub: ParsedSubsystem, title = `${sub.name} state diagram`): string {
@@ -292,13 +300,13 @@ function renderStateDiagramSvg(sub: ParsedSubsystem, title = `${sub.name} state 
     const description = `${sub.states[from]} → ${sub.states[to]}${trigger ? `: ${trigger}` : ""}`;
     paths.push(`<g><title>${escapeHtml(description)}</title><path class="protocolEdge${loop ? " protocolEdgeSelf" : ""}" d="${path}" fill="none" stroke-linejoin="round" /><polygon class="protocolEdgeHead" points="${head}" /></g>`);
     if (trigger) {
-      labels.push(`<text x="${(x1 + x2) / 2}" y="${track + (lane > 0 ? 15 : -6)}" text-anchor="middle">${label(trigger)}</text>`);
+      labels.push(`<text x="${(x1 + x2) / 2}" y="${track + (lane > 0 ? 15 : -6)}" text-anchor="middle">${diagramLabel(trigger)}</text>`);
     }
   }
   const nodes = sub.states.map((state, i) => {
     const x = centers[i]!;
     const w = widths[i]!;
-    return `<g class="protocolSvgNode"><title>${escapeHtml(state)}</title><rect x="${x - w / 2}" y="${cy - 15}" width="${w}" height="30" rx="15" /><text x="${x}" y="${cy + 4}" text-anchor="middle">${label(state)}</text></g>`;
+    return `<g class="protocolSvgNode"><title>${escapeHtml(state)}</title><rect x="${x - w / 2}" y="${cy - 15}" width="${w}" height="30" rx="15" /><text x="${x}" y="${cy + 4}" text-anchor="middle">${diagramLabel(state)}</text></g>`;
   });
   return `<div class="protocolSvgWrap"><svg class="protocolSvg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${paths.join("")}<g class="protocolSvgNode">${labels.join("")}</g>${nodes.join("")}</svg></div>`;
 }
@@ -335,8 +343,7 @@ function renderSequenceDiagram(steps: readonly ProtocolStep[], title: string, do
   const height = 58 + rows.length * 50;
   const x = (name: string) => (lanes.get(name)! + 0.5) * pitch;
   const note = (cx: number, y: number, label: string) => {
-    const short = label.length > 23 ? `${label.slice(0, 22)}…` : label;
-    return `<g class="protocolSvgNode"><title>${escapeHtml(label)}</title><rect x="${cx - 92}" y="${y}" width="184" height="26" rx="6"/><text text-anchor="middle" x="${cx}" y="${y + 17}">${escapeHtml(short)}</text></g>`;
+    return `<g class="protocolSvgNode"><title>${escapeHtml(label)}</title><rect x="${cx - 92}" y="${y}" width="184" height="26" rx="6"/><text text-anchor="middle" x="${cx}" y="${y + 17}">${diagramLabel(label, 23)}</text></g>`;
   };
   const heads = [...lanes.keys()].map(name =>
     `<path class="protocolEdge" stroke-dasharray="4 4" d="M${x(name)} 32 V${height}"/>${note(x(name), 6, name)}`
@@ -387,7 +394,14 @@ export function renderProtocolVisualizer(
 ): string {
   if (protocols.length === 0) return "";
   const items = protocols.map((block, index) => {
-    const parsed = parseMessageProtocol(block.text);
+    // Match the observer's input budget even for externally supplied snapshots.
+    // Never draw a partial graph: missing edges could imply a different protocol.
+    const limit = 4_000;
+    const parsed = block.text.length <= limit ? parseMessageProtocol(block.text) : undefined;
+    if (!parsed?.subsystems.length || parsed.steps.length > 256) {
+      const source = block.text.length > limit ? block.sourcePath : block.text;
+      return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary">${escapeHtml(block.label)}</summary><div class="protocolBody"><p>${escapeHtml(msg("protocolFallback"))}</p><pre class="protocolFlow">${escapeHtml(source)}</pre><button type="button" class="linkButton" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div></details>`;
+    }
     const transitionCount = parsed.subsystems.reduce((sum, s) => sum + s.transitions.length, 0);
     const machines = parsed.subsystems.filter(s => s.states.length || s.errors.length);
     const machinesHtml = machines.length > 0
