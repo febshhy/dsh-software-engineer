@@ -1770,6 +1770,7 @@ SKILLS    : load SKILLS_TURN1 once, sorted; batch independent reads/searches; ne
 TOOLS     : use DSH `read`, `read_image`, `write`, `edit`, `glob`, `grep` within scope. Use only authorized shell commands for applicable role checks, never shell file mutations. On source files > 400 lines without known `file:line`, use `ast-grep outline --json=compact` when authorized and available before range-`read`. Log `TOOL_MISSING:<bin>` in SUMMARY and use the specified fallback when a required tool is absent.
 QUALITY   : NEVER fast mode; never fabricate observations; failed check = FAIL (never PASS_WITH_NOTES)
 RETURN    : exactly one ---RESULT--- / ---END--- block, no ROLE header (<= 4 KiB, <= 20 total diagnostic lines, <= 5 pointers/list) → end turn
+PROTOCOL  : write SUMMARY/TRACE values in compact message-protocol syntax (`[Role.Scope] In: Event -> Before -> After`, optional `; Fx: ...`), never prose paragraphs
 STATUS    : done | evolved (where permitted) | failed
 VERDICT   : review/FV/gates only; follow assigned schema. Review rejection = STATUS: done + VERDICT: FAIL.
 ```
