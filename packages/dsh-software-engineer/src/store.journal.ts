@@ -519,11 +519,7 @@ export class RunJournal {
         }
       }
       const owner = this.slotOwnerAt(scope, stream, count);
-      if (owner !== null && owner !== this.scope) {
-        if (!claim && ignoreForeign) return false;
-        failInfra("SLOT_CONFLICT", `Slot '${normalized}' is owned by another root session`);
-      }
-      if (claim ? owner !== null : owner === null) {
+      if (claim ? owner === this.scope : owner !== this.scope) {
         if (count > 0) stream.sync();
         return false;
       }

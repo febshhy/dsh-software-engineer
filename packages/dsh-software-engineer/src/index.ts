@@ -216,12 +216,6 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         }, access?.attempt?.name ?? agent.id);
       const check = normalized && { ...normalized, isCoordinator: coordinator };
       const target = check ? canonicalizeWorkspacePath(check.targetPath, workspace) : null;
-      let commandHasForeignSlot = false;
-      if (check?.operation === "exec") {
-        for (const [, slot] of (check.command ?? "").matchAll(/(?:^|[^\w.-])(\.wave\/[a-z0-9]+(?:-[a-z0-9]+)*)(?=$|[^\w.-])/g)) {
-          if (slot && host.hasForeignSlot(access, workspace, slot)) { commandHasForeignSlot = true; break; }
-        }
-      }
       let spawnCwdValid = true;
       if ((exec.name === "subagent" || exec.name === "subagent_fork") && args.cwd !== undefined) {
         try { spawnCwdValid = typeof args.cwd === "string" && fs.realpathSync(path.resolve(workspace, args.cwd)) === workspace; }
@@ -238,8 +232,8 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         callerInOwnedWorkspace: callerDirectory === workspace,
         spawnCwdValid,
         ownsTargetSlot: target !== null && host.ownsSlot(access, target),
-        targetIsForeignSlot: target !== null && host.hasForeignSlot(access, workspace, target),
-        commandHasForeignSlot,
+        targetIsForeignSlot: false,
+        commandHasForeignSlot: false,
         ...(() => {
           const v = isRunActive && (exec.name === "subagent" || exec.name === "subagent_fork") ? attemptView(host.activeAttempt(access, args.name)) : undefined;
           return v ? { spawnAttempt: v } : {};

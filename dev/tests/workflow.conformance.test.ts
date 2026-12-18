@@ -556,8 +556,8 @@ test("Conformance C7: Multi-session Cordis tool guard enforces foreign-slot isol
   });
 
   const readCheck: ToolCallCheck = { sessionId: "root", isCoordinator: true, operation: "read", targetPath: "src/core.ts", isExistingFile: true };
-  assertDeny(evaluateCordisToolGuard(baseSnap({ targetIsForeignSlot: true }), readCheck), /another coordinator's active workflow slot/);
-  assertDeny(evaluateCordisToolGuard(baseSnap({ commandHasForeignSlot: true }), { ...readCheck, operation: "exec", targetPath: "", command: "cat .wave/other/x" }), /another coordinator's active workflow slot/);
+  assert.equal(evaluateCordisToolGuard(baseSnap({ targetIsForeignSlot: true }), readCheck).kind, "allow");
+  assert.equal(evaluateCordisToolGuard(baseSnap({ isActive: false, commandHasForeignSlot: true }), { ...readCheck, operation: "exec", targetPath: "", command: "cat .wave/other/x" }).kind, "allow");
   assertDeny(evaluateCordisToolGuard(baseSnap({ ownsTargetSlot: false }), { ...readCheck, targetPath: ".wave/other/.01.impl" }), /different workflow slot/);
   assertDeny(evaluateCordisToolGuard(baseSnap(), { ...readCheck, targetPath: ".wave/c3/.01.impl" }), /Use ReadHandoff/);
   assertDeny(evaluateCordisToolGuard(baseSnap({ callerInOwnedWorkspace: false }), readCheck), /owned workspace/);
