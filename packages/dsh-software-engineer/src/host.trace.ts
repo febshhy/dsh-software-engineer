@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { importLanguage, importSpecifiers, type Language } from "./host.imports.js";
 import { err, ok, type Result } from "./core.ids.js";
 import { diffTrace, MAX_TRACE_BYTES, parseTrace } from "./core.trace.js";
 import type { HandoffUnit, ProtocolTraces } from "./store.handoff.js";
@@ -72,15 +73,10 @@ export function verifyObservedTraces(workspace: string, traces: ProtocolTraces |
 }
 
 const CORE_FILE_PATTERN = /(?:^|\/)core(?:[._/-]|$)/i;
-const JS_TS_EXT = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
-const JS_IMPORT_RE = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']|(?:require|import)\(\s*["']([^"']+)["']\s*\)/g;
 const JS_FORBIDDEN_NODE = /^(?:node:)?(?:fs(?:\/promises)?|child_process|http|https|http2|net|dgram|tls|dns|os|process|worker_threads|cluster)$/;
 const JS_FORBIDDEN_LAYER = /^(?:\.\.?\/)+(?:.*\/)?(?:host|shell|adapter|adapters|store|io)(?:[./_-]|$)/i;
-const RUST_USE_RE = /^\s*use\s+([^;]+);/gm;
 const RUST_FORBIDDEN = /\b(?:std::(?:fs|net|process|env)|tokio::(?:fs|net|process)|crate::(?:host|shell|adapter|adapters|store|io))\b/;
-const GO_IMPORT_RE = /"([^"]+)"/g;
 const GO_FORBIDDEN = /^(?:os|os\/exec|net|net\/http|io\/fs|database\/sql)$|\/(?:host|shell|adapter|adapters|store|io)(?:\/|$)/;
-const PY_IMPORT_RE = /^\s*(?:from\s+([A-Za-z0-9_.]+)\s+import|import\s+([A-Za-z0-9_.,\s]+))/gm;
 const PY_FORBIDDEN = /^(?:os|subprocess|socket|http|urllib|requests|httpx|aiohttp|pathlib|shutil|sqlite3)(?:\.|$)|(?:^|\.)(?:host|shell|adapter|adapters|store|io)(?:\.|$)/;
 
 function collectRegularFiles(root: string): string[] {
@@ -97,45 +93,28 @@ function collectRegularFiles(root: string): string[] {
   return out.sort();
 }
 
-function firstForbiddenCoreImport(relPath: string, source: string): string | null {
-  if (JS_TS_EXT.test(relPath)) {
-    for (const match of source.matchAll(JS_IMPORT_RE)) {
-      const spec = match[1] ?? match[2] ?? "";
-      if (JS_FORBIDDEN_NODE.test(spec) || JS_FORBIDDEN_LAYER.test(spec)) return spec;
-    }
-  } else if (relPath.endsWith(".rs")) {
-    for (const match of source.matchAll(RUST_USE_RE)) {
-      const spec = match[1]?.trim() ?? "";
-      if (RUST_FORBIDDEN.test(spec)) return spec;
-    }
-  } else if (relPath.endsWith(".go")) {
-    const importBlocks = source.match(/import\s+(?:\([\s\S]*?\)|"[^"]+")/g) ?? [];
-    for (const block of importBlocks) {
-      for (const match of block.matchAll(GO_IMPORT_RE)) {
-        const spec = match[1] ?? "";
-        if (GO_FORBIDDEN.test(spec)) return spec;
-      }
-    }
-  } else if (relPath.endsWith(".py")) {
-    for (const match of source.matchAll(PY_IMPORT_RE)) {
-      const targets = match[1] ? [match[1]] : (match[2] ?? "").split(",").map((s) => s.trim().split(/\s+/)[0] ?? "");
-      for (const spec of targets) {
-        if (spec && PY_FORBIDDEN.test(spec)) return spec;
-      }
-    }
-  }
-  return null;
-}
+const forbidden: Record<Language, readonly RegExp[]> = {
+  js: [JS_FORBIDDEN_NODE, JS_FORBIDDEN_LAYER],
+  rs: [RUST_FORBIDDEN],
+  go: [GO_FORBIDDEN],
+  py: [PY_FORBIDDEN],
+};
 
 /** Deterministic Fact: Core files in codeWritePaths must not import I/O or shell/adapter modules. */
 export function verifyCoreImportBoundary(workspace: string, codeWritePaths: readonly string[]): Result<void, string> {
-  for (const rel of codeWritePaths) {
+  const visited = new Set<string>();
+  for (const rel of new Set(codeWritePaths)) {
     for (const abs of collectRegularFiles(path.join(workspace, rel))) {
       const relPosix = path.relative(workspace, abs).replace(/\\/g, "/");
-      if (!CORE_FILE_PATTERN.test(relPosix)) continue;
-      const source = fs.readFileSync(abs, "utf8");
-      const forbidden = firstForbiddenCoreImport(relPosix, source);
-      if (forbidden) return err(`CORE_BOUNDARY_VIOLATION:${relPosix}:${forbidden}`);
+      if (visited.has(abs) || !CORE_FILE_PATTERN.test(relPosix)) continue;
+      const language = importLanguage(relPosix);
+      if (!language) continue;
+      visited.add(abs);
+      for (const spec of importSpecifiers(language, fs.readFileSync(abs, "utf8"))) {
+        if (forbidden[language].some(pattern => pattern.test(spec))) {
+          return err(`CORE_BOUNDARY_VIOLATION:${relPosix}:${spec}`);
+        }
+      }
     }
   }
   return ok(undefined);
