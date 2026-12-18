@@ -31,6 +31,7 @@ interface FilesFilterState {
 interface TabScrollPosition {
   top: number;
   graphs: Map<string, number>;
+  expanded: Map<string, boolean>;
 }
 
 interface FeedbackState {
@@ -199,7 +200,6 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
     const root = React.useRef<HTMLDivElement | null>(null);
     const focusIdentity = React.useRef<string | null>(null);
     const focusSelectedTab = React.useRef(false);
-    const historyOpen = React.useRef(false);
     const files = React.useRef<FilesFilterState>({ value: "", selection: null, expanded: new Map() });
     const tabPositions = React.useRef<Map<string, TabScrollPosition>>(new Map());
     const lastHtmlRef = React.useRef("");
@@ -242,7 +242,6 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       lastHtmlRef.current = initialHtml;
       setHtml(initialHtml);
       tabPositions.current.clear();
-      historyOpen.current = false;
       files.current = { value: "", selection: null, expanded: new Map() };
       focusIdentity.current = null;
       focusSelectedTab.current = false;
@@ -261,11 +260,13 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
             const key = el.dataset.scrollKey;
             if (key !== undefined) graphs.set(key, el.scrollLeft);
           }
-          tabPositions.current.set(visibleTab, { top: container.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.scrollTop ?? 0, graphs });
+          const expanded = new Map<string, boolean>();
+          for (const summary of container.querySelectorAll<HTMLElement>("details:not([data-wave-group]) > summary[data-focus-key]")) {
+            expanded.set(datasetKey(summary), summary.parentElement!.hasAttribute("open"));
+          }
+          tabPositions.current.set(visibleTab, { expanded, top: container.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.scrollTop ?? 0, graphs });
         }
         const active = document.activeElement;
-        const history = container?.querySelector<HTMLDetailsElement>(".workerHistory");
-        if (history) historyOpen.current = history.open;
         const input = container?.querySelector<HTMLInputElement>("input[data-file-filter]");
         if (input && container) captureFiles(container, files.current, input);
         focusIdentity.current = container && active instanceof HTMLElement && container.contains(active)
@@ -312,8 +313,14 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
           controller?.handleAction("close-guide");
         }, { signal: lifetime.signal });
       }
-      const history = container?.querySelector<HTMLDetailsElement>(".workerHistory");
-      if (history) history.open = historyOpen.current;
+      const selectedTab = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.dataset.tab;
+      const position = selectedTab !== undefined ? tabPositions.current.get(selectedTab) : undefined;
+      if (container && position) {
+        for (const summary of container.querySelectorAll<HTMLElement>("details:not([data-wave-group]) > summary[data-focus-key]")) {
+          const open = position.expanded.get(datasetKey(summary));
+          if (open !== undefined) summary.parentElement!.toggleAttribute("open", open);
+        }
+      }
       const input = container?.querySelector<HTMLInputElement>("input[data-file-filter]");
       if (input && container) {
         input.value = files.current.value;
@@ -336,8 +343,6 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       }
       focusIdentity.current = null;
       const body = container?.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])");
-      const selectedTab = selected?.dataset.tab;
-      const position = selectedTab !== undefined ? tabPositions.current.get(selectedTab) : undefined;
       if (body) body.scrollTop = position?.top ?? 0;
       if (position && container) {
         for (const el of container.querySelectorAll<HTMLElement>("[data-scroll-key]")) {

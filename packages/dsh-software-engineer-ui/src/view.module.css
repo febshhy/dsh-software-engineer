@@ -1141,12 +1141,14 @@
 }
 
 @media (pointer: coarse) {
+  .root { --se-target-fine: var(--se-target-coarse); }
   .commandChip,
   .guideTrigger,
   .iconButton,
   .retryButton,
   .tabButton,
   .accordionTrigger,
+  .gateButton, .scopeFileButton, .slotLink, .protocolList summary, .workerHistory summary,
   [data-wave-group] > summary,
   .artifactButton,
   .graphNode,
@@ -1292,20 +1294,31 @@
   overflow: hidden;
 }
 
-.protocolSummary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--se-space-2);
-  padding: var(--se-space-2) var(--se-space-3);
+.protocolList summary {
+  display: list-item;
   cursor: pointer;
-  list-style: none;
+  padding-block: var(--se-space-2);
+  min-height: var(--se-target-fine);
+}
+.protocolList summary:hover { background: var(--se-surface-hover); }
+.protocolList :is(summary, .protocolSvgWrap):focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -2px;
+}
+.protocolSummary .sectionMeta { margin-inline-start: var(--se-space-2); }
+.protocolSummary {
+  padding: var(--se-space-2) var(--se-space-3);
   font-size: 13px;
   font-weight: 600;
 }
 
-.protocolSummary::-webkit-details-marker {
-  display: none;
+.root { overflow-wrap: anywhere; }
+.body > *, .taskCard, .scopePaths { min-width: 0; }
+.artifactTop, .sectionHeader, .graphLegend, .protocolSourceRow { flex-wrap: wrap; }
+.stagePill, .commandChip, .guideTrigger { max-width: 100%; }
+@container se-operator-pane (max-width: 539px) {
+  .body, .stickyHeader, .panelCard, .graphCard, .protocolBody { padding-inline: var(--se-space-2); }
+  .protocolSummary .sectionMeta { display: block; margin: 0; }
 }
 
 .protocolBody {
@@ -1335,9 +1348,6 @@
 }
 
 .protocolMachine {
-  display: flex;
-  flex-direction: column;
-  gap: var(--se-space-1);
   padding: var(--se-space-2);
   border-radius: var(--se-radius-sm);
   border: 0.5px solid var(--se-border-subtle);

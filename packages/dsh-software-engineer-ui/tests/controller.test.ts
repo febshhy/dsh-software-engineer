@@ -1156,6 +1156,11 @@ test('WaitingSignOff renders protocol visualizer without injecting command butto
   assert.match(html, /Web\.Checkout/);
   assert.match(html, /Submitting/);
   assert.match(html, /<svg class="protocolSvg"/);
+  for (const kind of ['protocol', 'machine', 'domains', 'objects', 'sequence', 'trace']) {
+    assert.ok(html.includes(`data-focus-key="${kind}:`), kind);
+  }
+  assert.match(html, /<details open class="protocolMachine"><summary/);
+  assert.match(html, /class="protocolSvgWrap" tabindex="0"/);
   assert.match(html, /aria-label="Sequence diagram"[^]*?stroke-dasharray="4 4"[^]*?paymentPort\.live[^]*?<polygon/);
   assert.match(html, /aria-label="Web\.Checkout state diagram"[^]*?>Click\(Submit\)<\/text>/);
   assert.match(html, /aria-label="Domain dependencies"><g><title>Web → Orders<\/title>/);
@@ -1207,7 +1212,7 @@ test('renders invariant matrix, ADR digest, FR coverage bar, write-scope map, an
     });
     await flush();
     const html = c.renderHtml();
-    assert.match(html, /role="progressbar" aria-valuenow="67"/);
+    assert.match(html, /role="progressbar" aria-label="[^"]+" aria-valuenow="67"/);
     assert.match(html, /INV-1 v2 · PROVED/);
     assert.match(html, /ADR-001 · Use Event Sourcing/);
     assert.match(html, /src\/orders\.ts/);

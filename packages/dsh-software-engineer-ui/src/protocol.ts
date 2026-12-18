@@ -198,11 +198,11 @@ function renderStateDiagramSvg(sub: ParsedSubsystem, title = `${sub.name} state 
     const w = widths[i]!;
     return `<g class="protocolSvgNode"><title>${escapeHtml(state)}</title><rect x="${x - w / 2}" y="${cy - 15}" width="${w}" height="30" rx="15" /><text x="${x}" y="${cy + 4}" text-anchor="middle">${diagramLabel(state)}</text></g>`;
   });
-  return `<div class="protocolSvgWrap"><svg class="protocolSvg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${paths.join("")}<g class="protocolSvgNode">${labels.join("")}</g>${nodes.join("")}</svg></div>`;
+  return `<div class="protocolSvgWrap" tabindex="0" role="group" aria-label="${escapeHtml(title)}"><svg class="protocolSvg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${paths.join("")}<g class="protocolSvgNode">${labels.join("")}</g>${nodes.join("")}</svg></div>`;
 }
 
 // Only nested calls imply communication. Adjacent top-level traces are independent.
-function renderSequenceDiagram(steps: readonly ProtocolStep[], title: string, domains: string, objects: string): string {
+function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], title: string, domains: string, objects: string): string {
   const links: ProtocolTransition[] = [];
   const lanes = new Map<string, number>();
   const stack: { depth: number; name: string; owner: string }[] = [];
@@ -251,19 +251,19 @@ function renderSequenceDiagram(steps: readonly ProtocolStep[], title: string, do
     if (!transitions.length) return "";
     const states = [...new Set(transitions.flatMap(edge => [edge.from, edge.to]))];
     const svg = renderStateDiagramSvg({ name, states, transitions, errors: [] }, name);
-    return `<div class="protocolMachine"><div class="protocolMachineName">${escapeHtml(name)}</div>${svg}</div>`;
+    return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="${name === domains ? "domains" : "objects"}:${key}">${escapeHtml(name)}</summary>${svg}</details>`;
   };
   const domainLinks = links.map(({ from, to }) => ({ from: from.split(".")[0]!, to: to.split(".")[0]! }))
     .filter(edge => edge.from !== edge.to);
-  return graph(domains, domainLinks) + graph(objects, links) + `<div class="protocolMachine"><div class="protocolMachineName">${escapeHtml(title)}</div><div class="protocolSvgWrap"><svg class="protocolSvg" role="img" aria-label="${escapeHtml(title)}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${heads}${messages}</svg></div></div>`;
+  return graph(domains, domainLinks) + graph(objects, links) + `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="sequence:${key}">${escapeHtml(title)}</summary><div class="protocolSvgWrap" tabindex="0" role="group" aria-label="${escapeHtml(title)}"><svg class="protocolSvg" role="img" aria-label="${escapeHtml(title)}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${heads}${messages}</svg></div></details>`;
 }
 
-function renderSubsystemCard(sub: ParsedSubsystem): string {
+function renderSubsystemCard(sub: ParsedSubsystem, key: string): string {
   const diagramHtml = renderStateDiagramSvg(sub);
   const errorsHtml = sub.errors.length > 0
     ? `<div class="protocolErrors">${sub.errors.map((e) => `<span class="badge badgeDanger">Err: ${escapeHtml(e)}</span>`).join("")}</div>`
     : "";
-  return `<div class="protocolMachine"><div class="protocolMachineName">${escapeHtml(sub.name)}</div>${diagramHtml}${errorsHtml}</div>`;
+  return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="machine:${key}:${escapeHtml(sub.name)}">${escapeHtml(sub.name)}</summary>${diagramHtml}${errorsHtml}</details>`;
 }
 
 function renderProtocolStep(step: ProtocolStep): string {
@@ -285,24 +285,25 @@ export function renderProtocolVisualizer(
 ): string {
   if (protocols.length === 0) return "";
   const items = protocols.map((block, index) => {
+    const key = escapeHtml(JSON.stringify([block.sourcePath, block.label]));
     // Match the observer's input budget even for externally supplied snapshots.
     // Never draw a partial graph: missing edges could imply a different protocol.
     const limit = block.sourcePath.endsWith(".impl") ? 16_384 : 4_000;
     const parsed = block.text.length <= limit ? parseMessageProtocol(block.text) : undefined;
     if (!parsed?.subsystems.length || parsed.steps.length > 256) {
       const source = block.text.length > limit ? block.sourcePath : block.text;
-      return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary">${escapeHtml(block.label)}</summary><div class="protocolBody"><p>${escapeHtml(msg("protocolFallback"))}</p><pre class="protocolFlow">${escapeHtml(source)}</pre><button type="button" class="linkButton" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div></details>`;
+      return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}">${escapeHtml(block.label)}</summary><div class="protocolBody"><p>${escapeHtml(msg("protocolFallback"))}</p><pre class="protocolFlow">${escapeHtml(source)}</pre><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div></details>`;
     }
     const transitionCount = parsed.subsystems.reduce((sum, s) => sum + s.transitions.length, 0);
     const machines = parsed.subsystems.filter(s => s.states.length || s.errors.length);
     const machinesHtml = machines.length > 0
-      ? `<div class="protocolMachines">${machines.map(renderSubsystemCard).join("")}</div>`
+      ? `<div class="protocolMachines">${machines.map(sub => renderSubsystemCard(sub, key)).join("")}</div>`
       : "";
     const flowHtml = parsed.steps.length > 0
-      ? `<details><summary>${escapeHtml(msg("protocolTrace"))}</summary><ul class="protocolFlow">${parsed.steps.map(renderProtocolStep).join("")}</ul></details>`
+      ? `<details><summary data-focus-key="trace:${key}">${escapeHtml(msg("protocolTrace"))}</summary><ul class="protocolFlow">${parsed.steps.map(renderProtocolStep).join("")}</ul></details>`
       : "";
     const meta = msg("protocolMeta", { subsystems: parsed.subsystems.length, transitions: transitionCount });
-    return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="linkButton" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${machinesHtml}${renderSequenceDiagram(parsed.steps, msg("sequenceDiagram"), msg("domainLinks"), msg("objectLinks"))}${flowHtml}</div></details>`;
+    return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${machinesHtml}${renderSequenceDiagram(key, parsed.steps, msg("sequenceDiagram"), msg("domainLinks"), msg("objectLinks"))}${flowHtml}</div></details>`;
   }).join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-protocol-title"><div class="sectionHeader"><h3 id="${prefix}-protocol-title" class="sectionTitle">${escapeHtml(msg("protocolVisualizer"))}</h3><span class="sectionMeta">${protocols.length}</span></div><p class="graphHint">${escapeHtml(msg("protocolHint"))}</p><div class="protocolList">${items}</div></section>`;
 }

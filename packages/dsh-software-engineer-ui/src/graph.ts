@@ -144,7 +144,7 @@ export function renderPipelineGraph(
         ? `<div class="inspectorRow"><span class="inspectorLabel">${escapeHtml(msg("bandArtifacts"))} (${waveArtifacts.length})</span><div class="inspectorArtifacts">${waveArtifacts.map((a) => {
             const updated = snap.lastSignOffRewindAtMs !== undefined && a.mtimeMs !== undefined && a.mtimeMs > snap.lastSignOffRewindAtMs;
             const updatedTag = updated ? `<span class="badge badgeActive" data-updated-since-signoff="true">${escapeHtml(msg("updatedSinceSignOff"))}</span>` : "";
-            return `<button type="button" class="artifactButton" data-action="open-artifact" data-path="${escapeHtml(a.path)}"${a.exists ? "" : " disabled"}><div class="artifactTop"><span class="artifactLabel">${escapeHtml(a.label)}</span><span class="artifactTags">${updatedTag}<span class="kindTag">${escapeHtml(a.kind)}</span></span></div><code class="artifactPath" title="${escapeHtml(a.path)}">${escapeHtml(a.path)}</code></button>`;
+            return `<button type="button" class="artifactButton" data-action="open-artifact" data-path="${escapeHtml(a.path)}"${a.exists ? "" : " disabled"}><div class="artifactTop"><span class="artifactLabel">${escapeHtml(a.label)}</span>${a.exists ? "" : `<span class="sectionMeta">${escapeHtml(msg("unavailable"))}</span>`}<span class="artifactTags">${updatedTag}<span class="kindTag">${escapeHtml(a.kind)}</span></span></div><code class="artifactPath" title="${escapeHtml(a.path)}">${escapeHtml(a.path)}</code></button>`;
           }).join("")}</div></div>`
         : "";
       const attemptsBlock = info.bandAttempts.length > 0
