@@ -290,17 +290,18 @@ function computeLayeredLayout(
   const layers: number[][] = Array.from({ length: maxRank + 1 }, () => []);
   for (let i = 0; i < n; i++) layers[rank[i]!]!.push(i);
   const rowOf = new Array<number>(n).fill(0);
-  for (let r = 0; r <= maxRank; r++) {
-    const layer = layers[r]!;
-    if (r > 0 && layer.length > 1) {
-      layer.sort((a, b) => {
-        const pa = dagPreds[a]!, pb = dagPreds[b]!;
-        const avgA = pa.length ? pa.reduce((s, p) => s + rowOf[p]!, 0) / pa.length : a;
-        const avgB = pb.length ? pb.reduce((s, p) => s + rowOf[p]!, 0) / pb.length : b;
-        return avgA !== avgB ? avgA - avgB : a - b;
-      });
-    }
+  const sortLayer = (layer: number[], nbrs: number[][]) => {
+    if (layer.length > 1) layer.sort((a, b) => {
+      const na = nbrs[a]!, nb = nbrs[b]!;
+      const avgA = na.length ? na.reduce((s, p) => s + rowOf[p]!, 0) / na.length : rowOf[a]!;
+      const avgB = nb.length ? nb.reduce((s, p) => s + rowOf[p]!, 0) / nb.length : rowOf[b]!;
+      return avgA !== avgB ? avgA - avgB : a - b;
+    });
     layer.forEach((idx, row) => { rowOf[idx] = row; });
+  };
+  for (let pass = 0; pass < 2; pass++) {
+    for (let r = 0; r <= maxRank; r++) sortLayer(layers[r]!, dagPreds);
+    for (let r = maxRank; r >= 0; r--) sortLayer(layers[r]!, dagSuccs);
   }
 
   const nodeH = mode === "relation" ? 40 : 34;
@@ -486,12 +487,8 @@ function renderDirectedGraphSvg(labels: readonly string[], transitions: readonly
     edgeSpecs.push({ edge, d, head, labelX: mid.x, labelY: mid.y });
   });
 
-  const padX = 16;
-  const padY = 16;
-  const shiftX = padX - minX;
-  const shiftY = padY - minY;
-  const width = Math.ceil(maxX - minX + padX * 2);
-  const height = Math.ceil(maxY - minY + padY * 2);
+  const padX = 16, padY = 16, shiftX = padX - minX, shiftY = padY - minY;
+  const width = Math.ceil(maxX - minX + padX * 2), height = Math.ceil(maxY - minY + padY * 2);
 
   // Translate SVG paths by wrapping in a single root transform? No — translate coordinates directly
   // so the first element inside <svg> is immediately <g><title>...</title> for clean markup.
@@ -511,17 +508,18 @@ function renderDirectedGraphSvg(labels: readonly string[], transitions: readonly
       return `${round1(Number(px) + shiftX)},${round1(Number(py) + shiftY)}`;
     }).join(" ");
 
-  const paths: string[] = [];
-  const edgeLabels: string[] = [];
+  const paths: string[] = [], edgeLabels: string[] = [], placedLabels: { x: number; y: number; w: number }[] = [];
   for (const spec of edgeSpecs) {
-    const { from, to, trigger, isBack } = spec.edge;
-    const loop = from === to;
-    const edgeMod = loop ? " protocolEdgeSelf" : isBack ? " protocolEdgeBack" : "";
-    const headMod = loop ? " protocolEdgeHeadSelf" : isBack ? " protocolEdgeHeadBack" : "";
+    const { from, to, trigger, isBack } = spec.edge, loop = from === to;
+    const edgeMod = loop ? " protocolEdgeSelf" : isBack ? " protocolEdgeBack" : "", headMod = loop ? " protocolEdgeHeadSelf" : isBack ? " protocolEdgeHeadBack" : "";
     const description = `${labels[from]} → ${labels[to]}${trigger ? `: ${trigger}` : ""}`;
     paths.push(`<g><title>${escapeHtml(description)}</title><path class="protocolEdge${edgeMod}" d="${translatePath(spec.d)}" fill="none" stroke-linejoin="round" stroke-linecap="round" /><polygon class="protocolEdgeHead${headMod}" points="${translatePoints(spec.head)}" /></g>`);
     if (trigger) {
-      edgeLabels.push(renderEdgeLabelPill(spec.labelX + shiftX, spec.labelY + shiftY, trigger));
+      const lx = spec.labelX + shiftX, lw = Math.min(200, textWidth(trigger, 24));
+      let ly = spec.labelY + shiftY;
+      for (let t = 0; t < 4 && placedLabels.some((p) => Math.abs(p.x - lx) < (p.w + lw) / 2 + 4 && Math.abs(p.y - ly) < 19); t++) ly += t % 2 === 0 ? -20 * (Math.floor(t / 2) + 1) : 20 * (Math.floor(t / 2) + 1);
+      placedLabels.push({ x: lx, y: ly, w: lw });
+      edgeLabels.push(renderEdgeLabelPill(lx, ly, trigger));
     }
   }
 
