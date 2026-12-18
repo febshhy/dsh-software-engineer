@@ -162,7 +162,33 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
   const bundledSkills = loadBundledSkills(path.join(rootDir, "skills"), name);
   const stopSteers = new Map<string, { turn: number; count: number }>();
   const pollTimes = new Map<string, Map<string, number>>();
-  const idleTurnCommands = new Map<string, { turn: number; command: IdleTurnCommand }>();
+function idleCommandDirective(command: IdleTurnCommand, worktreeStage: string): UserMessageLike | null {
+  if (command === "context") {
+    return notice(
+      "CONTEXT command boundary (strictly enforced)",
+      "Your ONLY permitted output in this turn is creating or updating `.wave/<slug>/.context` (if no `<slug>` followed `CONTEXT`, derive a short kebab-case `<slug>` from the workspace or topic). Treat any `## DELIVERABLES`, architecture, invariants, or failure modes in the user message as specification inputs to record inside `.wave/<slug>/.context` — do NOT implement code, create source/build files, run builds, call `workflow_transition`, or spawn subagents. Write ONLY `.wave/<slug>/.context`, report its path, and stop immediately."
+    );
+  }
+  if (command === "impl" && worktreeStage === "trigger") return null;
+  if (command === "execute") {
+    return notice(
+      "EXECUTE command boundary (strictly enforced)",
+      "Activate the workflow via `workflow_transition(tag:\"StartPipeline\", slotDir:\".wave/<slug>\", verificationTier:...)` before any research, file edits, or subagent dispatch. Stop after `StartPipeline` succeeds and wait for Coordinator instructions."
+    );
+  }
+  if (command === "impl") {
+    return notice(
+      "IMPL command boundary (strictly enforced)",
+      "Activate the workflow via `workflow_transition(tag:\"StartImplUnit\", ...)` before editing files or spawning subagents."
+    );
+  }
+  return notice(
+    "MIGRATION_MAP command boundary (strictly enforced)",
+    "Activate the workflow via `workflow_transition(tag:\"StartMigration\", ...)` before editing files or spawning subagents."
+  );
+}
+
+  const idleTurnCommands = new Map<string, { turn: number; command: IdleTurnCommand; injected: boolean }>();
 
   ctx.inject(["systemPrompt"], promptCtx => {
     const idlePrompt = canonicalPrompt.idleForStage(worktreeStage);
@@ -270,18 +296,26 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         const access = host.access(payload.agent);
         const isRoot = access?.isRoot === true;
         if (!active(access)) {
+          let directive: UserMessageLike | null = null;
           if (isRoot) {
             const turnKind = classifyIdleTurnCommand(payload.messages);
             if (turnKind !== null && turnKind !== "other") {
+              const prev = idleTurnCommands.get(payload.agent.id);
+              const alreadyInjected = prev?.turn === payload.turn && prev.command === turnKind && prev.injected;
+              if (!alreadyInjected) directive = idleCommandDirective(turnKind, worktreeStage);
               if (!idleTurnCommands.has(payload.agent.id) && idleTurnCommands.size >= 256) {
                 idleTurnCommands.delete(idleTurnCommands.keys().next().value!);
               }
-              idleTurnCommands.set(payload.agent.id, { turn: payload.turn, command: turnKind });
+              idleTurnCommands.set(payload.agent.id, { turn: payload.turn, command: turnKind, injected: true });
             } else if (turnKind === "other" || idleTurnCommands.get(payload.agent.id)?.turn !== payload.turn) {
               idleTurnCommands.delete(payload.agent.id);
             }
           }
-          return next();
+          const decision = await next();
+          if (directive && decision.kind === "enter") {
+            return { ...decision, messages: [...decision.messages, directive] };
+          }
+          return decision;
         }
         idleTurnCommands.delete(payload.agent.id);
         const modeViolation = normalExecutionViolation(payload.modelSelection);

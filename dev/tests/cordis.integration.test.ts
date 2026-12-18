@@ -977,3 +977,65 @@ test("Idle CONTEXT, EXECUTE, IMPL, and MIGRATION_MAP turns enforce pre-activatio
     }
   });
 });
+
+test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, execs, and subagents outside .wave/<slug>/.context", async () => {
+  await withTempGitRepo("dsh-int-agy-context-", async (ws) => {
+    const h = await mountCordisHarness({ ws, config: { worktreeStage: "trigger" } });
+    try {
+      const root = h.registerRoot("root-agy-context");
+      const sel = { provider: "antigravity", model: "gemini-4-neon", reasoningEffort: "medium" };
+
+      const preStep1 = await h.dispatchPreStep({
+        agent: root.agent,
+        messages: [
+          { id: "sys-1", role: "user", content: [{ type: "text", text: "<system-reminder>\nWorkspace info\n</system-reminder>" }], source: { kind: "system-reminder" } },
+          { id: "time-1", role: "user", content: [{ type: "text", text: "Time sampled: 2026-12-18" }], source: { kind: "time-context" } },
+          { id: "u1", role: "user", content: [{ type: "text", text: "CONTEXT \n## DOMAIN\nLinux 802.11 telemetry\n## DELIVERABLES\nWorking CLI" }], source: { kind: "user" } },
+        ],
+        turn: 1,
+        step: 1,
+        signal: h.sig,
+        modelSelection: sel,
+      });
+      assert.equal(preStep1.kind, "enter");
+      const injected = preStep1.messages?.filter(m => m.source?.kind === "dsh-software-engineer-guard") ?? [];
+      assert.equal(injected.length, 1);
+      const directiveText = typeof injected[0]?.content[0]?.text === "string" ? injected[0].content[0].text : "";
+      assert.match(directiveText, /ONLY permitted output in this turn is creating or updating `\.wave\/<slug>\/\.context`/);
+
+      // Second step in the same turn does not duplicate the injected directive
+      const preStep2 = await h.dispatchPreStep({
+        agent: root.agent,
+        messages: preStep1.messages ?? [],
+        turn: 1,
+        step: 2,
+        signal: h.sig,
+        modelSelection: sel,
+      });
+      assert.equal(preStep2.messages?.filter(m => m.source?.kind === "dsh-software-engineer-guard").length, 1);
+
+      // agy_tool write_file outside .wave/<slug>/.context is denied
+      assert.match(
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: "Makefile", Content: "all:\n" } }, agent: root.agent })?.reason ?? "",
+        /only writes \.wave\/<slot>\/\.context/
+      );
+      // agy_tool run_command building code is denied
+      assert.match(
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "run_command", input: { CommandLine: "odin build src -out:wifi-scan" } }, agent: root.agent })?.reason ?? "",
+        /Worktree stage 'context'|read-only/i
+      );
+      // agy_tool invoke_subagent is denied
+      assert.match(
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "invoke_subagent", input: { TypeName: "self", Role: "Builder", Prompt: "build" } }, agent: root.agent })?.reason ?? "",
+        /CONTEXT only prepares \.wave\/<slot>\/\.context directly/
+      );
+      // agy_tool write_file to .wave/wifi-scan/.context is allowed
+      assert.equal(
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: "CURRENT_NAME: wifi-scan\n" } }, agent: root.agent }),
+        undefined
+      );
+    } finally {
+      await h.dispose();
+    }
+  });
+});

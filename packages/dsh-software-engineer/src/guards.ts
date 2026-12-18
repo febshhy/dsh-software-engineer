@@ -523,26 +523,22 @@ export function normalizeToolExecution(
         isExistingFile: false,
       };
     }
-    case "bash": {
-      const command = asStringField(args, "command") ?? "";
-      return {
-        sessionId,
-        operation: "exec",
-        targetPath: asStringField(args, "workdir") ?? "",
-        command,
-        isExistingFile: false,
-      };
+    case "agy_tool": {
+      const innerTool = asStringField(args, "tool"), innerInput = args.input;
+      if (!innerTool || typeof innerInput !== "object" || innerInput === null || Array.isArray(innerInput)) return null;
+      return normalizeToolExecution({ ...exec, name: innerTool, arguments: innerInput as Readonly<Record<string, unknown>> }, fileExists, lookupElapsedPollMs, sessionId);
     }
+    case "run_command":
+    case "execute_command":
+    case "bash":
+      return { sessionId, operation: "exec", targetPath: asStringField(args, "workdir") ?? asStringField(args, "Cwd") ?? "", command: asStringField(args, "command") ?? asStringField(args, "CommandLine") ?? "", isExistingFile: false };
     case "read":
-    case "read_image": {
-      const filePath = asStringField(args, "file_path");
-      if (!filePath) return null;
-      return {
-        sessionId,
-        operation: "read",
-        targetPath: filePath,
-        isExistingFile: true,
-      };
+    case "read_image":
+    case "read_file":
+    case "view_file":
+    case "open_file": {
+      const filePath = asStringField(args, "file_path") ?? asStringField(args, "Path") ?? asStringField(args, "AbsolutePath");
+      return filePath ? { sessionId, operation: "read", targetPath: filePath, isExistingFile: true } : null;
     }
     case "glob":
     case "grep": {
@@ -571,10 +567,13 @@ export function normalizeToolExecution(
         isExistingFile: true,
       };
     }
-    case "write": {
-      const filePath = asStringField(args, "file_path");
+    case "write":
+    case "write_file":
+    case "write_to_file":
+    case "create_file": {
+      const filePath = asStringField(args, "file_path") ?? asStringField(args, "Path") ?? asStringField(args, "TargetFile");
       if (!filePath) return null;
-      const content = asStringField(args, "content");
+      const content = asStringField(args, "content") ?? asStringField(args, "Content") ?? asStringField(args, "CodeContent");
       return {
         sessionId,
         operation: "write",
@@ -583,10 +582,13 @@ export function normalizeToolExecution(
         isExistingFile: fileExists(filePath),
       };
     }
-    case "edit": {
-      const filePath = asStringField(args, "file_path");
+    case "edit":
+    case "edit_file":
+    case "replace_file_content":
+    case "multi_replace_file_content": {
+      const filePath = asStringField(args, "file_path") ?? asStringField(args, "Path") ?? asStringField(args, "TargetFile");
       if (!filePath) return null;
-      const newStr = asStringField(args, "new_string") ?? "";
+      const newStr = asStringField(args, "new_string") ?? asStringField(args, "Replacement") ?? asStringField(args, "ReplacementContent") ?? "";
       return {
         sessionId,
         operation: "write",
@@ -595,22 +597,37 @@ export function normalizeToolExecution(
         isExistingFile: fileExists(filePath),
       };
     }
+    case "delete_file": {
+      const filePath = asStringField(args, "file_path") ?? asStringField(args, "Path");
+      if (!filePath) return null;
+      return { sessionId, operation: "delete", targetPath: filePath, isExistingFile: fileExists(filePath) };
+    }
     default:
       return null;
   }
 }
 
 const IDLE_READ_ONLY_TRANSITION_TAGS = new Set<string>(["GetRun", "ReadGraph", "ReadHandoff"]);
-const IDLE_DELEGATION_TOOLS = new Set<string>(["subagent", "subagent_fork", "workflow", "run_code"]);
+const IDLE_DELEGATION_TOOLS = new Set<string>(["subagent", "subagent_fork", "workflow", "run_code", "invoke_subagent", "swarm", "run_workflow"]);
+
+function isIdleDelegationTool(toolName: string, args: Readonly<Record<string, unknown>>): boolean {
+  if (IDLE_DELEGATION_TOOLS.has(toolName)) return true;
+  if (toolName === "agy_tool") {
+    const inner = asStringField(args, "tool");
+    return inner !== null && IDLE_DELEGATION_TOOLS.has(inner);
+  }
+  return false;
+}
 
 export function classifyIdleTurnCommand(messages: readonly UserMessageLike[]): IdleTurnCommand | "other" | null {
   const parts: string[] = [];
   for (const message of messages) {
-    if (message.source?.kind === "dsh-software-engineer-guard") continue;
+    if (message.source?.kind === "dsh-software-engineer-guard" || message.source?.kind === "time-context") continue;
     for (const block of message.content) {
-      if (block.type === "text" && typeof block.text === "string") {
-        parts.push(block.text);
-      }
+      if (block.type !== "text" || typeof block.text !== "string") continue;
+      const t = block.text.trim();
+      if (!t || t.startsWith("<system-reminder>")) continue;
+      parts.push(t);
     }
   }
   const trimmed = parts.join("\n").trim();
@@ -647,7 +664,7 @@ function evaluateIdleCommandGuard(
         };
       }
     }
-    if (IDLE_DELEGATION_TOOLS.has(snapshot.toolName)) {
+    if (isIdleDelegationTool(snapshot.toolName, snapshot.args)) {
       return {
         kind: "deny",
         reason: "CONTEXT only prepares .wave/<slot>/.context directly; do not spawn subagents, workflows, or code runners.",
@@ -685,7 +702,7 @@ function evaluateIdleCommandGuard(
         };
       }
     }
-    if (IDLE_DELEGATION_TOOLS.has(snapshot.toolName)) {
+    if (isIdleDelegationTool(snapshot.toolName, snapshot.args)) {
       return {
         kind: "deny",
         reason: `${label} must call ${expectedTag} first; do not spawn subagents, workflows, or code runners before activation.`,

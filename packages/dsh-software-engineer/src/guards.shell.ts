@@ -438,7 +438,7 @@ export function evaluateExecCommand(
           scrubbed
         );
       const idleShellMutation =
-        /(?:^|[^\w.-])(?:rm|mv|cp|touch|mkdir|rmdir|unlink|truncate|ln|tee|chmod|chown|sed\s+-i)\b|>/.test(
+        /(?:^|[^\w.-])(?:rm|mv|cp|touch|mkdir|rmdir|unlink|truncate|ln|tee|chmod|chown|sed\s+-i|make)\b|>|(?:^|[^\w.-])(?:odin|cargo|go)\s+(?:build|run|test|install)\b|(?:^|[^\w.-])(?:npm|pnpm|yarn)\s+(?:install|add|build)\b/.test(
           scrubbed.replace(/\b2>(?:&1|\/dev\/null)(?=$|[\s|;&])/g, "")
         );
       if (idleGitMutation || idleShellMutation) {
