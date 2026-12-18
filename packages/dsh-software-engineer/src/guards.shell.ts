@@ -1,4 +1,5 @@
 import { cleanupTarget } from "./core.config.js";
+import { parseLiteralCommand } from "./guards.literal.js";
 import {
   HANDOFF_FILE_PATTERN,
   MIGRATION_GATES,
@@ -97,24 +98,6 @@ export function evaluateReservedToolMutationPure(
     : { kind: "allow" };
 }
 
-function literalCommand(command: string): string[] | null {
-  if (!command || /[\r\n\0]/.test(command)) return null;
-  const token = /(?:[A-Za-z0-9_./:+,=@%-]+|'[^']*'|"[^"\\`$!]*")(?=[ \t]|$)/y;
-  const words: string[] = [];
-  for (let offset = 0; offset < command.length; ) {
-    if (command[offset] === " " || command[offset] === "\t") {
-      offset++;
-      continue;
-    }
-    token.lastIndex = offset;
-    const word = token.exec(command)?.[0];
-    if (!word) return null;
-    words.push(word.startsWith("'") || word.startsWith('"') ? word.slice(1, -1) : word);
-    offset = token.lastIndex;
-  }
-  return words.length > 0 ? words : null;
-}
-
 export function exactShellPath(raw: string, oracle: PathOraclePort): string | null {
   const local = raw.startsWith("./") ? raw.slice(2) : raw;
   if (!local || local.startsWith("-") || /[\\:*?\[\]{}$`<>|;&\u0000-\u001f]/.test(local) || local.trim() !== local) {
@@ -147,7 +130,7 @@ export function migrationAllows(
 
 function allowMigrationCommand(
   state: Extract<ActiveState, { tag: "Migration" }>,
-  words: string[],
+  words: readonly string[],
   oracle: PathOraclePort
 ): boolean {
   const [program, ...args] = words;
@@ -204,7 +187,7 @@ function allowMigrationCommand(
   return false;
 }
 
-function readOnlyCoordinatorCommand(words: string[]): boolean {
+function readOnlyCoordinatorCommand(words: readonly string[]): boolean {
   const [program, verb, ...args] = words;
   if (program === "git") {
     return (
@@ -216,7 +199,7 @@ function readOnlyCoordinatorCommand(words: string[]): boolean {
   return (program === "pwd" && !verb) || (program === "true" && !verb);
 }
 
-function migrationProbe(words: string[]): boolean {
+function migrationProbe(words: readonly string[]): boolean {
   if (readOnlyCoordinatorCommand(words)) return true;
   const [program, verb, third] = words;
   if (program === "cargo") return verb === "test" || verb === "audit" || verb === "clippy";
@@ -435,7 +418,8 @@ export function evaluateExecCommand(
   }
   if (!isActive(state)) {
     if (state.tag === "Idle" && config?.worktreeStage === "context") {
-      const idleWords = literalCommand(cmd);
+      const idle = parseLiteralCommand(call.command ?? "");
+      const idleWords = idle.ok && idle.value.stderr === "inherit" ? idle.value.words : null;
       if (idleWords?.[0] === "mkdir" && idleWords[1] === "-p") {
         const paths = withoutOptionSeparator(idleWords.slice(2));
         if (
@@ -476,7 +460,8 @@ export function evaluateExecCommand(
     call.targetPath === "./" ||
     (oracle.workspaceRoot !== undefined &&
       call.targetPath.replace(/\/+$/, "") === oracle.workspaceRoot.replace(/\/+$/, ""));
-  const words = literalCommand(cmd);
+  const parsed = parseLiteralCommand(call.command ?? "");
+  const words = parsed.ok && parsed.value.stderr === "inherit" ? parsed.value.words : null;
   const slot = state.tag === "Impl" || state.tag === "Migration" ? terminalSlot(state) : null;
   if (coordinator && atRoot && slot && words?.[0] === "rm" && words[1] === "-rf") {
     const operands = withoutOptionSeparator(words.slice(2));
@@ -614,7 +599,7 @@ export function evaluateExecCommand(
     };
   }
 
-  const probe = words ?? literalCommand(cmd.replace(/[ \t]+2>(?:&1|\/dev\/null)$/, ""));
+  const probe = parsed.ok ? parsed.value.words : null;
   if (state.tag === "Migration" && (!atRoot || !probe || !migrationProbe(probe))) {
     return {
       kind: "deny",
