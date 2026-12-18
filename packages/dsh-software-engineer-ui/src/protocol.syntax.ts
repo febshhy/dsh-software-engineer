@@ -1,0 +1,1 @@
+../../dsh-software-engineer/src/core.protocol.ts
