@@ -19,7 +19,7 @@ export interface ParsedSubsystem {
   readonly errors: readonly string[];
 }
 
-export type ProtocolStepKind = "node" | "input" | "transition" | "error" | "effect" | "port" | "view" | "sub";
+export type ProtocolStepKind = "node" | "input" | "transition" | "error" | "effect" | "port" | "return" | "view" | "sub";
 
 export interface ProtocolStep {
   readonly depth: number;
@@ -59,171 +59,61 @@ function getOrCreateSubsystem(map: Map<string, MutableSubsystem>, name: string):
 export function parseMessageProtocol(text: string): ParsedProtocol {
   const subsystems = new Map<string, MutableSubsystem>();
   const steps: ProtocolStep[] = [];
-  const scopeStack: Array<{ depth: number; subsystem: string; trigger?: string }> = [];
-
-  const currentScope = () => scopeStack[scopeStack.length - 1];
-
-  const lines = text.split(/\r?\n/);
-  for (const rawLine of lines) {
-    if (!rawLine.trim()) continue;
-    const indentMatch = rawLine.match(/^(\s*)/);
-    const indent = indentMatch?.[1]?.length ?? 0;
-    const depth = Math.floor(indent / 2);
-
-    while (scopeStack.length > 0 && scopeStack[scopeStack.length - 1]!.depth > depth) {
-      scopeStack.pop();
-    }
-
-    const cleaned = rawLine.trim().replace(/^→\s*/, "");
-    if (!cleaned) continue;
-
-    // 1. Subsystem boundary: [Subsystem.Node] ...
-    const nodeMatch = cleaned.match(/^\[([A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+)\](.*)$/);
-    if (nodeMatch) {
-      const subName = nodeMatch[1]!;
-      const rest = (nodeMatch[2] ?? "").trim();
-      const sub = getOrCreateSubsystem(subsystems, subName);
-      if (currentScope()?.depth === depth) scopeStack.pop();
-      scopeStack.push({ depth, subsystem: subName });
-      steps.push({ depth, kind: "node", subsystem: subName, label: `[${subName}]` });
-
-      if (rest) {
-        const stateMatch = rest.match(/^State:\s*(.+)$/);
-        if (stateMatch) {
-          addUnique(sub.states, stateMatch[1]!);
-          steps.push({ depth: depth + 1, kind: "transition", subsystem: subName, label: `State: ${stateMatch[1]!.trim()}` });
-          continue;
-        }
-        // Inline chain like: In: Submit -> Err: EmptyOrder  OR  In: Reserve -> Available -> Reserved
-        const segments = rest.split(/\s*->\s*/).map((s) => s.trim()).filter(Boolean);
-        let activeTrigger: string | undefined;
-        for (let i = 0; i < segments.length; i += 1) {
-          const seg = segments[i]!;
-          if (seg.startsWith("In:") || seg.startsWith("Query:")) {
-            activeTrigger = seg.replace(/^(?:In|Query):\s*/, "").trim();
-            scopeStack[scopeStack.length - 1]!.trigger = activeTrigger;
-            steps.push({ depth: depth + 1, kind: "input", subsystem: subName, label: seg });
-          } else if (seg.startsWith("Err:")) {
-            const reason = seg.replace(/^Err:\s*/, "").trim();
-            addUnique(sub.errors, reason);
-            steps.push({ depth: depth + 1, kind: "error", subsystem: subName, label: seg });
-          } else if (!rest.startsWith("Query:") && i + 1 < segments.length && !segments[i + 1]!.startsWith("Err:") && !segments[i + 1]!.startsWith("Fx")) {
-            const from = seg;
-            const to = segments[i + 1]!;
-            addUnique(sub.states, from);
-            addUnique(sub.states, to);
-            sub.transitions.push({ from, to, ...(activeTrigger ? { trigger: activeTrigger } : {}) });
-            steps.push({ depth: depth + 1, kind: "transition", subsystem: subName, from, to, label: `${from} → ${to}` });
-            i += 1;
-          } else {
-            steps.push({ depth: depth + 1, kind: "port", subsystem: subName, label: seg });
-          }
-        }
+  // A child attaches to the tail of an inline chain, not its first address.
+  const stack: { indent: number; depth: number; subsystem: MutableSubsystem; trigger: string }[] = [];
+  const port = /^[a-z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$/;
+  const bare = (value: string) => value.replace(/(?: \([^()]*\))+$/, "").trim();
+  const plain = (value: string) => !/^(?:\[|(?:In|State|Query|View|Sub|Err|Fx(?:\([^)]*\))?)\s*:)/.test(value) && !port.test(bare(value));
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const indent = line.length - line.trimStart().length;
+    while (stack.length && stack.at(-1)!.indent >= indent) stack.pop();
+    const parent = stack.at(-1);
+    let depth = parent?.depth ?? 0;
+    let sub = parent?.subsystem;
+    let trigger = parent?.trigger ?? "";
+    const parts = line.trim().replace(/^→\s*/, "").split(/\s+->\s+/);
+    for (let i = 0; i < parts.length; i++) {
+      let label = parts[i]!;
+      const address = /^\[([\w.-]+\.[\w.-]+)\]\s*(.*)$/.exec(label);
+      if (address) {
+        sub = getOrCreateSubsystem(subsystems, address[1]!);
+        trigger = "";
+        steps.push({ depth: depth++, subsystem: sub.name, kind: "node", label: `[${sub.name}]` });
+        label = address[2]!;
       }
-      continue;
-    }
-
-    const activeSubName = currentScope()?.subsystem;
-    const activeSub = activeSubName ? getOrCreateSubsystem(subsystems, activeSubName) : undefined;
-
-    // 2. View / Sub
-    if (cleaned.startsWith("View:")) {
-      steps.push({ depth, kind: "view", ...(activeSubName ? { subsystem: activeSubName } : {}), label: cleaned });
-      continue;
-    }
-    if (cleaned.startsWith("Sub:")) {
-      steps.push({ depth, kind: "sub", ...(activeSubName ? { subsystem: activeSubName } : {}), label: cleaned });
-      continue;
-    }
-
-    // 3. In: Request | Fact
-    if (cleaned.startsWith("In:") || cleaned.startsWith("Query:")) {
-      const trigger = cleaned.replace(/^(?:In|Query):\s*/, "").trim();
-      if (currentScope()) currentScope()!.trigger = trigger;
-      steps.push({ depth, kind: "input", ...(activeSubName ? { subsystem: activeSubName } : {}), label: cleaned });
-      continue;
-    }
-
-    // 4. Err: Reason
-    if (cleaned.startsWith("Err:")) {
-      const reason = cleaned.replace(/^Err:\s*/, "").trim();
-      if (activeSub) addUnique(activeSub.errors, reason);
-      steps.push({ depth, kind: "error", ...(activeSubName ? { subsystem: activeSubName } : {}), label: cleaned });
-      continue;
-    }
-
-    // 5. Fx(key?): Intent [-> port | [Other.Node] ...]
-    const fxMatch = cleaned.match(/^Fx(?:\(([^)]+)\))?:\s*(.+)$/);
-    if (fxMatch) {
-      const key = fxMatch[1]?.trim();
-      const body = fxMatch[2]!.trim();
-      const parts = body.split(/\s*->\s*/).map((s) => s.trim()).filter(Boolean);
-      const intent = parts[0] ?? body;
-      steps.push({
-        depth,
-        kind: "effect",
-        ...(activeSubName ? { subsystem: activeSubName } : {}),
-        ...(key ? { key } : {}),
-        label: key ? `Fx(${key}): ${intent}` : `Fx: ${intent}`,
-      });
-      for (let i = 1; i < parts.length; i += 1) {
-        const hop = parts[i]!;
-        const hopNode = hop.match(/^\[([A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+)\](.*)$/);
-        if (hopNode) {
-          const targetName = hopNode[1]!;
-          const targetSub = getOrCreateSubsystem(subsystems, targetName);
-          scopeStack.push({ depth: depth + 1, subsystem: targetName });
-          const hopRest = (hopNode[2] ?? "").trim();
-          steps.push({ depth: depth + 1, kind: "node", subsystem: targetName, label: `[${targetName}]${hopRest ? ` ${hopRest}` : ""}` });
-          if (i + 2 < parts.length && !parts[i + 1]!.startsWith("Err:")) {
-            const from = parts[i + 1]!;
-            const to = parts[i + 2]!;
-            addUnique(targetSub.states, from);
-            addUnique(targetSub.states, to);
-            targetSub.transitions.push({ from, to, ...(hopRest ? { trigger: hopRest.replace(/^In:\s*/, "") } : {}) });
-            steps.push({ depth: depth + 2, kind: "transition", subsystem: targetName, from, to, label: `${from} → ${to}` });
-            i += 2;
-          }
-        } else {
-          steps.push({ depth: depth + 1, kind: "port", ...(activeSubName ? { subsystem: activeSubName } : {}), label: hop });
-        }
+      if (!sub || !label) continue;
+      const base = { depth: depth++, subsystem: sub.name, label };
+      const fx = /^Fx(?:\(([^)]+)\))?\s*:/.exec(label);
+      const next = parts[i + 1];
+      if (/^State\s*:/.test(label)) {
+        addUnique(sub.states, bare(label.replace(/^State\s*:\s*/, "")));
+        steps.push({ ...base, kind: "transition" });
+      } else if (/^(In|Query)\s*:/.test(label)) {
+        trigger = bare(label.replace(/^(In|Query)\s*:\s*/, ""));
+        steps.push({ ...base, kind: "input" });
+      } else if (/^Err\s*:/.test(label)) {
+        addUnique(sub.errors, label.replace(/^Err\s*:\s*/, ""));
+        steps.push({ ...base, kind: "error" });
+      } else if (fx) {
+        steps.push({ ...base, kind: "effect", ...(fx[1] ? { key: fx[1] } : {}) });
+      } else if (/^(View|Sub)\s*:/.test(label)) {
+        steps.push({ ...base, kind: label.startsWith("View") ? "view" : "sub" });
+      } else if (next && plain(label) && plain(next)) {
+        const from = bare(label);
+        const to = bare(next);
+        addUnique(sub.states, from);
+        addUnique(sub.states, to);
+        sub.transitions.push({ from, to, ...(trigger ? { trigger } : {}) });
+        steps.push({ ...base, kind: "transition", from, to, label: `${label} → ${next}` });
+        i++;
+      } else {
+        steps.push({ ...base, kind: port.test(bare(label)) ? "port" : "return" });
       }
-      continue;
     }
-
-    // 6. State transition: S -> S'
-    const transMatch = cleaned.match(/^([^->]+?)\s*->\s*(.+)$/);
-    if (transMatch) {
-      const from = transMatch[1]!.trim();
-      const to = transMatch[2]!.trim();
-      if (activeSub) {
-        addUnique(activeSub.states, from);
-        addUnique(activeSub.states, to);
-        activeSub.transitions.push({
-          from,
-          to,
-          ...(currentScope()?.trigger ? { trigger: currentScope()!.trigger! } : {}),
-        });
-      }
-      steps.push({
-        depth,
-        kind: "transition",
-        ...(activeSubName ? { subsystem: activeSubName } : {}),
-        from,
-        to,
-        label: `${from} → ${to}`,
-      });
-      continue;
-    }
-
-    // 7. Leaf port / adapter call
-    steps.push({ depth, kind: "port", ...(activeSubName ? { subsystem: activeSubName } : {}), label: cleaned });
+    if (sub) stack.push({ indent, depth, subsystem: sub, trigger });
   }
-
-  return {
-    subsystems: [...subsystems.values()],
-    steps,
-  };
+  return { subsystems: [...subsystems.values()], steps };
 }
 
 // Reserve two columns for wide glyphs and never split a surrogate pair.
@@ -329,10 +219,11 @@ function renderSequenceDiagram(steps: readonly ProtocolStep[], title: string, do
       stack.push({ depth: step.depth, name: target, owner: step.subsystem });
       if (!parent) continue;
       const next = steps[i + 1];
-      const inline = step.label.slice(target.length + 2).trim();
-      const label = step.kind === "port" ? target : inline ||
+      const label = step.kind === "port" ? target :
         (next?.kind === "input" && next.subsystem === target ? next.label : step.label);
       rows.push({ from: parent, to: target, label });
+    } else if (step.kind === "return" && stack.at(-1)?.name !== target) {
+      rows.push({ from: stack.at(-1)?.name ?? target, to: target, label: step.label });
     } else if (!(step.kind === "input" && steps[i - 1]?.kind === "node" && stack.length > 1)) {
       rows.push({ from: target, to: target, label: step.label });
     }
@@ -396,7 +287,7 @@ export function renderProtocolVisualizer(
   const items = protocols.map((block, index) => {
     // Match the observer's input budget even for externally supplied snapshots.
     // Never draw a partial graph: missing edges could imply a different protocol.
-    const limit = 4_000;
+    const limit = block.sourcePath.endsWith(".impl") ? 16_384 : 4_000;
     const parsed = block.text.length <= limit ? parseMessageProtocol(block.text) : undefined;
     if (!parsed?.subsystems.length || parsed.steps.length > 256) {
       const source = block.text.length > limit ? block.sourcePath : block.text;

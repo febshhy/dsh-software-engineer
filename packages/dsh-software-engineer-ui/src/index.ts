@@ -82,7 +82,8 @@ function isSafeDir(rootReal: string, fullPath: string): boolean {
   }
 }
 
-function parseHandoffJsonReadOnly(fullPath: string): {
+function parseHandoffJsonReadOnly(fullPath: string, sourcePath?: string): {
+  readonly protocols?: readonly UiProtocolBlock[];
   readonly ok: boolean;
   readonly units: readonly UiHandoffUnit[];
   readonly summary?: UiHandoffSummary;
@@ -97,8 +98,17 @@ function parseHandoffJsonReadOnly(fullPath: string): {
     const parsed = JSON.parse(text) as Record<string, unknown>;
     if (!Array.isArray(parsed.units)) return { ok: false, units: [] };
     const units: UiHandoffUnit[] = [];
+    const protocols: UiProtocolBlock[] = [];
     for (const item of parsed.units) {
       if (!isRecord(item) || typeof item.id !== "string" || !item.id) continue;
+      const traces = item.protocolTraces;
+      if (sourcePath && isRecord(traces) && traces.tag === "Traces" && Array.isArray(traces.flows)) {
+        for (const flow of traces.flows.slice(0, 16)) {
+          if (!isRecord(flow) || typeof flow.id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(flow.id)) continue;
+          if (typeof flow.trace !== "string" || !flow.trace.trim() || flow.trace.length > 16_384) continue;
+          protocols.push({ sourcePath, label: `Expected test · ${item.id} · ${flow.id}`, text: flow.trace });
+        }
+      }
       const dependsOn = asStringArray(item.dependsOn);
       const requiredGates = Array.isArray(item.requiredGates) ? item.requiredGates.filter(isGateName) : [];
       const ri = isRecord(item.roleInputs) ? item.roleInputs : undefined;
@@ -122,7 +132,7 @@ function parseHandoffJsonReadOnly(fullPath: string): {
       summaryText || frCoverage.length > 0 || verifiedInvariants.length > 0 || deferredFrs.length > 0
         ? { ...(summaryText ? { summary: summaryText } : {}), frCoverage, verifiedInvariants, deferredFrs }
         : undefined;
-    return { ok: true, units, ...(summary ? { summary } : {}) };
+    return { ok: true, units, protocols, ...(summary ? { summary } : {}) };
   } catch {
     return { ok: false, units: [] };
   }
@@ -435,11 +445,13 @@ export function indexSlotArtifactsReadOnly(
     for (const file of implFiles) {
       pushIfSafe(path.join(slotFull, file), { kind: "handoff", label: `Handoff ${file}`, path: `${slotDir}/${file}`, wave: 4 });
     }
+    const protocols = [...extractSlotProtocolsReadOnly(rootReal, slotFull, slotDir)];
     for (const file of orderedImpl) {
       const full = path.join(slotFull, file);
       if (!isSafeRegularFile(rootReal, full)) continue;
-      const parsed = parseHandoffJsonReadOnly(full);
+      const parsed = parseHandoffJsonReadOnly(full, `${slotDir}/${file}`);
       if (parsed.ok) {
+        protocols.push(...(parsed.protocols ?? []));
         handoffUnits = parsed.units;
         handoffSummary = parsed.summary;
         break;
@@ -454,7 +466,6 @@ export function indexSlotArtifactsReadOnly(
       wave: 5,
     });
 
-    const protocols = extractSlotProtocolsReadOnly(rootReal, slotFull, slotDir);
     return { artifacts, handoffUnits, protocols, invariants, adrs, ...(handoffSummary ? { handoffSummary } : {}) };
   } catch {
     return { artifacts: [], handoffUnits: [], protocols: [], invariants: [], adrs: [] };

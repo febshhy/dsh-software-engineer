@@ -1077,6 +1077,22 @@ test('indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
     assert.equal(tasks[0]?.unitCount, 1);
     assert.match(tasks[0]?.problem ?? '', /Add euro invoices/);
 
+    const trace = '[Orders.Order] In: Pay -> Draft -> Paid -> Fx: Receipt -> mail.fake\n[Orders.Order] In: Pay (duplicate) -> Paid -> Paid (Fx = [])\n[Orders.Order] Query: Get -> read.fake -> OrderView';
+    fs.writeFileSync(path.join(slot, '.02.impl'), JSON.stringify({ version: 3, units: [
+      { id: 'payments', protocolTraces: { tag: 'Traces', flows: [{ id: 'pay-order', trace }] } },
+      { id: 'other', protocolTraces: { tag: 'None', reason: 'No messages' } },
+    ] }));
+    const selected = indexSlotArtifactsReadOnly(tmp, '.wave/euro-invoices', '.02.impl');
+    assert.equal(selected.protocols.length, 2);
+    const flow = selected.protocols[1]!;
+    assert.equal(flow.sourcePath, '.wave/euro-invoices/.02.impl');
+    assert.equal(flow.text, trace);
+    assert.deepEqual(parseMessageProtocol(flow.text).subsystems[0]?.states, ['Draft', 'Paid']);
+    const diagram = renderProtocolVisualizer([flow], key => key, 'test');
+    assert.match(diagram, /Expected test · payments · pay-order/);
+    assert.match(diagram, /protocolEdgeSelf/);
+    assert.match(diagram, /<title>OrderView<\/title>/);
+    assert.match(diagram, />FAKE</);
     const indexed = indexSlotArtifactsReadOnly(tmp, '.wave/euro-invoices');
     assert.equal(indexed.protocols.length, 1);
     const parsed = parseMessageProtocol(indexed.protocols[0]!.text);
