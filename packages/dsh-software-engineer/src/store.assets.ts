@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { readContractField } from "./core.documents.js";
 import {
   ALL_GATES,
   ALL_WORKER_ROLES,
@@ -35,46 +36,57 @@ const WORKER_POLICIES: Readonly<Record<string, readonly WorkerRole[]>> = {
   "POLICY:WARM": ["Ui.code", "Ui.repair.code"],
 };
 
-function splitSections(
-  source: string
-): { readonly preamble: string; readonly sections: readonly { readonly heading: string; readonly body: string }[] } {
-  const lines = source.split("\n");
-  const preambleLines: string[] = [];
-  const parsed: { heading: string; lines: string[] }[] = [];
-  for (const line of lines) {
-    if (line.startsWith("## ")) {
-      parsed.push({ heading: line.slice(3).trim(), lines: [line] });
-    } else if (parsed.length === 0) {
-      preambleLines.push(line);
-    } else {
-      parsed[parsed.length - 1]!.lines.push(line);
+interface PromptSections {
+  readonly preamble: string;
+  readonly sections: readonly { readonly heading: string; readonly body: string }[];
+}
+
+function splitSections(source: string): PromptSections {
+  const headings: { heading: string; start: number }[] = [];
+  let fence: string | undefined;
+  for (const marker of source.matchAll(/^(?:## (.*)| {0,3}(`{3,}|~{3,})(.*))$/gm)) {
+    const [, heading, run, info] = marker;
+    if (run) {
+      if (!fence) fence = run;
+      else if (run.startsWith(fence) && !info?.trim()) fence = undefined;
+    } else if (!fence && heading !== undefined) {
+      headings.push({ heading: heading.trim(), start: marker.index });
     }
   }
   return {
-    preamble: preambleLines.join("\n").trimEnd(),
-    sections: parsed.map((section) => ({ heading: section.heading, body: section.lines.join("\n").trimEnd() })),
+    preamble: source.slice(0, headings[0]?.start).trimEnd(),
+    sections: headings.map(({ heading, start }, i) => ({
+      heading, body: source.slice(start, headings[i + 1]?.start).trimEnd(),
+    })),
   };
 }
 
-function renderIdle(source: string, stage: WorktreeStage): string {
-  const { preamble, sections } = splitSections(source);
+function renderIdle({ preamble, sections }: PromptSections, stage: WorktreeStage): string {
   const routes = sections.filter(({ heading }) => heading.split(" ").includes(stage));
   return [preamble, `Stage: ${stage}.`, ...routes.map(({ body }) => body.slice(body.indexOf("\n") + 1))].join("\n");
 }
 
 // Keep the wire contract, not the worker's procedure or worked examples.
 function dispatchContract(role: string, lines: readonly string[]): string {
-  const inputs = lines.slice(0, lines.indexOf("TASK"))
-    .filter(line => /^[A-Z_0-9]+\s*:/.test(line) && !/^ROLE\s*:/.test(line));
-  const outputs = lines.slice(lines.findIndex(line => /^RETURN\b/.test(line)) + 1)
-    .flatMap(line => /^\s*(?!TASK_INPUTS:)([A-Z_0-9]+)\s*:/.exec(line)?.[1] ?? []);
-  const observe = lines.find(line => line.startsWith("EMIT OBSERVE:"));
+  const inputs: string[] = [];
+  const outputs: string[] = [];
+  let observe: string | undefined;
+  let section: "inputs" | "task" | "outputs" = "inputs";
+  for (const line of lines) {
+    if (line.startsWith("EMIT OBSERVE:")) observe ??= line;
+    if (/^TASK\b/.test(line)) section = "task";
+    else if (/^RETURN\b/.test(line)) section = "outputs";
+    else if (section !== "task") {
+      const field = readContractField(line);
+      if (!field) continue;
+      if (section === "inputs" && field.key !== "ROLE" && !/^\s/.test(line)) inputs.push(line);
+      if (section === "outputs" && field.key !== "TASK_INPUTS") outputs.push(field.key);
+    }
+  }
   return ["```text", `Dispatch: ${role}`, ...inputs, `Result fields: ${outputs.join(", ")}`, observe, "```"].filter(Boolean).join("\n");
 }
 
-function renderStageCoordinator(fullCoordinator: string, stage: WorktreeStage): string {
-  if (stage === "all") return fullCoordinator;
-  const { preamble, sections } = splitSections(fullCoordinator);
+function renderStageCoordinator({ preamble, sections }: PromptSections, stage: "trigger" | "impl"): string {
   if (stage === "trigger") {
     const drop = (heading: string): boolean =>
       heading.startsWith("W5 ") ||
@@ -198,7 +210,8 @@ export function parseCanonicalPrompt(
   }
 
   const fullCoordinator = `${coordinatorSource.replace(ROUTE_MARKER, () => routeTable)}\n`;
-  const idleSource = sections.get("IDLE")!.join("\n");
+  const coordinatorSections = splitSections(fullCoordinator);
+  const idleSource = splitSections(sections.get("IDLE")!.join("\n"));
   const idle = {
     context: renderIdle(idleSource, "context"), trigger: renderIdle(idleSource, "trigger"),
     impl: renderIdle(idleSource, "impl"), all: renderIdle(idleSource, "all"),
@@ -206,8 +219,8 @@ export function parseCanonicalPrompt(
   const stagePrompts = {
     all: fullCoordinator,
     context: idle.context,
-    trigger: renderStageCoordinator(fullCoordinator, "trigger"),
-    impl: renderStageCoordinator(fullCoordinator, "impl"),
+    trigger: renderStageCoordinator(coordinatorSections, "trigger"),
+    impl: renderStageCoordinator(coordinatorSections, "impl"),
   };
   function coordinatorForStage(stage: WorktreeStage, preserveDesignCache = false): string {
     if (!Object.hasOwn(stagePrompts, stage)) throw new Error(`Unknown worktree stage: ${stage}`);

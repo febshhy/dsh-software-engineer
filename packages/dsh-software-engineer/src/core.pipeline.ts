@@ -1,3 +1,4 @@
+import { parseDocumentJson, parseResultBlock } from "./core.documents.js";
 import {
   bandContractError,
   err,
@@ -546,26 +547,10 @@ export function parseClosingResult(
     .flatMap((block) =>
       block.type === "text" && typeof block.text === "string" ? [block.text] : []
     )
-    .join("\n")
-    .trim();
-  if (
-    Buffer.byteLength(closing) > 4096 ||
-    !closing.startsWith("---RESULT---\n") ||
-    !closing.endsWith("\n---END---") ||
-    (closing.match(/---RESULT---|---END---/g) ?? []).length !== 2
-  ) {
-    return failed;
-  }
-
-  const fields: Record<string, string> = {};
-  for (const line of closing.slice(13, -10).trim().split("\n")) {
-    const match = /^[ \t]*([A-Z][A-Z_]*)[ \t]*:[ \t]*(.*)$/.exec(line);
-    if (!match || Object.hasOwn(fields, match[1]!)) return failed;
-    fields[match[1]!] = match[2]!;
-  }
-
-  const status = fields.STATUS;
-  if (status !== "done" && status !== "evolved" && status !== "failed") return failed;
+    .join("\n");
+  const block = parseResultBlock(closing);
+  if (!block) return failed;
+  const { status, fields } = block;
   const contentVerdict = fields.VERDICT;
   const outputFile = fields.OUTPUT_FILE?.trim() || undefined;
   const parsed: ClosingResult = {
@@ -620,22 +605,12 @@ export function parseClosingResult(
     };
   }
 
-  const fieldKeys = Object.keys(fields);
-  if (
-    status !== "done" ||
-    contentVerdict !== "PASS" ||
-    !fields.OBSERVE ||
-    fieldKeys.indexOf("OBSERVE") > fieldKeys.indexOf("VERDICT")
-  ) {
+  if (status !== "done" || contentVerdict !== "PASS" || !fields.OBSERVE || !block.observeBeforeVerdict) {
     return parsed;
   }
-
-  let observe: unknown;
-  try {
-    observe = JSON.parse(fields.OBSERVE);
-  } catch {
-    return parsed;
-  }
+  const decoded = parseDocumentJson(fields.OBSERVE);
+  if (!decoded.ok) return parsed;
+  const observe = decoded.value;
 
   const requiredMetrics = GATE_METRICS[role as GateName];
   if (
