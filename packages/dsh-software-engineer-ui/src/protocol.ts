@@ -517,7 +517,7 @@ function renderDirectedGraphSvg(labels: readonly string[], transitions: readonly
     if (trigger) {
       const lx = spec.labelX + shiftX, lw = Math.min(200, textWidth(trigger, 24));
       let ly = spec.labelY + shiftY;
-      for (let t = 0; t < 4 && placedLabels.some((p) => Math.abs(p.x - lx) < (p.w + lw) / 2 + 4 && Math.abs(p.y - ly) < 19); t++) ly += t % 2 === 0 ? -20 * (Math.floor(t / 2) + 1) : 20 * (Math.floor(t / 2) + 1);
+      for (let t = 0; t < 4 && placedLabels.some((p) => Math.abs(p.x - lx) < (p.w + lw) / 2 + 4 && Math.abs(p.y - ly) < 19); t++) ly = Math.max(10, Math.min(height - 10, ly + (t % 2 === 0 ? -20 : 20) * (Math.floor(t / 2) + 1)));
       placedLabels.push({ x: lx, y: ly, w: lw });
       edgeLabels.push(renderEdgeLabelPill(lx, ly, trigger));
     }
@@ -563,14 +563,8 @@ function renderDirectedGraphSvg(labels: readonly string[], transitions: readonly
   return `<div class="protocolSvgWrap" tabindex="0" data-scroll-key="svg:${escapeHtml(title)}" role="group" aria-label="${escapeHtml(title)}"><svg class="protocolSvg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${paths.join("")}${initMarkers.join("")}${nodeMarkup.join("")}<g class="protocolSvgNode">${edgeLabels.join("")}</g></svg></div>`;
 }
 
-function renderStateDiagramSvg(sub: ParsedSubsystem, title = `${sub.name} state diagram`): string {
-  return renderDirectedGraphSvg(sub.states, sub.transitions, title, "state", sub.initialState);
-}
-
-function renderRelationGraphSvg(name: string, transitions: readonly ProtocolTransition[]): string {
-  const nodes = [...new Set(transitions.flatMap((edge) => [edge.from, edge.to]))];
-  return renderDirectedGraphSvg(nodes, transitions, name, "relation");
-}
+function renderStateDiagramSvg(sub: ParsedSubsystem, title = `${sub.name} state diagram`): string { return renderDirectedGraphSvg(sub.states, sub.transitions, title, "state", sub.initialState); }
+function renderRelationGraphSvg(name: string, transitions: readonly ProtocolTransition[]): string { return renderDirectedGraphSvg([...new Set(transitions.flatMap((edge) => [edge.from, edge.to]))], transitions, name, "relation"); }
 
 // Only nested calls imply communication. Adjacent top-level traces are independent.
 function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], title: string, domains?: string, objects?: string): string {
@@ -608,16 +602,21 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
   const laneNames = [...lanes.keys()];
   const boxWidths = laneNames.map((name) => Math.max(118, Math.min(200, textWidth(name, 22))));
   const gapBetween = laneNames.map(() => 34);
-  let rightPad = 20;
+  let leftPad = 20, rightPad = 20;
   for (const row of rows) {
     const a = lanes.get(row.from)!, b = lanes.get(row.to)!;
     if (a === b) {
-      if (row.kind === "transition") continue;
-      const need = Math.min(196, textWidth(row.label, 24) + 36);
-      if (a + 1 < laneNames.length) {
-        const avail = boxWidths[a]! / 2 + gapBetween[a]! + boxWidths[a + 1]! / 2 - 14;
-        if (need > avail) gapBetween[a]! += need - avail;
-      } else rightPad = Math.max(rightPad, Math.ceil(need - boxWidths[a]! / 2 + 12));
+      if (row.kind === "transition") {
+        const half = Math.min(204, textWidth(`{${row.label.replace(/^State:\s*/, "")}}`, 24)) / 2;
+        if (a === 0) leftPad = Math.max(leftPad, Math.ceil(half - boxWidths[0]! / 2 + 12));
+        if (a === laneNames.length - 1) rightPad = Math.max(rightPad, Math.ceil(half - boxWidths[a]! / 2 + 12));
+      } else {
+        const need = Math.min(196, textWidth(row.label, 24) + 36);
+        if (a + 1 < laneNames.length) {
+          const avail = boxWidths[a]! / 2 + gapBetween[a]! + boxWidths[a + 1]! / 2 - 14;
+          if (need > avail) gapBetween[a]! += need - avail;
+        } else rightPad = Math.max(rightPad, Math.ceil(need - boxWidths[a]! / 2 + 12));
+      }
       continue;
     }
     const left = Math.min(a, b), right = Math.max(a, b), need = Math.min(220, Math.max(120, textWidth(row.label, 24) + 22));
@@ -625,8 +624,8 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
     for (let k = left; k < right; k++) span += gapBetween[k]! + (k > left ? boxWidths[k]! : 0);
     if (need > span) for (let k = left; k < right; k++) gapBetween[k]! += (need - span) / (right - left);
   }
-  const padX = 20, centers: number[] = [];
-  let cursorX = padX;
+  const centers: number[] = [];
+  let cursorX = leftPad;
   for (let i = 0; i < laneNames.length; i++) { centers.push(cursorX + boxWidths[i]! / 2); cursorX += boxWidths[i]! + (i + 1 < laneNames.length ? gapBetween[i]! : 0); }
   const width = Math.ceil(cursorX + rightPad), headerTop = 10, headerH = 34, rowPitch = 46;
   const hasAlt = branchStarts.length > 1, firstRowY = headerTop + headerH + (hasAlt ? 34 : 22), showFooter = rows.length >= 3;
