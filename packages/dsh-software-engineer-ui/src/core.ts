@@ -38,10 +38,15 @@ export interface UiBandSummary {
 
 export interface UiHandoffUnit {
   readonly id: string;
+  readonly slug?: string;
   readonly waveGroup?: number;
   readonly dependsOn: readonly string[];
   readonly requiredGates: readonly GateName[];
   readonly writePaths: readonly string[];
+  readonly frIds?: readonly string[];
+  readonly invariantSlugs?: readonly string[];
+  readonly domainShapes?: readonly string[];
+  readonly errorTypes?: readonly string[];
 }
 
 export interface UiArtifactLink {
@@ -77,12 +82,14 @@ export type WaveTaskStage = "Empty" | "Context" | "Designing" | "Review" | "Hand
 import {
   contextDomainObjects,
   contextExamples,
+  contextStrings,
   type ContextDomainObject,
   type ContextExample,
 } from "./context.js";
 export {
   contextDomainObjects,
   contextExamples,
+  contextStrings,
   type ContextDomainObject,
   type ContextExample,
 };
@@ -90,6 +97,7 @@ export {
 export interface UiWaveTask {
   readonly examples?: readonly ContextExample[];
   readonly domainObjects?: readonly ContextDomainObject[];
+  readonly openQuestions?: readonly string[];
   readonly protocols?: readonly UiProtocolBlock[];
   readonly slug: string;
   readonly slotDir: string;
@@ -323,10 +331,15 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
         .filter((u) => typeof u.id === "string")
         .map((u) => ({
           id: u.id as string,
+          ...(asString(u.slug) ? { slug: asString(u.slug)! } : {}),
           ...(typeof u.waveGroup === "number" ? { waveGroup: u.waveGroup } : {}),
           dependsOn: Array.isArray(u.dependsOn) ? u.dependsOn.filter((d): d is string => typeof d === "string") : [],
           requiredGates: parseGates(u.requiredGates),
           writePaths: Array.isArray(u.writePaths) ? u.writePaths.filter((p): p is string => typeof p === "string") : [],
+          ...(Array.isArray(u.frIds) && u.frIds.length ? { frIds: u.frIds.filter((x): x is string => typeof x === "string") } : {}),
+          ...(Array.isArray(u.invariantSlugs) && u.invariantSlugs.length ? { invariantSlugs: u.invariantSlugs.filter((x): x is string => typeof x === "string") } : {}),
+          ...(Array.isArray(u.domainShapes) && u.domainShapes.length ? { domainShapes: u.domainShapes.filter((x): x is string => typeof x === "string") } : {}),
+          ...(Array.isArray(u.errorTypes) && u.errorTypes.length ? { errorTypes: u.errorTypes.filter((x): x is string => typeof x === "string") } : {}),
         }))
     : [];
   const artifacts: UiArtifactLink[] = Array.isArray(raw.artifacts)
@@ -360,6 +373,7 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
         .map((t) => {
           const taskExamples = Array.isArray(t.examples) ? contextExamples(t.examples) : [];
           const taskDomainObjects = Array.isArray(t.domainObjects) ? contextDomainObjects(t.domainObjects) : [];
+          const taskOpenQuestions = Array.isArray(t.openQuestions) ? contextStrings(t.openQuestions) : [];
           const taskProtocols = parseProtocols(t.protocols);
           return {
             slug: asString(t.slug)!,
@@ -367,6 +381,7 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
             stage: t.stage as WaveTaskStage,
             ...(taskExamples.length > 0 ? { examples: taskExamples } : {}),
             ...(taskDomainObjects.length > 0 ? { domainObjects: taskDomainObjects } : {}),
+            ...(taskOpenQuestions.length > 0 ? { openQuestions: taskOpenQuestions } : {}),
             ...(taskProtocols && taskProtocols.length > 0 ? { protocols: taskProtocols } : {}),
             ...(asString(t.problem) ? { problem: asString(t.problem)! } : {}),
             artifactCount: typeof t.artifactCount === "number" && Number.isInteger(t.artifactCount) && t.artifactCount >= 0 ? t.artifactCount : 0,

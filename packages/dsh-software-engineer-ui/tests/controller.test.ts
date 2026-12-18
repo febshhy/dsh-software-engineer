@@ -1596,3 +1596,107 @@ test('CONTEXT DOMAIN_OBJECTS feeds FSM state diagram and sequence diagram withou
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('UX extractions surface design headings/modes, openQuestions, unit contract fields, and unit-prioritized traces', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-ux-'));
+  try {
+    const slot = path.join(tmp, '.wave', 'checkout');
+    fs.mkdirSync(path.join(slot, 'designs'), { recursive: true });
+    fs.writeFileSync(
+      path.join(slot, '.context'),
+      [
+        'PROBLEM: Checkout with idempotent payment',
+        'OPEN_QUESTIONS: ["Should expired carts auto-cancel?"]',
+        'REQUIREMENTS: [{"id":"FR-1","acceptance":["[Orders.Cart] In: Pay -> Draft -> Paid"]}]',
+      ].join('\n')
+    );
+    fs.writeFileSync(
+      path.join(slot, 'designs', '01-system-overview.md'),
+      '## FR-1 Checkout\n\nProduction:\n```text\n[Orders.Cart] In: Pay -> Draft -> Paid\n```\n'
+    );
+    fs.writeFileSync(
+      path.join(slot, '.01.impl'),
+      JSON.stringify({
+        version: 3,
+        metadata: { sequence: 1, summary: 'Checkout v3', frCoverage: ['FR-1'], verifiedInvariants: ['no-double-charge'], deferredFrs: [] },
+        units: [
+          {
+            id: 'U1',
+            slug: 'cart-core',
+            dependsOn: [],
+            requiredGates: ['GATE_BEH'],
+            frIds: ['FR-1'],
+            invariantSlugs: ['no-double-charge'],
+            domainShapes: ['CartState'],
+            errorTypes: ['CartError::Expired'],
+            roleInputs: { code: { writePaths: ['src/cart'] }, tests: { writePaths: ['tests/cart.conformance.test.ts'] } },
+            protocolTraces: { tag: 'Traces', flows: [{ id: 'cart-pay', trace: '[Orders.Cart] In: Pay -> Draft -> Paid' }] },
+          },
+          {
+            id: 'U2',
+            slug: 'payment-shell',
+            dependsOn: ['U1'],
+            requiredGates: ['GATE_BEH'],
+            frIds: ['FR-2'],
+            invariantSlugs: ['idempotent-charge'],
+            domainShapes: ['PaymentIntent'],
+            errorTypes: ['PaymentError::Timeout'],
+            roleInputs: { code: { writePaths: ['src/pay'] }, tests: { writePaths: ['tests/pay.conformance.test.ts'] } },
+            protocolTraces: { tag: 'Traces', flows: [{ id: 'pay-charge', trace: '[Payments.Pay] In: Charge -> Idle -> Charged' }] },
+          },
+        ],
+      })
+    );
+
+    const tasks = indexWorkspaceTasksReadOnly(tmp);
+    assert.equal(tasks.length, 1);
+    const task = tasks[0]!;
+    assert.deepEqual(task.openQuestions, ['Should expired carts auto-cancel?']);
+    assert.ok(task.protocols?.some((p) => p.label === '01-system-overview · FR-1 Checkout (Production)'));
+
+    const idleCtrl = createUiController('session-idle', {
+      rpc: {
+        fetchSnapshot: async () => ({
+          schemaVersion: 1, sequence: 0, runId: null, stateTag: 'Idle', worktreeStage: 'all',
+          requiredGates: [], passedGates: [], bands: [], attempts: [], handoffUnits: [], artifacts: [],
+          tasks, activeScopes: [], failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+        }),
+        subscribe: () => () => {},
+      },
+    });
+    await flush();
+    const idleHtml = idleCtrl.renderHtml();
+    assert.match(idleHtml, /Open questions \(1\)/);
+    assert.match(idleHtml, /Should expired carts auto-cancel\?/);
+    assert.match(idleHtml, /01-system-overview · FR-1 Checkout \(Production\)/);
+    assert.match(idleHtml, /<details class="protocolBlock"><summary class="protocolSummary">Expected behaviour/);
+    idleCtrl.dispose();
+
+    const slotIdx = indexSlotArtifactsReadOnly(tmp, '.wave/checkout', '.01.impl');
+    const implCtrl = createUiController('session-impl', {
+      rpc: {
+        fetchSnapshot: async () => ({
+          schemaVersion: 1, sequence: 1, runId: 'run-1', stateTag: 'Impl', worktreeStage: 'all',
+          slotDir: '.wave/checkout', handoffFile: '.01.impl', unitId: 'U2', handoffUnitIndex: 1,
+          requiredGates: ['GATE_BEH'], passedGates: [], bands: [], attempts: [],
+          handoffUnits: slotIdx.handoffUnits, handoffSummary: slotIdx.handoffSummary,
+          protocols: slotIdx.protocols, artifacts: slotIdx.artifacts,
+          activeScopes: [], failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+        }),
+        subscribe: () => () => {},
+      },
+    });
+    await flush();
+    const implHtml = implCtrl.renderHtml();
+    assert.match(implHtml, /payment-shell/);
+    assert.match(implHtml, /FRs: FR-2/);
+    assert.match(implHtml, /Invariants: idempotent-charge/);
+    assert.match(implHtml, /Domain shapes: PaymentIntent/);
+    assert.match(implHtml, /Errors: PaymentError::Timeout/);
+    // U2's expected test trace is ordered before U1's
+    assert.ok(implHtml.indexOf('Expected test · U2 · pay-charge') < implHtml.indexOf('Expected test · U1 · cart-pay'));
+    implCtrl.dispose();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

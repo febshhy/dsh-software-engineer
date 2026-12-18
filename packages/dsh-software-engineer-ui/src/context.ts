@@ -84,6 +84,22 @@ export function normalizeDomainBehaviourTrace(scopeName: string, line: string): 
   return `[${scopeName}] In: ${trimmed}`;
 }
 
+export function contextStrings(raw: unknown, maxItems = 16, maxBytes = 2048): readonly string[] {
+  if (!Array.isArray(raw) || raw.length > 128) return [];
+  const out: string[] = [];
+  let budget = maxBytes;
+  for (const item of raw) {
+    if (out.length >= maxItems || typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const capped = trimmed.length > 240 ? `${trimmed.slice(0, 237)}...` : trimmed;
+    budget -= capped.length;
+    if (budget < 0) break;
+    out.push(capped);
+  }
+  return out;
+}
+
 export function normalizeDomainSideEffectTrace(scopeName: string, fx: string): string | null {
   if (!fx.includes("->")) return null;
   return /^\[[\w.-]+\.[\w.-]+\]/.test(fx)
