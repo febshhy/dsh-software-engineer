@@ -379,6 +379,7 @@ export function buildUiSnapshot(cell: RunCell, worktreeStage: WorktreeStage, seq
       ...(a.binding?.model !== undefined ? { model: a.binding.model } : {}),
       ...(a.binding?.reasoningEffort !== undefined ? { effort: a.binding.reasoningEffort } : {}),
       ...(a.status === "settled" && a.outputFile !== undefined ? { outputFile: a.outputFile } : {}),
+      ...(a.status === "settled" && a.summary !== undefined ? { summary: a.summary } : {}),
       ...(a.invalidated !== undefined ? { invalidated: a.invalidated } : {}),
       ...(writeScope !== undefined ? { writeScope } : {}),
     };

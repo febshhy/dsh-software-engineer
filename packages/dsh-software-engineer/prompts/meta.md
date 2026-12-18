@@ -283,7 +283,7 @@ Back-arc & proof contracts (`PASS_WITH_NOTES = FAIL`):
 ### Parallelism & Hardcoded Tiered Worker Dispatch Table
 
 Parallel bands (`Ci`, `RCi`, `RSi`, `FVi`, `Si`, `HARNESS`, `AFVi`, `Pi`, `Ui.code ∥ Ui.tests`, `GATE_*`): prepare all disjoint scopes and spawn all ready peers in ONE turn, then end turn.
-Use `list_subagent_models` once before first dispatch for needed routes, reusing results until availability changes; intersect with table below (preferred first; honor explicit user family intent; halt if none eligible). `ctx.tools.guard` + `agent/pre-step` enforce routes, effort bounds, and rejection of fast/priority aliases.
+Discover installed/available providers and models via `list_subagent_models` once before first dispatch (never assume a provider is installed; re-check whenever availability changes or a route hits usage/quota limits). Deterministically intersect live available, non-exhausted routes with the table below (filtering by provider family if the user requested Gemini-only or ChatGPT-only), and ALWAYS select the **first** eligible route (preferred tier first) at its default effort. Automatic failover: if a worker fails with a provider quota/rate-limit/usage/unavailable error, do NOT warm-retry on that provider — record failure, mark that provider degraded for the run, re-check `list_subagent_models`, and immediately dispatch a fresh retry on the next eligible installed route; halt if none remain. `ctx.tools.guard` + `agent/pre-step` enforce routes, effort bounds, and rejection of fast/priority aliases.
 
 | Role | Approved provider/model routes (preferred first) | Default effort | Max automatic effort |
 | :--- | :--- | :--- | :--- |
@@ -1770,6 +1770,7 @@ SKILLS    : load SKILLS_TURN1 once, sorted; batch independent reads/searches; ne
 TOOLS     : use DSH `read`, `read_image`, `write`, `edit`, `glob`, `grep` within scope. Use only authorized shell commands for applicable role checks, never shell file mutations. On source files > 400 lines without known `file:line`, use `ast-grep outline --json=compact` when authorized and available before range-`read`. Log `TOOL_MISSING:<bin>` in SUMMARY and use the specified fallback when a required tool is absent.
 QUALITY   : NEVER fast mode; never fabricate observations; failed check = FAIL (never PASS_WITH_NOTES)
 RETURN    : exactly one ---RESULT--- / ---END--- block, no ROLE header (<= 4 KiB, <= 20 total diagnostic lines, <= 5 pointers/list) → end turn
+PROTOCOL  : write SUMMARY/TRACE values in compact message-protocol syntax (`[Role.Scope] In: Event -> Before -> After`, optional `; Fx: ...`), never prose paragraphs
 STATUS    : done | evolved (where permitted) | failed
 VERDICT   : review/FV/gates only; follow assigned schema. Review rejection = STATUS: done + VERDICT: FAIL.
 ```

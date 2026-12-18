@@ -546,6 +546,7 @@ export function hydrateSnapshotFromJournalReadOnly(
           ...(binding && typeof binding.model === "string" ? { model: binding.model } : {}),
           ...(binding && typeof binding.reasoningEffort === "string" ? { effort: binding.reasoningEffort } : {}),
           ...(settled && typeof v.outputFile === "string" ? { outputFile: v.outputFile } : {}),
+          ...(settled && typeof v.summary === "string" ? { summary: v.summary } : {}),
           ...(v.invalidated === true ? { invalidated: true } : {}),
           ...(writeScope ? { writeScope } : {}),
         }];

@@ -23,6 +23,7 @@ export interface UiAttemptView {
   readonly model?: string;
   readonly effort?: string;
   readonly outputFile?: string;
+  readonly summary?: string;
   readonly invalidated?: boolean;
   readonly writeScope?: string;
 }
@@ -321,6 +322,7 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
         ...(asString(a.model) ? { model: asString(a.model)! } : {}),
         ...(asString(a.effort) ? { effort: asString(a.effort)! } : {}),
         ...(asString(a.outputFile) ? { outputFile: asString(a.outputFile)! } : {}),
+        ...(asString(a.summary) ? { summary: asString(a.summary)! } : {}),
         ...(a.invalidated === true ? { invalidated: true } : {}),
         ...(asString(a.writeScope) ? { writeScope: asString(a.writeScope)! } : {}),
       });

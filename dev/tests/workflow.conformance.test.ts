@@ -483,6 +483,9 @@ test("Conformance C6: Model routes, effort caps, 2-strike escalation laws, and r
   for (const role of ALL_WORKER_ROLES) {
     const routes = routesForRole(role);
     assert.ok(routes.length > 0, `role ${role} must declare at least one model route`);
+    assert.ok(routes.some((r) => r.provider === "agy-acp"), `role ${role} must support Gemini-only (agy-acp)`);
+    assert.ok(routes.some((r) => r.provider === "openai-codex"), `role ${role} must support ChatGPT-only (openai-codex)`);
+    assert.ok(routes.every((r) => r.model !== "gemini-4-neon"), `role ${role} must not route to expensive gemini-4-neon`);
     const route = routes[0]!;
     const waveMatch = /^W([0-4])\./.exec(role);
     const state: PluginState = waveMatch
