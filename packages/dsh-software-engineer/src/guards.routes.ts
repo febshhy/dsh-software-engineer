@@ -125,6 +125,72 @@ export const OPENAI_HANDOFF_MODELS: ReadonlySet<string> = new Set(["gpt-6.3-astr
 export const MAX_WARM_REPAIR_MESSAGE_BYTES = 16_384;
 
 export const CONTEXT_FILE_PATTERN = /^\.wave\/[a-z0-9]+(?:-[a-z0-9]+)*\/\.context$/;
+
+const CONTEXT_SCALAR_KEYS = [
+  "CURRENT_NAME",
+  "PROJECT_REPO",
+  "PROJECT_TYPE",
+  "GUI_PRESENT",
+  "TOOLCHAIN",
+  "VERIFICATION_TIER",
+  "PROBLEM",
+] as const;
+
+const CONTEXT_ARRAY_KEYS = [
+  "IN_SCOPE",
+  "OUT_OF_SCOPE",
+  "CONSTRAINTS",
+  "FACTS",
+  "ASSUMPTIONS",
+  "OPEN_QUESTIONS",
+  "REQUIREMENTS",
+] as const;
+
+export function validateContextTemplate(content: string): string | null {
+  if (/^#{1,6}\s+/m.test(content)) {
+    return "Invalid .context format: do not copy raw markdown headings into .wave/<slug>/.context. Use KEY: value lines and single-line JSON arrays (CURRENT_NAME, PROJECT_REPO, PROJECT_TYPE, GUI_PRESENT, TOOLCHAIN, VERIFICATION_TIER, PROBLEM, IN_SCOPE, OUT_OF_SCOPE, CONSTRAINTS, FACTS, ASSUMPTIONS, OPEN_QUESTIONS, REQUIREMENTS).";
+  }
+  const fields = new Map<string, string>();
+  for (const line of content.split(/\r?\n/)) {
+    const match = line.match(/^([A-Z][A-Z0-9_]*):[ \t]*(.*)$/);
+    if (match) fields.set(match[1]!, match[2]!.trim());
+  }
+  const missingScalars = CONTEXT_SCALAR_KEYS.filter((k) => !fields.get(k));
+  if (missingScalars.length > 0) {
+    return `Invalid .context format: missing required KEY: value line(s): ${missingScalars.join(", ")}.`;
+  }
+  const missingArrays = CONTEXT_ARRAY_KEYS.filter((k) => fields.get(k) === undefined);
+  if (missingArrays.length > 0) {
+    return `Invalid .context format: missing required single-line JSON array field(s): ${missingArrays.join(", ")} (use [] when unknown).`;
+  }
+  for (const key of CONTEXT_ARRAY_KEYS) {
+    const raw = fields.get(key) ?? "";
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return `Invalid .context format: ${key} must be a valid single-line JSON array (use [] when unknown).`;
+    }
+    if (!Array.isArray(parsed)) {
+      return `Invalid .context format: ${key} must be a JSON array.`;
+    }
+    if (key === "REQUIREMENTS") {
+      for (const item of parsed) {
+        if (
+          typeof item !== "object" ||
+          item === null ||
+          typeof (item as Record<string, unknown>).id !== "string" ||
+          typeof (item as Record<string, unknown>).statement !== "string" ||
+          !Array.isArray((item as Record<string, unknown>).acceptance) ||
+          !(item as { acceptance: unknown[] }).acceptance.every((a) => typeof a === "string")
+        ) {
+          return "Invalid .context format: each REQUIREMENTS entry must be {\"id\":\"FR-001\",\"domain\":...,\"object\":...,\"statement\":\"...\",\"source\":\"...\",\"acceptance\":[\"[Domain.Object] ...\"]}.";
+        }
+      }
+    }
+  }
+  return null;
+}
 export const PIPELINE_VERIFICATION_ROLES: ReadonlySet<WorkerRole> = new Set(["W2.FVi", "W2.HARNESS", "W3.AFVi"]);
 export const ALLOWED_VERIFICATION_BINARIES: ReadonlySet<string> = new Set([
   "cargo",

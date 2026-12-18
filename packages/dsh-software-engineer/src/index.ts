@@ -167,7 +167,29 @@ function idleCommandDirective(command: IdleTurnCommand, worktreeStage: string): 
   if (command === "context") {
     return notice(
       "CONTEXT command boundary (strictly enforced)",
-      "Your ONLY permitted output in this turn is creating or updating `.wave/<slug>/.context` (if no `<slug>` followed `CONTEXT`, derive a short kebab-case `<slug>` from the workspace or topic). Treat any `## DELIVERABLES`, architecture, invariants, or failure modes in the user message as specification inputs to record inside `.wave/<slug>/.context` — do NOT implement code, create source/build files, run builds, call `workflow_transition`, or spawn subagents. Write ONLY `.wave/<slug>/.context`, report its path, and stop immediately."
+      [
+        "Your ONLY permitted output in this turn is creating or updating `.wave/<slug>/.context` (if no `<slug>` followed `CONTEXT`, derive a short kebab-case `<slug>` from the workspace or topic).",
+        "Do NOT copy-paste raw markdown headings (`## DOMAIN`, etc.) into `.context`, and do NOT implement code, create source/build files, run builds, call `workflow_transition`, or spawn subagents.",
+        "Format `.wave/<slug>/.context` strictly using these `KEY: value` lines and single-line JSON arrays (`[]` when unknown):",
+        "CURRENT_NAME: <slug>",
+        "PROJECT_REPO: <repo-or-dir-name>",
+        "PROJECT_TYPE: existing|greenfield",
+        "GUI_PRESENT: true|false",
+        "TOOLCHAIN: cargo|go|npm|python|unknown",
+        "VERIFICATION_TIER: pbt_fuzz|targeted_fv|fv_fuzz",
+        "FUZZ_BUDGET_SEC: 30",
+        "PROBLEM: <concise 1-line problem summary>",
+        "CS_KEYWORDS: <comma-separated technical keywords>",
+        "BOUNDARIES: <key system boundaries>",
+        'IN_SCOPE: ["..."]',
+        'OUT_OF_SCOPE: ["..."]',
+        'CONSTRAINTS: ["..."]',
+        'FACTS: ["..."]',
+        'ASSUMPTIONS: ["..."]',
+        'OPEN_QUESTIONS: ["..."]',
+        'REQUIREMENTS: [{"id":"FR-001","domain":"DomainName","object":"ObjectName","statement":"...","source":"user","acceptance":["[DomainName.ObjectName] In: Event -> Before -> After"]}]',
+        "Distill every domain object, invariant, failure mode, and deliverable from the user prompt into the structured fields above (`acceptance` uses `[Domain.Object] In: event -> Before -> After` message-protocol examples). Write ONLY `.wave/<slug>/.context`, report its path, and stop immediately.",
+      ].join("\n")
     );
   }
   if (command === "impl" && worktreeStage === "trigger") return null;
