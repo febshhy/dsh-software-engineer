@@ -666,6 +666,7 @@ export class WorkflowHost {
       ...(closing.status ? { structuredStatus: closing.status } : {}),
       ...(closing.contentVerdict ? { contentVerdict: closing.contentVerdict } : {}),
       ...(closing.outputFile ? { outputFile: closing.outputFile } : {}),
+      ...(closing.summary ? { summary: closing.summary } : {}),
     };
     this.lifecycle(cell, { ...record, state, attempts: { ...record.attempts, [attemptId]: next } }, {
       tag: "WorkerSettled",

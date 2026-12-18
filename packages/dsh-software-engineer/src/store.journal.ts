@@ -54,6 +54,7 @@ export interface SettledWorkerAttempt extends WorkerAttemptBase {
   readonly structuredStatus?: "done" | "evolved" | "failed";
   readonly contentVerdict?: string;
   readonly outputFile?: string;
+  readonly summary?: string;
   readonly artifactDigest?: string;
   readonly errorSig?: string;
 }
@@ -206,6 +207,7 @@ function isAttempt(value: unknown): value is WorkerAttempt {
         (value.structuredStatus === undefined || ["done", "evolved", "failed"].includes(String(value.structuredStatus))) &&
         (value.contentVerdict === undefined || isString(value.contentVerdict)) &&
         (value.outputFile === undefined || isString(value.outputFile)) &&
+        (value.summary === undefined || isString(value.summary)) &&
         (value.artifactDigest === undefined || (isString(value.artifactDigest) && /^[a-f0-9]{64}$/.test(value.artifactDigest))) &&
         (value.errorSig === undefined || isString(value.errorSig));
     case "cancelled":

@@ -73,7 +73,10 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     const openBtn = a.outputFile
       ? `<button type="button" class="commandChip workerAction" data-action="open-artifact" data-path="${escapeHtml(a.outputFile)}" aria-label="${label("openOutput", { path: a.outputFile })}">${label("open")}</button>`
       : "";
-    return `<li class="workerRow"><div class="bandRow"><span>${glyphSpan(glyph)} <strong>${escapeHtml(a.nodeId)}</strong> <code>${escapeHtml(a.role)}</code></span><span class="${statusCls}">${escapeHtml(statusLabel)}</span></div><div class="workerMeta">${scopePill}${route}${contentBadge}${invalidated}${openBtn}</div></li>`;
+    const summaryLine = a.summary
+      ? `<div class="sectionMeta"><code>${escapeHtml(a.summary)}</code></div>`
+      : "";
+    return `<li class="workerRow"><div class="bandRow"><span>${glyphSpan(glyph)} <strong>${escapeHtml(a.nodeId)}</strong> <code>${escapeHtml(a.role)}</code></span><span class="${statusCls}">${escapeHtml(statusLabel)}</span></div><div class="workerMeta">${scopePill}${route}${contentBadge}${invalidated}${openBtn}</div>${summaryLine}</li>`;
   }
 
   function renderWorkersSection(attempts: readonly UiAttemptView[]): string {

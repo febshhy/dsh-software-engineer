@@ -426,6 +426,7 @@ export interface ClosingResult {
   readonly status?: "done" | "evolved" | "failed";
   readonly contentVerdict?: string;
   readonly outputFile?: string;
+  readonly summary?: string;
   readonly verdict: "PASS" | "FAIL";
 }
 
@@ -553,10 +554,13 @@ export function parseClosingResult(
   const { status, fields } = block;
   const contentVerdict = fields.VERDICT;
   const outputFile = fields.OUTPUT_FILE?.trim() || undefined;
+  const rawSummary = (fields.SUMMARY?.trim() || fields.TRACE?.trim() || "").replace(/\s+/g, " ");
+  const summary = rawSummary ? rawSummary.slice(0, 240) : undefined;
   const parsed: ClosingResult = {
     status,
     ...(contentVerdict ? { contentVerdict } : {}),
     ...(outputFile ? { outputFile } : {}),
+    ...(summary ? { summary } : {}),
     verdict: "FAIL",
   };
   if (status === "failed") return parsed;
