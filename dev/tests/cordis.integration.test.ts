@@ -1034,8 +1034,97 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
         h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: "CURRENT_NAME: wifi-scan\n" } }, agent: root.agent }),
         undefined
       );
+
+      // EXECUTE turn: injects directive and blocks agy_tool write/build/subagent before StartPipeline
+      const execStep = await h.dispatchPreStep({
+        agent: root.agent,
+        messages: [{ id: "u2", role: "user", content: [{ type: "text", text: "EXECUTE wifi-scan\n## DELIVERABLES\nWorking CLI" }], source: { kind: "user" } }],
+        turn: 2,
+        step: 1,
+        signal: h.sig,
+        modelSelection: sel,
+      });
+      const execInjected = execStep.messages?.filter(m => m.source?.kind === "dsh-software-engineer-guard") ?? [];
+      assert.equal(execInjected.length, 1);
+      assert.match(typeof execInjected[0]?.content[0]?.text === "string" ? execInjected[0].content[0].text : "", /StartPipeline/);
+      assert.match(
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: "src/main.odin", Content: "package main\n" } }, agent: root.agent })?.reason ?? "",
+        /EXECUTE must activate the workflow via StartPipeline/
+      );
+      assert.match(
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "run_command", input: { CommandLine: "make" } }, agent: root.agent })?.reason ?? "",
+        /read-only/i
+      );
+      assert.match(
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "invoke_subagent", input: { TypeName: "self", Role: "Builder", Prompt: "build" } }, agent: root.agent })?.reason ?? "",
+        /EXECUTE must call StartPipeline first/
+      );
+
+      // Active Pipeline: injects Coordinator directive and blocks agy_tool write/unreserved subagent
+      const started = await h.transition(root.agent, { tag: "StartPipeline", slotDir: ".wave/wifi-scan", verificationTier: "pbt_fuzz" });
+      assert.equal(started.ok, true);
+      const activeStep = await h.dispatchPreStep({
+        agent: root.agent,
+        messages: [{ id: "u3", role: "user", content: [{ type: "text", text: "continue" }], source: { kind: "user" } }],
+        turn: 3,
+        step: 1,
+        signal: h.sig,
+        modelSelection: sel,
+      });
+      const activeInjected = activeStep.messages?.filter(m => m.source?.kind === "dsh-software-engineer-guard") ?? [];
+      assert.equal(activeInjected.length, 1);
+      assert.match(typeof activeInjected[0]?.content[0]?.text === "string" ? activeInjected[0].content[0].text : "", /active Pipeline Coordinator/);
+      assert.match(
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "invoke_subagent", input: { TypeName: "self", Role: "Builder", Prompt: "build" } }, agent: root.agent })?.reason ?? "",
+        /Use reserved native worker attempts/
+      );
+      assert.match(
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: "src/main.odin", Content: "package main\n" } }, agent: root.agent })?.reason ?? "",
+        /WRITE_SCOPE violation/
+      );
     } finally {
       await h.dispose();
+    }
+
+    // IMPL and MIGRATION_MAP in worktreeStage: "all" also inject directives and block agy_tool before activation
+    const hAll = await mountCordisHarness({ ws, config: { worktreeStage: "all" } });
+    try {
+      const root = hAll.registerRoot("root-agy-all");
+      const sel = { provider: "antigravity", model: "gemini-4-neon", reasoningEffort: "medium" };
+
+      const implStep = await hAll.dispatchPreStep({
+        agent: root.agent,
+        messages: [{ id: "u4", role: "user", content: [{ type: "text", text: "IMPL wifi-scan" }], source: { kind: "user" } }],
+        turn: 1,
+        step: 1,
+        signal: hAll.sig,
+        modelSelection: sel,
+      });
+      const implInjected = implStep.messages?.filter(m => m.source?.kind === "dsh-software-engineer-guard") ?? [];
+      assert.equal(implInjected.length, 1);
+      assert.match(typeof implInjected[0]?.content[0]?.text === "string" ? implInjected[0].content[0].text : "", /StartImplUnit/);
+      assert.match(
+        hAll.checkGuard({ name: "agy_tool", arguments: { tool: "edit_file", input: { Path: "src/main.odin", Target: "a", Replacement: "b" } }, agent: root.agent })?.reason ?? "",
+        /IMPL must activate the workflow via StartImplUnit/
+      );
+
+      const migStep = await hAll.dispatchPreStep({
+        agent: root.agent,
+        messages: [{ id: "u5", role: "user", content: [{ type: "text", text: "MIGRATION_MAP: move a -> b" }], source: { kind: "user" } }],
+        turn: 2,
+        step: 1,
+        signal: hAll.sig,
+        modelSelection: sel,
+      });
+      const migInjected = migStep.messages?.filter(m => m.source?.kind === "dsh-software-engineer-guard") ?? [];
+      assert.equal(migInjected.length, 1);
+      assert.match(typeof migInjected[0]?.content[0]?.text === "string" ? migInjected[0].content[0].text : "", /StartMigration/);
+      assert.match(
+        hAll.checkGuard({ name: "agy_tool", arguments: { tool: "delete_file", input: { Path: "src/old.odin" } }, agent: root.agent })?.reason ?? "",
+        /MIGRATION_MAP must activate the workflow via StartMigration/
+      );
+    } finally {
+      await hAll.dispose();
     }
   });
 });

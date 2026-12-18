@@ -15,6 +15,7 @@ import {
   type IdleTurnCommand,
   type JsonSchemaNode,
   type JsonValue,
+  type PluginState,
   type ToolDefinitionLike,
   type ToolExecutionLike,
   type ToolGuardDenialLike,
@@ -173,22 +174,39 @@ function idleCommandDirective(command: IdleTurnCommand, worktreeStage: string): 
   if (command === "execute") {
     return notice(
       "EXECUTE command boundary (strictly enforced)",
-      "Activate the workflow via `workflow_transition(tag:\"StartPipeline\", slotDir:\".wave/<slug>\", verificationTier:...)` before any research, file edits, or subagent dispatch. Stop after `StartPipeline` succeeds and wait for Coordinator instructions."
+      "Treat any problem statement, domain spec, or deliverables in this turn as pipeline inputs — do NOT implement code, write files, run builds, do research, or spawn subagents before activation. Activate the workflow first via `workflow_transition(tag:\"StartPipeline\", slotDir:\".wave/<slug>\", verificationTier:...)`, then stop and wait for active Coordinator instructions."
     );
   }
   if (command === "impl") {
     return notice(
       "IMPL command boundary (strictly enforced)",
-      "Activate the workflow via `workflow_transition(tag:\"StartImplUnit\", ...)` before editing files or spawning subagents."
+      "Do NOT implement code, write files, run builds, or spawn subagents before activation. Activate the workflow first via `workflow_transition(tag:\"StartImplUnit\", slotDir:\".wave/<slug>\", fileName:\".01.impl\", unitId:\"U1\")` (using the requested handoff/unit), then stop and wait for active Coordinator instructions."
     );
   }
   return notice(
     "MIGRATION_MAP command boundary (strictly enforced)",
-    "Activate the workflow via `workflow_transition(tag:\"StartMigration\", ...)` before editing files or spawning subagents."
+    "Do NOT edit files, delete files, run builds, or spawn subagents before activation. Activate the workflow first via `workflow_transition(tag:\"StartMigration\", slotDir:..., allowedTargets:..., targetsToDelete:...)`, then stop and wait for active Coordinator instructions."
   );
 }
 
+function activeCoordinatorDirective(state: PluginState): UserMessageLike | null {
+  if (state.tag === "WaitingSignOff") {
+    return notice(
+      "WaitingSignOff gate boundary (strictly enforced)",
+      `Active WaitingSignOff gate after W${state.afterWave} (${state.slotDir}): only approve via \`workflow_transition(tag:"ApproveSignOff")\` on explicit GO, or rewind on an explicit revision request. Never implement code, write files, run builds, or spawn subagents directly.`
+    );
+  }
+  if (state.tag === "Pipeline" || state.tag === "Impl" || state.tag === "Migration") {
+    return notice(
+      `Active ${state.tag} Coordinator boundary (strictly enforced)`,
+      `You are the active ${state.tag} Coordinator (${state.slotDir}). Coordinate strictly via \`workflow_transition\` and reserved \`subagent\` workers (\`PrepareWorker\` -> \`subagent\` -> \`RecordWorkerResult\`). Never implement code directly, write workspace files directly, run builds directly, or spawn unreserved \`invoke_subagent\`/\`swarm\`/\`run_workflow\` helpers.`
+    );
+  }
+  return null;
+}
+
   const idleTurnCommands = new Map<string, { turn: number; command: IdleTurnCommand; injected: boolean }>();
+  const activeTurnDirectives = new Map<string, number>();
 
   ctx.inject(["systemPrompt"], promptCtx => {
     const idlePrompt = canonicalPrompt.idleForStage(worktreeStage);
@@ -329,7 +347,21 @@ function idleCommandDirective(command: IdleTurnCommand, worktreeStage: string): 
             payload.agent.inject?.(notice("Workflow rejected route change", routeViolation));
             return { kind: "reject" };
           }
-          return next();
+          const directive =
+            payload.messages.length > 0 && activeTurnDirectives.get(payload.agent.id) !== payload.turn
+              ? activeCoordinatorDirective(access.state)
+              : null;
+          if (directive) {
+            if (!activeTurnDirectives.has(payload.agent.id) && activeTurnDirectives.size >= 256) {
+              activeTurnDirectives.delete(activeTurnDirectives.keys().next().value!);
+            }
+            activeTurnDirectives.set(payload.agent.id, payload.turn);
+          }
+          const decision = await next();
+          if (directive && decision.kind === "enter") {
+            return { ...decision, messages: [...decision.messages, directive] };
+          }
+          return decision;
         }
         const attempt = access.attempt;
         if (host.fault(access) || !attempt || attempt.status !== "running" || workspaceOf(ctx, payload.agent) !== access.workspace) {
@@ -359,6 +391,7 @@ function idleCommandDirective(command: IdleTurnCommand, worktreeStage: string): 
       }),
       ctx.on("agent/turn-stopping", ({ agent, turn }) => {
         if (idleTurnCommands.get(agent.id)?.turn === turn) idleTurnCommands.delete(agent.id);
+        if (activeTurnDirectives.get(agent.id) === turn) activeTurnDirectives.delete(agent.id);
         const access = host.access(agent);
         if (!active(access) || !access.isRoot || host.fault(access) || host.isAwaiting(access) || !agent.steer) return;
         const state = access.state;

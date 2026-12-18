@@ -541,11 +541,17 @@ export function normalizeToolExecution(
       return filePath ? { sessionId, operation: "read", targetPath: filePath, isExistingFile: true } : null;
     }
     case "glob":
-    case "grep": {
-      const dir = asStringField(args, "path") ?? ".";
+    case "grep":
+    case "list_dir":
+    case "list_directory":
+    case "find_by_name":
+    case "grep_search":
+    case "search_files":
+    case "search_file_content": {
+      const dir = asStringField(args, "path") ?? asStringField(args, "DirectoryPath") ?? asStringField(args, "SearchDirectory") ?? asStringField(args, "SearchPath") ?? ".";
       const pattern =
-        exec.name === "glob"
-          ? asStringField(args, "pattern")?.replace(/^\.\//, "")
+        exec.name === "glob" || exec.name === "find_by_name"
+          ? (asStringField(args, "pattern") ?? asStringField(args, "Pattern"))?.replace(/^\.\//, "")
           : undefined;
       const first = pattern?.split("/")[0];
       const dirPath =
@@ -752,7 +758,7 @@ export function evaluateCordisToolGuard(
   if (snapshot.toolName === "working_directory" && snapshot.args.cd !== undefined) {
     return { kind: "deny", reason: "Do not change directories during an active workflow." };
   }
-  if (snapshot.toolName === "workflow" || snapshot.toolName === "run_code") {
+  if (snapshot.toolName === "workflow" || snapshot.toolName === "run_code" || isIdleDelegationTool(snapshot.toolName, snapshot.args) && snapshot.toolName !== "subagent" && snapshot.toolName !== "subagent_fork") {
     return { kind: "deny", reason: "Use reserved native worker attempts for this workflow." };
   }
   if (snapshot.toolName === "subagent" || snapshot.toolName === "subagent_fork") {
