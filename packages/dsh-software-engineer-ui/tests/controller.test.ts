@@ -1486,7 +1486,9 @@ test('state, relation, and sequence diagrams render as 2D layered graphs and UML
   // 2D layered state machine: Draft branches into Paid and Cancelled on distinct Y coordinates
   const stateSection = html.slice(html.indexOf('aria-label="Orders.Order state diagram"'), html.indexOf('aria-label="Payments.Gateway state diagram"'));
   assert.match(stateSection, /protocolInitDot/);
+  assert.match(stateSection, /protocolStateStart/);
   assert.match(stateSection, /protocolStateFinal/);
+  assert.match(stateSection, /protocolStateError/);
   assert.match(stateSection, /protocolEdgeLabelBg/);
   assert.match(stateSection, /class="protocolEdge protocolEdgeSelf" d="M [^"]+ C /);
   assert.match(stateSection, /class="protocolEdge protocolEdgeBack" d="M [^"]+ C /);
@@ -1494,22 +1496,28 @@ test('state, relation, and sequence diagrams render as 2D layered graphs and UML
   const cancelledY = stateSection.match(/<title>Cancelled<\/title>[^]*?<rect[^>]*y="([^"]+)"/)?.[1];
   assert.ok(paidY && cancelledY && paidY !== cancelledY, `expected Paid (${paidY}) and Cancelled (${cancelledY}) on distinct 2D rows`);
 
-  // Relation graphs render component cards with accent bars and domain eyebrows (no UML init dots)
+  const gatewayState = html.slice(html.indexOf('aria-label="Payments.Gateway state diagram"'), html.indexOf('aria-label="domainLinks"'));
+  assert.match(gatewayState, /protocolStateTerminal/);
+
+  // Relation graphs render component cards with accent bars, domain tones, and domain eyebrows (no UML init dots)
   const objectGraph = html.slice(html.indexOf('aria-label="objectLinks"'), html.indexOf('aria-label="sequenceDiagram"'));
-  assert.match(objectGraph, /protocolRelationNode/);
+  assert.match(objectGraph, /protocolRelationNode protocolTone-[0-3]/);
   assert.match(objectGraph, /protocolNodeAccent/);
   assert.match(objectGraph, /protocolNodeDomain/);
   assert.match(objectGraph, /protocolNodeTitle/);
   assert.doesNotMatch(objectGraph, /protocolInitDot|protocolStateFinal/);
 
-  // UML sequence diagram renders activation bars, port stereotype, message arrows, and typed lifeline badges
+  // UML sequence diagram renders domain-toned activation bars, port stereotype, typed arrows, and lifeline badges
   const seqSection = html.slice(html.indexOf('aria-label="sequenceDiagram"'));
-  assert.match(seqSection, /protocolSeqHeader/);
+  assert.match(seqSection, /protocolSeqHeader protocolTone-[0-3]/);
   assert.match(seqSection, /protocolSeqPort/);
   assert.match(seqSection, /protocolSeqLifeline/);
-  assert.match(seqSection, /protocolSeqActivation/);
+  assert.match(seqSection, /protocolSeqActivation protocolTone-[0-3]/);
+  assert.match(seqSection, /protocolSeqPortActivation/);
   assert.match(seqSection, /protocolSeqFooter/);
   assert.match(seqSection, /protocolSeqMessage/);
+  assert.match(seqSection, /protocolEdgePort/);
+  assert.match(seqSection, /protocolEdgeReturn/);
   assert.match(seqSection, /protocolSeqState/);
   assert.match(seqSection, /protocolSeqError/);
   assert.match(seqSection, /stroke-dasharray="5 3"/);

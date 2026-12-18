@@ -186,6 +186,13 @@ function textWidth(value: string, columns = 26): number {
 
 function round1(value: number): number { return Math.round(value * 10) / 10; }
 
+function domainToneClass(label: string): string {
+  const dom = label.includes(".") ? label.slice(0, label.indexOf(".")) : label;
+  let hash = 0;
+  for (let i = 0; i < dom.length; i++) hash = (hash * 31 + dom.charCodeAt(i)) >>> 0;
+  return `protocolTone-${hash % 4}`;
+}
+
 function arrowHeadPoints(tipX: number, tipY: number, fromX: number, fromY: number, size = 7.5): string {
   const dx = tipX - fromX, dy = tipY - fromY, len = Math.hypot(dx, dy);
   const ux = len > 0.001 ? dx / len : 1, uy = len > 0.001 ? dy / len : 0;
@@ -519,12 +526,13 @@ function renderDirectedGraphSvg(
     }
   }
 
-  // Initial-state marker for UML state machines (only on rank-0 start state).
   const initMarkers: string[] = [];
+  const startSet = new Set<number>();
   if (mode === "state") {
     const starts = nodes.filter((nd) => nd.rank === 0 && inDegree[nd.index] === 0);
     const chosen = starts.length > 0 && starts.length <= 2 ? starts : [nodes[0]!];
     for (const st of chosen) {
+      startSet.add(st.index);
       const dotX = round1(st.x + shiftX - st.w / 2 - 22);
       const dotY = round1(st.y + shiftY);
       const targetX = round1(st.x + shiftX - st.w / 2 - 1);
@@ -533,26 +541,26 @@ function renderDirectedGraphSvg(
   }
 
   const nodeMarkup = nodes.map((nd) => {
-    const cx = round1(nd.x + shiftX);
-    const cy = round1(nd.y + shiftY);
-    const left = round1(cx - nd.w / 2);
-    const top = round1(cy - nd.h / 2);
+    const cx = round1(nd.x + shiftX), cy = round1(nd.y + shiftY);
+    const left = round1(cx - nd.w / 2), top = round1(cy - nd.h / 2);
 
     if (mode === "relation") {
+      const tone = domainToneClass(nd.label);
       const dot = nd.label.indexOf(".");
       if (dot > 0 && dot < nd.label.length - 1) {
-        const dom = nd.label.slice(0, dot);
-        const obj = nd.label.slice(dot + 1);
-        return `<g class="protocolSvgNode protocolRelationNode"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeDomain" x="${round1(cx + 2)}" y="${round1(cy - 4)}" text-anchor="middle">${diagramLabel(dom, 20)}</text><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 12)}" text-anchor="middle">${diagramLabel(obj, 22)}</text></g>`;
+        const dom = nd.label.slice(0, dot), obj = nd.label.slice(dot + 1);
+        return `<g class="protocolSvgNode protocolRelationNode ${tone}"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeDomain" x="${round1(cx + 2)}" y="${round1(cy - 4)}" text-anchor="middle">${diagramLabel(dom, 20)}</text><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 12)}" text-anchor="middle">${diagramLabel(obj, 22)}</text></g>`;
       }
-      return `<g class="protocolSvgNode protocolRelationNode"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 22)}</text></g>`;
+      return `<g class="protocolSvgNode protocolRelationNode ${tone}"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 22)}</text></g>`;
     }
 
     const isFinal = edges.length > 0 && outNonSelf[nd.index] === 0;
+    const isErrState = /(?:error|fail|reject|cancel|abort|timeout|invalid|denied)/i.test(nd.label);
+    const stateCls = isErrState ? " protocolStateError" : isFinal ? " protocolStateTerminal" : startSet.has(nd.index) ? " protocolStateStart" : "";
     const outerRing = isFinal
       ? `<rect class="protocolStateFinal" x="${round1(left - 3.5)}" y="${round1(top - 3.5)}" width="${round1(nd.w + 7)}" height="${round1(nd.h + 7)}" rx="${round1(nd.h / 2 + 3.5)}" fill="none" />`
       : "";
-    return `<g class="protocolSvgNode"><title>${escapeHtml(nd.label)}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="${round1(nd.h / 2)}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 24)}</text></g>`;
+    return `<g class="protocolSvgNode${stateCls}"><title>${escapeHtml(nd.label)}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="${round1(nd.h / 2)}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 24)}</text></g>`;
   });
 
   return `<div class="protocolSvgWrap" tabindex="0" data-scroll-key="svg:${escapeHtml(title)}" role="group" aria-label="${escapeHtml(title)}"><svg class="protocolSvg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${paths.join("")}${initMarkers.join("")}${nodeMarkup.join("")}<g class="protocolSvgNode">${edgeLabels.join("")}</g></svg></div>`;
@@ -640,15 +648,15 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
   });
 
   const lifelines = laneNames.map((name, idx) => {
-    const cx = round1(centers[idx]!);
-    const w = round1(boxWidths[idx]!);
+    const cx = round1(centers[idx]!), w = round1(boxWidths[idx]!);
     const isPort = portLanes.has(name);
-    const cls = isPort ? "protocolSvgNode protocolSeqHeader protocolSeqPort" : "protocolSvgNode protocolSeqHeader";
+    const tone = isPort ? "" : ` ${domainToneClass(name)}`;
+    const cls = isPort ? "protocolSvgNode protocolSeqHeader protocolSeqPort" : `protocolSvgNode protocolSeqHeader${tone}`;
     const span = activeBounds.get(name);
     const actTop = span ? firstRowY + span.min * rowPitch - 8 : 0;
     const actH = span ? Math.max(24, (span.max - span.min) * rowPitch + 28) : 0;
     const activation = span
-      ? `<rect class="protocolSeqActivation" x="${round1(cx - 5)}" y="${round1(actTop)}" width="10" height="${round1(actH)}" rx="2" />`
+      ? `<rect class="protocolSeqActivation${isPort ? " protocolSeqPortActivation" : tone}" x="${round1(cx - 5)}" y="${round1(actTop)}" width="10" height="${round1(actH)}" rx="2" />`
       : "";
     const footer = showFooter
       ? `<g class="${cls} protocolSeqFooter"><title>${escapeHtml(name)}</title><rect x="${round1(cx - w / 2)}" y="${lifelineEndY}" width="${w}" height="26" rx="6" /><text text-anchor="middle" x="${cx}" y="${lifelineEndY + 17}">${diagramLabel(name, 22)}</text></g>`
@@ -657,22 +665,18 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
   }).join("");
 
   const messages = rows.map(({ from, to, label, kind }, i) => {
-    const a = xOf(from);
-    const b = xOf(to);
-    const y = firstRowY + i * rowPitch;
+    const a = xOf(from), b = xOf(to), y = firstRowY + i * rowPitch;
     if (a === b) {
       const w = Math.max(92, Math.min(204, textWidth(label, 24)));
-      const h = 26;
       const rx = kind === "transition" ? 13 : 6;
       const kindCls = kind === "transition" ? "protocolSeqState" : kind === "error" ? "protocolSeqError" : "protocolSeqNote";
-      return `<g class="protocolSvgNode ${kindCls}"><title>${escapeHtml(label)}</title><rect x="${round1(a - w / 2)}" y="${round1(y - 2)}" width="${round1(w)}" height="${h}" rx="${rx}" /><text text-anchor="middle" x="${round1(a)}" y="${round1(y + 15)}">${diagramLabel(label, 24)}</text></g>`;
+      return `<g class="protocolSvgNode ${kindCls}"><title>${escapeHtml(label)}</title><rect x="${round1(a - w / 2)}" y="${round1(y - 2)}" width="${round1(w)}" height="26" rx="${rx}" /><text text-anchor="middle" x="${round1(a)}" y="${round1(y + 15)}">${diagramLabel(label, 24)}</text></g>`;
     }
     const dir = Math.sign(b - a);
-    const startX = round1(a + dir * 5);
-    const endX = round1(b - dir * 5);
-    const arrowY = round1(y + 20);
-    const edgeCls = kind === "return" ? "protocolEdge protocolEdgeBack" : "protocolEdge";
-    const headCls = kind === "return" ? "protocolEdgeHead protocolEdgeHeadBack" : "protocolEdgeHead";
+    const startX = round1(a + dir * 5), endX = round1(b - dir * 5), arrowY = round1(y + 20);
+    const isPortCall = portLanes.has(to) && kind !== "return";
+    const edgeCls = kind === "return" ? "protocolEdge protocolEdgeBack protocolEdgeReturn" : isPortCall ? "protocolEdge protocolEdgePort" : "protocolEdge";
+    const headCls = kind === "return" ? "protocolEdgeHead protocolEdgeHeadBack protocolEdgeHeadReturn" : isPortCall ? "protocolEdgeHead protocolEdgeHeadPort" : "protocolEdgeHead";
     const dash = kind === "return" ? ` stroke-dasharray="5 3"` : "";
     const head = arrowHeadPoints(endX, arrowY, startX, arrowY, 7.5);
     return `<g class="protocolSeqMessage"><title>${escapeHtml(label)}</title><path class="${edgeCls}"${dash} d="M ${startX} ${arrowY} H ${endX}" fill="none" /><polygon class="${headCls}" points="${head}" />${renderEdgeLabelPill((startX + endX) / 2, y + 6, label, 24)}</g>`;

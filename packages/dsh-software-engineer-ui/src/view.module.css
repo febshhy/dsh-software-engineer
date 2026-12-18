@@ -1295,8 +1295,20 @@
   }
 
   .protocolSvgNode rect,
-  .protocolEdge {
-    stroke-width: 1.75;
+  .protocolEdge,
+  .protocolInitEdge {
+    stroke-width: 1.85;
+  }
+
+  .protocolSvgWrap {
+    background-image: none;
+  }
+
+  .protocolSvgNode text,
+  .protocolEdgeLabel,
+  .protocolSeqError text,
+  .protocolRelationNode .protocolNodeDomain {
+    fill: var(--dsw-alias-label-primary);
   }
 }
 
@@ -1524,9 +1536,25 @@
   max-width: none;
 }
 
+.protocolTone-0 {
+  --se-tone: var(--dsw-alias-brand-primary);
+}
+
+.protocolTone-1 {
+  --se-tone: var(--dsw-alias-state-success-primary);
+}
+
+.protocolTone-2 {
+  --se-tone: var(--dsw-alias-state-warn-primary);
+}
+
+.protocolTone-3 {
+  --se-tone: color-mix(in oklch, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-state-error-primary));
+}
+
 .protocolSvgNode rect {
   fill: var(--se-surface-card);
-  stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 52%, var(--se-border-subtle));
+  stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 58%, var(--se-border-subtle));
   stroke-width: 1.25;
 }
 
@@ -1537,36 +1565,55 @@
   font-weight: 500;
 }
 
+.protocolStateStart rect {
+  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 10%, var(--se-surface-card));
+  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 68%, var(--dsw-alias-label-primary));
+}
+
+.protocolStateTerminal rect {
+  fill: color-mix(in oklch, var(--dsw-alias-state-success-primary) 10%, var(--se-surface-card));
+  stroke: color-mix(in oklch, var(--dsw-alias-state-success-primary) 68%, var(--dsw-alias-label-primary));
+}
+
+.protocolStateError rect {
+  fill: color-mix(in oklch, var(--dsw-alias-state-error-primary) 10%, var(--se-surface-card));
+  stroke: color-mix(in oklch, var(--dsw-alias-state-error-primary) 72%, var(--dsw-alias-label-primary));
+}
+
 .protocolSvgNode .protocolStateFinal {
   fill: none;
-  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-label-secondary));
-  stroke-width: 1.25;
+  stroke: color-mix(in oklch, var(--dsw-alias-state-success-primary) 65%, var(--dsw-alias-label-secondary));
+  stroke-width: 1.35;
+}
+
+.protocolStateError .protocolStateFinal {
+  stroke: color-mix(in oklch, var(--dsw-alias-state-error-primary) 70%, var(--dsw-alias-label-secondary));
 }
 
 .protocolInitDot,
 .protocolInitHead {
-  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 80%, var(--dsw-alias-label-primary));
+  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 82%, var(--dsw-alias-label-primary));
 }
 
 .protocolInitEdge {
-  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 75%, var(--dsw-alias-label-secondary));
-  stroke-width: 1.5;
+  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 78%, var(--dsw-alias-label-primary));
+  stroke-width: 1.6;
 }
 
 .protocolRelationNode rect {
-  fill: var(--se-surface-card);
-  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 42%, var(--se-border-subtle));
+  fill: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 9%, var(--se-surface-card));
+  stroke: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 62%, var(--dsw-alias-label-secondary));
 }
 
 .protocolRelationNode .protocolNodeAccent {
-  fill: var(--dsw-alias-brand-primary);
+  fill: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 85%, var(--dsw-alias-label-primary));
   stroke: none;
 }
 
 .protocolRelationNode .protocolNodeDomain {
-  fill: var(--dsw-alias-label-secondary);
+  fill: color-mix(in oklch, var(--dsw-alias-label-primary) 74%, var(--dsw-alias-label-secondary));
   font-size: 9.5px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .protocolRelationNode .protocolNodeTitle {
@@ -1575,8 +1622,8 @@
 
 .protocolEdgeLabelBg {
   fill: var(--dsw-alias-bg-base);
-  stroke: var(--se-border-subtle);
-  stroke-width: 0.75;
+  stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 45%, var(--se-border-subtle));
+  stroke-width: 0.85;
 }
 
 .protocolEdgeLabel {
@@ -1587,46 +1634,67 @@
 }
 
 .protocolEdge {
-  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 70%, var(--dsw-alias-label-secondary));
+  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 76%, var(--dsw-alias-label-primary));
   stroke-width: 1.6;
 }
 
 .protocolEdgeSelf {
-  stroke: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 72%, var(--dsw-alias-label-primary));
+  stroke: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 74%, var(--dsw-alias-label-primary));
   stroke-dasharray: 4 2.5;
 }
 
 .protocolEdgeBack {
-  stroke: var(--dsw-alias-label-secondary);
+  stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 82%, var(--dsw-alias-label-primary));
   stroke-dasharray: 3 2.5;
 }
 
+.protocolEdgeReturn {
+  stroke: color-mix(in oklch, var(--dsw-alias-state-success-primary) 74%, var(--dsw-alias-label-primary));
+}
+
+.protocolEdgePort {
+  stroke: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 74%, var(--dsw-alias-label-primary));
+}
+
 .protocolEdgeHead {
-  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 70%, var(--dsw-alias-label-secondary));
+  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 76%, var(--dsw-alias-label-primary));
 }
 
 .protocolEdgeHeadSelf {
-  fill: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 72%, var(--dsw-alias-label-primary));
+  fill: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 74%, var(--dsw-alias-label-primary));
 }
 
 .protocolEdgeHeadBack {
-  fill: var(--dsw-alias-label-secondary);
+  fill: color-mix(in oklch, var(--dsw-alias-label-secondary) 82%, var(--dsw-alias-label-primary));
+}
+
+.protocolEdgeHeadReturn {
+  fill: color-mix(in oklch, var(--dsw-alias-state-success-primary) 74%, var(--dsw-alias-label-primary));
+}
+
+.protocolEdgeHeadPort {
+  fill: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 74%, var(--dsw-alias-label-primary));
 }
 
 .protocolSeqLifeline {
-  stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 45%, var(--se-border-subtle));
+  stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 55%, var(--se-border-subtle));
   stroke-width: 1.25;
 }
 
 .protocolSeqActivation {
-  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 22%, var(--se-surface-card));
-  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 62%, var(--se-border-subtle));
-  stroke-width: 1;
+  fill: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 20%, var(--se-surface-card));
+  stroke: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 68%, var(--dsw-alias-label-primary));
+  stroke-width: 1.1;
+}
+
+.protocolSeqPortActivation {
+  fill: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 18%, var(--se-surface-card));
+  stroke: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 70%, var(--dsw-alias-label-primary));
 }
 
 .protocolSeqHeader rect {
-  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 10%, var(--se-surface-card));
-  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 50%, var(--se-border-subtle));
+  fill: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 11%, var(--se-surface-card));
+  stroke: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 65%, var(--dsw-alias-label-secondary));
 }
 
 .protocolSeqHeader text {
@@ -1634,29 +1702,29 @@
 }
 
 .protocolSeqPort rect {
-  fill: var(--dsw-alias-bg-base);
-  stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 65%, var(--se-border-subtle));
+  fill: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 10%, var(--dsw-alias-bg-base));
+  stroke: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 72%, var(--dsw-alias-label-primary));
   stroke-dasharray: 4 2.5;
 }
 
 .protocolSeqState rect {
-  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 12%, var(--dsw-alias-bg-base));
-  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 55%, var(--se-border-subtle));
+  fill: color-mix(in oklch, var(--dsw-alias-state-success-primary) 11%, var(--dsw-alias-bg-base));
+  stroke: color-mix(in oklch, var(--dsw-alias-state-success-primary) 66%, var(--dsw-alias-label-primary));
 }
 
 .protocolSeqError rect {
-  fill: color-mix(in oklch, var(--dsw-alias-state-error-primary) 12%, var(--dsw-alias-bg-base));
-  stroke: color-mix(in oklch, var(--dsw-alias-state-error-primary) 65%, var(--se-border-subtle));
+  fill: color-mix(in oklch, var(--dsw-alias-state-error-primary) 11%, var(--dsw-alias-bg-base));
+  stroke: color-mix(in oklch, var(--dsw-alias-state-error-primary) 72%, var(--dsw-alias-label-primary));
 }
 
 .protocolSeqError text {
-  fill: color-mix(in oklch, var(--dsw-alias-state-error-primary) 80%, var(--dsw-alias-label-primary));
+  fill: color-mix(in oklch, var(--dsw-alias-state-error-primary) 55%, var(--dsw-alias-label-primary));
   font-weight: 600;
 }
 
 .protocolSeqNote rect {
-  fill: var(--se-surface-card);
-  stroke: var(--se-border-subtle);
+  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 8%, var(--se-surface-card));
+  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 48%, var(--se-border-subtle));
 }
 
 .coverageBar {
