@@ -1202,6 +1202,7 @@ test('sequence diagram models happy/unhappy alt branching and state invariants',
   assert.match(html, /\[happy: Submit\]/);
   assert.match(html, /protocolSeqAltUnhappy[^>]*>\[unhappy: Err: EmptyOrder\]/);
   assert.match(html, /protocolSeqInvariant[^>]*><title>Draft → Pending<\/title>.*\{Draft → Pending\}/);
+  assert.doesNotMatch(html, /<rect[^>]*\sx="-/);
 });
 
 test('context distinguishes qualified inputs, feedback scopes and repeated edges', () => {
