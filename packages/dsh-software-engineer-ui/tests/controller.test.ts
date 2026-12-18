@@ -1196,7 +1196,7 @@ test('context distinguishes qualified inputs, feedback scopes and repeated edges
   const flow = '[Orders.Order] In: Cancel -> Paid -> Cancelled -> Fx: Refund -> [Payments.Payment] In: Refund -> Captured -> Refunded';
   const html = renderContextMachines([{ id: 'FR-002', acceptance: [trace, trace, flow] }], key => key);
   assert.equal(html.match(/<title>Paid → Paid: Confirm \(duplicate\)<\/title>/g)?.length, 1);
-  assert.match(html, /<title>Paid → Cancelled: Cancel<\/title>/);
+  assert.match(html, /<title>Paid → Cancelled: Cancel \/ Refund<\/title>/);
   assert.match(html, /<title>Captured → Refunded: Refund<\/title>/);
   const [states, refund] = html.split('data-focus-key="sequence:context:');
   assert.equal(states!.match(/<path class="protocolEdge/g)?.length, 3);

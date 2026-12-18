@@ -11,6 +11,7 @@ export interface ProtocolTransition {
   readonly from: string;
   readonly to: string;
   readonly trigger?: string;
+  readonly output?: string;
 }
 
 export interface ParsedSubsystem {
@@ -107,21 +108,20 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
   const subsystems = new Map<string, MutableSubsystem>();
   const steps: ProtocolStep[] = [];
   // A child attaches to the tail of an inline chain, not its first address.
-  const stack: { indent: number; depth: number; subsystem: MutableSubsystem; trigger: string }[] = [];
+  const stack: { indent: number; depth: number; subsystem: MutableSubsystem; trigger: string; state: string; lastTx?: { from: string; to: string; trigger?: string; output?: string } }[] = [];
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const indent = line.length - line.trimStart().length;
     while (stack.length && stack.at(-1)!.indent >= indent) stack.pop();
     const parent = stack.at(-1);
-    let depth = parent?.depth ?? 0;
-    let sub = parent?.subsystem;
-    let trigger = parent?.trigger ?? "";
+    let depth = parent?.depth ?? 0, sub = parent?.subsystem, trigger = parent?.trigger ?? "", state = parent?.state ?? "";
+    let lastTx = parent?.lastTx;
     const tokens = lexProtocolLine(line);
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i]!;
       if (token.kind === "address") {
         sub = getOrCreateSubsystem(subsystems, token.name);
-        trigger = "";
+        trigger = ""; state = sub.initialState ?? ""; lastTx = undefined;
         steps.push({ depth: depth++, subsystem: sub.name, kind: "node", label: `[${sub.name}]` });
         continue;
       }
@@ -129,42 +129,38 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
       if (token.kind === "state") {
         if (isKnownName(token.value)) {
           addUnique(sub.states, token.value);
-          if (!sub.initialState) sub.initialState = token.value.trim();
+          state = token.value.trim();
+          if (!sub.initialState) sub.initialState = state;
         }
         steps.push({ depth: depth++, subsystem: sub.name, label: token.raw, kind: "transition" });
       } else if (token.kind === "input") {
-        // Unlike state annotations, input qualifiers distinguish different edges.
-        trigger = token.trigger;
+        trigger = token.trigger; lastTx = undefined;
         steps.push({ depth: depth++, subsystem: sub.name, label: token.raw, kind: "input" });
       } else if (token.kind === "error") {
         addUnique(sub.errors, token.message);
+        if (state && !lastTx) sub.transitions.push({ from: state, to: state, ...(trigger ? { trigger } : {}), output: `Err: ${token.message}` });
         steps.push({ depth: depth++, subsystem: sub.name, label: token.raw, kind: "error" });
       } else if (token.kind === "effect") {
+        const fx = token.raw.slice(token.raw.indexOf(":") + 1).trim();
+        if (lastTx && fx) lastTx.output = lastTx.output ? `${lastTx.output}, ${fx}` : fx;
         steps.push({ depth: depth++, subsystem: sub.name, label: token.raw, kind: "effect", ...(token.key ? { key: token.key } : {}) });
       } else if (token.kind === "view" || token.kind === "sub") {
         steps.push({ depth: depth++, subsystem: sub.name, label: token.raw, kind: token.kind });
       } else if (token.kind === "plain" && tokens[i + 1]?.kind === "plain") {
         while (i + 1 < tokens.length && tokens[i]!.kind === "plain" && tokens[i + 1]!.kind === "plain") {
-          const fromTok = tokens[i] as Extract<ProtocolToken, { kind: "plain" }>;
-          const toTok = tokens[i + 1] as Extract<ProtocolToken, { kind: "plain" }>;
-          addUnique(sub.states, fromTok.name);
-          addUnique(sub.states, toTok.name);
-          sub.transitions.push({ from: fromTok.name, to: toTok.name, ...(trigger ? { trigger } : {}) });
-          steps.push({
-            depth: depth++,
-            subsystem: sub.name,
-            kind: "transition",
-            from: fromTok.name,
-            to: toTok.name,
-            label: `${fromTok.raw} → ${toTok.raw}`,
-          });
+          const fromTok = tokens[i] as Extract<ProtocolToken, { kind: "plain" }>, toTok = tokens[i + 1] as Extract<ProtocolToken, { kind: "plain" }>;
+          addUnique(sub.states, fromTok.name); addUnique(sub.states, toTok.name);
+          lastTx = { from: fromTok.name, to: toTok.name, ...(trigger ? { trigger } : {}) };
+          sub.transitions.push(lastTx);
+          state = toTok.name;
+          steps.push({ depth: depth++, subsystem: sub.name, kind: "transition", from: fromTok.name, to: toTok.name, label: `${fromTok.raw} → ${toTok.raw}` });
           i++;
         }
       } else {
         steps.push({ depth: depth++, subsystem: sub.name, label: token.raw, kind: token.kind === "port" ? "port" : "return" });
       }
     }
-    if (sub) stack.push({ indent, depth, subsystem: sub, trigger });
+    if (sub) stack.push({ indent, depth, subsystem: sub, trigger, state, ...(lastTx ? { lastTx } : {}) });
   }
   return { subsystems: [...subsystems.values()], steps };
 }
@@ -242,7 +238,7 @@ function computeLayeredLayout(
     const from = indices.get(t.from);
     const to = indices.get(t.to);
     if (from === undefined || to === undefined) continue;
-    const trigger = t.trigger ?? "";
+    const trigger = t.trigger && t.output ? `${t.trigger} / ${t.output}` : t.trigger ?? (t.output ? `/ ${t.output}` : "");
     const key = JSON.stringify([from, to, trigger]);
     if (seen.has(key)) continue;
     seen.add(key);
