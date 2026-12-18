@@ -1480,6 +1480,7 @@ test('state, relation, and sequence diagrams render as 2D layered graphs and UML
       '[Orders.Order] In: Retry -> Paid -> Paid',
       '[Orders.Order] In: Reopen -> Paid -> Draft',
       '[Orders.Order] In: Fail -> Err: CardDeclined',
+      '[Web.Checkout] State: Ready\n  → View: Foreground(Form: enabled)\n  → Sub: BeforeUnload',
     ].join('\n'),
   }], key => key, 'real-diagrams');
 
@@ -1520,6 +1521,8 @@ test('state, relation, and sequence diagrams render as 2D layered graphs and UML
   assert.match(seqSection, /protocolEdgeReturn/);
   assert.match(seqSection, /protocolSeqState/);
   assert.match(seqSection, /protocolSeqError/);
+  assert.match(seqSection, /protocolSeqView/);
+  assert.match(seqSection, /protocolSeqSub/);
   assert.match(seqSection, /stroke-dasharray="5 3"/);
   assert.doesNotMatch(html, /NaN|Infinity/);
 });

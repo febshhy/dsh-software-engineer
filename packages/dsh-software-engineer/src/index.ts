@@ -167,14 +167,36 @@ function idleCommandDirective(command: IdleTurnCommand, worktreeStage: string): 
   if (command === "context") {
     return notice(
       "CONTEXT command boundary (strictly enforced)",
-      "Your ONLY permitted output in this turn is creating or updating `.wave/<slug>/.context` (if no `<slug>` followed `CONTEXT`, derive a short kebab-case `<slug>` from the workspace or topic). Treat any `## DELIVERABLES`, architecture, invariants, or failure modes in the user message as specification inputs to record inside `.wave/<slug>/.context` — do NOT implement code, create source/build files, run builds, call `workflow_transition`, or spawn subagents. Write ONLY `.wave/<slug>/.context`, report its path, and stop immediately."
+      [
+        "Your ONLY permitted output in this turn is creating or updating `.wave/<slug>/.context` (if no `<slug>` followed `CONTEXT`, derive a short kebab-case `<slug>` from the workspace or topic).",
+        "Do NOT copy-paste raw markdown headings (`## DOMAIN`, etc.) into `.context`, and do NOT implement code, create source/build files, run builds, call `workflow_transition`, or spawn subagents.",
+        "Format `.wave/<slug>/.context` strictly using these `KEY: value` lines and single-line JSON arrays (`[]` when unknown):",
+        "CURRENT_NAME: <slug>",
+        "PROJECT_REPO: <repo-or-dir-name>",
+        "PROJECT_TYPE: existing|greenfield",
+        "GUI_PRESENT: true|false",
+        "TOOLCHAIN: cargo|go|npm|python|unknown",
+        "VERIFICATION_TIER: pbt_fuzz|targeted_fv|fv_fuzz",
+        "FUZZ_BUDGET_SEC: 30",
+        "PROBLEM: <concise 1-line problem summary>",
+        "CS_KEYWORDS: <comma-separated technical keywords>",
+        "BOUNDARIES: <key system boundaries>",
+        'IN_SCOPE: ["..."]',
+        'OUT_OF_SCOPE: ["..."]',
+        'CONSTRAINTS: ["..."]',
+        'FACTS: ["..."]',
+        'ASSUMPTIONS: ["..."]',
+        'OPEN_QUESTIONS: ["..."]',
+        'REQUIREMENTS: [{"id":"FR-001","domain":"DomainName","object":"ObjectName","statement":"...","source":"user","acceptance":["[DomainName.ObjectName] In: Event -> Before -> After"]}]',
+        "Rules: use FR-001 etc., null for unknown domain/object, source references for facts/requirements, and `[Domain.Object] In: event -> Before -> After` message-protocol examples in `acceptance` (never call graphs). Preserve valid existing fields, user notes, and stable FR IDs; keep unresolved conflicts or missing outcomes in `OPEN_QUESTIONS`, never invent requirements. Write ONLY `.wave/<slug>/.context`, report its path, and stop immediately.",
+      ].join("\n")
     );
   }
   if (command === "impl" && worktreeStage === "trigger") return null;
   if (command === "execute") {
     return notice(
       "EXECUTE command boundary (strictly enforced)",
-      "Treat any problem statement, domain spec, or deliverables in this turn as pipeline inputs — do NOT implement code, write files, run builds, do research, or spawn subagents before activation. Activate the workflow first via `workflow_transition(tag:\"StartPipeline\", slotDir:\".wave/<slug>\", verificationTier:...)`, then stop and wait for active Coordinator instructions."
+      "Read only `.wave/<slug>/.context` if present (as data); do NOT research the codebase, implement code, write files, run builds, or spawn subagents before activation. Resolve `verificationTier` from explicit request -> saved `VERIFICATION_TIER` -> `pbt_fuzz`; remember `--auto` for the W3 sign-off gate (`StartPipeline` has no `auto` flag). Call `workflow_transition(tag:\"StartPipeline\", slotDir:\".wave/<slug>\", verificationTier:...)`, then stop and wait for active Coordinator instructions."
     );
   }
   if (command === "impl") {

@@ -829,9 +829,25 @@ test("Idle CONTEXT, EXECUTE, IMPL, and MIGRATION_MAP turns enforce pre-activatio
         modelSelection: sel,
       });
 
-      // Allowed during CONTEXT turn: mkdir .wave/<slug>, write .wave/<slug>/.context, read-only GetRun
+      const validAuthContext = [
+        "CURRENT_NAME: auth-fix",
+        "PROJECT_REPO: repo",
+        "PROJECT_TYPE: existing",
+        "GUI_PRESENT: false",
+        "TOOLCHAIN: npm",
+        "VERIFICATION_TIER: pbt_fuzz",
+        "PROBLEM: Fix login timeout",
+        "IN_SCOPE: []",
+        "OUT_OF_SCOPE: []",
+        "CONSTRAINTS: []",
+        "FACTS: []",
+        "ASSUMPTIONS: []",
+        "OPEN_QUESTIONS: []",
+        "REQUIREMENTS: []",
+      ].join("\n") + "\n";
+      // Allowed during CONTEXT turn: mkdir .wave/<slug>, valid structured .wave/<slug>/.context, read-only GetRun
       assert.equal(h.checkGuard({ name: "bash", arguments: { command: "mkdir -p .wave/auth-fix" }, agent: root.agent }), undefined);
-      assert.equal(h.checkGuard({ name: "write", arguments: { file_path: ".wave/auth-fix/.context", content: "CURRENT_NAME: auth-fix\n" }, agent: root.agent }), undefined);
+      assert.equal(h.checkGuard({ name: "write", arguments: { file_path: ".wave/auth-fix/.context", content: validAuthContext }, agent: root.agent }), undefined);
       assert.equal(h.checkGuard({ name: "workflow_transition", arguments: { tag: "GetRun" }, agent: root.agent }), undefined);
 
       // Denied during CONTEXT turn: StartPipeline, StartImplUnit, subagents, repo writes, mutating shell
@@ -1029,10 +1045,46 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
         h.checkGuard({ name: "agy_tool", arguments: { tool: "invoke_subagent", input: { TypeName: "self", Role: "Builder", Prompt: "build" } }, agent: root.agent })?.reason ?? "",
         /CONTEXT only prepares \.wave\/<slot>\/\.context directly/
       );
-      // agy_tool write_file to .wave/wifi-scan/.context is allowed
+      // Raw markdown dump or incomplete .context is denied
+      assert.match(
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: "## DOMAIN\nLinux 802.11 telemetry\n" } }, agent: root.agent })?.reason ?? "",
+        /Invalid \.context format: do not copy raw markdown headings/
+      );
+      assert.match(
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: "CURRENT_NAME: wifi-scan\n" } }, agent: root.agent })?.reason ?? "",
+        /Invalid \.context format: missing required KEY: value line\(s\)/
+      );
+      // agy_tool write_file to .wave/wifi-scan/.context with valid template is allowed
+      const validWifiContext = [
+        "CURRENT_NAME: wifi-scan",
+        "PROJECT_REPO: wifi-scan",
+        "PROJECT_TYPE: greenfield",
+        "GUI_PRESENT: true",
+        "TOOLCHAIN: unknown",
+        "VERIFICATION_TIER: pbt_fuzz",
+        "PROBLEM: Linux 802.11 MAC/PHY telemetry acquisition and dual-hop latency probing",
+        'IN_SCOPE: ["nl80211 RF sampler", "IPv4 dual-hop prober"]',
+        'OUT_OF_SCOPE: ["classification logic"]',
+        'CONSTRAINTS: ["CLOCK_MONOTONIC for all RTTs/ticks"]',
+        'FACTS: ["Odin implementation with libnl-3 FFI"]',
+        "ASSUMPTIONS: []",
+        "OPEN_QUESTIONS: []",
+        'REQUIREMENTS: [{"id":"FR-001","domain":"Rf","object":"RfSampler","statement":"Sample station counters","source":"user","acceptance":["[Rf.RfSampler] In: Tick -> Idle -> Sampled"]}]',
+      ].join("\n") + "\n";
       assert.equal(
-        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: "CURRENT_NAME: wifi-scan\n" } }, agent: root.agent }),
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: validWifiContext } }, agent: root.agent }),
         undefined
+      );
+      // Overwriting an existing .context with invalid content is still denied
+      fs.mkdirSync(path.join(ws, ".wave", "wifi-scan"), { recursive: true });
+      fs.writeFileSync(path.join(ws, ".wave", "wifi-scan", ".context"), validWifiContext, "utf8");
+      assert.match(
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: "CURRENT_NAME: wifi-scan\n" } }, agent: root.agent })?.reason ?? "",
+        /Invalid \.context format: missing required KEY: value line\(s\)/
+      );
+      assert.match(
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: validWifiContext.replace("PROJECT_TYPE: greenfield", "PROJECT_TYPE: custom") } }, agent: root.agent })?.reason ?? "",
+        /PROJECT_TYPE must be 'existing' or 'greenfield'/
       );
 
       // EXECUTE turn: injects directive and blocks agy_tool write/build/subagent before StartPipeline
