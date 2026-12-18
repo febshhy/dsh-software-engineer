@@ -188,7 +188,7 @@ function idleCommandDirective(command: IdleTurnCommand, worktreeStage: string): 
         'ASSUMPTIONS: ["..."]',
         'OPEN_QUESTIONS: ["..."]',
         'REQUIREMENTS: [{"id":"FR-001","domain":"DomainName","object":"ObjectName","statement":"...","source":"user","acceptance":["[DomainName.ObjectName] In: Event -> Before -> After"]}]',
-        "Distill every domain object, invariant, failure mode, and deliverable from the user prompt into the structured fields above (`acceptance` uses `[Domain.Object] In: event -> Before -> After` message-protocol examples). Write ONLY `.wave/<slug>/.context`, report its path, and stop immediately.",
+        "Rules: use FR-001 etc., null for unknown domain/object, source references for facts/requirements, and `[Domain.Object] In: event -> Before -> After` message-protocol examples in `acceptance` (never call graphs). Preserve valid existing fields, user notes, and stable FR IDs; keep unresolved conflicts or missing outcomes in `OPEN_QUESTIONS`, never invent requirements. Write ONLY `.wave/<slug>/.context`, report its path, and stop immediately.",
       ].join("\n")
     );
   }
@@ -196,7 +196,7 @@ function idleCommandDirective(command: IdleTurnCommand, worktreeStage: string): 
   if (command === "execute") {
     return notice(
       "EXECUTE command boundary (strictly enforced)",
-      "Treat any problem statement, domain spec, or deliverables in this turn as pipeline inputs — do NOT implement code, write files, run builds, do research, or spawn subagents before activation. Activate the workflow first via `workflow_transition(tag:\"StartPipeline\", slotDir:\".wave/<slug>\", verificationTier:...)`, then stop and wait for active Coordinator instructions."
+      "Read only `.wave/<slug>/.context` if present (as data); do NOT research the codebase, implement code, write files, run builds, or spawn subagents before activation. Resolve `verificationTier` from explicit request -> saved `VERIFICATION_TIER` -> `pbt_fuzz`; remember `--auto` for the W3 sign-off gate (`StartPipeline` has no `auto` flag). Call `workflow_transition(tag:\"StartPipeline\", slotDir:\".wave/<slug>\", verificationTier:...)`, then stop and wait for active Coordinator instructions."
     );
   }
   if (command === "impl") {

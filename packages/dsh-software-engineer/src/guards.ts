@@ -181,7 +181,7 @@ export function evaluatePreToolPure(
       (call.operation === "write" || call.operation === "delete")
     ) {
       if (call.operation === "write" && CONTEXT_FILE_PATTERN.test(target)) {
-        if (call.content !== undefined && (!call.isExistingFile || /^#{1,6}\s+/m.test(call.content))) {
+        if (call.content !== undefined && (!call.isPartialEdit || /^#{1,6}\s+/m.test(call.content))) {
           const invalid = validateContextTemplate(call.content);
           if (invalid) return { kind: "deny", reason: invalid };
         }
@@ -606,6 +606,7 @@ export function normalizeToolExecution(
         targetPath: filePath,
         content: newStr,
         isExistingFile: fileExists(filePath),
+        isPartialEdit: true,
       };
     }
     case "delete_file": {

@@ -209,6 +209,7 @@ export interface ToolCallCheck {
   readonly poll?: PollCheckDetails;
   readonly message?: MessageCheckDetails;
   readonly isExistingFile: boolean;
+  readonly isPartialEdit?: boolean;
 }
 
 export interface PreStepCheck {

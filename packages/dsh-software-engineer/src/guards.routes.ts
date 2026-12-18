@@ -159,6 +159,18 @@ export function validateContextTemplate(content: string): string | null {
   if (missingScalars.length > 0) {
     return `Invalid .context format: missing required KEY: value line(s): ${missingScalars.join(", ")}.`;
   }
+  const projectType = fields.get("PROJECT_TYPE");
+  if (projectType !== "existing" && projectType !== "greenfield") {
+    return "Invalid .context format: PROJECT_TYPE must be 'existing' or 'greenfield'.";
+  }
+  const guiPresent = fields.get("GUI_PRESENT");
+  if (guiPresent !== "true" && guiPresent !== "false") {
+    return "Invalid .context format: GUI_PRESENT must be 'true' or 'false'.";
+  }
+  const tier = fields.get("VERIFICATION_TIER");
+  if (tier !== "pbt_fuzz" && tier !== "targeted_fv" && tier !== "fv_fuzz") {
+    return "Invalid .context format: VERIFICATION_TIER must be 'pbt_fuzz', 'targeted_fv', or 'fv_fuzz'.";
+  }
   const missingArrays = CONTEXT_ARRAY_KEYS.filter((k) => fields.get(k) === undefined);
   if (missingArrays.length > 0) {
     return `Invalid .context format: missing required single-line JSON array field(s): ${missingArrays.join(", ")} (use [] when unknown).`;
@@ -176,15 +188,23 @@ export function validateContextTemplate(content: string): string | null {
     }
     if (key === "REQUIREMENTS") {
       for (const item of parsed) {
+        const rec = typeof item === "object" && item !== null ? (item as Record<string, unknown>) : null;
+        const validDomain = rec !== null && (typeof rec.domain === "string" || rec.domain === null);
+        const validObject = rec !== null && (typeof rec.object === "string" || rec.object === null);
         if (
-          typeof item !== "object" ||
-          item === null ||
-          typeof (item as Record<string, unknown>).id !== "string" ||
-          typeof (item as Record<string, unknown>).statement !== "string" ||
-          !Array.isArray((item as Record<string, unknown>).acceptance) ||
-          !(item as { acceptance: unknown[] }).acceptance.every((a) => typeof a === "string")
+          !rec ||
+          typeof rec.id !== "string" ||
+          !rec.id.trim() ||
+          !validDomain ||
+          !validObject ||
+          typeof rec.statement !== "string" ||
+          !rec.statement.trim() ||
+          typeof rec.source !== "string" ||
+          !rec.source.trim() ||
+          !Array.isArray(rec.acceptance) ||
+          !rec.acceptance.every((a) => typeof a === "string")
         ) {
-          return "Invalid .context format: each REQUIREMENTS entry must be {\"id\":\"FR-001\",\"domain\":...,\"object\":...,\"statement\":\"...\",\"source\":\"...\",\"acceptance\":[\"[Domain.Object] ...\"]}.";
+          return "Invalid .context format: each REQUIREMENTS entry must be {\"id\":\"FR-001\",\"domain\":string|null,\"object\":string|null,\"statement\":\"...\",\"source\":\"...\",\"acceptance\":[\"[Domain.Object] ...\"]}.";
         }
       }
     }

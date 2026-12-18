@@ -1075,6 +1075,17 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
         h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: validWifiContext } }, agent: root.agent }),
         undefined
       );
+      // Overwriting an existing .context with invalid content is still denied
+      fs.mkdirSync(path.join(ws, ".wave", "wifi-scan"), { recursive: true });
+      fs.writeFileSync(path.join(ws, ".wave", "wifi-scan", ".context"), validWifiContext, "utf8");
+      assert.match(
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: "CURRENT_NAME: wifi-scan\n" } }, agent: root.agent })?.reason ?? "",
+        /Invalid \.context format: missing required KEY: value line\(s\)/
+      );
+      assert.match(
+        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: validWifiContext.replace("PROJECT_TYPE: greenfield", "PROJECT_TYPE: custom") } }, agent: root.agent })?.reason ?? "",
+        /PROJECT_TYPE must be 'existing' or 'greenfield'/
+      );
 
       // EXECUTE turn: injects directive and blocks agy_tool write/build/subagent before StartPipeline
       const execStep = await h.dispatchPreStep({

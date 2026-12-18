@@ -581,7 +581,7 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
   const lanes = new Map<string, number>();
   const portLanes = new Set<string>();
   const stack: { depth: number; name: string; owner: string }[] = [];
-  const rows: { from: string; to: string; label: string; kind: "call" | "return" | "transition" | "error" | "note" }[] = [];
+  const rows: { from: string; to: string; label: string; kind: "call" | "return" | "transition" | "error" | "view" | "sub" | "note" }[] = [];
   for (const [i, step] of steps.entries()) {
     if (!step.subsystem) continue;
     while (stack.length && stack.at(-1)!.depth >= step.depth) stack.pop();
@@ -601,7 +601,7 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
     } else if (step.kind === "return" && stack.at(-1)?.name !== target) {
       rows.push({ from: stack.at(-1)?.name ?? target, to: target, label: step.label, kind: "return" });
     } else if (!(step.kind === "input" && steps[i - 1]?.kind === "node" && stack.length > 1)) {
-      const kind = step.kind === "transition" ? "transition" : step.kind === "error" ? "error" : "note";
+      const kind = step.kind === "transition" ? "transition" : step.kind === "error" ? "error" : step.kind === "view" ? "view" : step.kind === "sub" ? "sub" : "note";
       rows.push({ from: target, to: target, label: step.label, kind });
     }
   }
@@ -669,7 +669,7 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
     if (a === b) {
       const w = Math.max(92, Math.min(204, textWidth(label, 24)));
       const rx = kind === "transition" ? 13 : 6;
-      const kindCls = kind === "transition" ? "protocolSeqState" : kind === "error" ? "protocolSeqError" : "protocolSeqNote";
+      const kindCls = kind === "transition" ? "protocolSeqState" : kind === "error" ? "protocolSeqError" : kind === "view" ? "protocolSeqView" : kind === "sub" ? "protocolSeqSub" : "protocolSeqNote";
       return `<g class="protocolSvgNode ${kindCls}"><title>${escapeHtml(label)}</title><rect x="${round1(a - w / 2)}" y="${round1(y - 2)}" width="${round1(w)}" height="26" rx="${rx}" /><text text-anchor="middle" x="${round1(a)}" y="${round1(y + 15)}">${diagramLabel(label, 24)}</text></g>`;
     }
     const dir = Math.sign(b - a);
