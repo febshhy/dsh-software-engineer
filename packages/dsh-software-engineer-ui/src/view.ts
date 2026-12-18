@@ -140,7 +140,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
   function renderArtifactButton(a: UiArtifactLink, rewindAtMs?: number): string {
     const updated = rewindAtMs !== undefined && a.mtimeMs !== undefined && a.mtimeMs > rewindAtMs;
     const updatedTag = updated ? `<span class="badge badgeActive" data-updated-since-signoff="true">${label("updatedSinceSignOff")}</span>` : "";
-    return `<button type="button" class="artifactButton" data-action="open-artifact" data-path="${escapeHtml(a.path)}"${a.exists ? "" : " disabled"}><span class="artifactLabel">${escapeHtml(a.label)}</span>${updatedTag}<code class="artifactPath" title="${escapeHtml(a.path)}">${escapeHtml(a.path)}</code></button>`;
+    return `<button type="button" class="artifactButton" data-action="open-artifact" data-path="${escapeHtml(a.path)}"${a.exists ? "" : " disabled"}><span class="artifactLabel">${escapeHtml(a.label)}</span>${a.exists ? "" : `<span class="sectionMeta">${label("unavailable")}</span>`}${updatedTag}<code class="artifactPath" title="${escapeHtml(a.path)}">${escapeHtml(a.path)}</code></button>`;
   }
 
   function renderArtifactsList(artifacts: readonly UiArtifactLink[], rewindAtMs?: number): string {
@@ -239,7 +239,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       const totalFrs = frCoverage.length + deferredFrs.length;
       const pct = totalFrs > 0 ? Math.round((frCoverage.length / totalFrs) * 100) : 0;
       const barHtml = totalFrs > 0
-        ? `<div class="coverageBar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div class="coverageFill" style="width:${pct}%"></div></div>`
+        ? `<div class="coverageBar" role="progressbar" aria-label="${label("frCoverageCount", { count: frCoverage.length })}" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div class="coverageFill" style="width:${pct}%"></div></div>`
         : "";
       const pillsHtml = frCoverage.length > 0 || deferredFrs.length > 0
         ? `<div class="coveragePills">${frCoverage.map((fr) => `<span class="badge badgeSuccess">${escapeHtml(fr)}</span>`).join("")}${deferredFrs.map((fr) => `<span class="badge badgeWarning">${escapeHtml(fr)}</span>`).join("")}</div>`

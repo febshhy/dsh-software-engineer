@@ -19,7 +19,7 @@ export interface ParsedSubsystem {
   readonly errors: readonly string[];
 }
 
-export type ProtocolStepKind = "node" | "input" | "transition" | "error" | "effect" | "port" | "view" | "sub";
+export type ProtocolStepKind = "node" | "input" | "transition" | "error" | "effect" | "port" | "return" | "view" | "sub";
 
 export interface ProtocolStep {
   readonly depth: number;
@@ -59,231 +59,215 @@ function getOrCreateSubsystem(map: Map<string, MutableSubsystem>, name: string):
 export function parseMessageProtocol(text: string): ParsedProtocol {
   const subsystems = new Map<string, MutableSubsystem>();
   const steps: ProtocolStep[] = [];
-  const scopeStack: Array<{ depth: number; subsystem: string; trigger?: string }> = [];
-
-  const currentScope = () => scopeStack[scopeStack.length - 1];
-
-  const lines = text.split(/\r?\n/);
-  for (const rawLine of lines) {
-    if (!rawLine.trim()) continue;
-    const indentMatch = rawLine.match(/^(\s*)/);
-    const indent = indentMatch?.[1]?.length ?? 0;
-    const depth = Math.min(6, Math.floor(indent / 2));
-
-    while (scopeStack.length > 0 && scopeStack[scopeStack.length - 1]!.depth > depth) {
-      scopeStack.pop();
-    }
-
-    const cleaned = rawLine.trim().replace(/^→\s*/, "");
-    if (!cleaned) continue;
-
-    // 1. Subsystem boundary: [Subsystem.Node] ...
-    const nodeMatch = cleaned.match(/^\[([A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+)\](.*)$/);
-    if (nodeMatch) {
-      const subName = nodeMatch[1]!;
-      const rest = (nodeMatch[2] ?? "").trim();
-      const sub = getOrCreateSubsystem(subsystems, subName);
-      scopeStack.push({ depth, subsystem: subName });
-      steps.push({ depth, kind: "node", subsystem: subName, label: `[${subName}]` });
-
-      if (rest) {
-        const stateMatch = rest.match(/^State:\s*(.+)$/);
-        if (stateMatch) {
-          addUnique(sub.states, stateMatch[1]!);
-          steps.push({ depth: depth + 1, kind: "transition", subsystem: subName, label: `State: ${stateMatch[1]!.trim()}` });
-          continue;
-        }
-        // Inline chain like: In: Submit -> Err: EmptyOrder  OR  In: Reserve -> Available -> Reserved
-        const segments = rest.split(/\s*->\s*/).map((s) => s.trim()).filter(Boolean);
-        let activeTrigger: string | undefined;
-        for (let i = 0; i < segments.length; i += 1) {
-          const seg = segments[i]!;
-          if (seg.startsWith("In:") || seg.startsWith("Query:")) {
-            activeTrigger = seg.replace(/^(?:In|Query):\s*/, "").trim();
-            scopeStack[scopeStack.length - 1]!.trigger = activeTrigger;
-            steps.push({ depth: depth + 1, kind: "input", subsystem: subName, label: seg });
-          } else if (seg.startsWith("Err:")) {
-            const reason = seg.replace(/^Err:\s*/, "").trim();
-            addUnique(sub.errors, reason);
-            steps.push({ depth: depth + 1, kind: "error", subsystem: subName, label: seg });
-          } else if (i + 1 < segments.length && !segments[i + 1]!.startsWith("Err:") && !segments[i + 1]!.startsWith("Fx")) {
-            const from = seg;
-            const to = segments[i + 1]!;
-            addUnique(sub.states, from);
-            addUnique(sub.states, to);
-            sub.transitions.push({ from, to, ...(activeTrigger ? { trigger: activeTrigger } : {}) });
-            steps.push({ depth: depth + 1, kind: "transition", subsystem: subName, from, to, label: `${from} → ${to}` });
-            i += 1;
-          } else {
-            steps.push({ depth: depth + 1, kind: "port", subsystem: subName, label: seg });
-          }
-        }
+  // A child attaches to the tail of an inline chain, not its first address.
+  const stack: { indent: number; depth: number; subsystem: MutableSubsystem; trigger: string }[] = [];
+  const port = /^[a-z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$/;
+  const bare = (value: string) => value.replace(/(?: \([^()]*\))+$/, "").trim();
+  const plain = (value: string) => !/^(?:\[|(?:In|State|Query|View|Sub|Err|Fx(?:\([^)]*\))?)\s*:)/.test(value) && !port.test(bare(value));
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const indent = line.length - line.trimStart().length;
+    while (stack.length && stack.at(-1)!.indent >= indent) stack.pop();
+    const parent = stack.at(-1);
+    let depth = parent?.depth ?? 0;
+    let sub = parent?.subsystem;
+    let trigger = parent?.trigger ?? "";
+    const parts = line.trim().replace(/^→\s*/, "").split(/\s+->\s+/);
+    for (let i = 0; i < parts.length; i++) {
+      let label = parts[i]!;
+      const address = /^\[([\w.-]+\.[\w.-]+)\]\s*(.*)$/.exec(label);
+      if (address) {
+        sub = getOrCreateSubsystem(subsystems, address[1]!);
+        trigger = "";
+        steps.push({ depth: depth++, subsystem: sub.name, kind: "node", label: `[${sub.name}]` });
+        label = address[2]!;
       }
-      continue;
-    }
-
-    const activeSubName = currentScope()?.subsystem;
-    const activeSub = activeSubName ? getOrCreateSubsystem(subsystems, activeSubName) : undefined;
-
-    // 2. View / Sub
-    if (cleaned.startsWith("View:")) {
-      steps.push({ depth, kind: "view", ...(activeSubName ? { subsystem: activeSubName } : {}), label: cleaned });
-      continue;
-    }
-    if (cleaned.startsWith("Sub:")) {
-      steps.push({ depth, kind: "sub", ...(activeSubName ? { subsystem: activeSubName } : {}), label: cleaned });
-      continue;
-    }
-
-    // 3. In: Request | Fact
-    if (cleaned.startsWith("In:") || cleaned.startsWith("Query:")) {
-      const trigger = cleaned.replace(/^(?:In|Query):\s*/, "").trim();
-      if (currentScope()) currentScope()!.trigger = trigger;
-      steps.push({ depth, kind: "input", ...(activeSubName ? { subsystem: activeSubName } : {}), label: cleaned });
-      continue;
-    }
-
-    // 4. Err: Reason
-    if (cleaned.startsWith("Err:")) {
-      const reason = cleaned.replace(/^Err:\s*/, "").trim();
-      if (activeSub) addUnique(activeSub.errors, reason);
-      steps.push({ depth, kind: "error", ...(activeSubName ? { subsystem: activeSubName } : {}), label: cleaned });
-      continue;
-    }
-
-    // 5. Fx(key?): Intent [-> port | [Other.Node] ...]
-    const fxMatch = cleaned.match(/^Fx(?:\(([^)]+)\))?:\s*(.+)$/);
-    if (fxMatch) {
-      const key = fxMatch[1]?.trim();
-      const body = fxMatch[2]!.trim();
-      const parts = body.split(/\s*->\s*/).map((s) => s.trim()).filter(Boolean);
-      const intent = parts[0] ?? body;
-      steps.push({
-        depth,
-        kind: "effect",
-        ...(activeSubName ? { subsystem: activeSubName } : {}),
-        ...(key ? { key } : {}),
-        label: key ? `Fx(${key}): ${intent}` : `Fx: ${intent}`,
-      });
-      for (let i = 1; i < parts.length; i += 1) {
-        const hop = parts[i]!;
-        const hopNode = hop.match(/^\[([A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+)\](.*)$/);
-        if (hopNode) {
-          const targetName = hopNode[1]!;
-          const targetSub = getOrCreateSubsystem(subsystems, targetName);
-          const hopRest = (hopNode[2] ?? "").trim();
-          steps.push({ depth: depth + 1, kind: "node", subsystem: targetName, label: `[${targetName}]${hopRest ? ` ${hopRest}` : ""}` });
-          if (i + 2 < parts.length && !parts[i + 1]!.startsWith("Err:")) {
-            const from = parts[i + 1]!;
-            const to = parts[i + 2]!;
-            addUnique(targetSub.states, from);
-            addUnique(targetSub.states, to);
-            targetSub.transitions.push({ from, to, ...(hopRest ? { trigger: hopRest.replace(/^In:\s*/, "") } : {}) });
-            steps.push({ depth: depth + 2, kind: "transition", subsystem: targetName, from, to, label: `${from} → ${to}` });
-            i += 2;
-          }
-        } else {
-          steps.push({ depth: depth + 1, kind: "port", ...(activeSubName ? { subsystem: activeSubName } : {}), label: hop });
-        }
+      if (!sub || !label) continue;
+      const base = { depth: depth++, subsystem: sub.name, label };
+      const fx = /^Fx(?:\(([^)]+)\))?\s*:/.exec(label);
+      const next = parts[i + 1];
+      if (/^State\s*:/.test(label)) {
+        addUnique(sub.states, bare(label.replace(/^State\s*:\s*/, "")));
+        steps.push({ ...base, kind: "transition" });
+      } else if (/^(In|Query)\s*:/.test(label)) {
+        trigger = bare(label.replace(/^(In|Query)\s*:\s*/, ""));
+        steps.push({ ...base, kind: "input" });
+      } else if (/^Err\s*:/.test(label)) {
+        addUnique(sub.errors, label.replace(/^Err\s*:\s*/, ""));
+        steps.push({ ...base, kind: "error" });
+      } else if (fx) {
+        steps.push({ ...base, kind: "effect", ...(fx[1] ? { key: fx[1] } : {}) });
+      } else if (/^(View|Sub)\s*:/.test(label)) {
+        steps.push({ ...base, kind: label.startsWith("View") ? "view" : "sub" });
+      } else if (next && plain(label) && plain(next)) {
+        const from = bare(label);
+        const to = bare(next);
+        addUnique(sub.states, from);
+        addUnique(sub.states, to);
+        sub.transitions.push({ from, to, ...(trigger ? { trigger } : {}) });
+        steps.push({ ...base, kind: "transition", from, to, label: `${label} → ${next}` });
+        i++;
+      } else {
+        steps.push({ ...base, kind: port.test(bare(label)) ? "port" : "return" });
       }
-      continue;
     }
-
-    // 6. State transition: S -> S'
-    const transMatch = cleaned.match(/^([^->]+?)\s*->\s*(.+)$/);
-    if (transMatch) {
-      const from = transMatch[1]!.trim();
-      const to = transMatch[2]!.trim();
-      if (activeSub) {
-        addUnique(activeSub.states, from);
-        addUnique(activeSub.states, to);
-        activeSub.transitions.push({
-          from,
-          to,
-          ...(currentScope()?.trigger ? { trigger: currentScope()!.trigger! } : {}),
-        });
-      }
-      steps.push({
-        depth,
-        kind: "transition",
-        ...(activeSubName ? { subsystem: activeSubName } : {}),
-        from,
-        to,
-        label: `${from} → ${to}`,
-      });
-      continue;
-    }
-
-    // 7. Leaf port / adapter call
-    steps.push({ depth, kind: "port", ...(activeSubName ? { subsystem: activeSubName } : {}), label: cleaned });
+    if (sub) stack.push({ indent, depth, subsystem: sub, trigger });
   }
-
-  return {
-    subsystems: [...subsystems.values()],
-    steps,
-  };
+  return { subsystems: [...subsystems.values()], steps };
 }
 
-function renderStateDiagramSvg(sub: ParsedSubsystem): string {
-  if (sub.states.length === 0) return "";
-  const nodeW = 108;
-  const nodeH = 26;
-  const gapX = 28;
-  const padX = 8;
-  const topPad = 20;
-  const botPad = 12;
-  const totalW = padX * 2 + sub.states.length * nodeW + Math.max(0, sub.states.length - 1) * gapX;
-  const totalH = topPad + nodeH + botPad;
-  const idxByState = new Map<string, number>();
-  sub.states.forEach((s, i) => idxByState.set(s, i));
+// Reserve two columns for wide glyphs and never split a surrogate pair.
+function diagramLabel(value: string, columns = 26): string {
+  let width = 0;
+  let prefix = "";
+  for (const char of value) {
+    width += char.charCodeAt(0) > 255 ? 2 : 1;
+    if (width > columns - 1) return escapeHtml(`${prefix}…`);
+    prefix += char;
+  }
+  return escapeHtml(value);
+}
 
-  const xOf = (i: number) => padX + i * (nodeW + gapX);
-  const cy = topPad + nodeH / 2;
+function textWidth(value: string): number {
+  const columns = Array.from(value).reduce((sum, char) => sum + (char.charCodeAt(0) > 255 ? 2 : 1), 0);
+  return Math.min(26, columns) * 8 + 24;
+}
 
-  const seenEdges = new Set<string>();
-  const edges: string[] = [];
-  for (const t of sub.transitions) {
-    const fi = idxByState.get(t.from);
-    const ti = idxByState.get(t.to);
-    if (fi === undefined || ti === undefined) continue;
-    const key = `${fi}->${ti}`;
-    if (seenEdges.has(key)) continue;
-    seenEdges.add(key);
-    if (fi === ti) {
-      const cx = xOf(fi) + nodeW / 2;
-      edges.push(`<path class="protocolEdge protocolEdgeSelf" d="M ${cx - 10} ${topPad} C ${cx - 14} 4, ${cx + 14} 4, ${cx + 10} ${topPad}" fill="none" />`);
-    } else if (ti === fi + 1) {
-      const x1 = xOf(fi) + nodeW;
-      const x2 = xOf(ti);
-      edges.push(`<path class="protocolEdge" d="M ${x1} ${cy} L ${x2 - 4} ${cy}" fill="none" /><polygon class="protocolEdgeHead" points="${x2},${cy} ${x2 - 5},${cy - 3} ${x2 - 5},${cy + 3}" />`);
+function renderStateDiagramSvg(sub: ParsedSubsystem, title = `${sub.name} state diagram`): string {
+  if (!sub.states.length) return "";
+  const indices = new Map(sub.states.map((state, i) => [state, i]));
+  const widths = sub.states.map((state) => Math.max(108, textWidth(state)));
+  const gaps = sub.states.map(() => 36);
+  const seen = new Set<string>();
+  const straight = new Set<number>();
+  const edges: { from: number; to: number; trigger: string; lane: number }[] = [];
+  let above = 0;
+  let below = 0;
+  for (const transition of sub.transitions) {
+    const from = indices.get(transition.from);
+    const to = indices.get(transition.to);
+    if (from === undefined || to === undefined) continue;
+    const trigger = transition.trigger ?? "";
+    const key = JSON.stringify([from, to, trigger]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    // Keep the first forward chain inline; separate branches and returns vertically.
+    let lane = 0;
+    if (to === from + 1 && !straight.has(from)) {
+      straight.add(from);
+      gaps[from] = Math.max(36, textWidth(trigger));
+    } else if (to < from) {
+      lane = ++below;
     } else {
-      const x1 = xOf(fi) + nodeW / 2;
-      const x2 = xOf(ti) + nodeW / 2;
-      const arcY = ti > fi ? 5 : totalH - 3;
-      const yAnchor = ti > fi ? topPad : topPad + nodeH;
-      edges.push(`<path class="protocolEdge" d="M ${x1} ${yAnchor} Q ${(x1 + x2) / 2} ${arcY}, ${x2} ${yAnchor}" fill="none" />`);
+      lane = -(++above);
+      if (from === to) widths[from] = Math.max(widths[from]!, textWidth(trigger));
     }
+    edges.push({ from, to, trigger, lane });
   }
 
+  let cursor = 8;
+  const centers = widths.map((width, i) => {
+    const center = cursor + width / 2;
+    cursor += width + gaps[i]!;
+    return center;
+  });
+  const width = cursor - gaps[gaps.length - 1]! + 8;
+  const cy = 36 + above * 32;
+  const height = cy + 36 + below * 32;
+  const paths: string[] = [];
+  const labels: string[] = [];
+  for (const { from, to, trigger, lane } of edges) {
+    const loop = from === to;
+    const direction = Math.sign(lane);
+    const x1 = centers[from]! + (lane ? -18 : widths[from]! / 2);
+    const x2 = centers[to]! + (lane ? 18 : -widths[to]! / 2);
+    const y = cy + direction * 15;
+    const track = y + lane * 32;
+    const path = lane ? `M ${x1} ${y} V ${track} H ${x2} V ${y + direction * 6}` : `M ${x1} ${cy} H ${x2 - 6}`;
+    const head = lane
+      ? `${x2},${y} ${x2 - 4},${y + direction * 7} ${x2 + 4},${y + direction * 7}`
+      : `${x2},${cy} ${x2 - 7},${cy - 4} ${x2 - 7},${cy + 4}`;
+    const description = `${sub.states[from]} → ${sub.states[to]}${trigger ? `: ${trigger}` : ""}`;
+    paths.push(`<g><title>${escapeHtml(description)}</title><path class="protocolEdge${loop ? " protocolEdgeSelf" : ""}" d="${path}" fill="none" stroke-linejoin="round" /><polygon class="protocolEdgeHead" points="${head}" /></g>`);
+    if (trigger) {
+      labels.push(`<text x="${(x1 + x2) / 2}" y="${track + (lane > 0 ? 15 : -6)}" text-anchor="middle">${diagramLabel(trigger)}</text>`);
+    }
+  }
   const nodes = sub.states.map((state, i) => {
-    const x = xOf(i);
-    const label = state.length > 14 ? `${state.slice(0, 13)}…` : state;
-    return `<g class="protocolSvgNode"><rect x="${x}" y="${topPad}" width="${nodeW}" height="${nodeH}" rx="13" /><text x="${x + nodeW / 2}" y="${cy + 4}" text-anchor="middle">${escapeHtml(label)}</text></g>`;
-  }).join("");
-
-  return `<div class="protocolSvgWrap"><svg class="protocolSvg" viewBox="0 0 ${totalW} ${totalH}" width="${totalW}" height="${totalH}" role="img" aria-label="${escapeHtml(sub.name)} state diagram">${edges.join("")}${nodes}</svg></div>`;
+    const x = centers[i]!;
+    const w = widths[i]!;
+    return `<g class="protocolSvgNode"><title>${escapeHtml(state)}</title><rect x="${x - w / 2}" y="${cy - 15}" width="${w}" height="30" rx="15" /><text x="${x}" y="${cy + 4}" text-anchor="middle">${diagramLabel(state)}</text></g>`;
+  });
+  return `<div class="protocolSvgWrap" tabindex="0" role="group" aria-label="${escapeHtml(title)}"><svg class="protocolSvg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${paths.join("")}<g class="protocolSvgNode">${labels.join("")}</g>${nodes.join("")}</svg></div>`;
 }
 
-function renderSubsystemCard(sub: ParsedSubsystem): string {
+// Only nested calls imply communication. Adjacent top-level traces are independent.
+function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], title: string, domains: string, objects: string): string {
+  const links: ProtocolTransition[] = [];
+  const lanes = new Map<string, number>();
+  const stack: { depth: number; name: string; owner: string }[] = [];
+  const rows: { from: string; to: string; label: string }[] = [];
+  for (const [i, step] of steps.entries()) {
+    if (!step.subsystem) continue;
+    while (stack.length && stack.at(-1)!.depth >= step.depth) stack.pop();
+    const target = step.kind === "port" ? step.label : step.subsystem;
+    if (!lanes.has(target)) lanes.set(target, lanes.size);
+    if (step.kind === "node" || step.kind === "port") {
+      const parent = stack.at(-1)?.name;
+      const owner = stack.at(-1)?.owner;
+      if (owner && step.kind === "node" && owner !== target) links.push({ from: owner, to: target });
+      stack.push({ depth: step.depth, name: target, owner: step.subsystem });
+      if (!parent) continue;
+      const next = steps[i + 1];
+      const label = step.kind === "port" ? target :
+        (next?.kind === "input" && next.subsystem === target ? next.label : step.label);
+      rows.push({ from: parent, to: target, label });
+    } else if (step.kind === "return" && stack.at(-1)?.name !== target) {
+      rows.push({ from: stack.at(-1)?.name ?? target, to: target, label: step.label });
+    } else if (!(step.kind === "input" && steps[i - 1]?.kind === "node" && stack.length > 1)) {
+      rows.push({ from: target, to: target, label: step.label });
+    }
+  }
+  if (!rows.length) return "";
+  const pitch = 204;
+  const width = pitch * lanes.size;
+  const height = 58 + rows.length * 50;
+  const x = (name: string) => (lanes.get(name)! + 0.5) * pitch;
+  const note = (cx: number, y: number, label: string) => {
+    return `<g class="protocolSvgNode"><title>${escapeHtml(label)}</title><rect x="${cx - 92}" y="${y}" width="184" height="26" rx="6"/><text text-anchor="middle" x="${cx}" y="${y + 17}">${diagramLabel(label, 23)}</text></g>`;
+  };
+  const heads = [...lanes.keys()].map(name =>
+    `<path class="protocolEdge" stroke-dasharray="4 4" d="M${x(name)} 32 V${height}"/>${note(x(name), 6, name)}`
+  ).join("");
+  const messages = rows.map(({ from, to, label }, i) => {
+    const a = x(from);
+    const b = x(to);
+    const y = 48 + i * 50;
+    if (a === b) return note(a, y, label);
+    const back = b + Math.sign(a - b) * 8;
+    return `${note((a + b) / 2, y, label)}<path class="protocolEdge" d="M${a} ${y + 34} H${b}"/><polygon class="protocolEdgeHead" points="${b},${y + 34} ${back},${y + 29} ${back},${y + 39}"/>`;
+  }).join("");
+  const graph = (name: string, transitions: ProtocolTransition[]) => {
+    if (!transitions.length) return "";
+    const states = [...new Set(transitions.flatMap(edge => [edge.from, edge.to]))];
+    const svg = renderStateDiagramSvg({ name, states, transitions, errors: [] }, name);
+    return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="${name === domains ? "domains" : "objects"}:${key}">${escapeHtml(name)}</summary>${svg}</details>`;
+  };
+  const domainLinks = links.map(({ from, to }) => ({ from: from.split(".")[0]!, to: to.split(".")[0]! }))
+    .filter(edge => edge.from !== edge.to);
+  return graph(domains, domainLinks) + graph(objects, links) + `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="sequence:${key}">${escapeHtml(title)}</summary><div class="protocolSvgWrap" tabindex="0" role="group" aria-label="${escapeHtml(title)}"><svg class="protocolSvg" role="img" aria-label="${escapeHtml(title)}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${heads}${messages}</svg></div></details>`;
+}
+
+function renderSubsystemCard(sub: ParsedSubsystem, key: string): string {
   const diagramHtml = renderStateDiagramSvg(sub);
   const errorsHtml = sub.errors.length > 0
     ? `<div class="protocolErrors">${sub.errors.map((e) => `<span class="badge badgeDanger">Err: ${escapeHtml(e)}</span>`).join("")}</div>`
     : "";
-  return `<div class="protocolMachine"><div class="protocolMachineName">${escapeHtml(sub.name)}</div>${diagramHtml}${errorsHtml}</div>`;
+  return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="machine:${key}:${escapeHtml(sub.name)}">${escapeHtml(sub.name)}</summary>${diagramHtml}${errorsHtml}</details>`;
 }
 
 function renderProtocolStep(step: ProtocolStep): string {
-  const indentPx = step.depth * 14;
+  const indentPx = Math.min(6, step.depth) * 14;
   const portMode = step.kind === "port"
     ? /\.\blive\b/.test(step.label)
       ? `<span class="stagePill">LIVE</span>`
@@ -301,16 +285,25 @@ export function renderProtocolVisualizer(
 ): string {
   if (protocols.length === 0) return "";
   const items = protocols.map((block, index) => {
-    const parsed = parseMessageProtocol(block.text);
+    const key = escapeHtml(JSON.stringify([block.sourcePath, block.label]));
+    // Match the observer's input budget even for externally supplied snapshots.
+    // Never draw a partial graph: missing edges could imply a different protocol.
+    const limit = block.sourcePath.endsWith(".impl") ? 16_384 : 4_000;
+    const parsed = block.text.length <= limit ? parseMessageProtocol(block.text) : undefined;
+    if (!parsed?.subsystems.length || parsed.steps.length > 256) {
+      const source = block.text.length > limit ? block.sourcePath : block.text;
+      return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}">${escapeHtml(block.label)}</summary><div class="protocolBody"><p>${escapeHtml(msg("protocolFallback"))}</p><pre class="protocolFlow">${escapeHtml(source)}</pre><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div></details>`;
+    }
     const transitionCount = parsed.subsystems.reduce((sum, s) => sum + s.transitions.length, 0);
-    const machinesHtml = parsed.subsystems.length > 0
-      ? `<div class="protocolMachines">${parsed.subsystems.map(renderSubsystemCard).join("")}</div>`
+    const machines = parsed.subsystems.filter(s => s.states.length || s.errors.length);
+    const machinesHtml = machines.length > 0
+      ? `<div class="protocolMachines">${machines.map(sub => renderSubsystemCard(sub, key)).join("")}</div>`
       : "";
     const flowHtml = parsed.steps.length > 0
-      ? `<ul class="protocolFlow">${parsed.steps.map(renderProtocolStep).join("")}</ul>`
+      ? `<details><summary data-focus-key="trace:${key}">${escapeHtml(msg("protocolTrace"))}</summary><ul class="protocolFlow">${parsed.steps.map(renderProtocolStep).join("")}</ul></details>`
       : "";
     const meta = msg("protocolMeta", { subsystems: parsed.subsystems.length, transitions: transitionCount });
-    return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="linkButton" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${machinesHtml}${flowHtml}</div></details>`;
+    return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${machinesHtml}${renderSequenceDiagram(key, parsed.steps, msg("sequenceDiagram"), msg("domainLinks"), msg("objectLinks"))}${flowHtml}</div></details>`;
   }).join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-protocol-title"><div class="sectionHeader"><h3 id="${prefix}-protocol-title" class="sectionTitle">${escapeHtml(msg("protocolVisualizer"))}</h3><span class="sectionMeta">${protocols.length}</span></div><p class="graphHint">${escapeHtml(msg("protocolHint"))}</p><div class="protocolList">${items}</div></section>`;
 }

@@ -13,7 +13,7 @@ import type { UiArtifactLink, UiStateTag, WorkflowUiSnapshot } from '../src/core
 import type { UiViewModel } from '../src/viewmodel.js';
 import { hydrateSnapshotFromJournalReadOnly, indexSlotArtifactsReadOnly, indexWorkspaceTasksReadOnly } from '../src/index.js';
 import type { WorkflowUiObserverService } from '../src/index.js';
-import { parseMessageProtocol } from '../src/protocol.js';
+import { parseMessageProtocol, renderProtocolVisualizer } from '../src/protocol.js';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { BASE_SNAPSHOT as snapshot, createDeferred as createDeferredVoid, type Deferred as DeferredVoid } from './controller.harness.js';
@@ -1077,6 +1077,22 @@ test('indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
     assert.equal(tasks[0]?.unitCount, 1);
     assert.match(tasks[0]?.problem ?? '', /Add euro invoices/);
 
+    const trace = '[Orders.Order] In: Pay -> Draft -> Paid -> Fx: Receipt -> mail.fake\n[Orders.Order] In: Pay (duplicate) -> Paid -> Paid (Fx = [])\n[Orders.Order] Query: Get -> read.fake -> OrderView';
+    fs.writeFileSync(path.join(slot, '.02.impl'), JSON.stringify({ version: 3, units: [
+      { id: 'payments', protocolTraces: { tag: 'Traces', flows: [{ id: 'pay-order', trace }] } },
+      { id: 'other', protocolTraces: { tag: 'None', reason: 'No messages' } },
+    ] }));
+    const selected = indexSlotArtifactsReadOnly(tmp, '.wave/euro-invoices', '.02.impl');
+    assert.equal(selected.protocols.length, 2);
+    const flow = selected.protocols[1]!;
+    assert.equal(flow.sourcePath, '.wave/euro-invoices/.02.impl');
+    assert.equal(flow.text, trace);
+    assert.deepEqual(parseMessageProtocol(flow.text).subsystems[0]?.states, ['Draft', 'Paid']);
+    const diagram = renderProtocolVisualizer([flow], key => key, 'test');
+    assert.match(diagram, /Expected test · payments · pay-order/);
+    assert.match(diagram, /protocolEdgeSelf/);
+    assert.match(diagram, /<title>OrderView<\/title>/);
+    assert.match(diagram, />FAKE</);
     const indexed = indexSlotArtifactsReadOnly(tmp, '.wave/euro-invoices');
     assert.equal(indexed.protocols.length, 1);
     const parsed = parseMessageProtocol(indexed.protocols[0]!.text);
@@ -1106,6 +1122,18 @@ test('indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
   }
 });
 
+test('protocol SVG rebuilds deterministically and isolates invalid and oversized traces', () => {
+  const blocks = ['<script>bad</script>', '[Bad.Node] State: ' + 'x'.repeat(4000),
+    '[Orders.Order] In: Retry -> Paid -> Paid\n  → Fx: Send<script>'].map(text => ({ text, label: 'Trace', sourcePath: 'trace.md' }));
+  const render = () => renderProtocolVisualizer(blocks, key => key, 'panel');
+  const html = render();
+  assert.equal(render(), html);
+  assert.equal(html.match(/protocolFallback/g)?.length, 2);
+  assert.match(html, /protocolEdgeSelf/);
+  assert.match(html, /Send&lt;script&gt;/);
+  assert.doesNotMatch(html, /<script>|Bad\.Node|NaN|Infinity/);
+});
+
 test('WaitingSignOff renders protocol visualizer without injecting command buttons', async () => {
   const c = createUiController('session-1', {
     rpc: {
@@ -1116,7 +1144,7 @@ test('WaitingSignOff renders protocol visualizer without injecting command butto
         protocols: [{
           sourcePath: '.wave/feat/designs/02-state.md',
           label: '02-state',
-          text: '[Web.Checkout] State: Ready\n  → In: Click(Submit)\n    → Ready -> Submitting\n    → Fx(charge): POST /orders -> paymentPort.live',
+          text: '[Web.Checkout] State: Ready\n  → In: Click(Submit)\n    → Ready -> Submitting\n    → Fx(charge): POST /orders -> paymentPort.live\n    → Fx: Submit -> [Orders.Order] In: Submit -> Draft -> Paid\n        → Fx: Notify -> [Web.Checkout] In: Done -> Submitting -> Ready',
         }],
       }),
       subscribe: () => () => {},
@@ -1128,6 +1156,15 @@ test('WaitingSignOff renders protocol visualizer without injecting command butto
   assert.match(html, /Web\.Checkout/);
   assert.match(html, /Submitting/);
   assert.match(html, /<svg class="protocolSvg"/);
+  for (const kind of ['protocol', 'machine', 'domains', 'objects', 'sequence', 'trace']) {
+    assert.ok(html.includes(`data-focus-key="${kind}:`), kind);
+  }
+  assert.match(html, /<details open class="protocolMachine"><summary/);
+  assert.match(html, /class="protocolSvgWrap" tabindex="0"/);
+  assert.match(html, /aria-label="Sequence diagram"[^]*?stroke-dasharray="4 4"[^]*?paymentPort\.live[^]*?<polygon/);
+  assert.match(html, /aria-label="Web\.Checkout state diagram"[^]*?>Click\(Submit\)<\/text>/);
+  assert.match(html, /aria-label="Domain dependencies"><g><title>Web → Orders<\/title>/);
+  assert.match(html, /aria-label="Object interactions"[^]*?<title>Orders\.Order → Web\.Checkout<\/title>/);
   assert.match(html, />LIVE</);
   c.dispose();
 });
@@ -1175,7 +1212,7 @@ test('renders invariant matrix, ADR digest, FR coverage bar, write-scope map, an
     });
     await flush();
     const html = c.renderHtml();
-    assert.match(html, /role="progressbar" aria-valuenow="67"/);
+    assert.match(html, /role="progressbar" aria-label="[^"]+" aria-valuenow="67"/);
     assert.match(html, /INV-1 v2 · PROVED/);
     assert.match(html, /ADR-001 · Use Event Sourcing/);
     assert.match(html, /src\/orders\.ts/);
