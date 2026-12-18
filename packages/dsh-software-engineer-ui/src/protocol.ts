@@ -18,6 +18,7 @@ export interface ParsedSubsystem {
   readonly states: readonly string[];
   readonly transitions: readonly ProtocolTransition[];
   readonly errors: readonly string[];
+  readonly initialState?: string;
 }
 
 export type ProtocolStepKind = "node" | "input" | "transition" | "error" | "effect" | "port" | "return" | "view" | "sub";
@@ -42,6 +43,7 @@ interface MutableSubsystem {
   readonly states: string[];
   readonly transitions: ProtocolTransition[];
   readonly errors: string[];
+  initialState?: string;
 }
 
 function addUnique(list: string[], value: string): void {
@@ -69,8 +71,10 @@ export type ProtocolToken =
   | { readonly kind: "plain"; readonly raw: string; readonly name: string }
   | { readonly kind: "return"; readonly raw: string };
 
+const PLACEHOLDER_STATE_RE = /^(?:\?+|before|after|fromstate|tostate|state)$/i;
+
 function isKnownName(value: string): boolean {
-  return Boolean(value) && !/^\?+$/.test(value);
+  return Boolean(value) && !PLACEHOLDER_STATE_RE.test(value.trim());
 }
 
 /** Project the shared syntax into display tokens, preserving input qualifiers. */
@@ -123,7 +127,10 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
       }
       if (!sub) continue;
       if (token.kind === "state") {
-        if (isKnownName(token.value)) addUnique(sub.states, token.value);
+        if (isKnownName(token.value)) {
+          addUnique(sub.states, token.value);
+          if (!sub.initialState) sub.initialState = token.value.trim();
+        }
         steps.push({ depth: depth++, subsystem: sub.name, label: token.raw, kind: "transition" });
       } else if (token.kind === "input") {
         // Unlike state annotations, input qualifiers distinguish different edges.
@@ -336,12 +343,8 @@ function computeLayeredLayout(
   return { nodes, edges, inDegree, outNonSelf };
 }
 
-function renderDirectedGraphSvg(
-  labels: readonly string[],
-  transitions: readonly ProtocolTransition[],
-  title: string,
-  mode: "state" | "relation",
-): string {
+const TERMINAL_STATE_RE = /(?:done|complet|clos|cancel|fail|reject|expir|archiv|delet|refund|paid|captur|settl|final|terminat|stop|abort)/i;
+function renderDirectedGraphSvg(labels: readonly string[], transitions: readonly ProtocolTransition[], title: string, mode: "state" | "relation", initialState?: string): string {
   if (!labels.length) return "";
   const { nodes, edges, inDegree, outNonSelf } = computeLayeredLayout(labels, transitions, mode);
 
@@ -529,12 +532,12 @@ function renderDirectedGraphSvg(
   const initMarkers: string[] = [];
   const startSet = new Set<number>();
   if (mode === "state") {
-    const starts = nodes.filter((nd) => nd.rank === 0 && inDegree[nd.index] === 0);
-    const chosen = starts.length > 0 && starts.length <= 2 ? starts : [nodes[0]!];
+    const explicit = initialState ? nodes.find((nd) => nd.label === initialState) : undefined;
+    const roots = nodes.filter((nd) => nd.rank === 0);
+    const chosen = explicit ? [explicit] : (edges.length > 0 && roots.length === 1 ? roots : []);
     for (const st of chosen) {
       startSet.add(st.index);
-      const dotX = round1(st.x + shiftX - st.w / 2 - 22);
-      const dotY = round1(st.y + shiftY);
+      const dotX = round1(st.x + shiftX - st.w / 2 - 22), dotY = round1(st.y + shiftY);
       const targetX = round1(st.x + shiftX - st.w / 2 - 1);
       initMarkers.push(`<g class="protocolInitMarker" aria-hidden="true"><circle class="protocolInitDot" cx="${dotX}" cy="${dotY}" r="4.5" /><path class="protocolInitEdge" d="M ${round1(dotX + 4.5)} ${dotY} L ${targetX} ${dotY}" fill="none" /><polygon class="protocolInitHead" points="${arrowHeadPoints(targetX, dotY, dotX, dotY, 6)}" /></g>`);
     }
@@ -554,7 +557,7 @@ function renderDirectedGraphSvg(
       return `<g class="protocolSvgNode protocolRelationNode ${tone}"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 22)}</text></g>`;
     }
 
-    const isFinal = edges.length > 0 && outNonSelf[nd.index] === 0;
+    const isFinal = edges.length > 0 && outNonSelf[nd.index] === 0 && TERMINAL_STATE_RE.test(nd.label);
     const isErrState = /(?:error|fail|reject|cancel|abort|timeout|invalid|denied)/i.test(nd.label);
     const stateCls = isErrState ? " protocolStateError" : isFinal ? " protocolStateTerminal" : startSet.has(nd.index) ? " protocolStateStart" : "";
     const outerRing = isFinal
@@ -567,7 +570,7 @@ function renderDirectedGraphSvg(
 }
 
 function renderStateDiagramSvg(sub: ParsedSubsystem, title = `${sub.name} state diagram`): string {
-  return renderDirectedGraphSvg(sub.states, sub.transitions, title, "state");
+  return renderDirectedGraphSvg(sub.states, sub.transitions, title, "state", sub.initialState);
 }
 
 function renderRelationGraphSvg(name: string, transitions: readonly ProtocolTransition[]): string {
@@ -605,7 +608,7 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
       rows.push({ from: target, to: target, label: step.label, kind });
     }
   }
-  if (!rows.length) return "";
+  if (lanes.size < 2 || !rows.some((row) => row.from !== row.to)) return "";
   const laneNames = [...lanes.keys()];
   const boxWidths = laneNames.map((name) => Math.max(118, Math.min(200, textWidth(name, 22))));
   const gapBetween = laneNames.map(() => 34);
@@ -637,27 +640,29 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
   const height = lifelineEndY + (showFooter ? 38 : 14);
   const xOf = (name: string) => centers[lanes.get(name)!]!;
 
-  // Compute activation spans per lane for UML activation bars.
-  const activeBounds = new Map<string, { min: number; max: number }>();
+  // Compute per-call UML activation segments per lane.
+  const segsByLane = new Map<string, { start: number; end: number }[]>();
+  const openSeg = new Map<string, { start: number; end: number }>();
+  const touch = (name: string, idx: number) => {
+    const cur = openSeg.get(name);
+    if (cur) cur.end = idx; else openSeg.set(name, { start: idx, end: idx });
+  };
   rows.forEach((row, idx) => {
-    for (const participant of [row.from, row.to]) {
-      const b = activeBounds.get(participant);
-      if (!b) activeBounds.set(participant, { min: idx, max: idx });
-      else { b.min = Math.min(b.min, idx); b.max = Math.max(b.max, idx); }
+    touch(row.from, idx);
+    if (row.from !== row.to && row.kind === "call") touch(row.to, idx);
+    else if (row.from !== row.to && row.kind === "return") {
+      const cur = openSeg.get(row.from);
+      if (cur) { (segsByLane.get(row.from) ?? segsByLane.set(row.from, []).get(row.from)!).push(cur); openSeg.delete(row.from); }
+      touch(row.to, idx);
     }
   });
+  for (const [name, cur] of openSeg) (segsByLane.get(name) ?? segsByLane.set(name, []).get(name)!).push(cur);
 
   const lifelines = laneNames.map((name, idx) => {
     const cx = round1(centers[idx]!), w = round1(boxWidths[idx]!);
-    const isPort = portLanes.has(name);
-    const tone = isPort ? "" : ` ${domainToneClass(name)}`;
+    const isPort = portLanes.has(name), tone = isPort ? "" : ` ${domainToneClass(name)}`;
     const cls = isPort ? "protocolSvgNode protocolSeqHeader protocolSeqPort" : `protocolSvgNode protocolSeqHeader${tone}`;
-    const span = activeBounds.get(name);
-    const actTop = span ? firstRowY + span.min * rowPitch - 8 : 0;
-    const actH = span ? Math.max(24, (span.max - span.min) * rowPitch + 28) : 0;
-    const activation = span
-      ? `<rect class="protocolSeqActivation${isPort ? " protocolSeqPortActivation" : tone}" x="${round1(cx - 5)}" y="${round1(actTop)}" width="10" height="${round1(actH)}" rx="2" />`
-      : "";
+    const activation = (segsByLane.get(name) ?? []).map((seg) => `<rect class="protocolSeqActivation${isPort ? " protocolSeqPortActivation" : tone}" x="${round1(cx - 5)}" y="${round1(firstRowY + seg.start * rowPitch - 8)}" width="10" height="${round1(Math.max(24, (seg.end - seg.start) * rowPitch + 28))}" rx="2" />`).join("");
     const footer = showFooter
       ? `<g class="${cls} protocolSeqFooter"><title>${escapeHtml(name)}</title><rect x="${round1(cx - w / 2)}" y="${lifelineEndY}" width="${w}" height="26" rx="6" /><text text-anchor="middle" x="${cx}" y="${lifelineEndY + 17}">${diagramLabel(name, 22)}</text></g>`
       : "";
@@ -708,6 +713,7 @@ export function renderContextMachines(examples: readonly ContextExample[], msg: 
       sequences.push(renderSequenceDiagram(`context:${escapeHtml(id)}:${index}`, parsed.steps, title));
       for (const sub of parsed.subsystems) {
         const scope = getOrCreateSubsystem(scopes, sub.name);
+        if (sub.initialState && !scope.initialState) scope.initialState = sub.initialState;
         for (const state of sub.states) addUnique(scope.states, state);
         scope.transitions.push(...sub.transitions);
         const labels = notes.get(sub.name) ?? new Set<string>();
