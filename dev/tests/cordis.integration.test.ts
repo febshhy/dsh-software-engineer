@@ -229,9 +229,8 @@ test("Integration I3: Cordis tools.guard (with frozen arguments) enforces coordi
     const childA = h.registerChild("child-a", rootA.agent, "worker-a");
     assert.ok(h.checkGuard({ name: "workflow_transition", arguments: { tag: "GetRun" }, agent: childA.agent }));
 
-    // 2. Cross-slot isolation: rootA cannot touch .wave/slot-b via file tool or shell
-    assert.ok(h.checkGuard({ name: "read", arguments: { file_path: ".wave/slot-b/.context" }, agent: rootA.agent }));
-    assert.ok(h.checkGuard({ name: "bash", arguments: { command: "ls .wave/slot-b" }, agent: rootA.agent }));
+    // 2. Multi-session slot access: rootA can read .wave/slot-b and .wave/slot-a
+    assert.equal(h.checkGuard({ name: "read", arguments: { file_path: ".wave/slot-b/.context" }, agent: rootA.agent }), undefined);
     assert.equal(h.checkGuard({ name: "read", arguments: { file_path: ".wave/slot-a/.context" }, agent: rootA.agent }), undefined);
 
     // 3. Subagent spawn cwd confinement
@@ -404,7 +403,10 @@ test("Default planning releases documents for independent sessions without activ
     try {
       const started = await h.transition(owner.agent, { tag: "StartPipeline", slotDir, verificationTier: "pbt_fuzz" });
       assert.equal(started.data?.worktreeStage, "trigger");
-      assert.equal((await h.transition(next.agent, read)).ok, false);
+      assert.equal((await h.transition(next.agent, read)).ok, true);
+      const concurrent = await h.transition(next.agent, { tag: "StartPipeline", slotDir, verificationTier: "pbt_fuzz" });
+      assert.equal(concurrent.ok, true);
+      assert.equal((await h.transition(next.agent, { tag: "Reset", runId: concurrent.data?.runId })).ok, true);
       assert.equal((await h.transition(owner.agent, { tag: "Reset", runId: started.data?.runId })).ok, true);
       const result = await h.transition(next.agent, read);
       assert.equal(result.ok, true, result.summary);

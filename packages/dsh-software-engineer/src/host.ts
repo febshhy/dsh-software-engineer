@@ -291,7 +291,6 @@ export class WorkflowHost {
     if (tag === "ReadHandoff") {
       const slot = preview ? textField(value.slotDir, "slotDir") : record?.ownedSlot;
       if (!slot || (value.slotDir !== undefined && value.slotDir !== slot)) deny("Invalid handoff slot.");
-      if (this.hasForeignSlot(access, workspace, slot)) deny("Another coordinator owns this workflow slot.");
       const { plan, fileName, digest } = inspectHandoff(cell, slot, value.fileName);
       if (!preview && record?.handoff?.fileName === fileName && record.handoff.digest !== digest) deny("The accepted handoff changed during execution.");
       if (value.unitId !== undefined) {

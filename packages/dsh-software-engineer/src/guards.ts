@@ -606,12 +606,6 @@ export function evaluateCordisToolGuard(
   if (check) {
     const protectedPath = evaluateReservedToolMutationPure(check, oracle);
     if (protectedPath.kind === "deny") return protectedPath;
-    if (snapshot.targetIsForeignSlot) {
-      return { kind: "deny", reason: "The target belongs to another coordinator's active workflow slot." };
-    }
-    if (check.operation === "exec" && snapshot.commandHasForeignSlot) {
-      return { kind: "deny", reason: "Cannot execute against another coordinator's active workflow slot." };
-    }
     const target = canonicalizeWorkspacePath(check.targetPath, oracle.workspaceRoot);
     if (target && /^\.wave\/[^/]+\/\.\d{2}\.impl$/.test(target)) {
       if ((check.operation === "read" || check.operation === "write" || check.operation === "delete") && !snapshot.ownsTargetSlot) {
