@@ -1180,3 +1180,38 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
     }
   });
 });
+
+test("greenfield StartPipeline checks .wave/ gitignore before clean-worktree check and works with .git/info/exclude", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-int-greenfield-"));
+  try {
+    execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" });
+    fs.mkdirSync(path.join(dir, ".wave", "wifi-profiler"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".wave", "wifi-profiler", ".context"), "CURRENT_NAME: wifi-profiler\n", "utf8");
+
+    const h = await mountCordisHarness({ ws: dir, config: { worktreeStage: "all" } });
+    try {
+      const root = h.registerRoot("root-greenfield");
+      const blocked = await h.transition(root.agent, {
+        tag: "StartPipeline",
+        slotDir: ".wave/wifi-profiler",
+        verificationTier: "pbt_fuzz",
+      });
+      assert.equal(blocked.ok, false);
+      assert.match(String(blocked.summary ?? ""), /Configure Git to ignore \.wave\//);
+      assert.match(String(blocked.summary ?? ""), /\.git\/info\/exclude/);
+
+      // Excluding .wave/ via .git/info/exclude keeps a 0-commit greenfield repo clean
+      fs.writeFileSync(path.join(dir, ".git", "info", "exclude"), ".wave/\n", "utf8");
+      const started = await h.transition(root.agent, {
+        tag: "StartPipeline",
+        slotDir: ".wave/wifi-profiler",
+        verificationTier: "pbt_fuzz",
+      });
+      assert.equal(started.ok, true);
+    } finally {
+      await h.dispose();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

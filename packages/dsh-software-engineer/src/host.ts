@@ -109,7 +109,7 @@ export class WorkflowHost {
   private expectIgnored(workspace: string, slot: string): void {
     for (const probe of [".wave/.dsh-workflows/probe", `${slot}/.01.impl`]) {
       try { this.gitPort.exec(workspace, "check-ignore", "-q", "--", probe); }
-      catch { deny("Configure Git to ignore .wave/ before starting a workflow."); }
+      catch { deny("Configure Git to ignore .wave/ before starting a workflow (e.g. add '.wave/' to .git/info/exclude or a committed .gitignore)."); }
     }
   }
 
@@ -383,6 +383,7 @@ export class WorkflowHost {
       const { unitIndex, continuation } = step.value;
       const unit = plan.units[unitIndex]!;
       const baselineHead = this.gitHead(workspace);
+      if (starting) this.expectIgnored(workspace, slot);
       if (!previous) {
         this.assertOnlyPipelineOutputs(workspace);
       } else {
@@ -408,12 +409,14 @@ export class WorkflowHost {
       switch (input.tag) {
         case "StartPipeline":
           this.gitHead(workspace);
+          this.expectIgnored(workspace, input.slotDir);
           this.assertClean(workspace);
           next = { ...next, ownedSlot: input.slotDir };
           event = { tag, slotDir: input.slotDir };
           break;
         case "StartMigration": {
           const migrationBaselineHead = this.gitHead(workspace);
+          this.expectIgnored(workspace, input.slotDir);
           this.assertClean(workspace);
           next = { ...next, ownedSlot: input.slotDir, migrationBaselineHead };
           event = { tag, slotDir: input.slotDir };
