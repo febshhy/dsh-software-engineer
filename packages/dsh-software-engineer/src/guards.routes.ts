@@ -209,6 +209,35 @@ export function validateContextTemplate(content: string): string | null {
       }
     }
   }
+  const rawDomainObjects = fields.get("DOMAIN_OBJECTS");
+  if (rawDomainObjects !== undefined) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawDomainObjects);
+    } catch {
+      return "Invalid .context format: DOMAIN_OBJECTS must be a valid single-line JSON array (use [] when unknown).";
+    }
+    if (!Array.isArray(parsed)) {
+      return "Invalid .context format: DOMAIN_OBJECTS must be a JSON array.";
+    }
+    for (const item of parsed) {
+      const rec = typeof item === "object" && item !== null ? (item as Record<string, unknown>) : null;
+      const isStringArray = (value: unknown): boolean =>
+        Array.isArray(value) && value.every((v) => typeof v === "string");
+      if (
+        !rec ||
+        typeof rec.domain !== "string" ||
+        !rec.domain.trim() ||
+        typeof rec.object !== "string" ||
+        !rec.object.trim() ||
+        !isStringArray(rec.states) ||
+        !isStringArray(rec.behaviour) ||
+        !isStringArray(rec.sideEffects)
+      ) {
+        return "Invalid .context format: each DOMAIN_OBJECTS entry must be {\"domain\":\"...\",\"object\":\"...\",\"states\":[...],\"behaviour\":[...],\"sideEffects\":[...]}.";
+      }
+    }
+  }
   return null;
 }
 export const PIPELINE_VERIFICATION_ROLES: ReadonlySet<WorkerRole> = new Set(["W2.FVi", "W2.HARNESS", "W3.AFVi"]);

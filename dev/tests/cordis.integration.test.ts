@@ -1086,6 +1086,35 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
         h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: validWifiContext.replace("PROJECT_TYPE: greenfield", "PROJECT_TYPE: custom") } }, agent: root.agent })?.reason ?? "",
         /PROJECT_TYPE must be 'existing' or 'greenfield'/
       );
+      // Optional DOMAIN_OBJECTS is accepted when well-formed and rejected when malformed
+      assert.equal(
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: {
+            tool: "write_file",
+            input: {
+              Path: ".wave/wifi-scan/.context",
+              Content: `${validWifiContext}DOMAIN_OBJECTS: [{"domain":"Rf","object":"RfSampler","states":["Idle","Sampled"],"behaviour":["Tick: Idle -> Sampled"],"sideEffects":["ReadNl80211Counters"]}]\n`,
+            },
+          },
+          agent: root.agent,
+        }),
+        undefined
+      );
+      assert.match(
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: {
+            tool: "write_file",
+            input: {
+              Path: ".wave/wifi-scan/.context",
+              Content: `${validWifiContext}DOMAIN_OBJECTS: [{"domain":"Rf","object":"RfSampler","states":["Idle"]}]\n`,
+            },
+          },
+          agent: root.agent,
+        })?.reason ?? "",
+        /each DOMAIN_OBJECTS entry must be/
+      );
 
       // EXECUTE turn: injects directive and blocks agy_tool write/build/subagent before StartPipeline
       const execStep = await h.dispatchPreStep({

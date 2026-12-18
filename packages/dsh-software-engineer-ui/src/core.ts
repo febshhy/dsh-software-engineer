@@ -74,33 +74,22 @@ export interface UiHandoffSummary {
 
 export type WaveTaskStage = "Empty" | "Context" | "Designing" | "Review" | "Handoff" | "Implementing";
 
-export interface ContextExample {
-  readonly id: string;
-  readonly acceptance: readonly string[];
-}
-
-// Project only explicit protocol examples; never forward the whole context to the client.
-export function contextExamples(raw: unknown): readonly ContextExample[] {
-  if (!Array.isArray(raw) || raw.length > 256) return [];
-  const examples: ContextExample[] = [];
-  let budget = 8192;
-  for (const entry of raw) {
-    if (!isRecord(entry) || typeof entry.id !== "string" || !entry.id || entry.id.length > 80 ||
-        !Array.isArray(entry.acceptance) || entry.acceptance.length > 64) continue;
-    const acceptance: string[] = [];
-    for (const text of entry.acceptance) {
-      if (typeof text !== "string" || text.length > 4000 || !/^\s*\[[\w.-]+\.[\w.-]+\]/.test(text)) continue;
-      budget -= entry.id.length + text.length;
-      if (budget < 0) return [];
-      acceptance.push(text);
-    }
-    if (acceptance.length) examples.push({ id: entry.id, acceptance });
-  }
-  return examples;
-}
+import {
+  contextDomainObjects,
+  contextExamples,
+  type ContextDomainObject,
+  type ContextExample,
+} from "./context.js";
+export {
+  contextDomainObjects,
+  contextExamples,
+  type ContextDomainObject,
+  type ContextExample,
+};
 
 export interface UiWaveTask {
   readonly examples?: readonly ContextExample[];
+  readonly domainObjects?: readonly ContextDomainObject[];
   readonly protocols?: readonly UiProtocolBlock[];
   readonly slug: string;
   readonly slotDir: string;
@@ -370,12 +359,14 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
         .filter((t) => asString(t.slug) && asString(t.slotDir) && typeof t.stage === "string" && VALID_TASK_STAGES.has(t.stage))
         .map((t) => {
           const taskExamples = Array.isArray(t.examples) ? contextExamples(t.examples) : [];
+          const taskDomainObjects = Array.isArray(t.domainObjects) ? contextDomainObjects(t.domainObjects) : [];
           const taskProtocols = parseProtocols(t.protocols);
           return {
             slug: asString(t.slug)!,
             slotDir: asString(t.slotDir)!,
             stage: t.stage as WaveTaskStage,
             ...(taskExamples.length > 0 ? { examples: taskExamples } : {}),
+            ...(taskDomainObjects.length > 0 ? { domainObjects: taskDomainObjects } : {}),
             ...(taskProtocols && taskProtocols.length > 0 ? { protocols: taskProtocols } : {}),
             ...(asString(t.problem) ? { problem: asString(t.problem)! } : {}),
             artifactCount: typeof t.artifactCount === "number" && Number.isInteger(t.artifactCount) && t.artifactCount >= 0 ? t.artifactCount : 0,

@@ -13,7 +13,8 @@ import type { UiArtifactLink, UiStateTag, WorkflowUiSnapshot } from '../src/core
 import type { UiViewModel } from '../src/viewmodel.js';
 import { hydrateSnapshotFromJournalReadOnly, indexSlotArtifactsReadOnly, indexWorkspaceTasksReadOnly } from '../src/index.js';
 import type { WorkflowUiObserverService } from '../src/index.js';
-import { lexProtocolLine, parseMessageProtocol, renderContextMachines, renderProtocolVisualizer } from '../src/protocol.js';
+import { renderContextMachines } from '../src/context.render.js';
+import { lexProtocolLine, parseMessageProtocol, renderProtocolVisualizer } from '../src/protocol.js';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { BASE_SNAPSHOT as snapshot, createDeferred as createDeferredVoid, type Deferred as DeferredVoid } from './controller.harness.js';
@@ -1550,4 +1551,48 @@ test('state, relation, and sequence diagrams render as 2D layered graphs and UML
   assert.match(seqSection, /protocolSeqSub/);
   assert.match(seqSection, /stroke-dasharray="5 3"/);
   assert.doesNotMatch(html, /NaN|Infinity/);
+});
+
+test('CONTEXT DOMAIN_OBJECTS feeds FSM state diagram and sequence diagram without duplicating transitions', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-domain-objects-'));
+  try {
+    const slot = path.join(tmp, '.wave', 'orders');
+    fs.mkdirSync(slot, { recursive: true });
+    fs.writeFileSync(
+      path.join(slot, '.context'),
+      [
+        'PROBLEM: Order lifecycle with notification side effect',
+        'DOMAIN_OBJECTS: [{"domain":"Orders","object":"Order","states":["Draft","Pending","Cancelled"],"behaviour":["Submit: Draft -> Pending","Cancel: Pending -> Cancelled"],"sideEffects":["Fx: EmitNotice -> [Notify.Mailer] In: Send"]}]',
+        'REQUIREMENTS: [{"id":"FR-1","domain":"Orders","object":"Order","statement":"Submit order","source":"user","acceptance":["[Orders.Order] In: Submit -> Draft -> Pending"]}]',
+      ].join('\n')
+    );
+
+    const tasks = indexWorkspaceTasksReadOnly(tmp);
+    assert.equal(tasks.length, 1);
+    assert.equal(tasks[0]!.domainObjects?.length, 1);
+
+    const c = createUiController('session-1', {
+      rpc: {
+        fetchSnapshot: async () => ({
+          schemaVersion: 1, sequence: 0, runId: null, stateTag: 'Idle', worktreeStage: 'all',
+          requiredGates: [], passedGates: [], bands: [], attempts: [], handoffUnits: [], artifacts: [],
+          tasks, activeScopes: [], failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+        }),
+        subscribe: () => () => {},
+      },
+    });
+    await flush();
+    const html = c.renderHtml();
+    // FSM state diagram includes both Submit and Cancel transitions without duplicating Submit
+    assert.match(html, /Draft → Pending: Submit/);
+    assert.match(html, /Pending → Cancelled: Cancel/);
+    assert.equal((html.match(/Draft → Pending: Submit/g) ?? []).length, 1);
+    // Side effect is recorded on the object card and rendered in the sequence diagram
+    assert.match(html, /Fx: EmitNotice/);
+    assert.match(html, /Notify\.Mailer/);
+    assert.doesNotMatch(html, /NaN|Infinity/);
+    c.dispose();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

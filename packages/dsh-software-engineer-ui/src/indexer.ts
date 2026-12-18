@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  contextDomainObjects,
   contextExamples,
   isGateName,
   parseSnapshot,
@@ -220,13 +221,24 @@ function parseAdrDigestReadOnly(rootReal: string, fullPath: string, id: string, 
   }
 }
 
-function readContextSummary(rootReal: string, contextPath: string): Pick<UiWaveTask, "problem" | "examples"> {
+function readContextSummary(rootReal: string, contextPath: string): Pick<UiWaveTask, "problem" | "examples" | "domainObjects"> {
   const info = statSafeRegularFile(rootReal, contextPath);
   if (!info.safe || info.size > MAX_CONTEXT_READ_BYTES) return {};
   let text: string;
   try { text = fs.readFileSync(contextPath, "utf8"); } catch { return {}; }
   const raw = text.match(/^PROBLEM:[ \t]*(.+)$/m)?.[1]?.trim();
-  const summary = raw ? { problem: raw.length > 160 ? `${raw.slice(0, 157)}...` : raw } : {};
+  let summary: Pick<UiWaveTask, "problem" | "examples" | "domainObjects"> = raw
+    ? { problem: raw.length > 160 ? `${raw.slice(0, 157)}...` : raw }
+    : {};
+  const rawDomainObjects = text.match(/^DOMAIN_OBJECTS:[ \t]*(.+)$/m)?.[1];
+  if (rawDomainObjects) {
+    try {
+      const domainObjects = contextDomainObjects(JSON.parse(rawDomainObjects));
+      if (domainObjects.length) summary = { ...summary, domainObjects };
+    } catch {
+      // Partial write: keep the card usable until the next snapshot.
+    }
+  }
   const requirements = text.match(/^REQUIREMENTS:[ \t]*(.+)$/m)?.[1];
   if (!requirements) return summary;
   try {
