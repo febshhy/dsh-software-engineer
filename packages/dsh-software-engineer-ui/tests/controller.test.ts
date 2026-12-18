@@ -1082,8 +1082,8 @@ test('idle context SVG groups explicit examples by object without writes or work
     await flush();
     const html = c.renderHtml();
     assert.equal(html, c.renderHtml());
-    assert.equal(html.match(/<svg class="protocolSvg"/g)?.length, 5);
-    assert.equal(html.match(/data-focus-key="sequence:context:/g)?.length, 3);
+    assert.equal(html.match(/<svg class="protocolSvg"/g)?.length, 2);
+    assert.equal(html.match(/data-focus-key="sequence:context:/g)?.length ?? 0, 0);
     assert.match(html, /unverified examples · Orders.Order/);
     assert.match(html, /Pending → Paid: Confirm/);
     assert.match(html, /protocolEdgeSelf/);
@@ -1175,9 +1175,33 @@ test('context keeps rejection, query and unresolved evidence without drawing inv
   assert.match(html, /FR-001 · In: Submit → Err: EmptyOrder/);
   assert.match(html, /Draft → \?/);
   assert.match(html, /Query: Get → productRepo.db → ProductView/);
-  assert.equal(html.match(/<svg/g)?.length, 3);
+  assert.equal(html.match(/<svg/g)?.length, 1);
   assert.doesNotMatch(html, /<title>Draft →|contextExamples ·/);
   assert.match(html, /<title>ProductView<\/title>/);
+});
+
+test('placeholder Before/After states and single-participant traces do not draw fake diagrams', () => {
+  const html = renderContextMachines([{ id: 'FR-010', acceptance: [
+    '[Orders.Order] In: Event -> Before -> After',
+    '[Orders.Order] In: Submit -> Draft -> Pending',
+  ] }], key => key);
+  assert.doesNotMatch(html, /<title>Before<\/title>|<title>After<\/title>/);
+  assert.doesNotMatch(html, /data-focus-key="sequence:context:/);
+  assert.match(html, /<title>Draft → Pending: Submit<\/title>/);
+  assert.doesNotMatch(html, /protocolStateFinal/);
+});
+
+test('sequence diagram models happy/unhappy alt branching and state invariants', () => {
+  const text = [
+    '[Orders.Order] In: Submit -> Draft -> Pending -> Fx: Charge -> paymentPort.live',
+    '[Orders.Order] In: Submit -> Err: EmptyOrder',
+  ].join('\n');
+  const html = renderProtocolVisualizer([{ sourcePath: 'flow.md', label: 'Flow', text }], key => key, 'seq');
+  assert.match(html, /protocolSeqAltFrame/);
+  assert.match(html, /protocolSeqAltDivider/);
+  assert.match(html, /\[happy: Submit\]/);
+  assert.match(html, /protocolSeqAltUnhappy[^>]*>\[unhappy: Err: EmptyOrder\]/);
+  assert.match(html, /protocolSeqInvariant[^>]*><title>Draft → Pending<\/title>.*\{Draft → Pending\}/);
 });
 
 test('context distinguishes qualified inputs, feedback scopes and repeated edges', () => {
@@ -1185,13 +1209,13 @@ test('context distinguishes qualified inputs, feedback scopes and repeated edges
   const flow = '[Orders.Order] In: Cancel -> Paid -> Cancelled -> Fx: Refund -> [Payments.Payment] In: Refund -> Captured -> Refunded';
   const html = renderContextMachines([{ id: 'FR-002', acceptance: [trace, trace, flow] }], key => key);
   assert.equal(html.match(/<title>Paid → Paid: Confirm \(duplicate\)<\/title>/g)?.length, 1);
-  assert.match(html, /<title>Paid → Cancelled: Cancel<\/title>/);
+  assert.match(html, /<title>Paid → Cancelled: Cancel \/ Refund<\/title>/);
   assert.match(html, /<title>Captured → Refunded: Refund<\/title>/);
-  const [states, duplicate, refund] = html.split('data-focus-key="sequence:context:');
+  const [states, refund] = html.split('data-focus-key="sequence:context:');
   assert.equal(states!.match(/<path class="protocolEdge/g)?.length, 3);
-  assert.doesNotMatch(duplicate!, /Payments.Payment/);
+  assert.equal(html.match(/data-focus-key="sequence:context:/g)?.length, 1);
   assert.match(refund!, /Orders.Order.*Payments.Payment.*In: Refund/);
-  assert.equal(refund!.match(/protocolEdgeHead/g)?.length, 1);
+  assert.equal(refund!.match(/class="protocolEdgeHead"/g)?.length, 1);
   assert.doesNotMatch(html, /Cancelled → Captured|Refunded → Paid/);
 });
 

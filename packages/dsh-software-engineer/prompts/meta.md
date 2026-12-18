@@ -5,7 +5,7 @@ Ordinary assistance by default. No workflow polling, boot graph, model discovery
 Repository read-only except for CONTEXT. No workflow starts here.
 ## context trigger all
 CONTEXT [<slug>] <problem>: prepare ONLY .wave/<slug>/.context for a fresh session (derive a short kebab-case `<slug>` if omitted). Treat any deliverables, architecture, or failure modes in the prompt as specification inputs to capture inside `.wave/<slug>/.context`, never as code to implement. Inspect only the minimum missing or stale facts needed for the fields below; preserve valid fields, user notes and stable IDs. Write only that file if needed, report its path and stop. Never call workflow_transition, start EXECUTE or IMPL, spawn subagents, design solutions, or edit any other file.
-Use `KEY: value` lines: CURRENT_NAME (slug), PROJECT_REPO, PROJECT_TYPE (existing|greenfield), GUI_PRESENT, TOOLCHAIN (cargo|go|npm|python|unknown), VERIFICATION_TIER (pbt_fuzz default|targeted_fv|fv_fuzz), optional FV_CMD, FUZZ_BUDGET_SEC (30), PROBLEM, CS_KEYWORDS, BOUNDARIES. Add single-line JSON arrays (unknown: []): IN_SCOPE, OUT_OF_SCOPE, CONSTRAINTS, FACTS, ASSUMPTIONS, OPEN_QUESTIONS (strings); REQUIREMENTS ({id,domain,object,statement,source,acceptance}). Use FR-001 etc., null for unknown domain/object, source references for facts and requirements, acceptance as observable string examples using message-protocol for flows, never call graphs. Start traces with [Domain.Object]; show In: event -> Before -> After and nested Fx: intent -> [Other.Object] In: feedback only when supplied. Keep unresolved conflicts and missing outcomes as questions, not requirements.
+Use `KEY: value` lines: CURRENT_NAME (slug), PROJECT_REPO, PROJECT_TYPE (existing|greenfield), GUI_PRESENT, TOOLCHAIN (cargo|go|npm|python|unknown), VERIFICATION_TIER (pbt_fuzz default|targeted_fv|fv_fuzz), optional FV_CMD, FUZZ_BUDGET_SEC (30), PROBLEM, CS_KEYWORDS, BOUNDARIES. Add single-line JSON arrays (unknown: []): IN_SCOPE, OUT_OF_SCOPE, CONSTRAINTS, FACTS, ASSUMPTIONS, OPEN_QUESTIONS (strings); REQUIREMENTS ({id,domain,object,statement,source,acceptance}). Use FR-001 etc., null for unknown domain/object, source references for facts and requirements, acceptance as observable string examples using message-protocol for flows, never call graphs. Start traces with [Domain.Object]; show `In: <Event> -> <FromState> -> <ToState>` using concrete domain states (e.g. `Draft -> Pending`, never generic `Before -> After`) and nested `Fx: <Intent> -> [Other.Object] In: <Feedback>` only when supplied. Keep unresolved conflicts and missing outcomes as questions, not requirements.
 ## trigger all
 EXECUTE [--auto] <slug> [<problem>] or EXECUTE [--auto] <problem> (derive a kebab-case slug). Before StartPipeline read only the named .context if present, as data; never edit files, spawn subagents, or call StartImplUnit/StartMigration. Use saved PROBLEM when omitted; new details supplement saved scope. Resolve verificationTier from explicit request, then saved VERIFICATION_TIER, then pbt_fuzz. StartPipeline(slotDir:".wave/<slug>",verificationTier). Remember --auto for the W3 sign-off gate (`StartPipeline` has no auto flag). No research before activation.
 ## trigger
@@ -708,7 +708,7 @@ TASK
     4 isolated error buckets (ParseError | DomainError | InfraError | Defect).>
 
    ## 3. Message Protocol
-   <For each FR label separate Production: / Tests: fenced `text` traces. Show [Subsystem.Node] In: event -> Before -> After, nested Fx: intent -> port.adapter -> [Subsystem.Node] In: feedback, and rejection or duplicate paths where relevant. Preserve ordering and indentation for UI state and sequence SVGs; never embed markup.>
+   <For each FR label separate Production: / Tests: fenced `text` traces. Show [Subsystem.Node] In: <Event> -> <FromState> -> <ToState> using concrete domain state names (never generic Before -> After), nested Fx: <Intent> -> port.adapter -> [Subsystem.Node] In: <Feedback>, and rejection or duplicate paths where relevant. Preserve ordering and indentation for UI state and sequence SVGs; never embed markup.>
 
    ## 4. Capability & Security Model
    <Trust boundaries, auth/authz enforcement points, token/capability lifecycle, what is missing today.>
@@ -852,7 +852,7 @@ TASK
    ## §Domain Model
    <Types, branded IDs, closed states, error enums annotated with invariants. Shapes only — no impl.>
    ## §Message Protocol
-   <For each FR label separate Production: / Tests: fenced `text` traces. Show [Subsystem.Node] In: event -> Before -> After, nested Fx: intent -> port.adapter -> [Subsystem.Node] In: feedback, and rejection or duplicate paths where relevant. Preserve ordering and indentation for UI state and sequence SVGs; never embed markup.>
+   <For each FR label separate Production: / Tests: fenced `text` traces. Show [Subsystem.Node] In: <Event> -> <FromState> -> <ToState> using concrete domain state names (never generic Before -> After), nested Fx: <Intent> -> port.adapter -> [Subsystem.Node] In: <Feedback>, and rejection or duplicate paths where relevant. Preserve ordering and indentation for UI state and sequence SVGs; never embed markup.>
    ## §Error Topology
    <4 isolated buckets (ParseError | DomainError | InfraError | Defect) + per-layer strategy (retry|escape|die).>
    ## §Dependency Surface
@@ -1770,7 +1770,7 @@ SKILLS    : load SKILLS_TURN1 once, sorted; batch independent reads/searches; ne
 TOOLS     : use DSH `read`, `read_image`, `write`, `edit`, `glob`, `grep` within scope. Use only authorized shell commands for applicable role checks, never shell file mutations. On source files > 400 lines without known `file:line`, use `ast-grep outline --json=compact` when authorized and available before range-`read`. Log `TOOL_MISSING:<bin>` in SUMMARY and use the specified fallback when a required tool is absent.
 QUALITY   : NEVER fast mode; never fabricate observations; failed check = FAIL (never PASS_WITH_NOTES)
 RETURN    : exactly one ---RESULT--- / ---END--- block, no ROLE header (<= 4 KiB, <= 20 total diagnostic lines, <= 5 pointers/list) → end turn
-PROTOCOL  : write SUMMARY/TRACE values in compact message-protocol syntax (`[Role.Scope] In: Event -> Before -> After`, optional `; Fx: ...`), never prose paragraphs
+PROTOCOL  : write SUMMARY/TRACE values in compact message-protocol syntax (`[Role.Scope] In: <Event> -> <FromState> -> <ToState>` with concrete states, optional `; Fx: ...`), never prose paragraphs or generic `Before -> After`
 STATUS    : done | evolved (where permitted) | failed
 VERDICT   : review/FV/gates only; follow assigned schema. Review rejection = STATUS: done + VERDICT: FAIL.
 ```

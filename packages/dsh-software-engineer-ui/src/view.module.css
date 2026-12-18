@@ -1515,8 +1515,8 @@
 }
 
 .protocolSvgWrap {
-  max-height: 65vh;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: visible;
   padding: var(--se-space-2);
   margin-top: var(--se-space-1);
   border-radius: var(--se-radius-sm);
@@ -1736,6 +1736,29 @@
 .protocolSeqNote rect {
   fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 8%, var(--se-surface-card));
   stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 48%, var(--se-border-subtle));
+}
+
+.protocolSeqAltFrame,
+.protocolSeqAltDivider {
+  stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 55%, var(--se-border-subtle));
+  stroke-width: 1.2;
+}
+
+.protocolSeqAltTab {
+  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 16%, var(--se-surface-card));
+  stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 55%, var(--se-border-subtle));
+  stroke-width: 1;
+}
+
+.protocolSeqAltTabText,
+.protocolSeqAltGuard {
+  font-size: 10.5px;
+  font-weight: 600;
+  fill: var(--dsw-alias-label-secondary);
+}
+
+.protocolSeqAltUnhappy {
+  fill: color-mix(in oklch, var(--dsw-alias-state-error-primary) 70%, var(--dsw-alias-label-primary));
 }
 
 .coverageBar {
