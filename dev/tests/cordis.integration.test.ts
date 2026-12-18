@@ -211,7 +211,7 @@ test("Integration I2: Cordis serial agent/turn-stopping steers unfinished root t
   });
 });
 
-test("Integration I3: Cordis tools.guard (with frozen arguments) enforces coordinator authority, cross-slot isolation, spawn cwd confinement, and poll cooldown", async () => {
+test("Integration I3: Cordis tools.guard (with frozen arguments) enforces coordinator authority, multi-session slot access, spawn cwd confinement, and poll cooldown", async () => {
   await withTempGitRepo("dsh-int-guard-", async (ws) => {
     fs.writeFileSync(path.join(seedV2Handoff(ws, "slot-a"), ".context"), "ctx-a\n", "utf8");
     fs.writeFileSync(path.join(seedV2Handoff(ws, "slot-b"), ".context"), "ctx-b\n", "utf8");

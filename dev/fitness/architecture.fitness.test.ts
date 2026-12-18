@@ -17,7 +17,7 @@ function collectTsFiles(dir: string): string[] {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       out.push(...collectTsFiles(full));
-    } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+    } else if ((entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith(".ts")) {
       out.push(full);
     }
   }
@@ -107,7 +107,7 @@ test("Fitness 2 (Flat Cordis Ratchet): src/ is flat (zero subfolders, <= 800 LOC
     .filter((rel) => rel.startsWith("packages/dsh-software-engineer/src/guards."));
   const pureUiFiles = files
     .map(toPosixRel)
-    .filter((rel) => /^packages\/dsh-software-engineer-ui\/src\/(?:core|viewmodel|messages|graph|protocol|view)\.ts$/.test(rel));
+    .filter((rel) => /^packages\/dsh-software-engineer-ui\/src\/(?:core|viewmodel|messages|graph|protocol|protocol\.syntax|view)\.ts$/.test(rel));
   const pureFiles = [...pureCoreFiles, ...pureGuardFiles, ...pureUiFiles];
   const forbiddenNodeModules = new Set([
     "node:fs",

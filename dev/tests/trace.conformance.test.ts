@@ -121,6 +121,31 @@ test("Conformance TRACE-7: size and depth bounds", () => {
   assert.equal(parseTrace(Array.from({ length: 300 }, () => "[A.B] In: X").join("\n")).ok, false);
   const deep = Array.from({ length: 40 }, (_, i) => (i === 0 ? "[A.B] In: X" : `${" ".repeat(i * 2)}→ S${i} -> S${i + 1}`)).join("\n");
   assert.equal(parseTrace(deep).ok, false);
+  const atLimit = "[A.B] In: X" + " -> Fx: Y".repeat(30) + " -> S -> T";
+  assert.ok(parseTrace(atLimit).ok, "one transition is one AST node");
+  for (const [suffix, line] of [[" -> Fx: Z", 1], ["\n  → Fx: Z", 2]] as const) {
+    const overflow = parseTrace(atLimit + suffix);
+    assert.ok(!overflow.ok);
+    assert.equal(overflow.error.line, line);
+    assert.match(overflow.error.reason, /depth 32/);
+  }
+  assert.ok(parseTrace(`${atLimit}\n[A.B] In: Next`).ok, "new roots reset depth");
+});
+
+test("Trace syntax keeps nested arrows in their payload and checks the next port", () => {
+  const input = "Move([A -> B], Route(C → D))";
+  const inline = `[A.B] In: ${input} (Fact) -> Fx: Check (A -> B) -> p.fake`;
+  const trace = parsed(inline, "tests");
+  const root = trace.roots[0]!;
+  assert.deepEqual(root.step, { kind: "In", node: "A.B", input });
+  assert.deepEqual(root.flags, ["fact"]);
+  assert.deepEqual(root.children[0]!.step, { kind: "Fx", key: null, intent: "Check (A -> B)" });
+  assert.deepEqual(root.children[0]!.children[0]!.step, { kind: "Port", port: "p.fake" });
+  assert.deepEqual(parsed(renderTrace(trace)), trace);
+  assert.equal(parseTrace(inline.replace("p.fake", "p.live"), "tests").ok, false);
+  for (const invalid of ["Move([A -> B)]", "Move(A -> B", "X->p.live", "X → p.live", "X ->"]) {
+    assert.equal(parseTrace(`[A.B] In: ${invalid}`, "tests").ok, false, invalid);
+  }
 });
 
 function makeV3Plan(protocolTraces: unknown): Uint8Array {

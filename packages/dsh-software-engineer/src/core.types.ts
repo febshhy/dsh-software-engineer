@@ -252,8 +252,6 @@ export interface CordisGuardSnapshot {
   readonly callerInOwnedWorkspace: boolean;
   readonly spawnCwdValid: boolean;
   readonly ownsTargetSlot: boolean;
-  readonly targetIsForeignSlot: boolean;
-  readonly commandHasForeignSlot: boolean;
   readonly spawnAttempt?: CordisGuardAttemptView;
   readonly messageAttempt?: CordisGuardAttemptView;
 }

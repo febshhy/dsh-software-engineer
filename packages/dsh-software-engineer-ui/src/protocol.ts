@@ -1,3 +1,4 @@
+import { parseProtocolLine } from "./protocol.syntax.js";
 import type { ContextExample, UiProtocolBlock } from "./core.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 
@@ -57,8 +58,6 @@ function getOrCreateSubsystem(map: Map<string, MutableSubsystem>, name: string):
 }
 
 const MAX_PROTOCOL_PARSE_CHARS = 65_536;
-const PORT_IDENT = /^[a-z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$/;
-
 export type ProtocolToken =
   | { readonly kind: "address"; readonly name: string }
   | { readonly kind: "state"; readonly raw: string; readonly value: string }
@@ -70,91 +69,28 @@ export type ProtocolToken =
   | { readonly kind: "plain"; readonly raw: string; readonly name: string }
   | { readonly kind: "return"; readonly raw: string };
 
-function bareName(value: string): string {
-  return value.replace(/(?: \([^()]*\))+$/, "").trim();
-}
-
 function isKnownName(value: string): boolean {
   return Boolean(value) && !/^\?+$/.test(value);
 }
 
-/** Scan a single protocol line into arrow-separated segments (`->` or `→`), respecting `()` and `[]`. */
-function scanArrowSegments(trimmed: string): string[] {
-  let start = 0;
-  if (trimmed.startsWith("→")) {
-    start = 1;
-  } else if (trimmed.startsWith("->")) {
-    start = 2;
-  }
-  while (start < trimmed.length && /\s/.test(trimmed[start]!)) start++;
-
-  const segments: string[] = [];
-  let segStart = start;
-  let parenDepth = 0;
-  let bracketDepth = 0;
-
-  for (let pos = start; pos < trimmed.length; pos++) {
-    const ch = trimmed[pos]!;
-    if (ch === "(") {
-      parenDepth++;
-    } else if (ch === ")" && parenDepth > 0) {
-      parenDepth--;
-    } else if (ch === "[") {
-      bracketDepth++;
-    } else if (ch === "]" && bracketDepth > 0) {
-      bracketDepth--;
-    } else if (parenDepth === 0 && bracketDepth === 0) {
-      if (ch === "→") {
-        const part = trimmed.slice(segStart, pos).trim();
-        if (part) segments.push(part);
-        segStart = pos + 1;
-      } else if (ch === "-" && trimmed[pos + 1] === ">") {
-        const part = trimmed.slice(segStart, pos).trim();
-        if (part) segments.push(part);
-        pos++;
-        segStart = pos + 1;
-      }
-    }
-  }
-
-  const tail = trimmed.slice(segStart).trim();
-  if (tail) segments.push(tail);
-  return segments;
-}
-
-/** Lex a single Message Protocol line into typed tokens. */
+/** Project the shared syntax into display tokens, preserving input qualifiers. */
 export function lexProtocolLine(line: string): readonly ProtocolToken[] {
-  const trimmed = line.trim();
-  if (!trimmed) return [];
+  const parsed = parseProtocolLine(line, "preview");
+  if (!parsed.ok) return [];
   const tokens: ProtocolToken[] = [];
-  for (const segment of scanArrowSegments(trimmed)) {
-    let label = segment;
-    const address = /^\[([\w.-]+\.[\w.-]+)\]\s*(.*)$/.exec(label);
-    if (address) {
-      tokens.push({ kind: "address", name: address[1]! });
-      label = address[2]!.trim();
-    }
-    if (!label) continue;
-    const fx = /^Fx(?:\(([^)]+)\))?\s*:/.exec(label);
-    if (/^State\s*:/.test(label)) {
-      tokens.push({ kind: "state", raw: label, value: bareName(label.replace(/^State\s*:\s*/, "")) });
-    } else if (/^(In|Query)\s*:/.test(label)) {
-      tokens.push({ kind: "input", raw: label, trigger: label.replace(/^(In|Query)\s*:\s*/, "").trim() });
-    } else if (/^Err\s*:/.test(label)) {
-      tokens.push({ kind: "error", raw: label, message: label.replace(/^Err\s*:\s*/, "") });
-    } else if (fx) {
-      tokens.push({ kind: "effect", raw: label, ...(fx[1] ? { key: fx[1] } : {}) });
-    } else if (/^(View|Sub)\s*:/.test(label)) {
-      tokens.push({ kind: label.startsWith("View") ? "view" : "sub", raw: label });
-    } else {
-      const bare = bareName(label);
-      if (PORT_IDENT.test(bare)) {
-        tokens.push({ kind: "port", raw: label });
-      } else if (isKnownName(bare) && !label.startsWith("[")) {
-        tokens.push({ kind: "plain", raw: label, name: bare });
-      } else {
-        tokens.push({ kind: "return", raw: label });
-      }
+  for (const { node, raw, kind, body, key } of parsed.segments) {
+    if (node) tokens.push({ kind: "address", name: node });
+    if (!raw) continue;
+    switch (kind) {
+      case "State": tokens.push({ kind: "state", raw, value: body }); break;
+      case "In": case "Query": tokens.push({ kind: "input", raw, trigger: raw.slice(raw.indexOf(":") + 1).trim() }); break;
+      case "Err": tokens.push({ kind: "error", raw, message: raw.slice(raw.indexOf(":") + 1).trim() }); break;
+      case "Fx": tokens.push({ kind: "effect", raw, ...(key ? { key } : {}) }); break;
+      case "View": case "Sub": tokens.push({ kind: kind === "View" ? "view" : "sub", raw }); break;
+      case "Port": tokens.push({ kind: "port", raw }); break;
+      case "Plain": tokens.push(isKnownName(body) && !raw.startsWith("[")
+        ? { kind: "plain", raw, name: body }
+        : { kind: "return", raw }); break;
     }
   }
   return tokens;

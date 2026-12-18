@@ -18,6 +18,7 @@ import {
   type WorkflowStrategy,
   type WorkflowVariant,
 } from "./core.types.js";
+import { parseDocumentJson } from "./core.documents.js";
 import { parseTrace, TRACE_FLOW_ID_PATTERN } from "./core.trace.js";
 
 // ── Strict Handoff Codec & Filesystem Loader ────────────────────────────────
@@ -29,7 +30,6 @@ const MAX_ITEMS = 128;
 const MAX_TEXT_BYTES = 4096;
 const MAX_PATH_BYTES = 512;
 const MAX_PATH_COMPONENTS = 32;
-const MAX_JSON_DEPTH = 12;
 
 export interface HandoffRoleInputs {
   readonly code: {
@@ -108,35 +108,15 @@ const BANNED_MISCLASSIFIED_CONFORMANCE = /(?:^|\/)tests\/[^/]*?(?:pbt|fuzz|propt
 
 function parseStrictJson(source: Uint8Array): unknown {
   let text: string;
-  let result: unknown;
+  const invalid = "source must be valid UTF-8 JSON without a BOM";
   try {
     text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(source);
-    result = JSON.parse(text);
   } catch {
-    fail("source must be valid UTF-8 JSON without a BOM");
+    fail(invalid);
   }
-
-  const frames: ({ keys: Set<string>; expectKey: boolean } | null)[] = [];
-  for (const token of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}[\],]/g)) {
-    const literal = token[0];
-    if (literal === "{" || literal === "[") {
-      if (frames.length === MAX_JSON_DEPTH) fail("JSON nesting is too deep");
-      frames.push(literal === "{" ? { keys: new Set(), expectKey: true } : null);
-    } else if (literal === "}" || literal === "]") {
-      frames.pop();
-    } else {
-      const frame = frames.at(-1);
-      if (frame && literal === ",") {
-        frame.expectKey = true;
-      } else if (frame?.expectKey) {
-        const key = JSON.parse(literal) as string;
-        if (frame.keys.has(key)) fail("JSON contains a duplicate object key");
-        frame.keys.add(key);
-        frame.expectKey = false;
-      }
-    }
-  }
-  return result;
+  const decoded = parseDocumentJson(text);
+  if (!decoded.ok) fail(decoded.error === "invalid JSON" ? invalid : decoded.error);
+  return decoded.value;
 }
 
 function decodeRecord(value: unknown, field: string, keys: readonly string[]): Record<string, unknown> {

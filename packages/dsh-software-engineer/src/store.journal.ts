@@ -458,13 +458,6 @@ export class RunJournal {
     this.expectedCount = sequence;
   }
 
-  /** Inspect ownership without creating a slot or changing a claim. */
-  slotOwnership(slotDir: string): "free" | "own" | "foreign" {
-    const { scope, stream } = this.slotStream(slotDir);
-    const owner = this.slotOwnerAt(scope, stream, stream.count());
-    return owner === null ? "free" : owner === this.scope ? "own" : "foreign";
-  }
-
   /** Whether the loaded/published state still corresponds to the durable head. */
   isCurrent(): boolean {
     return this.expectedCount === this.stream.count();
@@ -475,62 +468,9 @@ export class RunJournal {
     return this.expectedCount ?? 0;
   }
 
-  /** Claim a slot durably; false means it was already owned by this root. */
-  claimSlot(slotDir: string): boolean {
-    return this.updateSlot(slotDir, true);
-  }
-
-  /** Release this root's claim; recovery may ignore a slot reclaimed by another root. */
-  releaseSlot(slotDir: string, options?: { readonly ignoreForeign?: boolean }): void {
-    this.updateSlot(slotDir, false, options?.ignoreForeign === true);
-  }
-
   private readRunFrame(sequence: number): Frame {
     const parsed = this.stream.read(sequence);
     if (!isFrame(parsed, this.scope, sequence)) failInfra("JOURNAL_CORRUPT", `Invalid run journal frame ${sequence}`);
     return parsed;
-  }
-
-  private slotStream(slotDir: string) {
-    const normalized = normalizeSlotDir(slotDir);
-    if (normalized === null) failInfra("JOURNAL_CORRUPT", "Invalid run journal slot");
-    const scope = hash(JSON.stringify([this.workspace, normalized]));
-    return { normalized, scope, stream: new JournalStream(this.workspace, `slot-${scope}`) };
-  }
-
-  private slotOwnerAt(scope: string, stream: JournalStream, count: number): string | null {
-    if (count === 0) return null;
-    const frame = stream.read(count);
-    if (!isObject(frame) || frame.scope !== scope || frame.sequence !== count ||
-      !(frame.owner === null || (isString(frame.owner) && /^[a-f\d]{64}$/.test(frame.owner)))) {
-      failInfra("JOURNAL_CORRUPT", `Invalid slot ownership frame ${count}`);
-    }
-    return frame.owner;
-  }
-
-  private updateSlot(slotDir: string, claim: boolean, ignoreForeign = false): boolean {
-    const { normalized, scope, stream } = this.slotStream(slotDir);
-    for (let retry = 0; retry < 8; retry += 1) {
-      const count = stream.count();
-      if (claim) {
-        try { verifyDirectory(path.resolve(this.workspace, normalized)); } catch (error) {
-          // The owner can reserve a slot before it is physically created.
-          if (!isErrno(error, "ENOENT")) throw error;
-        }
-      }
-      const owner = this.slotOwnerAt(scope, stream, count);
-      if (claim ? owner === this.scope : owner !== this.scope) {
-        if (count > 0) stream.sync();
-        return false;
-      }
-      const sequence = count + 1;
-      try {
-        stream.publish(sequence, JSON.stringify({ scope, sequence, owner: claim ? this.scope : null }));
-        return true;
-      } catch (error) {
-        if (!(error instanceof ConcurrentAppend)) throw error;
-      }
-    }
-    failInfra("SLOT_CONFLICT", "Concurrent slot ownership updates; retry");
   }
 }

@@ -1383,6 +1383,12 @@ test('protocol lexer and parser support chained transitions, compact arrows, and
     { from: 'Draft', to: 'Paid', trigger: 'Check (a -> b)' },
   ]);
 
+  const nested = parseMessageProtocol('[A.B] In: Move([A -> B], Route(C → D)) → S->T');
+  assert.deepEqual(nested.subsystems[0]?.transitions, [
+    { from: 'S', to: 'T', trigger: 'Move([A -> B], Route(C → D))' },
+  ]);
+  assert.deepEqual(lexProtocolLine('[A.B] In: Move(A -> B').map(t => t.kind), ['address', 'input']);
+
   // Oversized input returns empty without throwing
   const oversized = parseMessageProtocol('[Orders.Order] State: ' + 'x'.repeat(70_000));
   assert.deepEqual(oversized, { subsystems: [], steps: [] });

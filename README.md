@@ -54,7 +54,7 @@ OPEN_QUESTIONS: ["When should a refund be issued?"]
 
 Use `null` for unknown domain or object and `[]` for missing examples. Keep uncertain outcomes as questions for discovery, not requirements. This is a prompt contract, not host-side validation. The Context view renders unverified examples as SVG state diagrams per object and a separate sequence diagram per distinct trace. EXECUTE design traces use fenced `text` blocks for the same visualizer; agents write plain text, not SVG.
 
-In a new session, ask to implement the plan using `.wave/<slug>/`. Start with `ReadHandoff` (supply `slotDir`, `fileName` and optionally `unitId`, without a run ID). Consult the design, ADRs or research only for gaps or changed requirements. Ordinary assistance uses the Harness model settings and needs no reset, copying within the same worktree, mandatory gates, commit or cleanup. Active slots remain private until released.
+In a new session, ask to implement the plan using `.wave/<slug>/`. Start with `ReadHandoff` (supply `slotDir`, `fileName` and optionally `unitId`, without a run ID). Consult the design, ADRs or research only for gaps or changed requirements. Ordinary assistance uses the Harness model settings and needs no reset, copying within the same worktree, mandatory gates, commit or cleanup. Multiple sessions can access and run workflows on the same `.wave/<slug>/` slot.
 
 For localized revisions with unchanged dependencies, `RewindPipeline` accepts `affectedNodeIds` in the target wave. Omit it for a full rewind when the scope or topology changes. `GetRun` performs recovery and runs separately from parallel reads. In managed implementation, set `preserveDesignCache: true` to remove only `scratchs/` at terminal cleanup instead of the entire slot.
 

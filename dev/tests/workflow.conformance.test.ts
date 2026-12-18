@@ -539,7 +539,7 @@ test("Conformance C6: Model routes, effort caps, 2-strike escalation laws, and r
   assert.equal(evaluateRequestPolicy({ provider: "openai", model: "gpt-5.4", metadata: { speed: "fast" } }).kind, "deny");
 });
 
-test("Conformance C7: Multi-session Cordis tool guard enforces foreign-slot isolation, ReadHandoff, workspace ownership, and attempt reservation", () => {
+test("Conformance C7: Multi-session Cordis tool guard allows shared slots while enforcing ReadHandoff, workspace ownership, and attempt reservation", () => {
   const baseSnap = (overrides?: Partial<CordisGuardSnapshot>): CordisGuardSnapshot => ({
     state: baseImplState(),
     worktreeStage: "all",
@@ -548,16 +548,15 @@ test("Conformance C7: Multi-session Cordis tool guard enforces foreign-slot isol
     toolName: "read",
     args: {},
     callerInOwnedWorkspace: true,
-    targetIsForeignSlot: false,
-    commandHasForeignSlot: false,
     ownsTargetSlot: true,
     spawnCwdValid: true,
     ...overrides,
   });
 
   const readCheck: ToolCallCheck = { sessionId: "root", isCoordinator: true, operation: "read", targetPath: "src/core.ts", isExistingFile: true };
-  assert.equal(evaluateCordisToolGuard(baseSnap({ targetIsForeignSlot: true }), readCheck).kind, "allow");
-  assert.equal(evaluateCordisToolGuard(baseSnap({ isActive: false, commandHasForeignSlot: true }), { ...readCheck, operation: "exec", targetPath: "", command: "cat .wave/other/x" }).kind, "allow");
+  assert.equal(evaluateCordisToolGuard(baseSnap(), readCheck).kind, "allow");
+  assert.equal(evaluateCordisToolGuard(baseSnap({ isActive: false }), { ...readCheck, operation: "exec", targetPath: "", command: "cat .wave/other/x" }).kind, "allow");
+  assert.equal(evaluateCordisToolGuard(baseSnap({ isActive: false }), { ...readCheck, operation: "exec", targetPath: "", command: 'gh pr create --body "Slot .wave/<slug> is shared"' }).kind, "allow");
   assertDeny(evaluateCordisToolGuard(baseSnap({ ownsTargetSlot: false }), { ...readCheck, targetPath: ".wave/other/.01.impl" }), /different workflow slot/);
   assertDeny(evaluateCordisToolGuard(baseSnap(), { ...readCheck, targetPath: ".wave/c3/.01.impl" }), /Use ReadHandoff/);
   assertDeny(evaluateCordisToolGuard(baseSnap({ callerInOwnedWorkspace: false }), readCheck), /owned workspace/);
