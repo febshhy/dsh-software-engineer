@@ -174,93 +174,420 @@ function diagramLabel(value: string, columns = 26): string {
   return escapeHtml(value);
 }
 
-function textWidth(value: string): number {
-  const columns = Array.from(value).reduce((sum, char) => sum + (char.charCodeAt(0) > 255 ? 2 : 1), 0);
-  return Math.min(26, columns) * 8 + 24;
+function textColumns(value: string): number {
+  let width = 0;
+  for (const char of value) width += char.charCodeAt(0) > 255 ? 2 : 1;
+  return width;
 }
 
-function renderStateDiagramSvg(sub: ParsedSubsystem, title = `${sub.name} state diagram`): string {
-  if (!sub.states.length) return "";
-  const indices = new Map(sub.states.map((state, i) => [state, i]));
-  const widths = sub.states.map((state) => Math.max(108, textWidth(state)));
-  const gaps = sub.states.map(() => 36);
+function textWidth(value: string, columns = 26): number {
+  return Math.min(columns, textColumns(value)) * 7.5 + 24;
+}
+
+function round1(value: number): number { return Math.round(value * 10) / 10; }
+
+function domainToneClass(label: string): string {
+  const dom = label.includes(".") ? label.slice(0, label.indexOf(".")) : label;
+  let hash = 0;
+  for (let i = 0; i < dom.length; i++) hash = (hash * 31 + dom.charCodeAt(i)) >>> 0;
+  return `protocolTone-${hash % 4}`;
+}
+
+function arrowHeadPoints(tipX: number, tipY: number, fromX: number, fromY: number, size = 7.5): string {
+  const dx = tipX - fromX, dy = tipY - fromY, len = Math.hypot(dx, dy);
+  const ux = len > 0.001 ? dx / len : 1, uy = len > 0.001 ? dy / len : 0;
+  const bx = tipX - ux * size, by = tipY - uy * size, halfW = size * 0.52;
+  const px = -uy * halfW, py = ux * halfW;
+  return `${round1(tipX)},${round1(tipY)} ${round1(bx + px)},${round1(by + py)} ${round1(bx - px)},${round1(by - py)}`;
+}
+
+function cubicMidpoint(x0: number, y0: number, x1: number, y1: number, x2: number, y2: number, x3: number, y3: number): { readonly x: number; readonly y: number } {
+  return { x: 0.125 * x0 + 0.375 * x1 + 0.375 * x2 + 0.125 * x3, y: 0.125 * y0 + 0.375 * y1 + 0.375 * y2 + 0.125 * y3 };
+}
+
+function renderEdgeLabelPill(cx: number, cy: number, text: string, columns = 24): string {
+  const w = Math.max(36, Math.min(200, Math.min(columns, textColumns(text)) * 6.8 + 14));
+  return `<g class="protocolEdgeLabelGroup"><rect class="protocolEdgeLabelBg" x="${round1(cx - w / 2)}" y="${round1(cy - 9)}" width="${round1(w)}" height="18" rx="9" /><text class="protocolEdgeLabel" x="${round1(cx)}" y="${round1(cy + 3.5)}" text-anchor="middle">${diagramLabel(text, columns)}</text></g>`;
+}
+
+interface GraphEdge { readonly from: number; readonly to: number; readonly trigger: string; readonly isBack: boolean }
+interface PositionedNode { readonly index: number; readonly label: string; readonly rank: number; readonly row: number; readonly x: number; readonly y: number; readonly w: number; readonly h: number }
+
+function computeLayeredLayout(
+  labels: readonly string[],
+  transitions: readonly ProtocolTransition[],
+  mode: "state" | "relation",
+): {
+  readonly nodes: readonly PositionedNode[];
+  readonly edges: readonly GraphEdge[];
+  readonly inDegree: readonly number[];
+  readonly outNonSelf: readonly number[];
+} {
+  const n = labels.length;
+  const indices = new Map(labels.map((label, i) => [label, i]));
   const seen = new Set<string>();
-  const straight = new Set<number>();
-  const edges: { from: number; to: number; trigger: string; lane: number }[] = [];
-  let above = 0;
-  let below = 0;
-  for (const transition of sub.transitions) {
-    const from = indices.get(transition.from);
-    const to = indices.get(transition.to);
+  const rawEdges: { from: number; to: number; trigger: string }[] = [];
+  const adj: number[][] = Array.from({ length: n }, () => []);
+  const inDegree = new Array<number>(n).fill(0);
+  const outNonSelf = new Array<number>(n).fill(0);
+
+  for (const t of transitions) {
+    const from = indices.get(t.from);
+    const to = indices.get(t.to);
     if (from === undefined || to === undefined) continue;
-    const trigger = transition.trigger ?? "";
+    const trigger = t.trigger ?? "";
     const key = JSON.stringify([from, to, trigger]);
     if (seen.has(key)) continue;
     seen.add(key);
-    // Keep the first forward chain inline; separate branches and returns vertically.
-    let lane = 0;
-    if (to === from + 1 && !straight.has(from)) {
-      straight.add(from);
-      gaps[from] = Math.max(36, textWidth(trigger));
-    } else if (to < from) {
-      lane = ++below;
-    } else {
-      lane = -(++above);
-      if (from === to) widths[from] = Math.max(widths[from]!, textWidth(trigger));
+    rawEdges.push({ from, to, trigger });
+    if (from !== to) {
+      adj[from]!.push(to);
+      inDegree[to]! += 1;
+      outNonSelf[from]! += 1;
     }
-    edges.push({ from, to, trigger, lane });
   }
 
-  let cursor = 8;
-  const centers = widths.map((width, i) => {
-    const center = cursor + width / 2;
-    cursor += width + gaps[i]!;
-    return center;
-  });
-  const width = cursor - gaps[gaps.length - 1]! + 8;
-  const cy = 36 + above * 32;
-  const height = cy + 36 + below * 32;
-  const paths: string[] = [];
-  const labels: string[] = [];
-  for (const { from, to, trigger, lane } of edges) {
-    const loop = from === to;
-    const back = to < from;
-    const edgeMod = loop ? " protocolEdgeSelf" : back ? " protocolEdgeBack" : "";
-    const headMod = loop ? " protocolEdgeHeadSelf" : back ? " protocolEdgeHeadBack" : "";
-    const direction = Math.sign(lane);
-    const x1 = centers[from]! + (lane ? -18 : widths[from]! / 2);
-    const x2 = centers[to]! + (lane ? 18 : -widths[to]! / 2);
-    const y = cy + direction * 15;
-    const track = y + lane * 32;
-    const path = lane ? `M ${x1} ${y} V ${track} H ${x2} V ${y + direction * 6}` : `M ${x1} ${cy} H ${x2 - 6}`;
-    const head = lane
-      ? `${x2},${y} ${x2 - 4},${y + direction * 7} ${x2 + 4},${y + direction * 7}`
-      : `${x2},${cy} ${x2 - 7},${cy - 4} ${x2 - 7},${cy + 4}`;
-    const description = `${sub.states[from]} → ${sub.states[to]}${trigger ? `: ${trigger}` : ""}`;
-    paths.push(`<g><title>${escapeHtml(description)}</title><path class="protocolEdge${edgeMod}" d="${path}" fill="none" stroke-linejoin="round" /><polygon class="protocolEdgeHead${headMod}" points="${head}" /></g>`);
-    if (trigger) {
-      labels.push(`<text x="${(x1 + x2) / 2}" y="${track + (lane > 0 ? 15 : -6)}" text-anchor="middle">${diagramLabel(trigger)}</text>`);
+  const color = new Array<number>(n).fill(0);
+  const backPairs = new Set<string>();
+  const dfsOrder: number[] = [];
+  for (let i = 0; i < n; i++) if (inDegree[i] === 0) dfsOrder.push(i);
+  for (let i = 0; i < n; i++) if (inDegree[i]! > 0) dfsOrder.push(i);
+  const dfs = (u: number): void => {
+    color[u] = 1;
+    for (const v of adj[u]!) {
+      if (color[v] === 1) backPairs.add(`${u}:${v}`);
+      else if (color[v] === 0) dfs(v);
+    }
+    color[u] = 2;
+  };
+  for (const start of dfsOrder) if (color[start] === 0) dfs(start);
+
+  const dagPreds: number[][] = Array.from({ length: n }, () => []);
+  const dagSuccs: number[][] = Array.from({ length: n }, () => []);
+  const dagIn = new Array<number>(n).fill(0);
+  for (const e of rawEdges) {
+    if (e.from === e.to || backPairs.has(`${e.from}:${e.to}`) || dagSuccs[e.from]!.includes(e.to)) continue;
+    dagSuccs[e.from]!.push(e.to);
+    dagPreds[e.to]!.push(e.from);
+    dagIn[e.to]! += 1;
+  }
+
+  const rank = new Array<number>(n).fill(0);
+  const queue: number[] = [];
+  for (let i = 0; i < n; i++) if (dagIn[i] === 0) queue.push(i);
+  for (let head = 0; head < queue.length; head++) {
+    const u = queue[head]!;
+    for (const v of dagSuccs[u]!) {
+      if (rank[u]! + 1 > rank[v]!) rank[v] = rank[u]! + 1;
+      if (--dagIn[v]! === 0) queue.push(v);
     }
   }
-  const nodes = sub.states.map((state, i) => {
-    const x = centers[i]!;
-    const w = widths[i]!;
-    return `<g class="protocolSvgNode"><title>${escapeHtml(state)}</title><rect x="${x - w / 2}" y="${cy - 15}" width="${w}" height="30" rx="15" /><text x="${x}" y="${cy + 4}" text-anchor="middle">${diagramLabel(state)}</text></g>`;
+
+  const maxRank = Math.max(0, ...rank);
+  const layers: number[][] = Array.from({ length: maxRank + 1 }, () => []);
+  for (let i = 0; i < n; i++) layers[rank[i]!]!.push(i);
+  const rowOf = new Array<number>(n).fill(0);
+  for (let r = 0; r <= maxRank; r++) {
+    const layer = layers[r]!;
+    if (r > 0 && layer.length > 1) {
+      layer.sort((a, b) => {
+        const pa = dagPreds[a]!, pb = dagPreds[b]!;
+        const avgA = pa.length ? pa.reduce((s, p) => s + rowOf[p]!, 0) / pa.length : a;
+        const avgB = pb.length ? pb.reduce((s, p) => s + rowOf[p]!, 0) / pb.length : b;
+        return avgA !== avgB ? avgA - avgB : a - b;
+      });
+    }
+    layer.forEach((idx, row) => { rowOf[idx] = row; });
+  }
+
+  const nodeH = mode === "relation" ? 40 : 34;
+  const widths = labels.map((label) => {
+    const dot = mode === "relation" ? label.indexOf(".") : -1;
+    if (dot > 0 && dot < label.length - 1) {
+      return Math.max(118, Math.max(textWidth(label.slice(0, dot), 20), textWidth(label.slice(dot + 1), 24)) + 8);
+    }
+    return Math.max(108, textWidth(label, 24));
   });
-  return `<div class="protocolSvgWrap" tabindex="0" data-scroll-key="svg:${escapeHtml(title)}" role="group" aria-label="${escapeHtml(title)}"><svg class="protocolSvg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${paths.join("")}<g class="protocolSvgNode">${labels.join("")}</g>${nodes.join("")}</svg></div>`;
+  const colWidths = layers.map((layer) => (layer.length ? Math.max(...layer.map((idx) => widths[idx]!)) : 108));
+  const colGaps = layers.map(() => 56);
+  for (const e of rawEdges) {
+    if (e.from !== e.to && rank[e.to] === rank[e.from]! + 1 && e.trigger) {
+      colGaps[rank[e.from]!] = Math.max(colGaps[rank[e.from]!]!, Math.min(220, textWidth(e.trigger, 24) + 24));
+    }
+  }
+
+  const rowPitch = nodeH + 44;
+  const totalGraphH = (Math.max(1, ...layers.map((l) => l.length)) - 1) * rowPitch + nodeH;
+  const colCenterX: number[] = [];
+  let cursorX = mode === "state" ? 42 : 18;
+  for (let r = 0; r <= maxRank; r++) {
+    colCenterX.push(cursorX + colWidths[r]! / 2);
+    cursorX += colWidths[r]! + (r < maxRank ? colGaps[r]! : 0);
+  }
+  const nodes: PositionedNode[] = new Array<PositionedNode>(n);
+  for (let r = 0; r <= maxRank; r++) {
+    const layer = layers[r]!;
+    const offsetY = (totalGraphH - ((layer.length - 1) * rowPitch + nodeH)) / 2;
+    layer.forEach((idx, row) => {
+      nodes[idx] = { index: idx, label: labels[idx]!, rank: r, row, x: colCenterX[r]!, y: offsetY + row * rowPitch + nodeH / 2, w: widths[idx]!, h: nodeH };
+    });
+  }
+  const edges: GraphEdge[] = rawEdges.map((e) => ({ ...e, isBack: e.from !== e.to && (e.to < e.from || rank[e.to]! < rank[e.from]!) }));
+  return { nodes, edges, inDegree, outNonSelf };
+}
+
+function renderDirectedGraphSvg(
+  labels: readonly string[],
+  transitions: readonly ProtocolTransition[],
+  title: string,
+  mode: "state" | "relation",
+): string {
+  if (!labels.length) return "";
+  const { nodes, edges, inDegree, outNonSelf } = computeLayeredLayout(labels, transitions, mode);
+
+  // Count parallel / bidirectional edges between unordered node pairs for curve separation.
+  const pairGroups = new Map<string, number[]>();
+  const selfCounts = new Map<number, number>();
+  edges.forEach((edge, idx) => {
+    if (edge.from === edge.to) {
+      selfCounts.set(edge.from, (selfCounts.get(edge.from) ?? 0) + 1);
+      return;
+    }
+    const key = edge.from < edge.to ? `${edge.from}:${edge.to}` : `${edge.to}:${edge.from}`;
+    const list = pairGroups.get(key) ?? [];
+    list.push(idx);
+    pairGroups.set(key, list);
+  });
+
+  // Track vertical bounds so nothing is ever clipped outside viewBox.
+  let minY = Math.min(...nodes.map((nd) => nd.y - nd.h / 2));
+  let maxY = Math.max(...nodes.map((nd) => nd.y + nd.h / 2));
+  let minX = Math.min(...nodes.map((nd) => nd.x - nd.w / 2)) - (mode === "state" ? 30 : 0);
+  let maxX = Math.max(...nodes.map((nd) => nd.x + nd.w / 2));
+
+  const edgeSpecs: {
+    readonly edge: GraphEdge;
+    readonly d: string;
+    readonly head: string;
+    readonly labelX: number;
+    readonly labelY: number;
+  }[] = [];
+
+  const selfSeen = new Map<number, number>();
+  let backLane = 0;
+  let skipLane = 0;
+
+  edges.forEach((edge, idx) => {
+    const src = nodes[edge.from]!;
+    const dst = nodes[edge.to]!;
+
+    if (edge.from === edge.to) {
+      const k = selfSeen.get(edge.from) ?? 0;
+      selfSeen.set(edge.from, k + 1);
+      const yTop = src.y - src.h / 2;
+      const spread = 14 + k * 6;
+      const loopH = 38 + k * 24;
+      const x1 = src.x - spread;
+      const x2 = src.x + spread;
+      const cx1 = src.x - spread - 14;
+      const cx2 = src.x + spread + 14;
+      const cy = yTop - loopH;
+      const d = `M ${round1(x1)} ${round1(yTop)} C ${round1(cx1)} ${round1(cy)}, ${round1(cx2)} ${round1(cy)}, ${round1(x2)} ${round1(yTop - 1)}`;
+      const head = arrowHeadPoints(x2, yTop - 1, cx2, cy);
+      const mid = cubicMidpoint(x1, yTop, cx1, cy, cx2, cy, x2, yTop - 1);
+      const labelY = mid.y - 6;
+      minY = Math.min(minY, labelY - 12, cy);
+      if (edge.trigger) {
+        const hw = Math.min(200, textWidth(edge.trigger, 24)) / 2;
+        minX = Math.min(minX, mid.x - hw);
+        maxX = Math.max(maxX, mid.x + hw);
+      }
+      edgeSpecs.push({ edge, d, head, labelX: mid.x, labelY });
+      return;
+    }
+
+    const pairKey = edge.from < edge.to ? `${edge.from}:${edge.to}` : `${edge.to}:${edge.from}`;
+    const siblings = pairGroups.get(pairKey) ?? [idx];
+    const sibIdx = siblings.indexOf(idx);
+    const sibCount = siblings.length;
+    const isForwardRank = dst.rank > src.rank;
+    const isAdjacentRank = dst.rank === src.rank + 1;
+
+    if (isForwardRank && isAdjacentRank) {
+      const x1 = src.x + src.w / 2;
+      const y1 = src.y;
+      const x2 = dst.x - dst.w / 2;
+      const y2 = dst.y;
+      const span = Math.max(24, x2 - x1);
+      const offset = sibCount > 1 ? (sibIdx - (sibCount - 1) / 2) * 30 : 0;
+      const cx1 = x1 + span * 0.45;
+      const cx2 = x2 - span * 0.45;
+      const cy1 = y1 + offset;
+      const cy2 = y2 + offset;
+      const d = Math.abs(y1 - y2) < 1 && offset === 0
+        ? `M ${round1(x1)} ${round1(y1)} L ${round1(x2 - 1)} ${round1(y2)}`
+        : `M ${round1(x1)} ${round1(y1)} C ${round1(cx1)} ${round1(cy1)}, ${round1(cx2)} ${round1(cy2)}, ${round1(x2 - 1)} ${round1(y2)}`;
+      const head = arrowHeadPoints(x2 - 1, y2, cx2, cy2);
+      const mid = cubicMidpoint(x1, y1, cx1, cy1, cx2, cy2, x2 - 1, y2);
+      const labelY = Math.abs(y1 - y2) < 1 && offset === 0 ? mid.y - 12 : mid.y;
+      minY = Math.min(minY, labelY - 12, cy1, cy2);
+      maxY = Math.max(maxY, labelY + 12, cy1, cy2);
+      edgeSpecs.push({ edge, d, head, labelX: mid.x, labelY });
+      return;
+    }
+
+    if (isForwardRank) {
+      // Skip-rank forward edge: arc cleanly above intermediate nodes.
+      const k = skipLane++;
+      const x1 = src.x + src.w / 2;
+      const y1 = src.y - 4;
+      const x2 = dst.x - dst.w / 2;
+      const y2 = dst.y - 4;
+      const topMost = Math.min(src.y - src.h / 2, dst.y - dst.h / 2);
+      const arcY = topMost - 34 - k * 26;
+      const cx1 = x1 + (x2 - x1) * 0.25;
+      const cx2 = x2 - (x2 - x1) * 0.25;
+      const d = `M ${round1(x1)} ${round1(y1)} C ${round1(cx1)} ${round1(arcY)}, ${round1(cx2)} ${round1(arcY)}, ${round1(x2 - 1)} ${round1(y2)}`;
+      const head = arrowHeadPoints(x2 - 1, y2, cx2, arcY);
+      const mid = cubicMidpoint(x1, y1, cx1, arcY, cx2, arcY, x2 - 1, y2);
+      minY = Math.min(minY, mid.y - 14, arcY);
+      edgeSpecs.push({ edge, d, head, labelX: mid.x, labelY: mid.y });
+      return;
+    }
+
+    // Back-edge or same-rank edge: arc smoothly underneath.
+    if (src.rank === dst.rank) {
+      const dir = dst.y > src.y ? 1 : -1;
+      const x1 = src.x + src.w / 2;
+      const y1 = src.y + dir * 4;
+      const x2 = dst.x + dst.w / 2;
+      const y2 = dst.y - dir * 4;
+      const bulge = Math.max(src.x + src.w / 2, dst.x + dst.w / 2) + 34 + sibIdx * 20;
+      const d = `M ${round1(x1)} ${round1(y1)} C ${round1(bulge)} ${round1(y1)}, ${round1(bulge)} ${round1(y2)}, ${round1(x2 + 1)} ${round1(y2)}`;
+      const head = arrowHeadPoints(x2 + 1, y2, bulge, y2);
+      const mid = cubicMidpoint(x1, y1, bulge, y1, bulge, y2, x2 + 1, y2);
+      maxX = Math.max(maxX, bulge + 10, edge.trigger ? mid.x + textWidth(edge.trigger, 24) / 2 : bulge);
+      edgeSpecs.push({ edge, d, head, labelX: mid.x, labelY: mid.y });
+      return;
+    }
+
+    const k = backLane++;
+    const x1 = src.x;
+    const y1 = src.y + src.h / 2;
+    const x2 = dst.x;
+    const y2 = dst.y + dst.h / 2;
+    const bottomMost = Math.max(maxY, y1, y2);
+    const arcY = bottomMost + 30 + k * 24;
+    const cx1 = x1 - (x1 - x2) * 0.15;
+    const cx2 = x2 + (x1 - x2) * 0.15;
+    const d = `M ${round1(x1)} ${round1(y1)} C ${round1(cx1)} ${round1(arcY)}, ${round1(cx2)} ${round1(arcY)}, ${round1(x2)} ${round1(y2 + 1)}`;
+    const head = arrowHeadPoints(x2, y2 + 1, cx2, arcY);
+    const mid = cubicMidpoint(x1, y1, cx1, arcY, cx2, arcY, x2, y2 + 1);
+    maxY = Math.max(maxY, mid.y + 14, arcY);
+    edgeSpecs.push({ edge, d, head, labelX: mid.x, labelY: mid.y });
+  });
+
+  const padX = 16;
+  const padY = 16;
+  const shiftX = padX - minX;
+  const shiftY = padY - minY;
+  const width = Math.ceil(maxX - minX + padX * 2);
+  const height = Math.ceil(maxY - minY + padY * 2);
+
+  // Translate SVG paths by wrapping in a single root transform? No — translate coordinates directly
+  // so the first element inside <svg> is immediately <g><title>...</title> for clean markup.
+  const translatePath = (d: string): string =>
+    d.replace(/([MLC])\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)(?:\s*,\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?))?/g,
+      (_, cmd: string, a: string, b: string, c?: string, e?: string, f?: string, g?: string) => {
+        const p1 = `${round1(Number(a) + shiftX)} ${round1(Number(b) + shiftY)}`;
+        if (cmd === "C" && c !== undefined && e !== undefined && f !== undefined && g !== undefined) {
+          return `C ${p1}, ${round1(Number(c) + shiftX)} ${round1(Number(e) + shiftY)}, ${round1(Number(f) + shiftX)} ${round1(Number(g) + shiftY)}`;
+        }
+        return `${cmd} ${p1}`;
+      });
+
+  const translatePoints = (pts: string): string =>
+    pts.split(" ").map((pair) => {
+      const [px, py] = pair.split(",");
+      return `${round1(Number(px) + shiftX)},${round1(Number(py) + shiftY)}`;
+    }).join(" ");
+
+  const paths: string[] = [];
+  const edgeLabels: string[] = [];
+  for (const spec of edgeSpecs) {
+    const { from, to, trigger, isBack } = spec.edge;
+    const loop = from === to;
+    const edgeMod = loop ? " protocolEdgeSelf" : isBack ? " protocolEdgeBack" : "";
+    const headMod = loop ? " protocolEdgeHeadSelf" : isBack ? " protocolEdgeHeadBack" : "";
+    const description = `${labels[from]} → ${labels[to]}${trigger ? `: ${trigger}` : ""}`;
+    paths.push(`<g><title>${escapeHtml(description)}</title><path class="protocolEdge${edgeMod}" d="${translatePath(spec.d)}" fill="none" stroke-linejoin="round" stroke-linecap="round" /><polygon class="protocolEdgeHead${headMod}" points="${translatePoints(spec.head)}" /></g>`);
+    if (trigger) {
+      edgeLabels.push(renderEdgeLabelPill(spec.labelX + shiftX, spec.labelY + shiftY, trigger));
+    }
+  }
+
+  const initMarkers: string[] = [];
+  const startSet = new Set<number>();
+  if (mode === "state") {
+    const starts = nodes.filter((nd) => nd.rank === 0 && inDegree[nd.index] === 0);
+    const chosen = starts.length > 0 && starts.length <= 2 ? starts : [nodes[0]!];
+    for (const st of chosen) {
+      startSet.add(st.index);
+      const dotX = round1(st.x + shiftX - st.w / 2 - 22);
+      const dotY = round1(st.y + shiftY);
+      const targetX = round1(st.x + shiftX - st.w / 2 - 1);
+      initMarkers.push(`<g class="protocolInitMarker" aria-hidden="true"><circle class="protocolInitDot" cx="${dotX}" cy="${dotY}" r="4.5" /><path class="protocolInitEdge" d="M ${round1(dotX + 4.5)} ${dotY} L ${targetX} ${dotY}" fill="none" /><polygon class="protocolInitHead" points="${arrowHeadPoints(targetX, dotY, dotX, dotY, 6)}" /></g>`);
+    }
+  }
+
+  const nodeMarkup = nodes.map((nd) => {
+    const cx = round1(nd.x + shiftX), cy = round1(nd.y + shiftY);
+    const left = round1(cx - nd.w / 2), top = round1(cy - nd.h / 2);
+
+    if (mode === "relation") {
+      const tone = domainToneClass(nd.label);
+      const dot = nd.label.indexOf(".");
+      if (dot > 0 && dot < nd.label.length - 1) {
+        const dom = nd.label.slice(0, dot), obj = nd.label.slice(dot + 1);
+        return `<g class="protocolSvgNode protocolRelationNode ${tone}"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeDomain" x="${round1(cx + 2)}" y="${round1(cy - 4)}" text-anchor="middle">${diagramLabel(dom, 20)}</text><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 12)}" text-anchor="middle">${diagramLabel(obj, 22)}</text></g>`;
+      }
+      return `<g class="protocolSvgNode protocolRelationNode ${tone}"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 22)}</text></g>`;
+    }
+
+    const isFinal = edges.length > 0 && outNonSelf[nd.index] === 0;
+    const isErrState = /(?:error|fail|reject|cancel|abort|timeout|invalid|denied)/i.test(nd.label);
+    const stateCls = isErrState ? " protocolStateError" : isFinal ? " protocolStateTerminal" : startSet.has(nd.index) ? " protocolStateStart" : "";
+    const outerRing = isFinal
+      ? `<rect class="protocolStateFinal" x="${round1(left - 3.5)}" y="${round1(top - 3.5)}" width="${round1(nd.w + 7)}" height="${round1(nd.h + 7)}" rx="${round1(nd.h / 2 + 3.5)}" fill="none" />`
+      : "";
+    return `<g class="protocolSvgNode${stateCls}"><title>${escapeHtml(nd.label)}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="${round1(nd.h / 2)}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 24)}</text></g>`;
+  });
+
+  return `<div class="protocolSvgWrap" tabindex="0" data-scroll-key="svg:${escapeHtml(title)}" role="group" aria-label="${escapeHtml(title)}"><svg class="protocolSvg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${paths.join("")}${initMarkers.join("")}${nodeMarkup.join("")}<g class="protocolSvgNode">${edgeLabels.join("")}</g></svg></div>`;
+}
+
+function renderStateDiagramSvg(sub: ParsedSubsystem, title = `${sub.name} state diagram`): string {
+  return renderDirectedGraphSvg(sub.states, sub.transitions, title, "state");
+}
+
+function renderRelationGraphSvg(name: string, transitions: readonly ProtocolTransition[]): string {
+  const nodes = [...new Set(transitions.flatMap((edge) => [edge.from, edge.to]))];
+  return renderDirectedGraphSvg(nodes, transitions, name, "relation");
 }
 
 // Only nested calls imply communication. Adjacent top-level traces are independent.
 function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], title: string, domains?: string, objects?: string): string {
   const links: ProtocolTransition[] = [];
   const lanes = new Map<string, number>();
+  const portLanes = new Set<string>();
   const stack: { depth: number; name: string; owner: string }[] = [];
-  const rows: { from: string; to: string; label: string }[] = [];
+  const rows: { from: string; to: string; label: string; kind: "call" | "return" | "transition" | "error" | "note" }[] = [];
   for (const [i, step] of steps.entries()) {
     if (!step.subsystem) continue;
     while (stack.length && stack.at(-1)!.depth >= step.depth) stack.pop();
     const target = step.kind === "port" ? step.label : step.subsystem;
     if (!lanes.has(target)) lanes.set(target, lanes.size);
+    if (step.kind === "port") portLanes.add(target);
     if (step.kind === "node" || step.kind === "port") {
       const parent = stack.at(-1)?.name;
       const owner = stack.at(-1)?.owner;
@@ -270,41 +597,99 @@ function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], titl
       const next = steps[i + 1];
       const label = step.kind === "port" ? target :
         (next?.kind === "input" && next.subsystem === target ? next.label : step.label);
-      rows.push({ from: parent, to: target, label });
+      rows.push({ from: parent, to: target, label, kind: "call" });
     } else if (step.kind === "return" && stack.at(-1)?.name !== target) {
-      rows.push({ from: stack.at(-1)?.name ?? target, to: target, label: step.label });
+      rows.push({ from: stack.at(-1)?.name ?? target, to: target, label: step.label, kind: "return" });
     } else if (!(step.kind === "input" && steps[i - 1]?.kind === "node" && stack.length > 1)) {
-      rows.push({ from: target, to: target, label: step.label });
+      const kind = step.kind === "transition" ? "transition" : step.kind === "error" ? "error" : "note";
+      rows.push({ from: target, to: target, label: step.label, kind });
     }
   }
   if (!rows.length) return "";
-  const pitch = 204;
-  const width = pitch * lanes.size;
-  const height = 58 + rows.length * 50;
-  const x = (name: string) => (lanes.get(name)! + 0.5) * pitch;
-  const note = (cx: number, y: number, label: string) => {
-    return `<g class="protocolSvgNode"><title>${escapeHtml(label)}</title><rect x="${cx - 92}" y="${y}" width="184" height="26" rx="6"/><text text-anchor="middle" x="${cx}" y="${y + 17}">${diagramLabel(label, 23)}</text></g>`;
-  };
-  const heads = [...lanes.keys()].map(name =>
-    `<path class="protocolEdge" stroke-dasharray="4 4" d="M${x(name)} 32 V${height}"/>${note(x(name), 6, name)}`
-  ).join("");
-  const messages = rows.map(({ from, to, label }, i) => {
-    const a = x(from);
-    const b = x(to);
-    const y = 48 + i * 50;
-    if (a === b) return note(a, y, label);
-    const back = b + Math.sign(a - b) * 8;
-    return `${note((a + b) / 2, y, label)}<path class="protocolEdge" d="M${a} ${y + 34} H${b}"/><polygon class="protocolEdgeHead" points="${b},${y + 34} ${back},${y + 29} ${back},${y + 39}"/>`;
+  const laneNames = [...lanes.keys()];
+  const boxWidths = laneNames.map((name) => Math.max(118, Math.min(200, textWidth(name, 22))));
+  const gapBetween = laneNames.map(() => 34);
+  for (const row of rows) {
+    if (row.from === row.to) continue;
+    const a = lanes.get(row.from)!;
+    const b = lanes.get(row.to)!;
+    if (Math.abs(a - b) === 1) {
+      const left = Math.min(a, b);
+      const spanNeeded = Math.min(220, Math.max(120, textWidth(row.label, 24) + 22));
+      const existing = boxWidths[left]! / 2 + boxWidths[left + 1]! / 2 + gapBetween[left]!;
+      if (spanNeeded > existing) gapBetween[left]! += spanNeeded - existing;
+    }
+  }
+  const padX = 20;
+  const centers: number[] = [];
+  let cursorX = padX;
+  for (let i = 0; i < laneNames.length; i++) {
+    centers.push(cursorX + boxWidths[i]! / 2);
+    cursorX += boxWidths[i]! + (i + 1 < laneNames.length ? gapBetween[i]! : 0);
+  }
+  const width = Math.ceil(cursorX + padX);
+  const headerTop = 10;
+  const headerH = 34;
+  const rowPitch = 46;
+  const firstRowY = headerTop + headerH + 22;
+  const showFooter = rows.length >= 3;
+  const lifelineEndY = firstRowY + rows.length * rowPitch + 8;
+  const height = lifelineEndY + (showFooter ? 38 : 14);
+  const xOf = (name: string) => centers[lanes.get(name)!]!;
+
+  // Compute activation spans per lane for UML activation bars.
+  const activeBounds = new Map<string, { min: number; max: number }>();
+  rows.forEach((row, idx) => {
+    for (const participant of [row.from, row.to]) {
+      const b = activeBounds.get(participant);
+      if (!b) activeBounds.set(participant, { min: idx, max: idx });
+      else { b.min = Math.min(b.min, idx); b.max = Math.max(b.max, idx); }
+    }
+  });
+
+  const lifelines = laneNames.map((name, idx) => {
+    const cx = round1(centers[idx]!), w = round1(boxWidths[idx]!);
+    const isPort = portLanes.has(name);
+    const tone = isPort ? "" : ` ${domainToneClass(name)}`;
+    const cls = isPort ? "protocolSvgNode protocolSeqHeader protocolSeqPort" : `protocolSvgNode protocolSeqHeader${tone}`;
+    const span = activeBounds.get(name);
+    const actTop = span ? firstRowY + span.min * rowPitch - 8 : 0;
+    const actH = span ? Math.max(24, (span.max - span.min) * rowPitch + 28) : 0;
+    const activation = span
+      ? `<rect class="protocolSeqActivation${isPort ? " protocolSeqPortActivation" : tone}" x="${round1(cx - 5)}" y="${round1(actTop)}" width="10" height="${round1(actH)}" rx="2" />`
+      : "";
+    const footer = showFooter
+      ? `<g class="${cls} protocolSeqFooter"><title>${escapeHtml(name)}</title><rect x="${round1(cx - w / 2)}" y="${lifelineEndY}" width="${w}" height="26" rx="6" /><text text-anchor="middle" x="${cx}" y="${lifelineEndY + 17}">${diagramLabel(name, 22)}</text></g>`
+      : "";
+    return `<path class="protocolEdge protocolSeqLifeline" stroke-dasharray="4 4" d="M ${cx} ${headerTop + headerH} V ${lifelineEndY}" />${activation}<g class="${cls}"><title>${escapeHtml(name)}</title><rect x="${round1(cx - w / 2)}" y="${headerTop}" width="${w}" height="${headerH}" rx="7" /><text text-anchor="middle" x="${cx}" y="${headerTop + 21}">${diagramLabel(name, 22)}</text></g>${footer}`;
   }).join("");
+
+  const messages = rows.map(({ from, to, label, kind }, i) => {
+    const a = xOf(from), b = xOf(to), y = firstRowY + i * rowPitch;
+    if (a === b) {
+      const w = Math.max(92, Math.min(204, textWidth(label, 24)));
+      const rx = kind === "transition" ? 13 : 6;
+      const kindCls = kind === "transition" ? "protocolSeqState" : kind === "error" ? "protocolSeqError" : "protocolSeqNote";
+      return `<g class="protocolSvgNode ${kindCls}"><title>${escapeHtml(label)}</title><rect x="${round1(a - w / 2)}" y="${round1(y - 2)}" width="${round1(w)}" height="26" rx="${rx}" /><text text-anchor="middle" x="${round1(a)}" y="${round1(y + 15)}">${diagramLabel(label, 24)}</text></g>`;
+    }
+    const dir = Math.sign(b - a);
+    const startX = round1(a + dir * 5), endX = round1(b - dir * 5), arrowY = round1(y + 20);
+    const isPortCall = portLanes.has(to) && kind !== "return";
+    const edgeCls = kind === "return" ? "protocolEdge protocolEdgeBack protocolEdgeReturn" : isPortCall ? "protocolEdge protocolEdgePort" : "protocolEdge";
+    const headCls = kind === "return" ? "protocolEdgeHead protocolEdgeHeadBack protocolEdgeHeadReturn" : isPortCall ? "protocolEdgeHead protocolEdgeHeadPort" : "protocolEdgeHead";
+    const dash = kind === "return" ? ` stroke-dasharray="5 3"` : "";
+    const head = arrowHeadPoints(endX, arrowY, startX, arrowY, 7.5);
+    return `<g class="protocolSeqMessage"><title>${escapeHtml(label)}</title><path class="${edgeCls}"${dash} d="M ${startX} ${arrowY} H ${endX}" fill="none" /><polygon class="${headCls}" points="${head}" />${renderEdgeLabelPill((startX + endX) / 2, y + 6, label, 24)}</g>`;
+  }).join("");
+
   const graph = (name: string | undefined, transitions: ProtocolTransition[]) => {
     if (!name || !transitions.length) return "";
-    const states = [...new Set(transitions.flatMap(edge => [edge.from, edge.to]))];
-    const svg = renderStateDiagramSvg({ name, states, transitions, errors: [] }, name);
+    const svg = renderRelationGraphSvg(name, transitions);
     return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="${name === domains ? "domains" : "objects"}:${key}">${escapeHtml(name)}</summary>${svg}</details>`;
   };
   const domainLinks = links.map(({ from, to }) => ({ from: from.split(".")[0]!, to: to.split(".")[0]! }))
     .filter(edge => edge.from !== edge.to);
-  return graph(domains, domainLinks) + graph(objects, links) + `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="sequence:${key}">${escapeHtml(title)}</summary><div class="protocolSvgWrap" tabindex="0" data-scroll-key="seq:${key}" role="group" aria-label="${escapeHtml(title)}"><svg class="protocolSvg" role="img" aria-label="${escapeHtml(title)}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${heads}${messages}</svg></div></details>`;
+  return graph(domains, domainLinks) + graph(objects, links) + `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="sequence:${key}">${escapeHtml(title)}</summary><div class="protocolSvgWrap" tabindex="0" data-scroll-key="seq:${key}" role="group" aria-label="${escapeHtml(title)}"><svg class="protocolSvg" role="img" aria-label="${escapeHtml(title)}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${lifelines}${messages}</svg></div></details>`;
 }
 
 // Context is evidence, not a design. Parse examples independently so an input or
