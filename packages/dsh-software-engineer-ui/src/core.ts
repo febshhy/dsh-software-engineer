@@ -100,6 +100,7 @@ export function contextExamples(raw: unknown): readonly ContextExample[] {
 
 export interface UiWaveTask {
   readonly examples?: readonly ContextExample[];
+  readonly protocols?: readonly UiProtocolBlock[];
   readonly slug: string;
   readonly slotDir: string;
   readonly stage: WaveTaskStage;
@@ -350,34 +351,41 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
           ...(typeof f.mtimeMs === "number" && Number.isFinite(f.mtimeMs) && f.mtimeMs >= 0 ? { mtimeMs: Math.floor(f.mtimeMs) } : {}),
         }))
     : [];
+  const parseProtocols = (input: unknown): UiProtocolBlock[] | undefined =>
+    Array.isArray(input)
+      ? input
+          .filter(isRecord)
+          .filter((p) => asString(p.sourcePath) && asString(p.label) && asString(p.text))
+          .map((p) => ({
+            sourcePath: asString(p.sourcePath)!,
+            label: asString(p.label)!,
+            text: asString(p.text)!,
+          }))
+      : undefined;
   const tasks: UiWaveTask[] | undefined = Array.isArray(raw.tasks)
     ? raw.tasks
         .filter(isRecord)
         .filter((t) => asString(t.slug) && asString(t.slotDir) && typeof t.stage === "string" && VALID_TASK_STAGES.has(t.stage))
-        .map((t) => ({
-          slug: asString(t.slug)!,
-          slotDir: asString(t.slotDir)!,
-          stage: t.stage as WaveTaskStage,
-          ...(t.stage === "Context" && Array.isArray(t.examples) ? { examples: contextExamples(t.examples) } : {}),
-          ...(asString(t.problem) ? { problem: asString(t.problem)! } : {}),
-          artifactCount: typeof t.artifactCount === "number" && Number.isInteger(t.artifactCount) && t.artifactCount >= 0 ? t.artifactCount : 0,
-          handoffFiles: Array.isArray(t.handoffFiles) ? t.handoffFiles.filter((x): x is string => typeof x === "string" && x.length > 0) : [],
-          ...(t.hasContext === true ? { hasContext: true } : {}),
-          ...(t.hasReview === true ? { hasReview: true } : {}),
-          ...(typeof t.unitCount === "number" && Number.isInteger(t.unitCount) && t.unitCount >= 0 ? { unitCount: t.unitCount } : {}),
-          ...(typeof t.mtimeMs === "number" && Number.isFinite(t.mtimeMs) && t.mtimeMs >= 0 ? { mtimeMs: Math.floor(t.mtimeMs) } : {}),
-        }))
+        .map((t) => {
+          const taskExamples = Array.isArray(t.examples) ? contextExamples(t.examples) : [];
+          const taskProtocols = parseProtocols(t.protocols);
+          return {
+            slug: asString(t.slug)!,
+            slotDir: asString(t.slotDir)!,
+            stage: t.stage as WaveTaskStage,
+            ...(taskExamples.length > 0 ? { examples: taskExamples } : {}),
+            ...(taskProtocols && taskProtocols.length > 0 ? { protocols: taskProtocols } : {}),
+            ...(asString(t.problem) ? { problem: asString(t.problem)! } : {}),
+            artifactCount: typeof t.artifactCount === "number" && Number.isInteger(t.artifactCount) && t.artifactCount >= 0 ? t.artifactCount : 0,
+            handoffFiles: Array.isArray(t.handoffFiles) ? t.handoffFiles.filter((x): x is string => typeof x === "string" && x.length > 0) : [],
+            ...(t.hasContext === true ? { hasContext: true } : {}),
+            ...(t.hasReview === true ? { hasReview: true } : {}),
+            ...(typeof t.unitCount === "number" && Number.isInteger(t.unitCount) && t.unitCount >= 0 ? { unitCount: t.unitCount } : {}),
+            ...(typeof t.mtimeMs === "number" && Number.isFinite(t.mtimeMs) && t.mtimeMs >= 0 ? { mtimeMs: Math.floor(t.mtimeMs) } : {}),
+          };
+        })
     : undefined;
-  const protocols: UiProtocolBlock[] | undefined = Array.isArray(raw.protocols)
-    ? raw.protocols
-        .filter(isRecord)
-        .filter((p) => asString(p.sourcePath) && asString(p.label) && asString(p.text))
-        .map((p) => ({
-          sourcePath: asString(p.sourcePath)!,
-          label: asString(p.label)!,
-          text: asString(p.text)!,
-        }))
-    : undefined;
+  const protocols: UiProtocolBlock[] | undefined = parseProtocols(raw.protocols);
   const invariants: UiInvariantView[] | undefined = Array.isArray(raw.invariants)
     ? raw.invariants
         .filter(isRecord)

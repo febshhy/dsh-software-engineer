@@ -239,14 +239,14 @@ function parseAdrDigestReadOnly(rootReal: string, fullPath: string, id: string, 
   }
 }
 
-function readContextSummary(rootReal: string, contextPath: string, stage: WaveTaskStage): Pick<UiWaveTask, "problem" | "examples"> {
+function readContextSummary(rootReal: string, contextPath: string): Pick<UiWaveTask, "problem" | "examples"> {
   const info = statSafeRegularFile(rootReal, contextPath);
   if (!info.safe || info.size > MAX_CONTEXT_READ_BYTES) return {};
   let text: string;
   try { text = fs.readFileSync(contextPath, "utf8"); } catch { return {}; }
   const raw = text.match(/^PROBLEM:[ \t]*(.+)$/m)?.[1]?.trim();
   const summary = raw ? { problem: raw.length > 160 ? `${raw.slice(0, 157)}...` : raw } : {};
-  const requirements = stage === "Context" && text.match(/^REQUIREMENTS:[ \t]*(.+)$/m)?.[1];
+  const requirements = text.match(/^REQUIREMENTS:[ \t]*(.+)$/m)?.[1];
   if (!requirements) return summary;
   try {
     const examples = contextExamples(JSON.parse(requirements));
@@ -275,10 +275,14 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
       const reviewInfo = statSafeRegularFile(rootReal, path.join(slotFull, "REVIEW.md"));
       const handoffFiles = listDirFilesSafe(rootReal, slotFull, (f) => /^\.\d{2}\.impl$/.test(f));
       let unitCount: number | undefined;
+      const protocols: UiProtocolBlock[] = [...extractSlotProtocolsReadOnly(rootReal, slotFull, slotDir)];
       if (handoffFiles.length > 0) {
         const latestHandoff = handoffFiles[handoffFiles.length - 1]!;
-        const parsed = parseHandoffJsonReadOnly(path.join(slotFull, latestHandoff));
-        if (parsed.ok) unitCount = parsed.units.length;
+        const parsed = parseHandoffJsonReadOnly(path.join(slotFull, latestHandoff), `${slotDir}/${latestHandoff}`);
+        if (parsed.ok) {
+          unitCount = parsed.units.length;
+          protocols.push(...(parsed.protocols ?? []));
+        }
       }
       const stage: WaveTaskStage =
         handoffFiles.length > 0 ? "Handoff"
@@ -298,7 +302,8 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
         slug,
         slotDir,
         stage,
-        ...(contextInfo.safe ? readContextSummary(rootReal, contextPath, stage) : {}),
+        ...(contextInfo.safe ? readContextSummary(rootReal, contextPath) : {}),
+        ...(protocols.length > 0 ? { protocols } : {}),
         artifactCount,
         handoffFiles,
         ...(contextInfo.safe ? { hasContext: true } : {}),
