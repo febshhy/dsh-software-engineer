@@ -364,6 +364,10 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
     };
     const click = (event: { target: EventTarget | null }): void => {
       if (!(event.target instanceof Element)) return;
+      if (event.target instanceof HTMLDialogElement && event.target.open) {
+        controller?.handleAction("close-guide");
+        return;
+      }
       const target = event.target.closest<HTMLElement>("[data-action]");
       if (!target || !root.current?.contains(target) || target.tagName === "SELECT") return;
       if ("disabled" in target && (target as HTMLButtonElement).disabled) return;
@@ -380,6 +384,15 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       preventDefault: () => void;
     }): void => {
       if (!controller || !(event.target instanceof Element)) return;
+      if (event.target instanceof HTMLInputElement && event.target.matches("input[data-file-filter]")) {
+        if (event.key === "Escape" && event.target.value && root.current) {
+          event.preventDefault();
+          event.target.value = "";
+          captureFiles(root.current, files.current, event.target);
+          filterFiles(root.current, files.current);
+        }
+        return;
+      }
       if (event.target.closest("input,textarea,select")) return;
       if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
       if (event.target.closest('[role="tablist"]') && event.key.length === 1 && root.current) {

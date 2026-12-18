@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { idleSnapshot, registerUiRemote, type UiRemoteContext } from "./remote.js";
 import {
+  contextExamples,
   isGateName,
   parseSnapshot,
   type UiAdrDigest,
@@ -238,17 +239,20 @@ function parseAdrDigestReadOnly(rootReal: string, fullPath: string, id: string, 
   }
 }
 
-function readContextProblemReadOnly(rootReal: string, contextPath: string): string | undefined {
+function readContextSummary(rootReal: string, contextPath: string): Pick<UiWaveTask, "problem" | "examples"> {
   const info = statSafeRegularFile(rootReal, contextPath);
-  if (!info.safe || info.size > MAX_CONTEXT_READ_BYTES) return undefined;
+  if (!info.safe || info.size > MAX_CONTEXT_READ_BYTES) return {};
+  let text: string;
+  try { text = fs.readFileSync(contextPath, "utf8"); } catch { return {}; }
+  const raw = text.match(/^PROBLEM:[ \t]*(.+)$/m)?.[1]?.trim();
+  const summary = raw ? { problem: raw.length > 160 ? `${raw.slice(0, 157)}...` : raw } : {};
+  const requirements = text.match(/^REQUIREMENTS:[ \t]*(.+)$/m)?.[1];
+  if (!requirements) return summary;
   try {
-    const text = fs.readFileSync(contextPath, "utf8");
-    const match = text.match(/^PROBLEM:\s*(.+)$/m);
-    const raw = match?.[1]?.trim();
-    if (!raw) return undefined;
-    return raw.length > 160 ? `${raw.slice(0, 157)}...` : raw;
+    const examples = contextExamples(JSON.parse(requirements));
+    return examples.length ? { ...summary, examples } : summary;
   } catch {
-    return undefined;
+    return summary; // Partial write: keep the card usable until the next snapshot.
   }
 }
 
@@ -267,15 +271,18 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
       const slotDir = `.wave/${slug}`;
       const contextPath = path.join(slotFull, ".context");
       const contextInfo = statSafeRegularFile(rootReal, contextPath);
-      const problem = contextInfo.safe ? readContextProblemReadOnly(rootReal, contextPath) : undefined;
       const designFiles = listDirFilesSafe(rootReal, path.join(slotFull, "designs"), (f) => f.endsWith(".md"));
       const reviewInfo = statSafeRegularFile(rootReal, path.join(slotFull, "REVIEW.md"));
       const handoffFiles = listDirFilesSafe(rootReal, slotFull, (f) => /^\.\d{2}\.impl$/.test(f));
       let unitCount: number | undefined;
+      const protocols: UiProtocolBlock[] = [...extractSlotProtocolsReadOnly(rootReal, slotFull, slotDir)];
       if (handoffFiles.length > 0) {
         const latestHandoff = handoffFiles[handoffFiles.length - 1]!;
-        const parsed = parseHandoffJsonReadOnly(path.join(slotFull, latestHandoff));
-        if (parsed.ok) unitCount = parsed.units.length;
+        const parsed = parseHandoffJsonReadOnly(path.join(slotFull, latestHandoff), `${slotDir}/${latestHandoff}`);
+        if (parsed.ok) {
+          unitCount = parsed.units.length;
+          protocols.push(...(parsed.protocols ?? []));
+        }
       }
       const stage: WaveTaskStage =
         handoffFiles.length > 0 ? "Handoff"
@@ -295,7 +302,8 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
         slug,
         slotDir,
         stage,
-        ...(problem ? { problem } : {}),
+        ...(contextInfo.safe ? readContextSummary(rootReal, contextPath) : {}),
+        ...(protocols.length > 0 ? { protocols } : {}),
         artifactCount,
         handoffFiles,
         ...(contextInfo.safe ? { hasContext: true } : {}),

@@ -13,7 +13,7 @@ import type { UiArtifactLink, UiStateTag, WorkflowUiSnapshot } from '../src/core
 import type { UiViewModel } from '../src/viewmodel.js';
 import { hydrateSnapshotFromJournalReadOnly, indexSlotArtifactsReadOnly, indexWorkspaceTasksReadOnly } from '../src/index.js';
 import type { WorkflowUiObserverService } from '../src/index.js';
-import { parseMessageProtocol, renderProtocolVisualizer } from '../src/protocol.js';
+import { lexProtocolLine, parseMessageProtocol, renderContextMachines, renderProtocolVisualizer } from '../src/protocol.js';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { BASE_SNAPSHOT as snapshot, createDeferred as createDeferredVoid, type Deferred as DeferredVoid } from './controller.harness.js';
@@ -1059,6 +1059,49 @@ test('both workflow tabs have panel targets, with only the selected panel expose
   c.dispose();
 });
 
+test('idle context SVG groups explicit examples by object without writes or workflow commands', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-context-svg-'));
+  try {
+    const slot = path.join(tmp, '.wave', 'orders');
+    fs.mkdirSync(slot, { recursive: true });
+    const file = path.join(slot, '.context');
+    const requirements = [
+      { id: 'FR-001', source: 'private source', acceptance: ['[Orders.Order] In: Submit -> Draft -> Pending -> Fx: Charge<card>'] },
+      { id: 'FR-002', acceptance: ['[Orders.Order] In: Retry -> Pending -> Pending (Fx = [])'] },
+      { id: 'FR-003', acceptance: ['[Payments.Payment] In: Confirm -> Pending -> Paid'] },
+      { id: 'FR-004', acceptance: ['Unspecified refund policy'] },
+    ];
+    const source = `PROBLEM: Orders\nREQUIREMENTS: ${JSON.stringify(requirements)}\n`;
+    fs.writeFileSync(file, source);
+    const tasks = indexWorkspaceTasksReadOnly(tmp);
+    assert.doesNotMatch(JSON.stringify(tasks), /private source|Unspecified refund/);
+    const c = createUiController('context', { rpc: {
+      fetchSnapshot: async () => ({ ...snapshot, stateTag: 'Idle', runId: null, bands: [], attempts: [], tasks }),
+      subscribe: () => () => {},
+    } });
+    await flush();
+    const html = c.renderHtml();
+    assert.equal(html, c.renderHtml());
+    assert.equal(html.match(/<svg class="protocolSvg"/g)?.length, 5);
+    assert.equal(html.match(/data-focus-key="sequence:context:/g)?.length, 3);
+    assert.match(html, /unverified examples · Orders.Order/);
+    assert.match(html, /Pending → Paid: Confirm/);
+    assert.match(html, /protocolEdgeSelf/);
+    assert.match(html, /FR-001 · In: Submit → Draft → Pending → Fx: Charge&lt;card&gt;/);
+    assert.doesNotMatch(html, /Charge<card>|StartPipeline|PrepareWorker/);
+    assert.equal(fs.readFileSync(file, 'utf8'), source);
+    c.dispose();
+    fs.writeFileSync(file, 'PROBLEM: Still visible\nREQUIREMENTS: [{');
+    assert.equal(indexWorkspaceTasksReadOnly(tmp)[0]?.problem, 'Still visible');
+    assert.equal(indexWorkspaceTasksReadOnly(tmp)[0]?.examples, undefined);
+    fs.writeFileSync(file, source);
+    fs.writeFileSync(path.join(slot, 'REVIEW.md'), 'review');
+    assert.equal(indexWorkspaceTasksReadOnly(tmp)[0]?.examples?.length, 3);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders read-only copyable prompts', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-tasks-'));
   try {
@@ -1120,6 +1163,36 @@ test('indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('context keeps rejection, query and unresolved evidence without drawing invented states', () => {
+  const examples = [{ id: 'FR-001', acceptance: [
+    '[Orders.Order] In: Submit -> Err: EmptyOrder (S unchanged, Fx = [])',
+    '[Orders.Order] In: Submit -> Draft -> ?',
+    '[Catalog.Product] Query: Get -> productRepo.db -> ProductView',
+  ] }];
+  const html = renderContextMachines(examples, key => key);
+  assert.match(html, /FR-001 · In: Submit → Err: EmptyOrder/);
+  assert.match(html, /Draft → \?/);
+  assert.match(html, /Query: Get → productRepo.db → ProductView/);
+  assert.equal(html.match(/<svg/g)?.length, 3);
+  assert.doesNotMatch(html, /<title>Draft →|contextExamples ·/);
+  assert.match(html, /<title>ProductView<\/title>/);
+});
+
+test('context distinguishes qualified inputs, feedback scopes and repeated edges', () => {
+  const trace = '[Orders.Order] State: Paid\n  → In: Confirm (duplicate)\n    → Paid -> Paid (Fx = [])';
+  const flow = '[Orders.Order] In: Cancel -> Paid -> Cancelled -> Fx: Refund -> [Payments.Payment] In: Refund -> Captured -> Refunded';
+  const html = renderContextMachines([{ id: 'FR-002', acceptance: [trace, trace, flow] }], key => key);
+  assert.equal(html.match(/<title>Paid → Paid: Confirm \(duplicate\)<\/title>/g)?.length, 1);
+  assert.match(html, /<title>Paid → Cancelled: Cancel<\/title>/);
+  assert.match(html, /<title>Captured → Refunded: Refund<\/title>/);
+  const [states, duplicate, refund] = html.split('data-focus-key="sequence:context:');
+  assert.equal(states!.match(/<path class="protocolEdge/g)?.length, 3);
+  assert.doesNotMatch(duplicate!, /Payments.Payment/);
+  assert.match(refund!, /Orders.Order.*Payments.Payment.*In: Refund/);
+  assert.equal(refund!.match(/protocolEdgeHead/g)?.length, 1);
+  assert.doesNotMatch(html, /Cancelled → Captured|Refunded → Paid/);
 });
 
 test('protocol SVG rebuilds deterministically and isolates invalid and oversized traces', () => {
@@ -1282,4 +1355,111 @@ test('Idle task cards, Idle Files tab, header slotDir, and concrete write-scope 
   assert.match(activeHtml, /<code class="routePill">src\/dir\/<\/code>/);
   assert.match(activeHtml, /<code class="routePill">src\/\*\.spec\.ts<\/code>/);
   active.dispose();
+});
+
+test('protocol lexer and parser support chained transitions, compact arrows, and malformed/oversized fallback', () => {
+  const tokens = lexProtocolLine('[Orders.Order] In: Advance -> Draft->Pending->Paid -> Fx: Notify');
+  assert.deepEqual(
+    tokens.map((t) => t.kind),
+    ['address', 'input', 'plain', 'plain', 'plain', 'effect']
+  );
+
+  const chained = parseMessageProtocol('[Orders.Order] In: Advance -> Draft -> Pending -> Paid');
+  assert.deepEqual(chained.subsystems[0]?.states, ['Draft', 'Pending', 'Paid']);
+  assert.deepEqual(chained.subsystems[0]?.transitions, [
+    { from: 'Draft', to: 'Pending', trigger: 'Advance' },
+    { from: 'Pending', to: 'Paid', trigger: 'Advance' },
+  ]);
+
+  const compact = parseMessageProtocol('[Orders.Order] In: Pay->Draft->Paid');
+  assert.deepEqual(compact.subsystems[0]?.states, ['Draft', 'Paid']);
+  assert.deepEqual(compact.subsystems[0]?.transitions, [
+    { from: 'Draft', to: 'Paid', trigger: 'Pay' },
+  ]);
+
+  // Arrows inside parentheses do not split a segment
+  const parens = parseMessageProtocol('[Orders.Order] In: Check (a -> b) -> Draft -> Paid');
+  assert.deepEqual(parens.subsystems[0]?.transitions, [
+    { from: 'Draft', to: 'Paid', trigger: 'Check (a -> b)' },
+  ]);
+
+  // Oversized input returns empty without throwing
+  const oversized = parseMessageProtocol('[Orders.Order] State: ' + 'x'.repeat(70_000));
+  assert.deepEqual(oversized, { subsystems: [], steps: [] });
+});
+
+test('idle handoff task cards preserve CONTEXT diagrams and render completed design diagrams', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-idle-diagrams-'));
+  try {
+    const slot = path.join(tmp, '.wave', 'billing');
+    fs.mkdirSync(path.join(slot, 'designs'), { recursive: true });
+    fs.writeFileSync(
+      path.join(slot, '.context'),
+      [
+        'PROBLEM: Support multi-currency billing',
+        'REQUIREMENTS: [{"id":"FR-1","acceptance":["[Billing.Invoice] In: Issue -> Draft -> Issued"]}]',
+      ].join('\n')
+    );
+    fs.writeFileSync(
+      path.join(slot, 'designs', '02-billing.md'),
+      '```text\n[Billing.Invoice] In: Settle -> Issued -> Paid\n```\n'
+    );
+    fs.writeFileSync(
+      path.join(slot, '.01.impl'),
+      JSON.stringify({
+        units: [{
+          id: 'U1',
+          protocolTraces: {
+            tag: 'Traces',
+            flows: [{ id: 'settle', trace: '[Billing.Invoice] In: Settle -> Issued -> Paid' }],
+          },
+        }],
+      })
+    );
+
+    const tasks = indexWorkspaceTasksReadOnly(tmp);
+    assert.equal(tasks.length, 1);
+    const task = tasks[0]!;
+    assert.equal(task.stage, 'Handoff');
+    assert.equal(task.examples?.length, 1);
+    assert.equal(task.protocols?.length, 2);
+
+    const c = createUiController('session-1', {
+      rpc: {
+        fetchSnapshot: async () => ({
+          schemaVersion: 1, sequence: 0, runId: null, stateTag: 'Idle', worktreeStage: 'all',
+          requiredGates: [], passedGates: [], bands: [], attempts: [], handoffUnits: [], artifacts: [],
+          tasks, activeScopes: [], failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+        }),
+        subscribe: () => () => {},
+      },
+    });
+    await flush();
+    const html = c.renderHtml();
+    // Both CONTEXT diagram and completed design/handoff protocol diagrams are visible on the Handoff card
+    assert.match(html, /Draft → Issued: Issue/);
+    assert.match(html, /Issued → Paid: Settle/);
+    assert.match(html, /Expected test · U1 · settle/);
+    c.dispose();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('protocol diagrams distinguish forward, self-loop, and return edges with WCAG/forced-colors CSS', () => {
+  const html = renderProtocolVisualizer([{
+    sourcePath: '.wave/orders/designs/02-flow.md',
+    label: '02-flow',
+    text: '[Orders.Order] In: Submit -> Draft -> Pending -> In: Retry -> Pending -> Pending -> In: Reopen -> Pending -> Draft',
+  }], key => key, 'a11y');
+  assert.match(html, /class="protocolEdge"/);
+  assert.match(html, /class="protocolEdge protocolEdgeSelf"/);
+  assert.match(html, /class="protocolEdgeHead protocolEdgeHeadSelf"/);
+  assert.match(html, /class="protocolEdge protocolEdgeBack"/);
+  assert.match(html, /class="protocolEdgeHead protocolEdgeHeadBack"/);
+
+  const css = fs.readFileSync(path.resolve('packages/dsh-software-engineer-ui/src/view.module.css'), 'utf8');
+  assert.match(css, /@media \(prefers-contrast: more\)/);
+  assert.match(css, /\.protocolSvgWrap:focus-visible/);
+  assert.match(css, /\.protocolSvgNode rect\s*\{\s*fill:\s*Canvas;\s*stroke:\s*CanvasText;/);
 });

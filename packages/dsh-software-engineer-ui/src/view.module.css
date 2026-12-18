@@ -146,26 +146,26 @@
 
 .badgeActive {
   border-color: color-mix(in oklch, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-border-l1));
-  background: color-mix(in oklch, var(--dsw-alias-brand-primary) 12%, var(--dsw-alias-bg-base));
-  color: var(--dsw-alias-brand-primary);
+  background: color-mix(in oklch, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-base));
+  color: color-mix(in oklch, var(--dsw-alias-brand-primary) 72%, var(--dsw-alias-label-primary));
 }
 
 .badgeSuccess {
   border-color: color-mix(in oklch, var(--dsw-alias-state-success-primary) 55%, var(--dsw-alias-border-l1));
-  background: color-mix(in oklch, var(--dsw-alias-state-success-primary) 12%, var(--dsw-alias-bg-base));
-  color: var(--dsw-alias-state-success-primary);
+  background: color-mix(in oklch, var(--dsw-alias-state-success-primary) 10%, var(--dsw-alias-bg-base));
+  color: color-mix(in oklch, var(--dsw-alias-state-success-primary) 70%, var(--dsw-alias-label-primary));
 }
 
 .badgeWarning {
-  border-color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 55%, var(--dsw-alias-border-l1));
-  background: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 12%, var(--dsw-alias-bg-base));
-  color: var(--dsw-alias-state-warn-primary);
+  border-color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 58%, var(--dsw-alias-border-l1));
+  background: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 10%, var(--dsw-alias-bg-base));
+  color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 55%, var(--dsw-alias-label-primary));
 }
 
 .badgeDanger {
   border-color: color-mix(in oklch, var(--dsw-alias-state-error-primary) 60%, var(--dsw-alias-border-l1));
-  background: color-mix(in oklch, var(--dsw-alias-state-error-primary) 12%, var(--dsw-alias-bg-base));
-  color: var(--dsw-alias-state-error-primary);
+  background: color-mix(in oklch, var(--dsw-alias-state-error-primary) 10%, var(--dsw-alias-bg-base));
+  color: color-mix(in oklch, var(--dsw-alias-state-error-primary) 72%, var(--dsw-alias-label-primary));
 }
 
 .commandChip,
@@ -1207,8 +1207,28 @@
   .stagePill,
   .kbd,
   .skeletonCard,
+  .taskCard,
+  .protocolMachine,
   .se-feedback {
     border: 1px solid CanvasText;
+  }
+
+  .protocolSvgNode rect {
+    fill: Canvas;
+    stroke: CanvasText;
+    stroke-width: 1.5;
+  }
+
+  .protocolSvgNode text {
+    fill: CanvasText;
+  }
+
+  .protocolEdge {
+    stroke: CanvasText;
+  }
+
+  .protocolEdgeHead {
+    fill: CanvasText;
   }
 
   .tabButtonActive {
@@ -1228,10 +1248,39 @@
   .accordionTrigger:focus-visible,
   .fileFilter:focus-visible,
   [data-wave-group] > summary:focus-visible,
+  .protocolSvgWrap:focus-visible,
   .graphNode:focus-visible,
   .dagNode:focus-visible,
   .body:focus-visible {
     outline: 2px solid Highlight;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .badge,
+  .panelCard,
+  .graphCard,
+  .taskCard,
+  .protocolMachine,
+  .graphNode,
+  .dagNode,
+  .stagePill {
+    border-width: 1px;
+    border-color: color-mix(in oklch, var(--dsw-alias-label-primary) 45%, var(--se-border-subtle));
+  }
+
+  .alertDetail,
+  .graphHint,
+  .sectionHint,
+  .protocolStep-port,
+  .protocolStep-view,
+  .protocolStep-sub {
+    color: color-mix(in oklch, var(--dsw-alias-label-primary) 75%, var(--dsw-alias-label-secondary));
+  }
+
+  .protocolSvgNode rect,
+  .protocolEdge {
+    stroke-width: 1.75;
   }
 }
 
@@ -1341,7 +1390,17 @@
   min-width: 0;
 }
 
+.contextTraces {
+  margin: var(--se-space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  font: 12px/1.6 var(--se-code-font);
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-secondary);
+}
+
 .protocolMachines {
+  overflow-wrap: anywhere;
   grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: var(--se-space-2);
@@ -1400,20 +1459,25 @@
 .protocolStep {
   white-space: pre-wrap;
   word-break: break-word;
+  border-inline-start: 2px solid transparent;
+  padding-inline-end: var(--se-space-1);
 }
 
 .protocolStep-node {
   font-weight: 600;
-  color: var(--dsw-alias-brand-primary);
+  color: color-mix(in oklch, var(--dsw-alias-brand-primary) 75%, var(--dsw-alias-label-primary));
+  border-inline-start-color: var(--dsw-alias-brand-primary);
 }
 
 .protocolStep-error {
-  color: var(--dsw-alias-state-error-primary);
+  color: color-mix(in oklch, var(--dsw-alias-state-error-primary) 75%, var(--dsw-alias-label-primary));
   font-weight: 600;
+  border-inline-start-color: var(--dsw-alias-state-error-primary);
 }
 
 .protocolStep-effect {
   color: var(--dsw-alias-label-primary);
+  border-inline-start-color: color-mix(in oklch, var(--dsw-alias-brand-primary) 45%, var(--se-border-subtle));
 }
 
 .protocolStep-port,
@@ -1426,6 +1490,12 @@
   max-height: 65vh;
   overflow: auto;
   padding: var(--se-space-1) 0;
+  border-radius: var(--se-radius-sm);
+}
+
+.protocolSvgWrap:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
 }
 
 .protocolSvg {
@@ -1435,8 +1505,8 @@
 
 .protocolSvgNode rect {
   fill: var(--dsw-alias-bg-base);
-  stroke: var(--se-border-subtle);
-  stroke-width: 1;
+  stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 48%, var(--se-border-subtle));
+  stroke-width: 1.25;
 }
 
 .protocolSvgNode text {
@@ -1446,15 +1516,29 @@
 }
 
 .protocolEdge {
-  stroke: var(--dsw-alias-label-secondary);
-  stroke-width: 1.25;
+  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 70%, var(--dsw-alias-label-secondary));
+  stroke-width: 1.5;
 }
 
 .protocolEdgeSelf {
-  stroke-dasharray: 3 2;
+  stroke: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 72%, var(--dsw-alias-label-primary));
+  stroke-dasharray: 4 2.5;
+}
+
+.protocolEdgeBack {
+  stroke: var(--dsw-alias-label-secondary);
+  stroke-dasharray: 2 2.5;
 }
 
 .protocolEdgeHead {
+  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 70%, var(--dsw-alias-label-secondary));
+}
+
+.protocolEdgeHeadSelf {
+  fill: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 72%, var(--dsw-alias-label-primary));
+}
+
+.protocolEdgeHeadBack {
   fill: var(--dsw-alias-label-secondary);
 }
 
@@ -1515,7 +1599,8 @@
 }
 
 .workerHistoryDimmed {
-  opacity: 0.72;
+  background: var(--dsw-alias-bg-base);
+  border-color: var(--se-border-subtle);
 }
 
 .taskCardActions {
