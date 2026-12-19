@@ -11,6 +11,16 @@ const ElkConstructor = (typeof ELKImport === "function" ? ELKImport : (ELKImport
 const elk: ElkInstance = new ElkConstructor();
 const MAX_ELK_NODES = 48;
 const MAX_ELK_EDGES = 96;
+const MAX_ELK_CACHE_ENTRIES = 64;
+const elkLayoutCache = new Map<string, PrecomputedGraphLayout>();
+
+function elkCacheKey(labels: readonly string[], edges: readonly ElkEdgeSpec[], mode: "state" | "relation"): string {
+  return `${mode}|${labels.join("\0")}|${edges.map((e) => `${e.from}>${e.to}`).join(",")}`;
+}
+
+export function clearElkLayoutCache(): void {
+  elkLayoutCache.clear();
+}
 
 export interface ElkEdgeSpec {
   readonly from: number;
@@ -18,13 +28,20 @@ export interface ElkEdgeSpec {
   readonly label?: string;
 }
 
-/** Run ELK layered orthogonal layout (with compound domain clusters in relation mode). */
+/** Run ELK layered orthogonal layout (with compound domain clusters in relation mode) using a bounded LRU cache. */
 export async function computeElkGraphLayout(
   labels: readonly string[],
   edges: readonly ElkEdgeSpec[],
   mode: "state" | "relation",
 ): Promise<PrecomputedGraphLayout | null> {
   if (labels.length === 0 || labels.length > MAX_ELK_NODES || edges.length > MAX_ELK_EDGES) return null;
+  const cacheKey = elkCacheKey(labels, edges, mode);
+  const cached = elkLayoutCache.get(cacheKey);
+  if (cached) {
+    elkLayoutCache.delete(cacheKey);
+    elkLayoutCache.set(cacheKey, cached);
+    return cached;
+  }
   const nodeH = mode === "relation" ? 42 : 34;
   const widths = labels.map((label) => {
     const dot = mode === "relation" ? label.indexOf(".") : -1;
@@ -127,7 +144,7 @@ export async function computeElkGraphLayout(
       edgeRoutes.push({ from: spec.from, to: spec.to, points: pts });
     }
 
-    return {
+    const layout: PrecomputedGraphLayout = {
       engine: "elk",
       width: Math.ceil(res.width ?? 320),
       height: Math.ceil(res.height ?? 120),
@@ -135,6 +152,12 @@ export async function computeElkGraphLayout(
       edges: edgeRoutes,
       ...(clusters.length > 0 ? { clusters } : {}),
     };
+    if (elkLayoutCache.size >= MAX_ELK_CACHE_ENTRIES) {
+      const oldest = elkLayoutCache.keys().next().value;
+      if (oldest !== undefined) elkLayoutCache.delete(oldest);
+    }
+    elkLayoutCache.set(cacheKey, layout);
+    return layout;
   } catch {
     return null;
   }
