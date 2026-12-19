@@ -286,86 +286,91 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
     }
 
     if (node.raw) {
-      if (node.kind === "State") {
-        if (isKnownName(node.body)) {
-          const detail = ensureState(machine, node.body);
-          scopeBox.state = detail.name;
-          if (!machine.initialState) machine.initialState = detail.name;
-        }
-        steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: "transition", ...flagProp });
-      } else if (node.kind === "In") {
-        trigger = node.raw.slice(node.raw.indexOf(":") + 1).trim();
-        triggerFlags = node.flags;
-        scopeBox = { state: scopeBox.state };
-        steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: "input", ...flagProp });
-      } else if (node.kind === "Query") {
-        trigger = node.body;
-        triggerFlags = node.flags;
-        scopeBox = { state: scopeBox.state };
-        machine.queries.push(extractQuery(node));
-        steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: "query", ...flagProp });
-      } else if (node.kind === "Err") {
-        const message = node.body;
-        addUnique(machine.errors, message);
-        if (!scopeBox.lastTx) {
-          const merged = mergeFlags(triggerFlags, node.flags);
-          const fromTo = scopeBox.state || "*";
-          const tx: MutableTransition = {
-            id: nextTxId++,
-            from: fromTo,
-            to: fromTo,
-            ...(trigger ? { trigger, triggerKind: inputKindFromFlags(triggerFlags) } : {}),
-            error: message,
-            output: `Err: ${message}`,
-            effectIds: [],
-            ...(merged.length ? { flags: merged } : {}),
-          };
-          scopeBox.lastTx = tx;
-          machine.transitions.push(tx);
-        }
-        steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: "error", ...flagProp });
-      } else if (node.kind === "Fx") {
-        const fxLabel = node.key ? `Fx(${node.key}): ${node.body}` : node.body;
-        const fxId = nextFxId++;
-        const target = extractEffectTarget(node);
-        effects.push({
-          id: fxId,
-          fromNode: machine.name,
-          ...(scopeBox.lastTx ? { fromTransitionId: scopeBox.lastTx.id } : {}),
-          ...(node.key ? { key: node.key } : {}),
-          intent: node.body,
-          ...target,
-          ...(node.flags.length ? { flags: node.flags } : {}),
-        });
-        if (scopeBox.lastTx) {
-          scopeBox.lastTx.effectIds.push(fxId);
-          if (fxLabel)
-            scopeBox.lastTx.output = scopeBox.lastTx.output ? `${scopeBox.lastTx.output}, ${fxLabel}` : fxLabel;
-        }
-        steps.push({
-          depth: d++,
-          subsystem: machine.name,
-          label: node.raw,
-          kind: "effect",
-          ...(node.key ? { key: node.key } : {}),
-          ...flagProp,
-        });
-      } else if (node.kind === "View" || node.kind === "Sub") {
-        if (scopeBox.state) {
-          const detail = ensureState(machine, scopeBox.state);
-          if (node.kind === "View") addUnique(detail.views, node.body);
-          else {
-            const subLabel = node.annotations.length > 0 ? `${node.body} (${node.annotations.join(", ")})` : node.body;
-            addUnique(detail.subs, subLabel);
+      const nodeKindTraits: Readonly<Record<string, () => void>> = {
+        State: () => {
+          if (isKnownName(node.body)) {
+            const detail = ensureState(machine, node.body);
+            scopeBox.state = detail.name;
+            if (!machine.initialState) machine.initialState = detail.name;
           }
-        }
-        steps.push({
-          depth: d++,
-          subsystem: machine.name,
-          label: node.raw,
-          kind: node.kind === "View" ? "view" : "sub",
-          ...flagProp,
-        });
+          steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: "transition", ...flagProp });
+        },
+        In: () => {
+          trigger = node.raw.slice(node.raw.indexOf(":") + 1).trim();
+          triggerFlags = node.flags;
+          scopeBox = { state: scopeBox.state };
+          steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: "input", ...flagProp });
+        },
+        Query: () => {
+          trigger = node.body;
+          triggerFlags = node.flags;
+          scopeBox = { state: scopeBox.state };
+          machine.queries.push(extractQuery(node));
+          steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: "query", ...flagProp });
+        },
+        Err: () => {
+          const message = node.body;
+          addUnique(machine.errors, message);
+          if (!scopeBox.lastTx) {
+            const merged = mergeFlags(triggerFlags, node.flags);
+            const fromTo = scopeBox.state || "*";
+            const tx: MutableTransition = {
+              id: nextTxId++,
+              from: fromTo,
+              to: fromTo,
+              ...(trigger ? { trigger, triggerKind: inputKindFromFlags(triggerFlags) } : {}),
+              error: message,
+              output: `Err: ${message}`,
+              effectIds: [],
+              ...(merged.length ? { flags: merged } : {}),
+            };
+            scopeBox.lastTx = tx;
+            machine.transitions.push(tx);
+          }
+          steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: "error", ...flagProp });
+        },
+        Fx: () => {
+          const fxLabel = node.key ? `Fx(${node.key}): ${node.body}` : node.body;
+          const fxId = nextFxId++;
+          const target = extractEffectTarget(node);
+          effects.push({
+            id: fxId,
+            fromNode: machine.name,
+            ...(scopeBox.lastTx ? { fromTransitionId: scopeBox.lastTx.id } : {}),
+            ...(node.key ? { key: node.key } : {}),
+            intent: node.body,
+            ...target,
+            ...(node.flags.length ? { flags: node.flags } : {}),
+          });
+          if (scopeBox.lastTx) {
+            scopeBox.lastTx.effectIds.push(fxId);
+            if (fxLabel)
+              scopeBox.lastTx.output = scopeBox.lastTx.output ? `${scopeBox.lastTx.output}, ${fxLabel}` : fxLabel;
+          }
+          steps.push({
+            depth: d++,
+            subsystem: machine.name,
+            label: node.raw,
+            kind: "effect",
+            ...(node.key ? { key: node.key } : {}),
+            ...flagProp,
+          });
+        },
+        View: () => {
+          if (scopeBox.state) addUnique(ensureState(machine, scopeBox.state).views, node.body);
+          steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: "view", ...flagProp });
+        },
+        Sub: () => {
+          if (scopeBox.state) {
+            const subLabel = node.annotations.length > 0 ? `${node.body} (${node.annotations.join(", ")})` : node.body;
+            addUnique(ensureState(machine, scopeBox.state).subs, subLabel);
+          }
+          steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: "sub", ...flagProp });
+        },
+      };
+      const kindTrait = Object.hasOwn(nodeKindTraits, node.kind) ? nodeKindTraits[node.kind] : undefined;
+      if (kindTrait) {
+        kindTrait();
       } else if (isPlainState(node) && node.children.some((ch) => !ch.node && isPlainState(ch))) {
         const emitChain = (
           cur: ProtocolAstNode,
