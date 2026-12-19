@@ -1,6 +1,6 @@
 {
   "name": "dsh-software-engineer-core",
-  "version": "0.0.351",
+  "version": "0.0.352",
   "type": "module",
   "main": "./dist/src/index.js",
   "exports": {
