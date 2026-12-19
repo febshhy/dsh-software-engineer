@@ -31,7 +31,7 @@ import { parsePluginInput, stepPlugin } from "./core.state.js";
 import { canonicalizeWorkspacePath } from "./guards.js";
 import { createNodePathOracle, DEFAULT_GIT_PORT, type GitPort } from "./host.git.js";
 import { createHandoffReader } from "./store.handoff.js";
-import { RunJournal, type PersistedRun, type WorkerAttempt } from "./store.journal.js";
+import { type PersistedRun, type RunJournalAddress, type WorkerAttempt } from "./store.journal.js";
 
 // ── Workflow Host Helpers ───────────────────────────────────────────────────
 
@@ -48,8 +48,9 @@ export interface RunAccess {
 
 export interface RunCell {
   readonly rootId: string;
-  readonly journal: RunJournal;
+  readonly journal: RunJournalAddress;
   readonly workspace: string;
+  sequence: number | undefined;
   record: PersistedRun | undefined;
   recovering: Set<string>;
   reconciling?: Promise<void>;

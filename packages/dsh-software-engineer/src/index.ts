@@ -38,7 +38,7 @@ import { loadBundledSkills, loadCanonicalPrompt } from "./store.assets.js";
 import { createNodePathOracle } from "./host.git.js";
 import { errorText, isDelegated, workspaceOf, type RunAccess } from "./host.runtime.js";
 import type { WorkerAttempt } from "./store.journal.js";
-import { WorkflowHost } from "./host.js";
+import { createWorkflowHost } from "./host.js";
 
 // ── Cordis Plugin Entrypoint ────────────────────────────────────────────────
 
@@ -151,7 +151,7 @@ function fields(value: unknown): Record<string, unknown> {
 export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
   const config = parseGuardConfig(rawConfig);
   const worktreeStage = config.worktreeStage ?? DEFAULT_WORKTREE_STAGE;
-  const host = new WorkflowHost(ctx, worktreeStage, undefined, config.preserveDesignCache ?? false);
+  const host = createWorkflowHost(ctx, worktreeStage, undefined, config.preserveDesignCache ?? false);
   const rootDir = packageRoot();
   const routeTable = ALL_WORKER_ROLES.map(role => {
     const candidates = routesForRole(role);

@@ -152,6 +152,29 @@ for (const file of allFiles) {
           reportNode(rel, sf, node.getStart(sf), "no-placeholders-or-stubs", `Forbidden placeholder/stub literal: "${v}".`);
         }
       }
+      if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
+        const extendsError = node.heritageClauses?.some(
+          (clause) =>
+            clause.token === ts.SyntaxKind.ExtendsKeyword &&
+            clause.types.some((t) => ts.isIdentifier(t.expression) && /Error$/.test(t.expression.text))
+        ) ?? false;
+        if (!extendsError) {
+          const name = node.name?.text ?? "<anonymous>";
+          reportNode(rel, sf, node.getStart(sf), "no-oop-classes", `Stateful OOP class '${name}' is forbidden in production src/; use plain data, pure functions, and narrow capability ports.`);
+        }
+      }
+      if (
+        (ts.isInterfaceDeclaration(node) ||
+          ts.isTypeAliasDeclaration(node) ||
+          ts.isClassDeclaration(node) ||
+          ts.isFunctionDeclaration(node) ||
+          ts.isVariableDeclaration(node)) &&
+        node.name &&
+        ts.isIdentifier(node.name) &&
+        /(?:Repository|Repo|DAO|CrudFacade|CrudService|EntityManager)$/.test(node.name.text)
+      ) {
+        reportNode(rel, sf, node.name.getStart(sf), "no-repository-pattern", `Generic Repository/DAO/CRUD facade '${node.name.text}' is forbidden; prefer narrow capability-scoped ports.`);
+      }
     }
 
     // Pure Core & Guard rules

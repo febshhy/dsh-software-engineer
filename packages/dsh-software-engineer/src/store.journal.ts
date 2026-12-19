@@ -287,192 +287,162 @@ class ConcurrentAppend extends WorkflowInfraError {
   }
 }
 
-/** Immutable, checksummed storage shared by run and slot-owner streams. */
-class JournalStream {
-  private readonly workspace: string;
-  private readonly directories: readonly string[];
-  private readonly directory: string;
+/** Immutable address of an append-only, checksummed run journal stream. */
+export interface RunJournalAddress {
+  readonly workspace: string;
+  readonly scope: string;
+  readonly directory: string;
+  readonly directories: readonly string[];
+}
 
-  constructor(workspace: string, key: string) {
-    this.workspace = workspace;
-    const wave = path.join(workspace, ".wave");
-    const journals = path.join(wave, ".dsh-workflows");
-    this.directory = path.join(journals, key);
-    this.directories = [workspace, wave, journals, this.directory];
+export interface LoadedRunJournal {
+  readonly record: PersistedRun | undefined;
+  readonly sequence: number;
+}
+
+function checkStreamDirectories(addr: RunJournalAddress, create: boolean): boolean {
+  for (const directory of addr.directories) {
+    if (create && directory !== addr.workspace) {
+      try { fs.mkdirSync(directory, { mode: 0o700 }); } catch (error) {
+        if (!isErrno(error, "EEXIST")) throw error;
+      }
+    }
+    try { verifyDirectory(directory); } catch (error) {
+      if (!create && directory !== addr.workspace && isErrno(error, "ENOENT")) return false;
+      throw error;
+    }
   }
+  return true;
+}
 
-  publish(sequence: number, data: string): void {
-    // Directory syncs make newly created ancestors durable, including those made
-    // by a racing writer that has not synced them yet. Do this before publication.
-    this.checkDirectories(true);
-    for (const directory of this.directories) syncDirectory(directory);
-    const destination = path.join(this.directory, frameName(sequence));
-    const temporary = path.join(this.directory, `.pending-${process.pid}-${randomUUID()}`);
-    const fd = fs.openSync(temporary, "wx", 0o600);
+function countStreamFrames(addr: RunJournalAddress): number {
+  if (!checkStreamDirectories(addr, false)) return 0;
+  const entries = fs.readdirSync(addr.directory, { withFileTypes: true })
+    .filter(({ name }) => !PENDING_NAME.test(name))
+    .sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1);
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.name !== frameName(i + 1)) failInfra("JOURNAL_CORRUPT", "Run journal has an invalid filename or a missing frame");
+    if (!entry.isFile()) failInfra("SYMLINK_ESCAPE", `Unsafe run journal frame ${i + 1}`);
+  }
+  return entries.length;
+}
+
+function readStreamFrame(addr: RunJournalAddress, sequence: number): unknown {
+  checkStreamDirectories(addr, false);
+  const filename = path.join(addr.directory, frameName(sequence));
+  const expected = fs.lstatSync(filename);
+  if (!expected.isFile()) failInfra("SYMLINK_ESCAPE", `Unsafe run journal frame ${sequence}`);
+  const fd = fs.openSync(filename, LOOKUP_FLAGS);
+  let contents: string;
+  try {
+    const actual = fs.fstatSync(fd);
+    if (!actual.isFile() || expected.dev !== actual.dev || expected.ino !== actual.ino) {
+      failInfra("SYMLINK_ESCAPE", `Unsafe run journal frame ${sequence}`);
+    }
+    contents = new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(fd));
+  } finally {
+    fs.closeSync(fd);
+  }
+  const endOfHeader = contents.indexOf("\n");
+  const data = contents.slice(endOfHeader + 1);
+  if (endOfHeader !== 67 || contents.slice(0, endOfHeader) !== `v1 ${hash(data)}`) {
+    failInfra("JOURNAL_CORRUPT", `Corrupt run journal frame ${sequence}`);
+  }
+  return JSON.parse(data) as unknown;
+}
+
+function publishStreamFrame(addr: RunJournalAddress, sequence: number, data: string): void {
+  checkStreamDirectories(addr, true);
+  for (const directory of addr.directories) syncDirectory(directory);
+  const destination = path.join(addr.directory, frameName(sequence));
+  const temporary = path.join(addr.directory, `.pending-${process.pid}-${randomUUID()}`);
+  const fd = fs.openSync(temporary, "wx", 0o600);
+  try {
     try {
-      try {
-        fs.writeFileSync(fd, `v1 ${hash(data)}\n${data}`);
-        fs.fsyncSync(fd);
-      } finally {
-        fs.closeSync(fd);
-      }
-      this.checkDirectories(false);
-      try {
-        // Atomic no-replace publication: writers competing for this sequence
-        // cannot overwrite the winner, even from a different process.
-        fs.linkSync(temporary, destination);
-      } catch (error) {
-        if (isErrno(error, "EEXIST")) throw new ConcurrentAppend("Concurrent run journal append; reload and retry", { cause: error });
-        throw error;
-      }
-      try {
-        syncDirectory(this.directory);
-      } catch (error) {
-        // The link may already be visible. Do not remove it: another process
-        // could have used it as a predecessor. Report the ambiguous outcome.
-        failInfra("IO_FAILED", "Run journal publication durability is uncertain; reload before retrying", error);
-      }
-    } finally {
-      // Unpublished staging files are never replayed. Cleanup failures must not
-      // turn a committed append into an apparent failure.
-      try { fs.unlinkSync(temporary); } catch { /* best effort */ }
-    }
-  }
-
-  private checkDirectories(create: boolean): boolean {
-    for (const directory of this.directories) {
-      if (create && directory !== this.workspace) {
-        try { fs.mkdirSync(directory, { mode: 0o700 }); } catch (error) {
-          if (!isErrno(error, "EEXIST")) throw error;
-        }
-      }
-      try { verifyDirectory(directory); } catch (error) {
-        if (!create && directory !== this.workspace && isErrno(error, "ENOENT")) return false;
-        throw error;
-      }
-    }
-    return true;
-  }
-
-  sync(): void {
-    syncDirectory(this.directory);
-  }
-
-  count(): number {
-    if (!this.checkDirectories(false)) return 0;
-    const entries = fs.readdirSync(this.directory, { withFileTypes: true })
-      .filter(({ name }) => !PENDING_NAME.test(name))
-      .sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1);
-    for (let i = 0; i < entries.length; i += 1) {
-      const entry = entries[i]!;
-      if (entry.name !== frameName(i + 1)) failInfra("JOURNAL_CORRUPT", "Run journal has an invalid filename or a missing frame");
-      if (!entry.isFile()) failInfra("SYMLINK_ESCAPE", `Unsafe run journal frame ${i + 1}`);
-    }
-    return entries.length;
-  }
-
-  read(sequence: number): unknown {
-    this.checkDirectories(false);
-    const filename = path.join(this.directory, frameName(sequence));
-    const expected = fs.lstatSync(filename);
-    if (!expected.isFile()) failInfra("SYMLINK_ESCAPE", `Unsafe run journal frame ${sequence}`);
-    const fd = fs.openSync(filename, LOOKUP_FLAGS);
-    let contents: string;
-    try {
-      const actual = fs.fstatSync(fd);
-      if (!actual.isFile() || expected.dev !== actual.dev || expected.ino !== actual.ino) {
-        failInfra("SYMLINK_ESCAPE", `Unsafe run journal frame ${sequence}`);
-      }
-      contents = new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(fd));
+      fs.writeFileSync(fd, `v1 ${hash(data)}\n${data}`);
+      fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
     }
-    const endOfHeader = contents.indexOf("\n");
-    const data = contents.slice(endOfHeader + 1);
-    if (endOfHeader !== 67 || contents.slice(0, endOfHeader) !== `v1 ${hash(data)}`) {
-      failInfra("JOURNAL_CORRUPT", `Corrupt run journal frame ${sequence}`);
+    checkStreamDirectories(addr, false);
+    try {
+      fs.linkSync(temporary, destination);
+    } catch (error) {
+      if (isErrno(error, "EEXIST")) throw new ConcurrentAppend("Concurrent run journal append; reload and retry", { cause: error });
+      throw error;
     }
-    return JSON.parse(data) as unknown;
+    try {
+      syncDirectory(addr.directory);
+    } catch (error) {
+      failInfra("IO_FAILED", "Run journal publication durability is uncertain; reload before retrying", error);
+    }
+  } finally {
+    try { fs.unlinkSync(temporary); } catch { /* best effort */ }
   }
 }
 
-/** One append-only run stream per canonical workspace and root session. */
-export class RunJournal {
-  private readonly workspace: string;
-  private readonly scope: string;
-  private readonly stream: JournalStream;
-  private expectedCount: number | undefined;
+function readValidatedFrame(addr: RunJournalAddress, sequence: number): Frame {
+  const parsed = readStreamFrame(addr, sequence);
+  if (!isFrame(parsed, addr.scope, sequence)) failInfra("JOURNAL_CORRUPT", `Invalid run journal frame ${sequence}`);
+  return parsed;
+}
 
-  constructor(workspaceDir: string, rootId: string) {
-    if (!isNonemptyString(rootId)) throw new Error("A root session ID is required for the run journal");
-    this.workspace = fs.realpathSync.native(workspaceDir);
-    this.scope = hash(JSON.stringify([this.workspace, rootId]));
-    this.stream = new JournalStream(this.workspace, this.scope);
+/** Resolve the canonical, immutable address for a workspace + root session journal. */
+export function openRunJournal(workspaceDir: string, rootId: string): RunJournalAddress {
+  if (!isNonemptyString(rootId)) throw new Error("A root session ID is required for the run journal");
+  const workspace = fs.realpathSync.native(workspaceDir);
+  const scope = hash(JSON.stringify([workspace, rootId]));
+  const wave = path.join(workspace, ".wave");
+  const journals = path.join(wave, ".dsh-workflows");
+  const directory = path.join(journals, scope);
+  return { workspace, scope, directory, directories: [workspace, wave, journals, directory] };
+}
+
+/** Atomic load: returns the latest committed snapshot and its durable sequence token. */
+export function loadRunJournal(addr: RunJournalAddress): LoadedRunJournal {
+  const count = countStreamFrames(addr);
+  if (count === 0) return { record: undefined, sequence: 0 };
+  const { record } = readValidatedFrame(addr, count);
+  syncDirectory(addr.directory);
+  return { record, sequence: count };
+}
+
+/** Direct read projection: latest `limit` events, oldest first; no aggregate mutation. */
+export function readRunJournalEvents(addr: RunJournalAddress, limit: number): readonly RunJournalEvent[] {
+  if (!isNonnegativeInteger(limit)) throw new RangeError("Run journal event limit must be a nonnegative integer");
+  if (limit === 0) return [];
+  const count = countStreamFrames(addr);
+  const events: RunJournalEvent[] = [];
+  for (let sequence = Math.max(1, count - limit + 1); sequence <= count; sequence += 1) {
+    const { record, event } = readValidatedFrame(addr, sequence);
+    events.push({ sequence, runId: record.runId, event });
   }
+  if (count > 0) syncDirectory(addr.directory);
+  return events;
+}
 
-  /** Read the latest committed snapshot, including terminal states. */
-  load(): PersistedRun | undefined {
-    const count = this.stream.count();
-    if (count === 0) {
-      this.expectedCount = 0;
-      return undefined;
+/** Versioned commit: appends the next frame iff durable head matches `expectedSequence`. */
+export function appendRunJournal(
+  addr: RunJournalAddress,
+  expectedSequence: number | undefined,
+  record: PersistedRun,
+  event: object
+): number {
+  const count = countStreamFrames(addr);
+  if (expectedSequence !== undefined && count !== expectedSequence) {
+    failInfra("SLOT_CONFLICT", "Run journal changed since it was loaded; reload before updating.");
+  }
+  const sequence = count + 1;
+  const data = JSON.stringify({ scope: addr.scope, sequence, record, event });
+  const snapshot: unknown = JSON.parse(data);
+  if (!isFrame(snapshot, addr.scope, sequence)) failInfra("JOURNAL_CORRUPT", "Invalid run journal record or event");
+  if (count > 0) {
+    const previous = readValidatedFrame(addr, count).record;
+    if (previous.runId !== snapshot.record.runId && !isTerminal(previous.state)) {
+      failInfra("SLOT_CONFLICT", "A different run is already active for this workspace and root session");
     }
-    const { record } = this.readRunFrame(count);
-    // A different process can see a frame between link and directory fsync.
-    // Ensure that name is durable before a recovered state can be published.
-    this.stream.sync();
-    this.expectedCount = count;
-    return record;
   }
-
-  /** The latest `limit` events, oldest first; snapshots are not returned. */
-  readEvents(limit: number): readonly RunJournalEvent[] {
-    if (!isNonnegativeInteger(limit)) throw new RangeError("Run journal event limit must be a nonnegative integer");
-    if (limit === 0) return [];
-    const count = this.stream.count();
-    const events: RunJournalEvent[] = [];
-    for (let sequence = Math.max(1, count - limit + 1); sequence <= count; sequence += 1) {
-      const { record, event } = this.readRunFrame(sequence);
-      events.push({ sequence, runId: record.runId, event });
-    }
-    if (count > 0) this.stream.sync();
-    return events;
-  }
-
-  /** Throw on conflict or on failure to durably publish; callers must not publish state on error. */
-  append(record: PersistedRun, event: object): void {
-    const count = this.stream.count();
-    if (this.expectedCount !== undefined && count !== this.expectedCount) {
-      failInfra("SLOT_CONFLICT", "Run journal changed since it was loaded; reload before updating.");
-    }
-    const sequence = count + 1;
-    const data = JSON.stringify({ scope: this.scope, sequence, record, event });
-    // Validate the actual JSON representation, not the pre-serialization object.
-    const snapshot: unknown = JSON.parse(data);
-    if (!isFrame(snapshot, this.scope, sequence)) failInfra("JOURNAL_CORRUPT", "Invalid run journal record or event");
-    if (count > 0) {
-      const previous = this.readRunFrame(count).record;
-      if (previous.runId !== snapshot.record.runId && !isTerminal(previous.state)) {
-        failInfra("SLOT_CONFLICT", "A different run is already active for this workspace and root session");
-      }
-    }
-    this.stream.publish(sequence, data);
-    this.expectedCount = sequence;
-  }
-
-  /** Whether the loaded/published state still corresponds to the durable head. */
-  isCurrent(): boolean {
-    return this.expectedCount === this.stream.count();
-  }
-
-  /** Monotonic durable frame sequence for reload-safe UI snapshots. */
-  headSequence(): number {
-    return this.expectedCount ?? 0;
-  }
-
-  private readRunFrame(sequence: number): Frame {
-    const parsed = this.stream.read(sequence);
-    if (!isFrame(parsed, this.scope, sequence)) failInfra("JOURNAL_CORRUPT", `Invalid run journal frame ${sequence}`);
-    return parsed;
-  }
+  publishStreamFrame(addr, sequence, data);
+  return sequence;
 }

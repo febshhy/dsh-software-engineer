@@ -35,7 +35,7 @@ import {
   type ClosingResult,
 } from "./core.pipeline.js";
 import { formatRunGraphFbp } from "./core.graph.js";
-import { RunJournal, type PersistedRun, type RouteBinding, type WorkerAttempt } from "./store.journal.js";
+import { appendRunJournal, loadRunJournal, openRunJournal, readRunJournalEvents, type PersistedRun, type RouteBinding, type WorkerAttempt } from "./store.journal.js";
 import {
   checkedInput,
   currentArtifactIds,
@@ -68,84 +68,94 @@ import {
 import { DEFAULT_GIT_PORT, type GitPort } from "./host.git.js";
 import { resetObservedTraces, verifyGateBehHostChecks } from "./host.trace.js";
 
-export class WorkflowHost {
-  private readonly runs = new Map<string, Map<string, RunCell>>();
+export interface WorkflowHost {
+  access(agent: AgentLike | undefined): RunAccess | undefined;
+  bindRoute(access: RunAccess, requested: RouteBinding): string | undefined;
+  fault(access: RunAccess): string | undefined;
+  isAwaiting(access: RunAccess): boolean;
+  activeAttempt(access: RunAccess, name: unknown): WorkerAttempt | undefined;
+  ownsSlot(access: RunAccess | undefined, target: string): boolean;
+  onStart(info: ChildStart): void;
+  onEnd(info: ChildEnd): void;
+  execute(access: RunAccess, value: unknown, signal: AbortSignal): Promise<Record<string, unknown>>;
+}
 
-  constructor(
-    private readonly ctx: CordisContext,
-    private readonly worktreeStage: WorktreeStage = DEFAULT_WORKTREE_STAGE,
-    private readonly gitPort: GitPort = DEFAULT_GIT_PORT,
-    private readonly preserveDesignCache: boolean = false
-  ) {}
+export function createWorkflowHost(
+  ctx: CordisContext,
+  worktreeStage: WorktreeStage = DEFAULT_WORKTREE_STAGE,
+  gitPort: GitPort = DEFAULT_GIT_PORT,
+  preserveDesignCache = false
+): WorkflowHost {
+  const runs = new Map<string, Map<string, RunCell>>();
 
-  private gitHead(workspace: string): string | null {
-    const root = this.gitPort.realpath(this.gitPort.exec(workspace, "rev-parse", "--show-toplevel").trim());
+  function gitHead(workspace: string): string | null {
+    const root = gitPort.realpath(gitPort.exec(workspace, "rev-parse", "--show-toplevel").trim());
     if (root !== workspace) deny("The workflow must run at the Git worktree root.");
-    const commits = this.gitPort.exec(workspace, "for-each-ref", "--format=%(refname)", "refs/heads/").trim();
+    const commits = gitPort.exec(workspace, "for-each-ref", "--format=%(refname)", "refs/heads/").trim();
     try {
-      return this.gitPort.exec(workspace, "rev-parse", "--verify", "HEAD").trim();
+      return gitPort.exec(workspace, "rev-parse", "--verify", "HEAD").trim();
     } catch (error) {
-      const symbolic = this.gitPort.exec(workspace, "symbolic-ref", "-q", "HEAD").trim();
+      const symbolic = gitPort.exec(workspace, "symbolic-ref", "-q", "HEAD").trim();
       if (symbolic.startsWith("refs/heads/") && !commits.split("\n").includes(symbolic)) return null;
       throw error;
     }
   }
 
-  private assertClean(workspace: string): void {
-    if (this.gitPort.exec(workspace, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none", "-z") !== "") {
+  function assertClean(workspace: string): void {
+    if (gitPort.exec(workspace, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none", "-z") !== "") {
       deny("The Git worktree and index are not clean (including untracked files).");
     }
   }
 
-  private verifyCommit(workspace: string, baseline: string | null): string {
-    const head = this.gitHead(workspace);
+  function verifyCommit(workspace: string, baseline: string | null): string {
+    const head = gitHead(workspace);
     if (head === null || head === baseline) deny("No Git commit was made for this unit.");
-    const parents = this.gitPort.exec(workspace, "show", "-s", "--format=%P", head).trim();
+    const parents = gitPort.exec(workspace, "show", "-s", "--format=%P", head).trim();
     if (parents !== (baseline ?? "")) deny("Expected exactly one non-merge commit on the unit baseline.");
-    this.assertClean(workspace);
+    assertClean(workspace);
     return head;
   }
 
-  private expectIgnored(workspace: string, slot: string): void {
+  function expectIgnored(workspace: string, slot: string): void {
     for (const probe of [".wave/.dsh-workflows/probe", `${slot}/.01.impl`]) {
-      try { this.gitPort.exec(workspace, "check-ignore", "-q", "--", probe); }
+      try { gitPort.exec(workspace, "check-ignore", "-q", "--", probe); }
       catch { deny("Configure Git to ignore .wave/ before starting a workflow (e.g. add '.wave/' to .git/info/exclude or a committed .gitignore)."); }
     }
   }
 
-  private assertOnlyPipelineOutputs(workspace: string): void {
+  function assertOnlyPipelineOutputs(workspace: string): void {
     const allowed = ["benchmarks/", "fitness/", "provness/", "adr/"];
-    const entries = this.gitPort.exec(workspace, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none", "--no-renames", "-z")
+    const entries = gitPort.exec(workspace, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none", "--no-renames", "-z")
       .split("\0").filter(Boolean);
     if (entries.some(entry => !allowed.some(prefix => entry.slice(3).startsWith(prefix)) || /[DU]/.test(entry.slice(0, 2)))) {
       deny("Only generated harness, proof, and ADR files may be dirty at the first pipeline handoff.");
     }
   }
 
-  private assertHostStageAllows(tag: string): void {
-    const denied = checkWorktreeStage(this.worktreeStage, tag);
+  function assertHostStageAllows(tag: string): void {
+    const denied = checkWorktreeStage(worktreeStage, tag);
     if (denied !== null) deny(denied.message);
   }
 
-  access(agent: AgentLike | undefined): RunAccess | undefined {
+  function access(agent: AgentLike | undefined): RunAccess | undefined {
     if (!agent) return undefined;
     let root: AgentLike;
-    const manager = this.ctx.get("subagents");
+    const manager = ctx.get("subagents");
     try { root = manager?.rootOf?.(agent) ?? agent; }
     catch {
-      if (isDelegated(this.ctx, agent)) return undefined;
+      if (isDelegated(ctx, agent)) return undefined;
       root = agent;
     }
-    if (root === agent && isDelegated(this.ctx, agent)) return undefined;
-    const workspace = workspaceOf(this.ctx, root, this.gitPort);
-    const cell = this.cell(root.id, workspace);
-    const record = cell.record;
+    if (root === agent && isDelegated(ctx, agent)) return undefined;
+    const workspace = workspaceOf(ctx, root, gitPort);
+    const runCell = getOrLoadCell(root.id, workspace);
+    const record = runCell.record;
     const attempt = root === agent || record === undefined ? undefined
       : Object.values(record.attempts).find(item => item.sessionId === agent.id);
-    return { root, workspace, cell, isRoot: root === agent, ...(attempt && { attempt }), state: record?.state ?? IDLE };
+    return { root, workspace, cell: runCell, isRoot: root === agent, ...(attempt && { attempt }), state: record?.state ?? IDLE };
   }
 
-  bindRoute(access: RunAccess, requested: RouteBinding): string | undefined {
+  function bindRoute(access: RunAccess, requested: RouteBinding): string | undefined {
     const selection: RouteBinding = {
       provider: requested.provider,
       model: requested.model,
@@ -164,46 +174,46 @@ export class WorkflowHost {
     }
     // Only GetRun is admitted during a fault; let it reload before the first route write.
     if (access.isRoot && access.cell.fault) return undefined;
-    this.publish(access.cell, access.isRoot
+    publish(access.cell, access.isRoot
       ? { ...record, coordinatorRoute: selection }
       : { ...record, attempts: { ...record.attempts, [entry![0]]: { ...entry![1], binding: selection } } },
     { tag: "RouteBound", ...selection });
     return undefined;
   }
 
-  fault(access: RunAccess): string | undefined { return access.cell.fault; }
+  function fault(access: RunAccess): string | undefined { return access.cell.fault; }
 
-  isAwaiting(access: RunAccess): boolean {
+  function isAwaiting(access: RunAccess): boolean {
     return Object.values(access.cell.record?.attempts ?? {}).some(inFlight);
   }
 
-  activeAttempt(access: RunAccess, name: unknown): WorkerAttempt | undefined {
+  function activeAttempt(access: RunAccess, name: unknown): WorkerAttempt | undefined {
     return Object.values(access.cell.record?.attempts ?? {}).reverse().find(attempt =>
       attempt.name === name || (attempt.sessionId !== undefined && attempt.sessionId === name));
   }
 
-  ownsSlot(access: RunAccess | undefined, target: string): boolean {
+  function ownsSlot(access: RunAccess | undefined, target: string): boolean {
     const slot = target.split("/").slice(0, 2).join("/");
     return access?.cell.record?.ownedSlot === slot && access.state.tag !== "Idle";
   }
 
-  onStart(info: ChildStart): void {
+  function onStart(info: ChildStart): void {
     if (!info.local) return;
-    const child = this.ctx.get("agents")?.get(info.id);
+    const child = ctx.get("agents")?.get(info.id);
     if (!child) return;
-    const access = this.access(child);
-    if (!access || access.root.id !== info.parentSessionId || access.isRoot) return;
-    const record = access.cell.record;
-    if (!record || access.cell.fault) return;
-    const manager = this.ctx.get("subagents");
+    const runAccess = access(child);
+    if (!runAccess || runAccess.root.id !== info.parentSessionId || runAccess.isRoot) return;
+    const record = runAccess.cell.record;
+    if (!record || runAccess.cell.fault) return;
+    const manager = ctx.get("subagents");
     let name: string | undefined;
     try { name = manager?.namesOf(child).self; } catch { return; }
     const entry = Object.entries(record.attempts).find(([, a]) => a.status === "reserved" && a.name === name
       && (a.sessionId === undefined || a.sessionId === info.id));
     if (!entry) return;
     const [attemptId, attempt] = entry;
-    access.cell.recovering.delete(attemptId);
-    this.lifecycle(access.cell, {
+    runAccess.cell.recovering.delete(attemptId);
+    lifecycle(runAccess.cell, {
       ...record,
       attempts: {
         ...record.attempts,
@@ -224,8 +234,8 @@ export class WorkflowHost {
     }, { tag: "WorkerStarted", attemptId, nodeId: attempt.nodeId, name: attempt.name });
   }
 
-  onEnd(info: ChildEnd): void {
-    const cells = this.runs.get(info.parentSessionId);
+  function onEnd(info: ChildEnd): void {
+    const cells = runs.get(info.parentSessionId);
     for (const cell of cells?.values() ?? []) {
       const record = cell.record;
       if (!record || cell.fault) continue;
@@ -233,12 +243,12 @@ export class WorkflowHost {
         && (a.activationId === undefined || a.activationId === info.runId));
       if (entry) {
         const closing = parseClosingResult(info.stopReason, info.lastAssistantMessage, entry[1].role);
-        this.settle(cell, record, entry, info.stopReason, closing);
+        settle(cell, record, entry, info.stopReason, closing);
       }
     }
   }
 
-  async execute(access: RunAccess, value: unknown, signal: AbortSignal): Promise<Record<string, unknown>> {
+  async function execute(access: RunAccess, value: unknown, signal: AbortSignal): Promise<Record<string, unknown>> {
     const { cell, workspace } = access;
     if (!access.isRoot) deny("Only the workflow's root coordinator can use workflow_transition.");
     if (!isRecord(value) || typeof value.tag !== "string") deny("Missing workflow transition tag.");
@@ -246,7 +256,9 @@ export class WorkflowHost {
     if (tag === "GetRun") {
       if (cell.fault) {
         try {
-          cell.record = cell.journal.load();
+          const loaded = loadRunJournal(cell.journal);
+          cell.record = loaded.record;
+          cell.sequence = loaded.sequence;
           cell.recovering.clear();
           for (const [id, attempt] of Object.entries(cell.record?.attempts ?? {})) if (inFlight(attempt)) cell.recovering.add(id);
           delete cell.fault;
@@ -255,8 +267,8 @@ export class WorkflowHost {
           deny(cell.fault);
         }
       }
-      await this.reconcile(access, signal);
-      return this.view(cell);
+      await reconcile(access, signal);
+      return view(cell);
     }
     if (cell.fault) deny(cell.fault);
     if (tag === "ReadGraph") {
@@ -264,9 +276,9 @@ export class WorkflowHost {
       if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > 30) deny("Graph limit must be 1–30.");
       const rec = cell.record;
       const fbpGraph = formatRunGraphFbp({ runId: rec?.state.tag === "Idle" ? null : (rec?.runId ?? null), state: rec?.state ?? IDLE, ...(rec?.pipelinePlan ? { pipelinePlan: rec.pipelinePlan } : {}), ...(rec?.handoff ? { handoffFile: rec.handoff.fileName } : {}), attempts: rec?.attempts ?? {}, ...(rec ? { currentPhase: phaseKey(rec) } : {}) });
-      return { ...this.view(cell, false), fbpGraph, events: cell.journal.readEvents(limit) };
+      return { ...view(cell, false), fbpGraph, events: readRunJournalEvents(cell.journal, limit) };
     }
-    this.assertHostStageAllows(tag);
+    assertHostStageAllows(tag);
     const record = cell.record;
     const state = record?.state ?? IDLE;
     const starting = state.tag === "Idle" && (tag === "StartPipeline" || tag === "StartImplUnit" || tag === "StartMigration");
@@ -309,8 +321,8 @@ export class WorkflowHost {
       if (!decision.ok) deny(decision.error.message);
       const invalidSet = new Set(decision.value.invalidatedAttemptIds);
       const attempts = Object.fromEntries(Object.entries(record.attempts).map(([id, a]) => [id, invalidSet.has(id) ? { ...a, invalidated: true } : a]));
-      this.publish(cell, { ...record, attempts, pipelinePlan: decision.value.pipelinePlan }, { tag, nodeId, rejectionAttemptId });
-      return this.view(cell, false);
+      publish(cell, { ...record, attempts, pipelinePlan: decision.value.pipelinePlan }, { tag, nodeId, rejectionAttemptId });
+      return view(cell, false);
     }
     if (tag === "ConfigureBand" || tag === "CompleteBand") {
       if (!record || state.tag !== "Pipeline") deny("Band declarations require an active pipeline.");
@@ -324,16 +336,16 @@ export class WorkflowHost {
         if (!configured.ok) deny(configured.error.message);
         const toPrepare = rawNodes.filter((n): n is Record<string, unknown> => isRecord(n) && n.writeScope !== undefined);
         toPrepare.forEach(n => workerScope(n.writeScope));
-        this.publish(cell, { ...record, pipelinePlan: configured.value }, { tag, band: value.band });
-        if (toPrepare.length > 0) return { ...this.view(cell, false), prepared: toPrepare.map(n => this.prepare(cell, cell.record!, { tag: "PrepareWorker", nodeId: n.nodeId, role: n.role, writeScope: n.writeScope })) };
+        publish(cell, { ...record, pipelinePlan: configured.value }, { tag, band: value.band });
+        if (toPrepare.length > 0) return { ...view(cell, false), prepared: toPrepare.map(n => prepare(cell, cell.record!, { tag: "PrepareWorker", nodeId: n.nodeId, role: n.role, writeScope: n.writeScope })) };
       } else {
         const band = value.band as BandName;
         const completed = completeBandDecision(plan, state.wave, band, record.attempts, phaseKey(record), record.pipelineRevision ?? 0);
         if (!completed.ok) deny(completed.error.message);
         if (band === "REVIEW") verifyReusedArtifacts(workspace, record);
-        this.publish(cell, { ...record, pipelinePlan: completed.value }, { tag, band });
+        publish(cell, { ...record, pipelinePlan: completed.value }, { tag, band });
       }
-      return this.view(cell, false);
+      return view(cell, false);
     }
     if (state.tag === "Pipeline" && ["AdvanceWave", "EnterWaitingSignOff", "StartImplUnit"].includes(tag)) {
       const waveCheck = checkWaveComplete(record?.pipelinePlan, state.wave);
@@ -341,11 +353,11 @@ export class WorkflowHost {
     }
     if (tag === "PrepareWorker" || tag === "PrepareRepair") {
       if (!record) deny("No active run.");
-      return this.prepare(cell, record, value);
+      return prepare(cell, record, value);
     }
     if (tag === "CancelWorker" || tag === "RecordWorkerResult" || tag === "RecordGatePass" || tag === "RecordGateFail") {
       if (!record) deny("No active run.");
-      return this.recordResult(cell, record, value);
+      return recordResult(cell, record, value);
     }
     if (["RegisterWorkerScope", "UnregisterWorkerScope", "RegisterGateAttempt", "RecordPipelineFail"].includes(tag)) {
       deny("This is an internal transition. Use a worker attempt or result action.");
@@ -367,7 +379,7 @@ export class WorkflowHost {
       if (state.tag === "Pipeline" && state.wave !== 4) deny("Pipeline implementation may start only after W4.");
       const { plan, fileName, digest } = inspectHandoff(cell, slot, value.fileName);
       const previous = next.handoff;
-      const nextFile = plan.metadata.sequence < 99 && this.gitPort.entryExists(path.join(workspace, slot, `.${String(plan.metadata.sequence + 1).padStart(2, "0")}.impl`));
+      const nextFile = plan.metadata.sequence < 99 && gitPort.entryExists(path.join(workspace, slot, `.${String(plan.metadata.sequence + 1).padStart(2, "0")}.impl`));
       const step = resolveImplUnitStep({
         previousHandoff: previous,
         stateTag: state.tag,
@@ -382,12 +394,12 @@ export class WorkflowHost {
       if (!step.ok) deny(step.error.message);
       const { unitIndex, continuation } = step.value;
       const unit = plan.units[unitIndex]!;
-      const baselineHead = this.gitHead(workspace);
-      if (starting) this.expectIgnored(workspace, slot);
+      const baselineHead = gitHead(workspace);
+      if (starting) expectIgnored(workspace, slot);
       if (!previous) {
-        this.assertOnlyPipelineOutputs(workspace);
+        assertOnlyPipelineOutputs(workspace);
       } else {
-        this.assertClean(workspace);
+        assertClean(workspace);
       }
       input = checkedInput({
         tag,
@@ -408,34 +420,34 @@ export class WorkflowHost {
       input = checkedInput(value);
       switch (input.tag) {
         case "StartPipeline":
-          this.gitHead(workspace);
-          this.expectIgnored(workspace, input.slotDir);
-          this.assertClean(workspace);
+          gitHead(workspace);
+          expectIgnored(workspace, input.slotDir);
+          assertClean(workspace);
           next = { ...next, ownedSlot: input.slotDir };
           event = { tag, slotDir: input.slotDir };
           break;
         case "StartMigration": {
-          const migrationBaselineHead = this.gitHead(workspace);
-          this.expectIgnored(workspace, input.slotDir);
-          this.assertClean(workspace);
+          const migrationBaselineHead = gitHead(workspace);
+          expectIgnored(workspace, input.slotDir);
+          assertClean(workspace);
           next = { ...next, ownedSlot: input.slotDir, migrationBaselineHead };
           event = { tag, slotDir: input.slotDir };
           break;
         }
         case "SkipCleanUnit": {
-          if (!next.handoff || this.gitHead(workspace) !== next.handoff.baselineHead) deny("A no-op may not change HEAD.");
+          if (!next.handoff || gitHead(workspace) !== next.handoff.baselineHead) deny("A no-op may not change HEAD.");
           if (!implementationReady(next, true)) deny("Finish current revision code, repairs and test workers before proving a clean unit.");
           if (Object.values(next.attempts).some(a => a.phaseKey === phaseKey(next) && VALID_GATES.has(a.role))) {
             deny("Decide a clean skip before starting gates; it cannot override a gate round.");
           }
-          this.assertClean(workspace);
+          assertClean(workspace);
           event = { tag, unitId: input.unitId };
           break;
         }
         case "RecordCommit": {
           const baseline = state.tag === "Migration" ? next.migrationBaselineHead : next.handoff?.baselineHead;
           if (baseline === undefined) deny("No Git baseline is recorded for this commit.");
-          const commitSha = this.verifyCommit(workspace, baseline);
+          const commitSha = verifyCommit(workspace, baseline);
           event = { tag, unitId: state.tag === "Impl" ? state.activeUnit : "migration", commitSha };
           break;
         }
@@ -464,42 +476,44 @@ export class WorkflowHost {
         case "CleanupCompleted": {
           if (!next.ownedSlot) deny("No owned slot to clean up.");
           const slotPath = path.join(workspace, next.ownedSlot);
-          if (this.preserveDesignCache && state.tag === "Impl" && !this.gitPort.entryExists(slotPath)) {
+          if (preserveDesignCache && state.tag === "Impl" && !gitPort.entryExists(slotPath)) {
             deny("Design cache preservation requires the original slot to remain.");
           }
-          const target = cleanupTarget(next.ownedSlot, this.preserveDesignCache);
-          if (this.gitPort.entryExists(path.join(workspace, target))) deny(`Remove only '${target}' before recording cleanup.`);
+          const target = cleanupTarget(next.ownedSlot, preserveDesignCache);
+          if (gitPort.entryExists(path.join(workspace, target))) deny(`Remove only '${target}' before recording cleanup.`);
           break;
         }
       }
     }
-    const stepped = transition(state, input, { worktreeStage: this.worktreeStage });
+    const stepped = transition(state, input, { worktreeStage: worktreeStage });
     next = { ...next, state: stepped.state };
     for (const fx of stepped.effects) {
-      if (fx.tag === "ClaimSlot") this.expectIgnored(workspace, fx.slotDir);
+      if (fx.tag === "ClaimSlot") expectIgnored(workspace, fx.slotDir);
     }
-    this.publish(cell, next, event);
-    this.dispatchPostEffects(stepped.effects);
-    return this.view(cell, false);
+    publish(cell, next, event);
+    dispatchPostEffects(stepped.effects);
+    return view(cell, false);
   }
 
-  private cell(rootId: string, workspace: string): RunCell {
-    const existingPaths = this.runs.get(rootId);
+  function getOrLoadCell(rootId: string, workspace: string): RunCell {
+    const existingPaths = runs.get(rootId);
     if (existingPaths?.has(workspace)) return existingPaths.get(workspace)!;
-    if (!existingPaths) evictIdleRuns(this.runs);
+    if (!existingPaths) evictIdleRuns(runs);
     const paths = existingPaths ?? new Map<string, RunCell>();
-    this.runs.set(rootId, paths);
-    const journal = new RunJournal(workspace, rootId);
-    const cell: RunCell = { rootId, journal, workspace, record: undefined, recovering: new Set() };
+    runs.set(rootId, paths);
+    const journal = openRunJournal(workspace, rootId);
+    const cell: RunCell = { rootId, journal, workspace, sequence: undefined, record: undefined, recovering: new Set() };
     try {
-      cell.record = journal.load();
+      const loaded = loadRunJournal(journal);
+      cell.record = loaded.record;
+      cell.sequence = loaded.sequence;
       for (const [id, attempt] of Object.entries(cell.record?.attempts ?? {})) if (inFlight(attempt)) cell.recovering.add(id);
     } catch (error) { cell.fault = `Cannot load workflow journal: ${errorText(error)}`; }
     paths.set(workspace, cell);
     return cell;
   }
 
-  private prepare(cell: RunCell, record: PersistedRun, value: Record<string, unknown>): Record<string, unknown> {
+  function prepare(cell: RunCell, record: PersistedRun, value: Record<string, unknown>): Record<string, unknown> {
     let state = record.state;
     if (!scopeState(state)) deny("The run is not accepting workers.");
     if (state.tag === "Impl" && state.unitOutcome.tag !== "Active") deny("The unit is already terminal.");
@@ -553,10 +567,10 @@ export class WorkflowHost {
     if (Object.values(record.attempts).some(a => a.nodeId === nodeId && inFlight(a))) deny("A worker is already outstanding for that node.");
     const attemptId = crypto.randomUUID();
     const name = warm && previous ? previous.name : `w-${nodeId.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 12)}-${attemptId.replace(/-/g, "").slice(0, 16)}`;
-    state = transition(state, { tag: "RegisterWorkerScope", sessionId: name as SessionId, role, writeScope: scope }, { worktreeStage: this.worktreeStage }).state;
+    state = transition(state, { tag: "RegisterWorkerScope", sessionId: name as SessionId, role, writeScope: scope }, { worktreeStage: worktreeStage }).state;
     if (VALID_GATES.has(role)) {
       if (state.tag !== "Impl" && state.tag !== "Migration") deny("Gates are not allowed in this phase.");
-      state = transition(state, checkedInput({ tag: "RegisterGateAttempt", gate: role, attemptId, unitId: value.unitId, epoch: value.epoch }), { worktreeStage: this.worktreeStage }).state;
+      state = transition(state, checkedInput({ tag: "RegisterGateAttempt", gate: role, attemptId, unitId: value.unitId, epoch: value.epoch }), { worktreeStage: worktreeStage }).state;
     }
     const codeRevision = (record.codeRevision ?? 0) + (state.tag === "Impl" && (role === "Ui.code" || role.startsWith("Ui.repair.")) ? 1 : 0);
     const parsedNodeId = parseNodeId(nodeId);
@@ -579,7 +593,7 @@ export class WorkflowHost {
         attempts = { ...attempts, [priorId]: historic };
       }
     }
-    this.publish(cell, { ...record, state, attempts, codeRevision }, {
+    publish(cell, { ...record, state, attempts, codeRevision }, {
       tag: String(value.tag), attemptId, nodeId, name, role,
       ...(priorId ? { resumedFrom: priorId } : {}),
       ...(VALID_GATES.has(role) ? { unitId: value.unitId, epoch: value.epoch } : {}),
@@ -587,7 +601,7 @@ export class WorkflowHost {
     return { attemptId, nodeId, name, role };
   }
 
-  private recordResult(cell: RunCell, record: PersistedRun, value: Record<string, unknown>): Record<string, unknown> {
+  function recordResult(cell: RunCell, record: PersistedRun, value: Record<string, unknown>): Record<string, unknown> {
     const attemptId = textField(value.attemptId, "attemptId");
     const attempt = Object.hasOwn(record.attempts, attemptId) && record.attempts[attemptId];
     if (!attempt || attempt.phaseKey !== phaseKey(record)) deny("Worker attempt is not part of the active phase.");
@@ -598,7 +612,7 @@ export class WorkflowHost {
     if (value.tag === "CancelWorker") {
       if (attempt.status !== "reserved") deny("Only a reservation that has not started can be cancelled.");
       const reason = textField(value.reason, "reason");
-      if (scopeState(state)) state = transition(state, { tag: "UnregisterWorkerScope", sessionId: attempt.name as SessionId }, { worktreeStage: this.worktreeStage }).state;
+      if (scopeState(state)) state = transition(state, { tag: "UnregisterWorkerScope", sessionId: attempt.name as SessionId }, { worktreeStage: worktreeStage }).state;
       if (state.tag === "Impl" && (attempt.role === "Ui.code" || attempt.role.startsWith("Ui.repair."))
         && attempt.codeRevision === codeRevision && (codeRevision ?? 0) > 0) {
         codeRevision = codeRevision! - 1;
@@ -625,7 +639,7 @@ export class WorkflowHost {
           const reason = textField(value.reason, "reason");
           const prefix = `${attempt.role}:`;
           failSig = reason.startsWith(prefix) ? reason : `${prefix}${reason}`;
-          if (state.tag === "Pipeline") state = transition(state, { tag: "RecordPipelineFail", errorSig: failSig }, { worktreeStage: this.worktreeStage }).state;
+          if (state.tag === "Pipeline") state = transition(state, { tag: "RecordPipelineFail", errorSig: failSig }, { worktreeStage: worktreeStage }).state;
           event.reason = reason;
         }
         updated = { ...attempt, result: status, ...(failSig ? { errorSig: failSig } : {}), ...(artifactDigest ? { artifactDigest } : {}) };
@@ -640,16 +654,16 @@ export class WorkflowHost {
           const check = verifyGateBehHostChecks(cell.workspace, inspectHandoff(cell, record.ownedSlot, record.handoff.fileName).plan.units.find(u => u.id === activeUnit));
           if (!check.ok) deny(check.error);
         }
-        state = transition(state, input, { worktreeStage: this.worktreeStage }).state;
+        state = transition(state, input, { worktreeStage: worktreeStage }).state;
         updated = { ...attempt, result: input.tag === "RecordGatePass" ? "done" : "failed", ...(input.tag === "RecordGateFail" ? { errorSig: input.errorSig } : {}) };
         Object.assign(event, { unitId: input.unitId, gate: input.gate, epoch: input.epoch, ...(input.tag === "RecordGateFail" ? { reason: input.errorSig } : {}) });
       }
     }
-    this.publish(cell, { ...record, state, ...(codeRevision !== undefined ? { codeRevision } : {}), attempts: { ...record.attempts, [attemptId]: updated } }, event);
-    return this.view(cell, false);
+    publish(cell, { ...record, state, ...(codeRevision !== undefined ? { codeRevision } : {}), attempts: { ...record.attempts, [attemptId]: updated } }, event);
+    return view(cell, false);
   }
 
-  private settle(cell: RunCell, record: PersistedRun, [attemptId, attempt]: [string, WorkerAttempt], outcome: string, closing: ClosingResult): void {
+  function settle(cell: RunCell, record: PersistedRun, [attemptId, attempt]: [string, WorkerAttempt], outcome: string, closing: ClosingResult): void {
     let state = record.state;
     if (scopeState(state)) state = transition(state, { tag: "UnregisterWorkerScope", sessionId: attempt.name as SessionId }).state;
     cell.recovering.delete(attemptId);
@@ -671,7 +685,7 @@ export class WorkflowHost {
       ...(closing.outputFile ? { outputFile: closing.outputFile } : {}),
       ...(closing.summary ? { summary: closing.summary } : {}),
     };
-    this.lifecycle(cell, { ...record, state, attempts: { ...record.attempts, [attemptId]: next } }, {
+    lifecycle(cell, { ...record, state, attempts: { ...record.attempts, [attemptId]: next } }, {
       tag: "WorkerSettled",
       attemptId,
       nodeId: attempt.nodeId,
@@ -681,7 +695,7 @@ export class WorkflowHost {
     });
   }
 
-  private awaitWithSignal(job: Promise<void>, signal: AbortSignal): Promise<void> {
+  function awaitWithSignal(job: Promise<void>, signal: AbortSignal): Promise<void> {
     if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Aborted"));
     return new Promise<void>((resolve, reject) => {
       const onAbort = () => reject(signal.reason ?? new Error("Aborted"));
@@ -693,14 +707,14 @@ export class WorkflowHost {
     });
   }
 
-  private async reconcile(access: RunAccess, signal: AbortSignal): Promise<void> {
+  async function reconcile(access: RunAccess, signal: AbortSignal): Promise<void> {
     const { cell } = access;
     if (cell.reconciling) {
-      await this.awaitWithSignal(cell.reconciling, signal);
+      await awaitWithSignal(cell.reconciling, signal);
       return;
     }
     const before = cell.record;
-    const manager = this.ctx.get("subagents");
+    const manager = ctx.get("subagents");
     const hasRunning = Object.values(before?.attempts ?? {}).some(a => a.status === "running");
     if (!before || !manager?.listDescendants || (cell.recovering.size === 0 && !hasRunning)) return;
     // Decouple shared reconcile job from Caller A's signal and bound liveness with a timeout.
@@ -714,31 +728,31 @@ export class WorkflowHost {
         const child = descendants.find(row => row.kind === "child" && row.parentId === access.root.id
           && (attempt.sessionId ? row.id === attempt.sessionId : row.name === attempt.name));
         if (cell.recovering.has(attemptId) && child?.activity === "running" && attempt.status === "reserved") {
-          this.publish(cell, { ...current, attempts: { ...current.attempts, [attemptId]: { ...attempt, status: "running", sessionId: child.id as SessionId } } },
+          publish(cell, { ...current, attempts: { ...current.attempts, [attemptId]: { ...attempt, status: "running", sessionId: child.id as SessionId } } },
             { tag: "WorkerRecovered", attemptId, nodeId: attempt.nodeId, name: attempt.name });
         } else if (attempt.status === "running" && child?.activity !== "running") {
-          this.settle(cell, current, [attemptId, attempt], "no-verified-settlement", { verdict: "FAIL" });
+          settle(cell, current, [attemptId, attempt], "no-verified-settlement", { verdict: "FAIL" });
         }
       }
     })();
     cell.reconciling = job;
     job.finally(() => { if (cell.reconciling === job) delete cell.reconciling; }).catch(() => {});
-    await this.awaitWithSignal(job, signal);
+    await awaitWithSignal(job, signal);
   }
 
-  private publish(cell: RunCell, record: PersistedRun, event: object): void {
-    try { cell.journal.append(record, event); }
+  function publish(cell: RunCell, record: PersistedRun, event: object): void {
+    try { cell.sequence = appendRunJournal(cell.journal, cell.sequence, record, event); }
     catch (error) {
       cell.fault = `Workflow journal write failed; reload before retrying: ${errorText(error)}`;
       throw error;
     }
     cell.record = record;
     if (record.state.tag === "Idle") delete cell.readPlan;
-    if (this.ctx.emit) {
+    if (ctx.emit) {
       try {
-        this.ctx.emit("workflow/snapshot-updated", {
+        ctx.emit("workflow/snapshot-updated", {
           sessionId: cell.rootId,
-          snapshot: buildUiSnapshot(cell, this.worktreeStage, cell.journal.headSequence()),
+          snapshot: buildUiSnapshot(cell, worktreeStage, cell.sequence ?? 0),
         });
       } catch {
         // Read-only UI observers must never interfere with host transitions.
@@ -746,12 +760,12 @@ export class WorkflowHost {
     }
   }
 
-  private lifecycle(cell: RunCell, record: PersistedRun, event: object): void {
-    try { this.publish(cell, record, event); }
+  function lifecycle(cell: RunCell, record: PersistedRun, event: object): void {
+    try { publish(cell, record, event); }
     catch (error) { cell.fault = `Cannot record worker lifecycle: ${errorText(error)}`; }
   }
 
-  private dispatchPostEffects(effects: readonly PluginEffect[]): void {
+  function dispatchPostEffects(effects: readonly PluginEffect[]): void {
     for (const effect of effects) {
       switch (effect.tag) {
         case "ClaimSlot":
@@ -765,7 +779,9 @@ export class WorkflowHost {
     }
   }
 
-  private view(cell: RunCell, includeAttempts = true): Record<string, unknown> {
-    return buildRunView(cell, this.worktreeStage, includeAttempts);
+  function view(cell: RunCell, includeAttempts = true): Record<string, unknown> {
+    return buildRunView(cell, worktreeStage, includeAttempts);
   }
+
+  return { access, bindRoute, fault, isAwaiting, activeAttempt, ownsSlot, onStart, onEnd, execute };
 }
