@@ -103,7 +103,7 @@ function literal(token: string | undefined): string | null {
     );
 }
 
-function jsImport(t: string[], i: number): string | null {
+function jsImport(t: readonly string[], i: number): string | null {
   const keyword = t[i];
   if (keyword !== "export" && keyword !== "import" && keyword !== "require") return null;
   if (t[i - 1] === ".") return null;
@@ -125,13 +125,16 @@ function jsImport(t: string[], i: number): string | null {
   return t[j] === "from" ? literal(t[j + 1]) : null;
 }
 
-export function* importSpecifiers(language: Language, source: string): Generator<string> {
-  const t = tokens(source, language);
-  for (let i = 0; i < t.length; i++) {
-    if (language === "js") {
+const languageImportTraits: Readonly<Record<Language, (t: readonly string[]) => Generator<string>>> = {
+  *js(t) {
+    for (let i = 0; i < t.length; i++) {
       const spec = jsImport(t, i);
       if (spec) yield spec;
-    } else if (language === "go" && t[i] === "import") {
+    }
+  },
+  *go(t) {
+    for (let i = 0; i < t.length; i++) {
+      if (t[i] !== "import") continue;
       const group = t[i + 1] === "(";
       if (group) i++;
       while (++i < t.length && t[i] !== ")") {
@@ -141,7 +144,11 @@ export function* importSpecifiers(language: Language, source: string): Generator
           if (!group) break;
         }
       }
-    } else if (language === "py" && (t[i] === "from" || t[i] === "import")) {
+    }
+  },
+  *py(t) {
+    for (let i = 0; i < t.length; i++) {
+      if (t[i] !== "from" && t[i] !== "import") continue;
       const from = t[i] === "from";
       do {
         let name = "";
@@ -163,7 +170,11 @@ export function* importSpecifiers(language: Language, source: string): Generator
         if (t[i + 1] !== ",") break;
         i++;
       } while (i < t.length);
-    } else if (language === "rs" && t[i] === "use") {
+    }
+  },
+  *rs(t) {
+    for (let i = 0; i < t.length; i++) {
+      if (t[i] !== "use") continue;
       const prefix: string[] = [];
       let name = "";
       while (++i < t.length) {
@@ -180,5 +191,9 @@ export function* importSpecifiers(language: Language, source: string): Generator
         else name += token;
       }
     }
-  }
+  },
+};
+
+export function* importSpecifiers(language: Language, source: string): Generator<string> {
+  yield* languageImportTraits[language](tokens(source, language));
 }

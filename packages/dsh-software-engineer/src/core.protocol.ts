@@ -64,13 +64,17 @@ function protocolAnnotations(label: string): { text: string; flags: ProtocolFlag
     const annotation = text.slice(start + 1, -1);
     if (/\)|->|→/.test(annotation)) break;
     const groupNotes: string[] = [];
+    const FLAG_TRAITS: Readonly<Record<string, ProtocolFlag>> = {
+      Fact: "fact",
+      duplicate: "duplicate",
+      "S unchanged": "unchanged",
+      "Fx = []": "noFx",
+    };
     for (const part of annotation.split(",")) {
       const token = part.trim().replace(/\s+/g, " ");
       if (!token) continue;
-      if (token === "Fact") flags.add("fact");
-      else if (token === "duplicate") flags.add("duplicate");
-      else if (token === "S unchanged") flags.add("unchanged");
-      else if (token === "Fx = []") flags.add("noFx");
+      const flag = Object.hasOwn(FLAG_TRAITS, token) ? FLAG_TRAITS[token] : undefined;
+      if (flag) flags.add(flag);
       else groupNotes.push(token);
     }
     if (groupNotes.length > 0) annotations.unshift(...groupNotes);
