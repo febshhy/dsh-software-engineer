@@ -286,7 +286,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
     }
 
     if (node.raw) {
-      const nodeKindTraits: Readonly<Record<string, () => void>> = {
+      const nodeKindTraits: Readonly<Partial<Record<ProtocolAstNode["kind"], () => void>>> = {
         State: () => {
           if (isKnownName(node.body)) {
             const detail = ensureState(machine, node.body);
@@ -368,7 +368,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
           steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: "sub", ...flagProp });
         },
       };
-      const kindTrait = Object.hasOwn(nodeKindTraits, node.kind) ? nodeKindTraits[node.kind] : undefined;
+      const kindTrait = nodeKindTraits[node.kind];
       if (kindTrait) {
         kindTrait();
       } else if (isPlainState(node) && node.children.some((ch) => !ch.node && isPlainState(ch))) {

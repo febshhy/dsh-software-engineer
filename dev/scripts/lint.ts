@@ -473,6 +473,26 @@ for (const file of allFiles) {
           }
         }
       }
+      if (
+        ts.isIfStatement(node) &&
+        !(node.parent && ts.isIfStatement(node.parent) && node.parent.elseStatement === node)
+      ) {
+        let branches = 1;
+        let cur: ts.Statement | undefined = node.elseStatement;
+        while (cur && ts.isIfStatement(cur)) {
+          branches += 1;
+          cur = cur.elseStatement;
+        }
+        if (branches >= 4) {
+          reportNode(
+            rel,
+            sf,
+            node.getStart(sf),
+            "no-if-else-dispatch-chain",
+            `Long ${branches}-branch if/else-if chain is forbidden in production src/; use a declarative handler map or matchTag() dictionary dispatch.`
+          );
+        }
+      }
       if (ts.isInterfaceDeclaration(node) || ts.isClassDeclaration(node)) {
         const members = node.members;
         const readMethods: string[] = [];
