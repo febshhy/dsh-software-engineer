@@ -3,10 +3,11 @@ import {
   parseSnapshot,
   type UiHandoffSummary,
   type UiHandoffUnit,
+  type UiWaveTask,
   type WorkflowUiSnapshot,
 } from "./core.js";
 import { parseGateObserveMetrics, type PrecomputedGraphLayout } from "./extract.js";
-import { precomputeProtocolLayouts } from "./indexer.elk.js";
+import { clearElkLayoutCache, precomputeProtocolLayouts } from "./indexer.elk.js";
 import {
   hydrateSnapshotFromJournalReadOnly,
   indexSlotArtifactsReadOnly,
@@ -41,46 +42,78 @@ export const name = "dsh-software-engineer-ui";
 
 
 const INDEX_CACHE_TTL_MS = 2_000;
-
+const HYDRATION_CACHE_TTL_MS = 2_000;
+const TASKS_CACHE_TTL_MS = 2_000;
 const MAX_OBSERVER_CACHE_ENTRIES = 256;
 
-function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max = MAX_OBSERVER_CACHE_ENTRIES): void {
-  if (!map.has(key) && map.size >= max) map.delete(map.keys().next().value!);
+function getLru<K, V>(map: Map<K, V>, key: K): V | undefined {
+  const val = map.get(key);
+  if (val === undefined) return undefined;
+  map.delete(key);
+  map.set(key, val);
+  return val;
+}
+
+function setLru<K, V>(map: Map<K, V>, key: K, value: V, max = MAX_OBSERVER_CACHE_ENTRIES): void {
+  if (map.has(key)) map.delete(key);
+  else if (map.size >= max) map.delete(map.keys().next().value!);
   map.set(key, value);
 }
 
 export function apply(ctx: HostCordisContext): void {
+  let alive = true;
   const latestBySession = new Map<string, WorkflowUiSnapshot>();
   const lastRewindAtBySession = new Map<string, number>();
   const listenersBySession = new Map<string, Set<(snapshot: WorkflowUiSnapshot) => void>>();
   const indexCache = new Map<string, { at: number; result: SlotIndexResult }>();
+  const hydrationCache = new Map<string, { at: number; snapshot: WorkflowUiSnapshot | null }>();
+  const workspaceTasksCache = new Map<string, { at: number; tasks: readonly UiWaveTask[] }>();
   const elkCache = new Map<string, Readonly<Record<string, PrecomputedGraphLayout>>>();
   const elkPending = new Set<string>();
   const lastGoodHandoff = new Map<string, { units: readonly UiHandoffUnit[]; summary?: UiHandoffSummary }>();
 
   const warmElkLayouts = (cacheKey: string, protocols: readonly { readonly sourcePath: string; readonly label: string; readonly text: string }[]): Readonly<Record<string, PrecomputedGraphLayout>> | undefined => {
-    const cached = elkCache.get(cacheKey);
+    const cached = getLru(elkCache, cacheKey);
     if (cached) return cached;
-    if (protocols.length === 0 || elkPending.has(cacheKey)) return undefined;
+    if (!alive || protocols.length === 0 || elkPending.has(cacheKey)) return undefined;
     elkPending.add(cacheKey);
     void precomputeProtocolLayouts(protocols)
       .then((layouts) => {
-        if (Object.keys(layouts).length > 0) setBounded(elkCache, cacheKey, layouts, 64);
+        if (alive && Object.keys(layouts).length > 0) setLru(elkCache, cacheKey, layouts, 64);
       })
       .finally(() => { elkPending.delete(cacheKey); });
     return undefined;
   };
 
+  const getCachedWorkspaceTasks = (workspace: string): readonly UiWaveTask[] => {
+    const now = Date.now();
+    const cached = getLru(workspaceTasksCache, workspace);
+    if (cached && now - cached.at < TASKS_CACHE_TTL_MS) return cached.tasks;
+    const tasks = indexWorkspaceTasksReadOnly(workspace);
+    setLru(workspaceTasksCache, workspace, { at: now, tasks }, 64);
+    return tasks;
+  };
+
+  const getCachedHydration = (workspace: string, sessionId: string): WorkflowUiSnapshot | null => {
+    const key = `${workspace}\0${sessionId}`;
+    const now = Date.now();
+    const cached = getLru(hydrationCache, key);
+    if (cached && now - cached.at < HYDRATION_CACHE_TTL_MS) return cached.snapshot;
+    const snapshot = hydrateSnapshotFromJournalReadOnly(workspace, sessionId);
+    setLru(hydrationCache, key, { at: now, snapshot });
+    return snapshot;
+  };
+
   const getCachedSlotIndex = (workspace: string, slotDir: string, handoffFile?: string): SlotIndexResult => {
     const key = `${workspace}\0${slotDir}\0${handoffFile ?? ""}`;
     const now = Date.now();
-    const cached = indexCache.get(key);
+    const cached = getLru(indexCache, key);
     if (cached && now - cached.at < INDEX_CACHE_TTL_MS) return cached.result;
     const fresh = indexSlotArtifactsReadOnly(workspace, slotDir, handoffFile);
     if (fresh.handoffUnits.length > 0) {
-      setBounded(lastGoodHandoff, key, { units: fresh.handoffUnits, ...(fresh.handoffSummary ? { summary: fresh.handoffSummary } : {}) });
+      setLru(lastGoodHandoff, key, { units: fresh.handoffUnits, ...(fresh.handoffSummary ? { summary: fresh.handoffSummary } : {}) });
     }
-    const fallback = fresh.handoffUnits.length === 0 ? lastGoodHandoff.get(key) : undefined;
+    const fallback = fresh.handoffUnits.length === 0 ? getLru(lastGoodHandoff, key) : undefined;
     const result: SlotIndexResult = fallback
       ? {
           ...fresh,
@@ -88,17 +121,17 @@ export function apply(ctx: HostCordisContext): void {
           ...(fallback.summary ? { handoffSummary: fallback.summary } : {}),
         }
       : fresh;
-    setBounded(indexCache, key, { at: now, result });
+    setLru(indexCache, key, { at: now, result });
     return result;
   };
 
   const service: WorkflowUiObserverService = {
     readOnly: true,
     getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null {
-      const base = latestBySession.get(sessionId) ?? (workspace ? hydrateSnapshotFromJournalReadOnly(workspace, sessionId) : null);
+      const base = getLru(latestBySession, sessionId) ?? (workspace ? getCachedHydration(workspace, sessionId) : null);
       if (!base) {
         if (!workspace) return null;
-        const tasks = indexWorkspaceTasksReadOnly(workspace);
+        const tasks = getCachedWorkspaceTasks(workspace);
         return tasks.length > 0 ? { ...idleSnapshot(), tasks } : null;
       }
       const rewindAt = base.lastSignOffRewindAtMs ?? lastRewindAtBySession.get(sessionId);
@@ -109,7 +142,7 @@ export function apply(ctx: HostCordisContext): void {
       const withMetrics: WorkflowUiSnapshot = liveMetrics && liveMetrics.length > 0 ? { ...snap, gateMetrics: liveMetrics } : snap;
       if (!workspace) return withMetrics;
       const tasks = withMetrics.stateTag === "Idle" && (!withMetrics.tasks || withMetrics.tasks.length === 0)
-        ? indexWorkspaceTasksReadOnly(workspace)
+        ? getCachedWorkspaceTasks(workspace)
         : withMetrics.tasks;
       if (!withMetrics.slotDir) {
         return tasks && tasks.length > 0 ? { ...withMetrics, tasks } : withMetrics;
@@ -173,29 +206,44 @@ export function apply(ctx: HostCordisContext): void {
       if (!parsed.ok) return;
       const prev = latestBySession.get(record.sessionId);
       if (prev && prev.runId === parsed.value.runId && parsed.value.sequence <= prev.sequence) return;
-      if (parsed.value.stateTag === "Idle" || (prev && prev.runId !== parsed.value.runId)) {
+      const sessionSuffix = `\0${record.sessionId}`;
+      for (const key of hydrationCache.keys()) if (key.endsWith(sessionSuffix)) hydrationCache.delete(key);
+      const runReset = parsed.value.stateTag === "Idle" || (prev && prev.runId !== parsed.value.runId);
+      if (runReset) {
         lastRewindAtBySession.delete(record.sessionId);
+        workspaceTasksCache.clear();
       } else if (prev?.stateTag === "WaitingSignOff" && parsed.value.stateTag === "Pipeline") {
-        setBounded(lastRewindAtBySession, record.sessionId, Date.now());
+        setLru(lastRewindAtBySession, record.sessionId, Date.now());
       }
-      if (parsed.value.slotDir && (prev?.stateTag !== parsed.value.stateTag || prev?.handoffFile !== parsed.value.handoffFile)) {
-        const needle = `\0${parsed.value.slotDir}\0`;
+      const slotDir = parsed.value.slotDir ?? prev?.slotDir;
+      if (slotDir && (runReset || prev?.stateTag !== parsed.value.stateTag || prev?.handoffFile !== parsed.value.handoffFile)) {
+        const needle = `\0${slotDir}\0`;
         for (const key of indexCache.keys()) if (key.includes(needle)) indexCache.delete(key);
+        for (const key of elkCache.keys()) if (key.includes(needle)) elkCache.delete(key);
+        if (runReset) {
+          for (const key of lastGoodHandoff.keys()) if (key.includes(needle)) lastGoodHandoff.delete(key);
+        }
       }
       const rewindAt = parsed.value.lastSignOffRewindAtMs ?? lastRewindAtBySession.get(record.sessionId);
       const nextSnap: WorkflowUiSnapshot = rewindAt !== undefined && parsed.value.lastSignOffRewindAtMs === undefined
         ? { ...parsed.value, lastSignOffRewindAtMs: rewindAt }
         : parsed.value;
-      setBounded(latestBySession, record.sessionId, nextSnap);
+      setLru(latestBySession, record.sessionId, nextSnap);
       for (const fn of listenersBySession.get(record.sessionId) ?? []) fn(nextSnap);
     });
     return () => {
+      alive = false;
       off();
       latestBySession.clear();
       lastRewindAtBySession.clear();
       listenersBySession.clear();
       indexCache.clear();
+      hydrationCache.clear();
+      workspaceTasksCache.clear();
+      elkCache.clear();
+      elkPending.clear();
       lastGoodHandoff.clear();
+      clearElkLayoutCache();
     };
   });
 }

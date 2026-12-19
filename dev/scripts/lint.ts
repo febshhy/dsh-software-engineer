@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
@@ -271,22 +272,41 @@ if (fs.existsSync(cssPath)) {
   }
 }
 
-// Disallow .js/.mjs/.cjs source files in workspace source/dev/package trees (TypeScript-first)
-for (const rootDir of ["dev", "packages"]) {
-  const stack = [path.join(ROOT, rootDir)];
+// Ban .mjs/.cjs everywhere (including dist/) and ban .js outside build outputs (dist/, dist-test/)
+{
+  const stack = [ROOT];
   while (stack.length > 0) {
     const dir = stack.pop();
     if (!dir || !fs.existsSync(dir)) continue;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === "node_modules" || entry.name === "dist") continue;
+      if (entry.name === "node_modules" || entry.name === ".git") continue;
       const full = path.join(dir, entry.name);
+      const rel = path.relative(ROOT, full).replace(/\\/g, "/");
+      const inDist = rel === "dist" || rel === "dist-test" || rel.startsWith("dist/") || rel.startsWith("dist-test/") || rel.includes("/dist/");
       if (entry.isDirectory()) {
         stack.push(full);
-      } else if (/\.(?:js|mjs|cjs)$/.test(entry.name)) {
-        report(path.relative(ROOT, full).replace(/\\/g, "/"), 1, 1, "ts-first-class", "Use .ts instead of .js/.mjs/.cjs for workspace source, scripts, and tests.");
+      } else if (/\.(?:mjs|cjs)$/.test(entry.name)) {
+        report(rel, 1, 1, "no-mjs-cjs", ".mjs and .cjs files are strictly banned; use .ts.");
+      } else if (!inDist && entry.name.endsWith(".js")) {
+        report(rel, 1, 1, "ts-first-class", "Use .ts instead of .js for workspace source, scripts, and tests.");
       }
     }
   }
+}
+
+// Ban any git-tracked build outputs (dist/, dist-test/, packages/*/dist/)
+try {
+  const tracked = execFileSync("git", ["ls-files", "--", "dist", "dist-test", "packages/*/dist"], {
+    cwd: ROOT,
+    encoding: "utf8",
+  }).trim();
+  if (tracked) {
+    for (const file of tracked.split(/\r?\n/).filter(Boolean)) {
+      report(file, 1, 1, "no-tracked-dist", "Build artifacts (dist/, dist-test/) must never be committed to git.");
+    }
+  }
+} catch {
+  // Ignore when running outside a git worktree (e.g. extracted tarball)
 }
 
 if (violations.length > 0) {
