@@ -311,12 +311,14 @@ export function createWorkflowHost(
     }
   }
 
-  async function execute(access: RunAccess, value: unknown, signal: AbortSignal): Promise<Record<string, unknown>> {
-    const { cell, workspace } = access;
-    if (!access.isRoot) deny("Only the workflow's root coordinator can use workflow_transition.");
-    if (!isRecord(value) || typeof value.tag !== "string") deny("Missing workflow transition tag.");
-    const { tag } = value;
-    if (tag === "GetRun") {
+  const queryTraits: Readonly<
+    Record<
+      string,
+      (access: RunAccess, value: Record<string, unknown>, signal: AbortSignal) => Promise<Record<string, unknown>>
+    >
+  > = {
+    GetRun: async (access, _value, signal) => {
+      const { cell } = access;
       if (cell.fault) {
         try {
           const loaded = loadRunJournal(cell.journal);
@@ -333,9 +335,10 @@ export function createWorkflowHost(
       }
       await reconcile(access, signal);
       return view(cell);
-    }
-    if (cell.fault) deny(cell.fault);
-    if (tag === "ReadGraph") {
+    },
+    ReadGraph: async (access, value) => {
+      const { cell } = access;
+      if (cell.fault) deny(cell.fault);
       const limit = value.limit ?? 12;
       if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > 30)
         deny("Graph limit must be 1–30.");
@@ -349,7 +352,17 @@ export function createWorkflowHost(
         ...(rec ? { currentPhase: phaseKey(rec) } : {}),
       });
       return { ...view(cell, false), fbpGraph, events: readRunJournalEvents(cell.journal, limit) };
-    }
+    },
+  };
+
+  async function execute(access: RunAccess, value: unknown, signal: AbortSignal): Promise<Record<string, unknown>> {
+    const { cell, workspace } = access;
+    if (!access.isRoot) deny("Only the workflow's root coordinator can use workflow_transition.");
+    if (!isRecord(value) || typeof value.tag !== "string") deny("Missing workflow transition tag.");
+    const { tag } = value;
+    const queryTrait = Object.hasOwn(queryTraits, tag) ? queryTraits[tag] : undefined;
+    if (queryTrait) return queryTrait(access, value, signal);
+    if (cell.fault) deny(cell.fault);
     assertHostStageAllows(tag);
     const record = cell.record;
     const state = record?.state ?? IDLE;

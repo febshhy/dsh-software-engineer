@@ -497,9 +497,45 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       return true;
     }
 
+    type DiagramToolbarCtx = {
+      readonly btn: HTMLElement;
+      readonly frame: HTMLElement;
+      readonly wrap: HTMLElement;
+      readonly svg: SVGSVGElement;
+      readonly current: number;
+      readonly applyZoom: (z: number) => void;
+    };
+    const diagramToolbarTraits: Readonly<Record<string, (ctx: DiagramToolbarCtx) => void>> = {
+      "zoom-in": ({ current, applyZoom }) => applyZoom(current * 1.2),
+      "zoom-out": ({ current, applyZoom }) => applyZoom(current / 1.2),
+      "zoom-fit": ({ svg, wrap, current, applyZoom }) => {
+        const baseW = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
+        const availW = Math.max(180, wrap.clientWidth - 20);
+        const fit = Math.min(1, availW / baseW);
+        applyZoom(Math.abs(current - fit) < 0.04 ? 1 : fit);
+      },
+      expand: ({ frame }) => {
+        frame.classList.toggle("diagramFrameExpanded");
+      },
+      "copy-svg": ({ btn, svg }) => {
+        void navigator.clipboard
+          ?.writeText(svg.outerHTML)
+          .then(() => {
+            const prev = btn.textContent;
+            btn.textContent = "✓";
+            const timer = setTimeout(() => {
+              btn.textContent = prev;
+            }, 1200);
+            btn.dataset.copyTimer = String(timer);
+          })
+          .catch(() => undefined);
+      },
+    };
+
     function handleDiagramToolbarAction(btn: HTMLElement): boolean {
       const action = btn.dataset.diagramAction;
-      if (!action) return false;
+      const trait = action ? diagramToolbarTraits[action] : undefined;
+      if (!trait) return false;
       const frame = btn.closest<HTMLElement>("[data-diagram-frame]");
       const wrap = frame?.querySelector<HTMLElement>(".protocolSvgWrap");
       const svg = wrap?.querySelector<SVGSVGElement>("svg");
@@ -512,29 +548,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         svg.style.width = `${Math.round(baseW * clamped)}px`;
         svg.style.height = `${Math.round(baseH * clamped)}px`;
       };
-      const current = Number(frame.dataset.zoom) || 1;
-      if (action === "zoom-in") applyZoom(current * 1.2);
-      else if (action === "zoom-out") applyZoom(current / 1.2);
-      else if (action === "zoom-fit") {
-        const baseW = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
-        const availW = Math.max(180, wrap.clientWidth - 20);
-        const fit = Math.min(1, availW / baseW);
-        applyZoom(Math.abs(current - fit) < 0.04 ? 1 : fit);
-      } else if (action === "expand") {
-        frame.classList.toggle("diagramFrameExpanded");
-      } else if (action === "copy-svg") {
-        void navigator.clipboard
-          ?.writeText(svg.outerHTML)
-          .then(() => {
-            const prev = btn.textContent;
-            btn.textContent = "✓";
-            const timer = setTimeout(() => {
-              btn.textContent = prev;
-            }, 1200);
-            btn.dataset.copyTimer = String(timer);
-          })
-          .catch(() => undefined);
-      }
+      trait({ btn, frame, wrap, svg, current: Number(frame.dataset.zoom) || 1, applyZoom });
       return true;
     }
 
