@@ -68,6 +68,14 @@ function createPackedConsumerEnv(): PackedConsumerEnv {
   assert.ok(fs.existsSync(tgzPath), `packed tarball ${packMeta.filename} must exist`);
 
   execFileSync("tar", ["-xzf", tgzPath, "-C", pkgRoot, "--strip-components=1"], { stdio: "pipe" });
+  // Stage declared runtime dependencies from local node_modules to mirror `npm install` offline.
+  const packedPkg = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8")) as { dependencies?: Record<string, string> };
+  for (const dep of Object.keys(packedPkg.dependencies ?? {})) {
+    const src = path.join(REPO_ROOT, "node_modules", dep);
+    const dst = path.join(consumerDir, "node_modules", dep);
+    assert.ok(fs.existsSync(src), `declared runtime dependency '${dep}' must exist in repo node_modules`);
+    fs.symlinkSync(src, dst, "dir");
+  }
   return {
     consumerDir,
     pkgRoot,
@@ -181,8 +189,10 @@ test("Smoke S1: real npm pack tarball passes hygiene/size budgets, consumer expo
       execFileSync(process.execPath, ["--check", abs], { stdio: "pipe" });
     }
 
-    // Verify every compiled Node runtime JS file under packages/*/dist/src/ imports only node:* or existing relative files
+    // Verify every compiled Node runtime JS file under packages/*/dist/src/ imports only node:*,
+    // existing relative files, or explicitly declared zero-transitive-dep UI host dependencies.
     const importRe = /(?:^|\n)\s*(?:import|export)\s+(?:[^"']*?\s+from\s+)?["']([^"']+)["']/g;
+    const allowedUiHostDeps = new Set(["marked", "elkjs"]);
     for (const pkgName of ["dsh-software-engineer", "dsh-software-engineer-ui"]) {
       const distSrc = path.join(stagedRoot, "packages", pkgName, "dist/src");
       const files = listJsRecursive(distSrc);
@@ -200,7 +210,8 @@ test("Smoke S1: real npm pack tarball passes hygiene/size budgets, consumer expo
             );
             continue;
           }
-          assert.fail(`${path.relative(stagedRoot, file)}: unexpected non-Node runtime import "${spec}" in zero-dep bundle`);
+          if (pkgName === "dsh-software-engineer-ui" && allowedUiHostDeps.has(spec)) continue;
+          assert.fail(`${path.relative(stagedRoot, file)}: unexpected non-Node runtime import "${spec}"`);
         }
       }
     }

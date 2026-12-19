@@ -62,5 +62,9 @@
     "dsh-plugin",
     "cordis"
   ],
-  "private": true
+  "private": true,
+  "dependencies": {
+    "elkjs": "^0.12.2",
+    "marked": "^18.4.2"
+  }
 }

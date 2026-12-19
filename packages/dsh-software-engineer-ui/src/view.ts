@@ -327,7 +327,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
             return aMatch - bMatch;
           })
         : snap.protocols;
-      parts.push(renderProtocolVisualizer(orderedProtocols, message, prefix, snap.observedTraces));
+      parts.push(renderProtocolVisualizer(orderedProtocols, message, prefix, snap.observedTraces, snap.precomputedLayouts));
     }
     const traceHtml = renderTraceabilityDiagram(snap, message, prefix);
     if (traceHtml) parts.push(traceHtml);

@@ -5,7 +5,7 @@ import path from 'node:path';
 // A dependency-free linker for these deliberately import-free browser modules.
 // Keep Node-only observer/transport code out of the browser artifact.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const modules = await Promise.all(['context', 'markdown.ast', 'extract', 'core', 'viewmodel', 'messages', 'layout', 'protocol.syntax', 'protocol', 'context.render', 'graph', 'diagrams', 'view', 'client', 'browser'].map(async (name) => {
+const modules = await Promise.all(['context', 'extract', 'core', 'viewmodel', 'messages', 'layout', 'protocol.syntax', 'protocol', 'context.render', 'graph', 'diagrams', 'view', 'client', 'browser'].map(async (name) => {
   const source = await readFile(path.join(root, `dist/src/${name}.js`), 'utf8');
   return source
     .replace(/^import[\s\S]*?from\s+["'][^"']+["'];\s*/gm, '')

@@ -17,7 +17,8 @@ import { renderContextMachines } from '../src/context.render.js';
 import { lexProtocolLine, parseMessageProtocol, renderProtocolVisualizer } from '../src/protocol.js';
 import { computeSugiyamaLayout } from '../src/layout.js';
 import { parseGateObserveMetrics } from '../src/extract.js';
-import { findMdSection, lexMarkdown, parseMarkdownAst, sectionTables } from '../src/markdown.ast.js';
+import { lexMarkedSections } from '../src/indexer.markdown.js';
+import { computeElkGraphLayout, precomputeProtocolLayouts } from '../src/indexer.elk.js';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { BASE_SNAPSHOT as snapshot, createDeferred as createDeferredVoid, type Deferred as DeferredVoid } from './controller.harness.js';
@@ -1954,7 +1955,7 @@ test('Wave 0..5 extractors populate traceability, architecture, insights, critic
   }
 });
 
-test('Zero-dep Markdown lexer/parser/AST ignores fenced fake headings/tables and Protocol AST preserves flags, queries, and Fx keys', () => {
+test('Host marked GFM lexer, ELK orthogonal pre-layout, and Protocol AST preserve flags, queries, and Fx keys', async () => {
   const md = [
     '# System Overview',
     '```markdown',
@@ -1968,19 +1969,27 @@ test('Zero-dep Markdown lexer/parser/AST ignores fenced fake headings/tables and
     '| --- | --- |',
     '| alpha | beta |',
   ].join('\n');
-  const tokens = lexMarkdown(md);
-  assert.ok(tokens.some((t) => t.kind === 'fence' && t.lang === 'markdown'));
-  const mdAst = parseMarkdownAst(md);
-  assert.equal(findMdSection(mdAst, /Fake Heading/), undefined, 'fenced headings must not become AST sections');
-  const realSec = findMdSection(mdAst, /Real Table/);
-  assert.ok(realSec);
-  assert.deepEqual(sectionTables(realSec), [['alpha', 'beta']]);
+  const { sections } = lexMarkedSections(md);
+  assert.equal(sections.some((s) => /Fake Heading/.test(s.heading)), false, 'fenced headings must not become sections');
+  assert.equal(sections.some((s) => /Real Table/.test(s.heading)), true);
 
-  const parsed = parseMessageProtocol(
-    '[Orders.Order] In: Pay (duplicate)\n  → Draft -> Paid (Fx = [])\n  → Fx(charge): ChargeCard\n[Orders.Order] Query: Status -> read.fake -> OrderView'
-  );
+  const traceText = '[Orders.Order] In: Pay (duplicate)\n  → Draft -> Paid (Fx = [])\n  → Fx(charge): ChargeCard\n[Orders.Order] Query: Status -> read.fake -> OrderView';
+  const parsed = parseMessageProtocol(traceText);
   assert.ok(parsed.ast && parsed.ast.roots.length === 2);
   assert.equal(parsed.steps.some((s) => s.kind === 'query'), true);
   assert.deepEqual(parsed.subsystems[0]?.transitions[0]?.flags, ['noFx']);
   assert.equal(parsed.subsystems[0]?.transitions[0]?.output, 'Fx(charge): ChargeCard');
+
+  const elkLayout = await computeElkGraphLayout(['Draft', 'Pending', 'Paid'], [{ from: 0, to: 1 }, { from: 1, to: 2 }, { from: 0, to: 2 }], 'state');
+  assert.ok(elkLayout && elkLayout.engine === 'elk');
+  assert.equal(elkLayout.nodes.length, 3);
+  assert.equal(elkLayout.edges.length, 3);
+
+  const precomputed = await precomputeProtocolLayouts([{ sourcePath: '.wave/demo/.01.impl', label: 'Expected test · U1 · pay', text: traceText }]);
+  assert.ok(precomputed['Orders.Order state diagram']);
+  const msg = (k: keyof typeof VIEW_MESSAGES.en, v?: Readonly<Record<string, string | number>>) =>
+    VIEW_MESSAGES.en[k].replace(/\{(\w+)\}/g, (_, n: string) => String(v?.[n] ?? ''));
+  const html = renderProtocolVisualizer([{ sourcePath: '.wave/demo/.01.impl', label: 'Expected test · U1 · pay', text: traceText }], msg, 'elk-test', undefined, precomputed);
+  assert.match(html, /data-layout-engine="elk"/);
+  assert.match(html, />ELK</);
 });

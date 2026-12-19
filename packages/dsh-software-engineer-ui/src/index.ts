@@ -5,7 +5,8 @@ import {
   type UiHandoffUnit,
   type WorkflowUiSnapshot,
 } from "./core.js";
-import { parseGateObserveMetrics } from "./extract.js";
+import { parseGateObserveMetrics, type PrecomputedGraphLayout } from "./extract.js";
+import { precomputeProtocolLayouts } from "./indexer.elk.js";
 import {
   hydrateSnapshotFromJournalReadOnly,
   indexSlotArtifactsReadOnly,
@@ -53,7 +54,22 @@ export function apply(ctx: HostCordisContext): void {
   const lastRewindAtBySession = new Map<string, number>();
   const listenersBySession = new Map<string, Set<(snapshot: WorkflowUiSnapshot) => void>>();
   const indexCache = new Map<string, { at: number; result: SlotIndexResult }>();
+  const elkCache = new Map<string, Readonly<Record<string, PrecomputedGraphLayout>>>();
+  const elkPending = new Set<string>();
   const lastGoodHandoff = new Map<string, { units: readonly UiHandoffUnit[]; summary?: UiHandoffSummary }>();
+
+  const warmElkLayouts = (cacheKey: string, protocols: readonly { readonly sourcePath: string; readonly label: string; readonly text: string }[]): Readonly<Record<string, PrecomputedGraphLayout>> | undefined => {
+    const cached = elkCache.get(cacheKey);
+    if (cached) return cached;
+    if (protocols.length === 0 || elkPending.has(cacheKey)) return undefined;
+    elkPending.add(cacheKey);
+    void precomputeProtocolLayouts(protocols)
+      .then((layouts) => {
+        if (Object.keys(layouts).length > 0) setBounded(elkCache, cacheKey, layouts, 64);
+      })
+      .finally(() => { elkPending.delete(cacheKey); });
+    return undefined;
+  };
 
   const getCachedSlotIndex = (workspace: string, slotDir: string, handoffFile?: string): SlotIndexResult => {
     const key = `${workspace}\0${slotDir}\0${handoffFile ?? ""}`;
@@ -111,12 +127,15 @@ export function apply(ctx: HostCordisContext): void {
         return tasks && tasks.length > 0 ? { ...withMetrics, tasks } : withMetrics;
       }
       const indexed = getCachedSlotIndex(workspace, withMetrics.slotDir, withMetrics.handoffFile);
+      const mergedProtocols = withMetrics.protocols && withMetrics.protocols.length > 0 ? withMetrics.protocols : indexed.protocols;
+      const elkKey = `${workspace}\0${withMetrics.slotDir}\0${mergedProtocols.map((p) => `${p.sourcePath}:${p.label}:${p.text.length}`).join("|")}`;
+      const precomputedLayouts = withMetrics.precomputedLayouts ?? warmElkLayouts(elkKey, mergedProtocols);
       return {
         ...withMetrics,
         artifacts: withMetrics.artifacts.length > 0 ? withMetrics.artifacts : indexed.artifacts,
         handoffUnits: withMetrics.handoffUnits.length > 0 ? withMetrics.handoffUnits : indexed.handoffUnits,
         ...(withMetrics.handoffSummary ? {} : indexed.handoffSummary ? { handoffSummary: indexed.handoffSummary } : {}),
-        ...(withMetrics.protocols && withMetrics.protocols.length > 0 ? {} : indexed.protocols.length > 0 ? { protocols: indexed.protocols } : {}),
+        ...(mergedProtocols.length > 0 ? { protocols: mergedProtocols } : {}),
         ...(withMetrics.invariants && withMetrics.invariants.length > 0 ? {} : indexed.invariants.length > 0 ? { invariants: indexed.invariants } : {}),
         ...(withMetrics.adrs && withMetrics.adrs.length > 0 ? {} : indexed.adrs.length > 0 ? { adrs: indexed.adrs } : {}),
         ...(withMetrics.contextSummary ? {} : indexed.contextSummary ? { contextSummary: indexed.contextSummary } : {}),
@@ -126,6 +145,7 @@ export function apply(ctx: HostCordisContext): void {
         ...(withMetrics.surfaces && withMetrics.surfaces.length > 0 ? {} : indexed.surfaces && indexed.surfaces.length > 0 ? { surfaces: indexed.surfaces } : {}),
         ...(withMetrics.review ? {} : indexed.review ? { review: indexed.review } : {}),
         ...(withMetrics.observedTraces && withMetrics.observedTraces.length > 0 ? {} : indexed.observedTraces && indexed.observedTraces.length > 0 ? { observedTraces: indexed.observedTraces } : {}),
+        ...(precomputedLayouts ? { precomputedLayouts } : {}),
         ...(tasks && tasks.length > 0 ? { tasks } : {}),
       };
     },

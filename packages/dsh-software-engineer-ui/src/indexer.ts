@@ -17,18 +17,20 @@ import {
   type WorkflowUiSnapshot,
 } from "./core.js";
 import {
-  parseAdrMetadata,
-  parseArchitectureMarkdown,
   parseContextDocument,
   parseGateObserveMetrics,
+  type UiObservedTrace,
+  type UiSurfaceDigest,
+} from "./extract.js";
+import {
+  extractProtocolBlocksFromMarkdown,
+  parseAdrMetadata,
+  parseArchitectureMarkdown,
   parseOverviewMarkdown,
   parseResearchDocs,
   parseReviewMarkdown,
   parseSurfaceMarkdown,
-  type UiObservedTrace,
-  type UiSurfaceDigest,
-} from "./extract.js";
-import { parseMarkdownAst } from "./markdown.ast.js";
+} from "./indexer.markdown.js";
 
 const MAX_HANDOFF_READ_BYTES = 131_072;
 const MAX_JOURNAL_FRAME_BYTES = 524_288;
@@ -252,30 +254,8 @@ function extractSlotDigestsReadOnly(rootReal: string, slotFull: string): UiSnaps
 
 const MAX_PROTOCOL_FILE_BYTES = 65_536;
 const MAX_PROTOCOL_BLOCKS = 8;
-const MAX_PROTOCOL_BLOCK_CHARS = 4_000;
 const MAX_CONTEXT_READ_BYTES = 8_192;
 const MAX_WAVE_TASKS = 24;
-
-function extractProtocolBlocksFromMarkdown(sourcePath: string, label: string, content: string): UiProtocolBlock[] {
-  const blocks: UiProtocolBlock[] = [];
-  const ast = parseMarkdownAst(content);
-  let idx = 0;
-  for (const blk of ast.blocks) {
-    if (blk.kind !== "codeFence") continue;
-    if (blk.lang && blk.lang !== "text" && blk.lang !== "txt" && blk.lang !== "protocol") continue;
-    const body = blk.body;
-    if (!body || body.length > MAX_PROTOCOL_BLOCK_CHARS) continue;
-    if (!/\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\]/.test(body)) continue;
-    if (!/(?:->|→)/.test(body)) continue;
-    idx += 1;
-    const modeMatch = blk.leadingLine?.match(/^(?:\*\*)?(Production|Tests)(?:\*\*)?\s*:?$/i);
-    const mode = modeMatch?.[1] ? ` (${modeMatch[1]})` : "";
-    const blockLabel = blk.heading ? `${label} · ${blk.heading}${mode}` : idx === 1 ? `${label}${mode}` : `${label}${mode} #${idx}`;
-    blocks.push({ sourcePath, label: blockLabel, text: body });
-    if (blocks.length >= MAX_PROTOCOL_BLOCKS) break;
-  }
-  return blocks;
-}
 
 function extractSlotProtocolsReadOnly(rootReal: string, slotFull: string, slotDir: string): readonly UiProtocolBlock[] {
   const designsDir = path.join(slotFull, "designs");

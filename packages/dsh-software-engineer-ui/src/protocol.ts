@@ -6,6 +6,7 @@ import {
   type ProtocolFlag,
 } from "./protocol.syntax.js";
 import type { UiObservedTrace, UiProtocolBlock } from "./core.js";
+import type { PrecomputedGraphLayout } from "./extract.js";
 import {
   arrowHeadPoints,
   computeSugiyamaLayout,
@@ -15,6 +16,7 @@ import {
   placeEdgeLabel,
   renderEdgeLabelPill,
   round1,
+  roundedOrthogonalPath,
   smoothPolylinePath,
   textWidth,
   wrapDiagramFrame,
@@ -251,9 +253,32 @@ function renderDirectedGraphSvg(
   mode: "state" | "relation",
   initialState?: string,
   extraMeta?: string,
+  precomputed?: PrecomputedGraphLayout,
 ): string {
   if (!labels.length) return "";
-  const { nodes, edges, clusters, outNonSelf } = computeSugiyamaLayout(labels, transitions, mode);
+  const baseLayout = computeSugiyamaLayout(labels, transitions, mode);
+  const useElk = Boolean(precomputed && precomputed.nodes.length === labels.length);
+  const nodes = useElk
+    ? baseLayout.nodes.map((nd, i) => ({
+        ...nd,
+        x: precomputed!.nodes[i]!.x,
+        y: precomputed!.nodes[i]!.y,
+        w: precomputed!.nodes[i]!.w,
+        h: precomputed!.nodes[i]!.h,
+      }))
+    : baseLayout.nodes;
+  const edges = baseLayout.edges;
+  const clusters = useElk && precomputed?.clusters?.length
+    ? precomputed.clusters.map((c) => ({ ...c, tone: domainToneClass(c.name) }))
+    : baseLayout.clusters;
+  const outNonSelf = baseLayout.outNonSelf;
+  const elkRoutes = new Map<string, readonly { readonly x: number; readonly y: number }[]>();
+  if (useElk && precomputed) {
+    for (const r of precomputed.edges) {
+      const k = `${r.from}:${r.to}`;
+      if (!elkRoutes.has(k) && r.points.length >= 2) elkRoutes.set(k, r.points);
+    }
+  }
 
   const pairGroups = new Map<string, number[]>();
   edges.forEach((edge, idx) => {
@@ -299,6 +324,32 @@ function renderDirectedGraphSvg(
         maxX = Math.max(maxX, mid.x + hw);
       }
       edgeSpecs.push({ edge, d, head, candidates: [{ x: mid.x, y: mid.y - 8 }] });
+      return;
+    }
+
+    const elkPts = useElk ? elkRoutes.get(`${edge.from}:${edge.to}`) : undefined;
+    if (elkPts && elkPts.length >= 2) {
+      const d = roundedOrthogonalPath(elkPts, 6);
+      const prev = elkPts[elkPts.length - 2]!;
+      const last = elkPts[elkPts.length - 1]!;
+      const head = arrowHeadPoints(last.x, last.y, prev.x, prev.y);
+      let bestMid = { x: (elkPts[0]!.x + last.x) / 2, y: (elkPts[0]!.y + last.y) / 2 };
+      let bestLen = -1;
+      for (let i = 0; i < elkPts.length - 1; i++) {
+        const a = elkPts[i]!, b = elkPts[i + 1]!;
+        const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+        if (segLen > bestLen) {
+          bestLen = segLen;
+          bestMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        }
+      }
+      for (const p of elkPts) {
+        minX = Math.min(minX, p.x - 10);
+        maxX = Math.max(maxX, p.x + 10);
+        minY = Math.min(minY, p.y - 14);
+        maxY = Math.max(maxY, p.y + 14);
+      }
+      edgeSpecs.push({ edge, d, head, candidates: [bestMid] });
       return;
     }
 
@@ -384,11 +435,14 @@ function renderDirectedGraphSvg(
   const width = Math.ceil(maxX - minX + padX * 2), height = Math.ceil(maxY - minY + padY * 2);
 
   const translatePath = (d: string): string =>
-    d.replace(/([MLC])\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)(?:\s*,\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?))?/g,
+    d.replace(/([MLCQ])\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)(?:(?:\s*,\s*|\s+)(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)(?:(?:\s*,\s*|\s+)(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?))?)?/g,
       (_, cmd: string, a: string, b: string, c?: string, e?: string, f?: string, g?: string) => {
         const p1 = `${round1(Number(a) + shiftX)} ${round1(Number(b) + shiftY)}`;
         if (cmd === "C" && c !== undefined && e !== undefined && f !== undefined && g !== undefined) {
           return `C ${p1}, ${round1(Number(c) + shiftX)} ${round1(Number(e) + shiftY)}, ${round1(Number(f) + shiftX)} ${round1(Number(g) + shiftY)}`;
+        }
+        if (cmd === "Q" && c !== undefined && e !== undefined) {
+          return `Q ${p1} ${round1(Number(c) + shiftX)} ${round1(Number(e) + shiftY)}`;
         }
         return `${cmd} ${p1}`;
       });
@@ -470,12 +524,13 @@ function renderDirectedGraphSvg(
     return `<g class="protocolSvgNode${stateCls}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(nd.label)}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="${round1(nd.h / 2)}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 24)}</text></g>`;
   });
 
-  const svg = `<svg class="protocolSvg" data-interactive-graph viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${clusterMarkup}${paths.join("")}${initMarkers.join("")}${nodeMarkup.join("")}<g class="protocolSvgNode">${edgeLabels.join("")}</g></svg>`;
-  return wrapDiagramFrame(title, `svg:${title}`, svg, extraMeta);
+  const meta = [useElk ? "ELK" : "", extraMeta ?? ""].filter(Boolean).join(" · ") || undefined;
+  const svg = `<svg class="protocolSvg" data-interactive-graph${useElk ? ' data-layout-engine="elk"' : ""} viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${clusterMarkup}${paths.join("")}${initMarkers.join("")}${nodeMarkup.join("")}<g class="protocolSvgNode">${edgeLabels.join("")}</g></svg>`;
+  return wrapDiagramFrame(title, `svg:${title}`, svg, meta);
 }
 
-export function renderStateDiagramSvg(sub: ParsedSubsystem, title = `${sub.name} state diagram`, extraMeta?: string): string {
-  return renderDirectedGraphSvg(sub.states, sub.transitions, title, "state", sub.initialState, extraMeta);
+export function renderStateDiagramSvg(sub: ParsedSubsystem, title = `${sub.name} state diagram`, extraMeta?: string, precomputed?: PrecomputedGraphLayout): string {
+  return renderDirectedGraphSvg(sub.states, sub.transitions, title, "state", sub.initialState, extraMeta, precomputed);
 }
 
 function renderRelationGraphSvg(name: string, transitions: readonly ProtocolTransition[]): string {
@@ -639,9 +694,9 @@ export function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[
   return graph(domains, domainLinks) + graph(objects, links) + `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="sequence:${key}">${escapeHtml(title)}</summary>${wrapDiagramFrame(title, `seq:${key}`, seqSvg, `${laneNames.length} lanes · ${stepNum} calls`)}</details>`;
 }
 
-function renderSubsystemCard(sub: ParsedSubsystem, key: string, observedMeta?: string): string {
+function renderSubsystemCard(sub: ParsedSubsystem, key: string, observedMeta?: string, precomputed?: PrecomputedGraphLayout): string {
   const errorsHtml = sub.errors.length > 0 ? `<div class="protocolErrors">${sub.errors.map((e) => `<span class="badge badgeDanger">Err: ${escapeHtml(e)}</span>`).join("")}</div>` : "";
-  return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="machine:${key}:${escapeHtml(sub.name)}">${escapeHtml(sub.name)}</summary>${renderStateDiagramSvg(sub, `${sub.name} state diagram`, observedMeta)}${errorsHtml}</details>`;
+  return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="machine:${key}:${escapeHtml(sub.name)}">${escapeHtml(sub.name)}</summary>${renderStateDiagramSvg(sub, `${sub.name} state diagram`, observedMeta, precomputed)}${errorsHtml}</details>`;
 }
 
 function renderProtocolStep(step: ProtocolStep): string {
@@ -656,6 +711,7 @@ export function renderProtocolVisualizer(
   msg: MsgFn,
   prefix: string,
   observedTraces?: readonly UiObservedTrace[],
+  precomputedLayouts?: Readonly<Record<string, PrecomputedGraphLayout>>,
 ): string {
   if (protocols.length === 0) return "";
   const observedByFlow = new Map<string, ParsedProtocol>();
@@ -681,7 +737,7 @@ export function renderProtocolVisualizer(
     const transitionCount = overlay.subsystems.reduce((sum, s) => sum + s.transitions.length, 0);
     const machines = overlay.subsystems.filter((s) => s.states.length || s.errors.length);
     const machinesHtml = machines.length > 0
-      ? `<div class="protocolMachines">${machines.map((sub) => renderSubsystemCard(sub, key, observedMeta)).join("")}</div>`
+      ? `<div class="protocolMachines">${machines.map((sub) => renderSubsystemCard(sub, key, observedMeta, precomputedLayouts?.[`${sub.name} state diagram`])).join("")}</div>`
       : "";
     const flowHtml = parsed.steps.length > 0
       ? `<details><summary data-focus-key="trace:${key}">${escapeHtml(msg("protocolTrace"))}</summary><ul class="protocolFlow">${parsed.steps.map(renderProtocolStep).join("")}</ul></details>`

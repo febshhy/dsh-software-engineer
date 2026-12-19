@@ -88,5 +88,9 @@
   "publishConfig": {
     "access": "public",
     "provenance": true
+  },
+  "dependencies": {
+    "elkjs": "^0.12.2",
+    "marked": "^18.4.2"
   }
 }
