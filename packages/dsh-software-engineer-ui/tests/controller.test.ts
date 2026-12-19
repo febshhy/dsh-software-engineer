@@ -14,7 +14,8 @@ import type { UiViewModel } from '../src/viewmodel.js';
 import { hydrateSnapshotFromJournalReadOnly, indexSlotArtifactsReadOnly, indexWorkspaceTasksReadOnly } from '../src/index.js';
 import type { WorkflowUiObserverService } from '../src/index.js';
 import { renderContextMachines } from '../src/context.render.js';
-import { lexProtocolLine, parseMessageProtocol, renderProtocolVisualizer } from '../src/protocol.js';
+import { parseMessageProtocol, renderProtocolVisualizer } from '../src/protocol.js';
+import { parseProtocolLine } from '../src/protocol.syntax.js';
 import { computeSugiyamaLayout } from '../src/layout.js';
 import { parseGateObserveMetrics } from '../src/extract.js';
 import { lexMarkedSections } from '../src/indexer.markdown.js';
@@ -499,7 +500,7 @@ test('sequence watermarks reset across runs and returning to no active run', asy
 test('pure reducer ignores completed/superseded fetch results and resets selection on session change', () => {
   const initial = createInitialUiState('session-1', 'request-1').state;
   const ready = stepUi(initial, { tag: 'SnapshotOk', reqId: 'request-1', snapshot }).state;
-  const selected = stepUi(ready, { tag: 'SelectTarget', selection: { tag: 'Band', band: 'W1_OVERVIEW' } }).state;
+  const selected = stepUi(ready, { tag: 'SelectTarget', selection: { tag: 'Band', band: 'DESIGN_CORE' } }).state;
   assert.equal(stepUi(ready, { tag: 'SnapshotOk', reqId: 'request-1', snapshot: idleSnapshot }).state, ready);
   assert.equal(stepUi(ready, { tag: 'SnapshotErr', reqId: 'obsolete', reason: 'late' }).state, ready);
   const next = stepUi(selected, { tag: 'SessionChanged', sessionId: 'session-2', reqId: 'request-2' }).state;
@@ -806,7 +807,7 @@ test('cold-start RunJournal hydration reads verified frames and rejects tampered
       record: {
         runId: 'run-cold-7',
         state: { tag: 'Pipeline', slotDir: '.wave/cold', wave: 2, workerScopes: {} },
-        pipelinePlan: { W1_OVERVIEW: { completed: true, nodes: [{ nodeId: 'd1' }] } },
+        pipelinePlan: { DESIGN_CORE: { completed: true, nodes: [{ nodeId: 'd1' }] } },
         attempts: {},
       },
       event: { tag: 'AdvanceWave' },
@@ -1388,11 +1389,15 @@ test('Idle task cards, Idle Files tab, header slotDir, and concrete write-scope 
 });
 
 test('protocol lexer and parser support chained transitions, compact arrows, and malformed/oversized fallback', () => {
-  const tokens = lexProtocolLine('[Orders.Order] In: Advance -> Draft->Pending->Paid -> Fx: Notify');
-  assert.deepEqual(
-    tokens.map((t) => t.kind),
-    ['address', 'input', 'plain', 'plain', 'plain', 'effect']
-  );
+  const line = parseProtocolLine('[Orders.Order] In: Advance -> Draft->Pending->Paid -> Fx: Notify', 'preview');
+  assert.equal(line.ok, true);
+  if (line.ok) {
+    assert.deepEqual(
+      line.segments.map((s) => s.kind),
+      ['In', 'Plain', 'Plain', 'Plain', 'Fx']
+    );
+    assert.equal(line.segments[0]?.node, 'Orders.Order');
+  }
 
   const chained = parseMessageProtocol('[Orders.Order] In: Advance -> Draft -> Pending -> Paid');
   assert.deepEqual(chained.subsystems[0]?.states, ['Draft', 'Pending', 'Paid']);
@@ -1417,7 +1422,9 @@ test('protocol lexer and parser support chained transitions, compact arrows, and
   assert.deepEqual(nested.subsystems[0]?.transitions, [
     { from: 'S', to: 'T', trigger: 'Move([A -> B], Route(C → D))' },
   ]);
-  assert.deepEqual(lexProtocolLine('[A.B] In: Move(A -> B').map(t => t.kind), ['address', 'input']);
+  const unclosed = parseProtocolLine('[A.B] In: Move(A -> B', 'preview');
+  assert.equal(unclosed.ok, true);
+  if (unclosed.ok) assert.deepEqual(unclosed.segments.map(s => [s.node, s.kind]), [['A.B', 'In']]);
 
   // Oversized input returns empty without throwing
   const oversized = parseMessageProtocol('[Orders.Order] State: ' + 'x'.repeat(70_000));

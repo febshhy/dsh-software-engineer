@@ -140,12 +140,12 @@ export async function computeElkGraphLayout(
   }
 }
 
-/** Pre-compute ELK orthogonal layouts for all state machines in a set of protocol blocks. */
+/** Pre-compute ELK orthogonal layouts for state machines and relation graphs in protocol blocks. */
 export async function precomputeProtocolLayouts(
   protocols: readonly UiProtocolBlock[],
 ): Promise<Readonly<Record<string, PrecomputedGraphLayout>>> {
   const layouts: Record<string, PrecomputedGraphLayout> = {};
-  let budget = 16;
+  let budget = 24;
   for (const block of protocols) {
     if (budget <= 0) break;
     const limit = block.sourcePath.endsWith(".impl") ? 16_384 : 4_000;
@@ -166,6 +166,32 @@ export async function precomputeProtocolLayouts(
       if (layout) {
         layouts[title] = layout;
         budget -= 1;
+      }
+    }
+    // Also pre-compute ELK relation graphs (domain & object links with compound clusters)
+    const links: { from: string; to: string }[] = [];
+    const stack: { depth: number; owner: string }[] = [];
+    for (const step of parsed.steps) {
+      if (!step.subsystem) continue;
+      while (stack.length && stack.at(-1)!.depth >= step.depth) stack.pop();
+      if (step.kind === "node") {
+        const owner = stack.at(-1)?.owner;
+        if (owner && owner !== step.subsystem) links.push({ from: owner, to: step.subsystem });
+        stack.push({ depth: step.depth, owner: step.subsystem });
+      }
+    }
+    if (links.length > 0 && budget > 0) {
+      const key = JSON.stringify([block.sourcePath, block.label]).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+      const objLabels = [...new Set(links.flatMap((l) => [l.from, l.to]))];
+      const objIdx = new Map(objLabels.map((l, i) => [l, i]));
+      const objLayout = await computeElkGraphLayout(objLabels, links.map((l) => ({ from: objIdx.get(l.from)!, to: objIdx.get(l.to)! })), "relation");
+      if (objLayout) { layouts[`objects:${key}`] = objLayout; budget -= 1; }
+      const domLinks = links.map((l) => ({ from: l.from.split(".")[0]!, to: l.to.split(".")[0]! })).filter((l) => l.from !== l.to);
+      if (domLinks.length > 0 && budget > 0) {
+        const domLabels = [...new Set(domLinks.flatMap((l) => [l.from, l.to]))];
+        const domIdx = new Map(domLabels.map((l, i) => [l, i]));
+        const domLayout = await computeElkGraphLayout(domLabels, domLinks.map((l) => ({ from: domIdx.get(l.from)!, to: domIdx.get(l.to)! })), "relation");
+        if (domLayout) { layouts[`domains:${key}`] = domLayout; budget -= 1; }
       }
     }
   }

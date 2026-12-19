@@ -38,11 +38,11 @@ const INDEX_CACHE_TTL_MS = 2_000;
 const MIGRATION_UNIT_ID = "MIGRATION";
 const MIGRATION_GATES = ["GATE_BEH", "GATE_PERF", "GATE_RUN", "GATE_SEC", "GATE_DOCS"] as const;
 const BAND_WAVE_ORDER: ReadonlyArray<readonly [string, number]> = [
-  ["W0_EXPLORE", 0], ["W0_CHALLENGE", 0], ["W0_RESEARCH", 0],
-  ["W1_OVERVIEW", 1],
-  ["W2_DESIGN", 2], ["W2_VERIFY", 2],
-  ["W3_REVIEW", 3], ["W3_FIX", 3],
-  ["W4_HANDOFF", 4], ["W4_VERIFY", 4],
+  ["Ci", 0], ["RCi", 0], ["REFS", 0], ["RSi", 0],
+  ["DESIGN_CORE", 1],
+  ["FVi", 2], ["APP_DESIGN", 2], ["Si", 2], ["HARNESS", 2],
+  ["AFVi", 3], ["Pi", 3], ["REVIEW", 3],
+  ["ADR_WRITER", 4], ["IMPL_PROMPT", 4],
 ];
 
 function isRecord(v: unknown): v is Record<string, unknown> {

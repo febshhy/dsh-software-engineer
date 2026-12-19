@@ -1,6 +1,5 @@
 import {
   parseProtocolAst,
-  parseProtocolLine,
   type ProtocolAst,
   type ProtocolAstNode,
   type ProtocolFlag,
@@ -89,44 +88,10 @@ function getOrCreateSubsystem(map: Map<string, MutableSubsystem>, name: string):
 }
 
 const MAX_PROTOCOL_PARSE_CHARS = 65_536;
-export type ProtocolToken =
-  | { readonly kind: "address"; readonly name: string }
-  | { readonly kind: "state"; readonly raw: string; readonly value: string }
-  | { readonly kind: "input"; readonly raw: string; readonly trigger: string }
-  | { readonly kind: "error"; readonly raw: string; readonly message: string }
-  | { readonly kind: "effect"; readonly raw: string; readonly key?: string }
-  | { readonly kind: "view" | "sub"; readonly raw: string }
-  | { readonly kind: "port"; readonly raw: string }
-  | { readonly kind: "plain"; readonly raw: string; readonly name: string }
-  | { readonly kind: "return"; readonly raw: string };
-
 const PLACEHOLDER_STATE_RE = /^(?:\?+|before|after|fromstate|tostate|state)$/i;
 
 function isKnownName(value: string): boolean {
   return Boolean(value) && !PLACEHOLDER_STATE_RE.test(value.trim());
-}
-
-/** Project the shared syntax into display tokens, preserving input qualifiers. */
-export function lexProtocolLine(line: string): readonly ProtocolToken[] {
-  const parsed = parseProtocolLine(line, "preview");
-  if (!parsed.ok) return [];
-  const tokens: ProtocolToken[] = [];
-  for (const { node, raw, kind, body, key } of parsed.segments) {
-    if (node) tokens.push({ kind: "address", name: node });
-    if (!raw) continue;
-    switch (kind) {
-      case "State": tokens.push({ kind: "state", raw, value: body }); break;
-      case "In": case "Query": tokens.push({ kind: "input", raw, trigger: raw.slice(raw.indexOf(":") + 1).trim() }); break;
-      case "Err": tokens.push({ kind: "error", raw, message: raw.slice(raw.indexOf(":") + 1).trim() }); break;
-      case "Fx": tokens.push({ kind: "effect", raw, ...(key ? { key } : {}) }); break;
-      case "View": case "Sub": tokens.push({ kind: kind === "View" ? "view" : "sub", raw }); break;
-      case "Port": tokens.push({ kind: "port", raw }); break;
-      case "Plain": tokens.push(isKnownName(body) && !raw.startsWith("[")
-        ? { kind: "plain", raw, name: body }
-        : { kind: "return", raw }); break;
-    }
-  }
-  return tokens;
 }
 
 export function parseMessageProtocol(text: string): ParsedProtocol {
@@ -533,12 +498,12 @@ export function renderStateDiagramSvg(sub: ParsedSubsystem, title = `${sub.name}
   return renderDirectedGraphSvg(sub.states, sub.transitions, title, "state", sub.initialState, extraMeta, precomputed);
 }
 
-function renderRelationGraphSvg(name: string, transitions: readonly ProtocolTransition[]): string {
-  return renderDirectedGraphSvg([...new Set(transitions.flatMap((edge) => [edge.from, edge.to]))], transitions, name, "relation");
+function renderRelationGraphSvg(name: string, transitions: readonly ProtocolTransition[], precomputed?: PrecomputedGraphLayout): string {
+  return renderDirectedGraphSvg([...new Set(transitions.flatMap((edge) => [edge.from, edge.to]))], transitions, name, "relation", undefined, undefined, precomputed);
 }
 
 // Only nested calls imply communication. Adjacent top-level traces are independent.
-export function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], title: string, domains?: string, objects?: string, observedSteps?: readonly ProtocolStep[]): string {
+export function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], title: string, domains?: string, objects?: string, observedSteps?: readonly ProtocolStep[], precomputedLayouts?: Readonly<Record<string, PrecomputedGraphLayout>>): string {
   const links: ProtocolTransition[] = [];
   const lanes = new Map<string, number>();
   const portLanes = new Set<string>();
@@ -684,14 +649,14 @@ export function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[
     return `<g class="protocolSeqMessage" data-graph-edge data-edge-from="${fromIdx}" data-edge-to="${toIdx}"><title>${escapeHtml(label)}</title><path class="edgeHitTarget" d="M ${startX} ${arrowY} H ${endX}" fill="none" /><path class="${edgeCls}"${dash} d="M ${startX} ${arrowY} H ${endX}" fill="none" /><polygon class="${headCls}" points="${head}" />${stepBadge}${renderEdgeLabelPill((startX + endX) / 2, y + 6, label, undefined, 24)}</g>`;
   }).join("");
 
-  const graph = (name: string | undefined, transitions: ProtocolTransition[]) => {
+  const graph = (name: string | undefined, transitions: ProtocolTransition[], layoutKey: string) => {
     if (!name || !transitions.length) return "";
-    const svg = renderRelationGraphSvg(name, transitions);
+    const svg = renderRelationGraphSvg(name, transitions, precomputedLayouts?.[layoutKey]);
     return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="${name === domains ? "domains" : "objects"}:${key}">${escapeHtml(name)}</summary>${svg}</details>`;
   };
   const domainLinks = links.map(({ from, to }) => ({ from: from.split(".")[0]!, to: to.split(".")[0]! })).filter((edge) => edge.from !== edge.to);
   const seqSvg = `<svg class="protocolSvg" data-interactive-graph role="img" aria-label="${escapeHtml(title)}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${altFrame}${lifelines}${messages}</svg>`;
-  return graph(domains, domainLinks) + graph(objects, links) + `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="sequence:${key}">${escapeHtml(title)}</summary>${wrapDiagramFrame(title, `seq:${key}`, seqSvg, `${laneNames.length} lanes · ${stepNum} calls`)}</details>`;
+  return graph(domains, domainLinks, `domains:${key}`) + graph(objects, links, `objects:${key}`) + `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="sequence:${key}">${escapeHtml(title)}</summary>${wrapDiagramFrame(title, `seq:${key}`, seqSvg, `${laneNames.length} lanes · ${stepNum} calls`)}</details>`;
 }
 
 function renderSubsystemCard(sub: ParsedSubsystem, key: string, observedMeta?: string, precomputed?: PrecomputedGraphLayout): string {
@@ -743,7 +708,7 @@ export function renderProtocolVisualizer(
       ? `<details><summary data-focus-key="trace:${key}">${escapeHtml(msg("protocolTrace"))}</summary><ul class="protocolFlow">${parsed.steps.map(renderProtocolStep).join("")}</ul></details>`
       : "";
     const meta = msg("protocolMeta", { subsystems: overlay.subsystems.length, transitions: transitionCount });
-    return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${observedBadge}${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${machinesHtml}${renderSequenceDiagram(key, parsed.steps, msg("sequenceDiagram"), msg("domainLinks"), msg("objectLinks"), obsParsed?.steps)}${flowHtml}</div></details>`;
+    return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${observedBadge}${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${machinesHtml}${renderSequenceDiagram(key, parsed.steps, msg("sequenceDiagram"), msg("domainLinks"), msg("objectLinks"), obsParsed?.steps, precomputedLayouts)}${flowHtml}</div></details>`;
   }).join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-protocol-title"><div class="sectionHeader"><h3 id="${prefix}-protocol-title" class="sectionTitle">${escapeHtml(msg("protocolVisualizer"))}</h3><span class="sectionMeta">${protocols.length}</span></div><p class="graphHint">${escapeHtml(msg("protocolHint"))}</p><div class="protocolList">${items}</div></section>`;
 }
