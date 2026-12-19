@@ -123,6 +123,11 @@ export function renderContextMachines(
     domains.set(domain, cards);
   }
   if (!domains.size) return "";
-  const groups = [...domains].map(([name, cards]) => `<section class="protocolMachines"><strong class="sectionTitle">${escapeHtml(name)}</strong>${cards.join("")}</section>`);
+  const domainTone = (name: string): string => {
+    let h = 0;
+    for (let i = 0; i < name.length; i += 1) h = ((h * 31) + name.charCodeAt(i)) >>> 0;
+    return `protocolTone-${h % 4}`;
+  };
+  const groups = [...domains].map(([name, cards]) => `<section class="protocolMachines"><div class="domainGroupHeader ${domainTone(name)}"><strong class="sectionTitle">${escapeHtml(name)}</strong></div>${cards.join("")}</section>`);
   return `<div class="protocolList"><span class="graphHint">${escapeHtml(heading)}</span>${groups.join("")}${sequences.join("")}</div>`;
 }

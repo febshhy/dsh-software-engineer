@@ -1840,6 +1840,68 @@
   border-color: var(--se-border-hover);
   color: var(--dsw-alias-label-primary);
 }
+
+/* Focal panel accents & verified vs unverified visual separation */
+.panelFocal {
+  background: var(--se-surface-elevated);
+  border-left: 3px solid var(--dsw-alias-brand-primary);
+  box-shadow: var(--se-inner-highlight);
+}
+
+.panelWarningAccent {
+  background: var(--se-surface-elevated);
+  border-left: 3px solid var(--dsw-alias-state-warn-primary, var(--dsw-alias-brand-primary));
+}
+
+.contextUnverifiedBlock {
+  border-style: dashed;
+  border-color: color-mix(in oklch, var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-secondary)) 45%, var(--se-border-subtle));
+  background: color-mix(in oklch, var(--dsw-alias-bg-base) 75%, var(--se-surface-card));
+}
+
+.openQuestionsBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--se-space-1);
+  padding: var(--se-space-2);
+  border-radius: var(--se-radius-sm);
+  border: 0.5px solid color-mix(in oklch, var(--dsw-alias-state-warn-primary, var(--dsw-alias-brand-primary)) 45%, var(--se-border-subtle));
+  background: color-mix(in oklch, var(--dsw-alias-state-warn-primary, var(--dsw-alias-brand-primary)) 8%, var(--se-surface-card));
+}
+
+.unitContractGrid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--se-space-1);
+  padding: var(--se-space-2);
+  border-radius: var(--se-radius-sm);
+  background: var(--dsw-alias-bg-base);
+  border: 0.5px solid var(--se-border-subtle);
+}
+
+.domainGroupHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--se-space-2);
+  padding-left: var(--se-space-2);
+  border-left: 3px solid var(--dsw-alias-brand-primary);
+}
+
+.domainGroupHeader.protocolTone-1 { border-left-color: var(--dsw-alias-state-success-primary, var(--dsw-alias-brand-primary)); }
+.domainGroupHeader.protocolTone-2 { border-left-color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-brand-primary)); }
+.domainGroupHeader.protocolTone-3 { border-left-color: var(--dsw-alias-state-error-primary, var(--dsw-alias-brand-primary)); }
+
+.gateButton::after,
+.slotLink::after {
+  content: " ↗";
+  opacity: 0.65;
+  font-size: 10px;
+}
+
+.gateButton:hover::after,
+.slotLink:hover::after {
+  opacity: 1;
+}
 }
 
 @keyframes se-pulse {

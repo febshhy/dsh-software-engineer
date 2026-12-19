@@ -1666,10 +1666,12 @@ test('UX extractions surface design headings/modes, openQuestions, unit contract
     });
     await flush();
     const idleHtml = idleCtrl.renderHtml();
+    assert.match(idleHtml, /openQuestionsBox/);
     assert.match(idleHtml, /Open questions \(1\)/);
     assert.match(idleHtml, /Should expired carts auto-cancel\?/);
     assert.match(idleHtml, /01-system-overview · FR-1 Checkout \(Production\)/);
-    assert.match(idleHtml, /<details class="protocolBlock"><summary class="protocolSummary">Expected behaviour/);
+    assert.match(idleHtml, /<details class="protocolBlock contextUnverifiedBlock"><summary class="protocolSummary">Expected behaviour/);
+    assert.match(idleHtml, /domainGroupHeader protocolTone-[0-3]/);
     idleCtrl.dispose();
 
     const slotIdx = indexSlotArtifactsReadOnly(tmp, '.wave/checkout', '.01.impl');
@@ -1688,6 +1690,8 @@ test('UX extractions surface design headings/modes, openQuestions, unit contract
     });
     await flush();
     const implHtml = implCtrl.renderHtml();
+    assert.match(implHtml, /inspectorCard panelFocal/);
+    assert.match(implHtml, /unitContractGrid/);
     assert.match(implHtml, /payment-shell/);
     assert.match(implHtml, /FRs: FR-2/);
     assert.match(implHtml, /Invariants: idempotent-charge/);
