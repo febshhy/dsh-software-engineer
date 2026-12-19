@@ -253,8 +253,8 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         if (nextHtml === lastHtmlRef.current) return;
         lastHtmlRef.current = nextHtml;
         const container = root.current;
-        const visibleTab = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.dataset.tab;
-        focusSelectedTab.current = Boolean(visibleTab && visibleTab !== vm.activeTab);
+        const visibleTab = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.dataset.phase;
+        focusSelectedTab.current = Boolean(visibleTab && visibleTab !== vm.viewPhase);
         if (visibleTab && container) {
           const graphs = new Map<string, number>();
           const zooms = new Map<string, number>();
@@ -320,7 +320,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
           controller?.handleAction("close-guide");
         }, { signal: lifetime.signal });
       }
-      const selectedTab = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.dataset.tab;
+      const selectedTab = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.dataset.phase;
       const position = selectedTab !== undefined ? tabPositions.current.get(selectedTab) : undefined;
       if (container && position) {
         for (const summary of container.querySelectorAll<HTMLElement>("details:not([data-wave-group]) > summary[data-focus-key]")) {
@@ -536,7 +536,20 @@ function handleDiagramToolbarAction(btn: HTMLElement): boolean {
         const focusedSvg = root.current.querySelector<SVGSVGElement>("svg.graphHasFocus");
         if (focusedSvg) { event.preventDefault(); clearSvgFocus(focusedSvg); return; }
       }
-      if (event.key !== "Escape" && event.key !== "?" && !event.target.closest('[role="tablist"]')) return;
+      const rovingGroup = event.target.closest<HTMLElement>(".gateMatrix, .diagramControls");
+      if (rovingGroup && (event.key === "ArrowRight" || event.key === "ArrowLeft" || event.key === "Home" || event.key === "End")) {
+        const items = [...rovingGroup.querySelectorAll<HTMLElement>("button:not([disabled])")];
+        const idx = items.indexOf(event.target as HTMLElement);
+        if (idx >= 0 && items.length > 1) {
+          event.preventDefault();
+          const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+            : (idx + (event.key === "ArrowRight" ? 1 : items.length - 1)) % items.length;
+          items[next]?.focus();
+          return;
+        }
+      }
+      const isGlobalShortcut = event.key === "Escape" || event.key === "?" || event.key === "1" || event.key === "2" || event.key === "3" || event.key === "f" || event.key === "F";
+      if (!isGlobalShortcut && !event.target.closest('[role="tablist"]')) return;
       if (controller.handleKeyDown(event.key)) event.preventDefault();
     };
     return h("div", { "data-se-workflow": true, style: { height: "100%", minHeight: 0, position: "relative", display: "flex", flexDirection: "column" } },

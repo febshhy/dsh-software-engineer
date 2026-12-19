@@ -24,7 +24,7 @@ import {
   parseSnapshot,
   stepUi,
   subscriptionsOf,
-  type ActiveTab,
+  type ViewPhase,
   type UiInput,
   type WorkflowUiSnapshot,
 } from "../../packages/dsh-software-engineer-ui/src/core.js";
@@ -655,7 +655,7 @@ test("Fuzz F5: UI snapshot parser & stateful reducer differential oracle with au
     failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
   });
 
-  const tabs: readonly ActiveTab[] = ["Status", "Artifacts"];
+  const phases: readonly ViewPhase[] = ["context", "execute", "impl", "files"];
   const trace: UiInput[] = [];
   let expectedReqId = "req-0";
 
@@ -668,7 +668,7 @@ test("Fuzz F5: UI snapshot parser & stateful reducer differential oracle with au
       { tag: "StreamPush", snapshot: makeSnap(seq, stateTag) },
       { tag: "PanelVisibilityChanged", visibility: pick(rng, ["Foreground", "Hidden-Preserved"] as const) },
       { tag: "SessionChanged", sessionId: pick(rng, ["sess-1", "sess-2"]), reqId: nextReqId },
-      { tag: "SelectTab", tab: pick(rng, tabs) },
+      { tag: "SelectPhase", phase: pick(rng, phases) },
       { tag: "CopyCommand", noticeId: `n-${step}`, label: "IMPL", text: "IMPL" },
       { tag: "CopyNoticeExpired", noticeId: `n-${Math.max(0, step - 1)}` },
       { tag: "OpenGuide" },
@@ -679,7 +679,7 @@ test("Fuzz F5: UI snapshot parser & stateful reducer differential oracle with au
   }
 
   const checkUiTrace = (seqTrace: readonly UiInput[]): string | null => {
-    let ui = createInitialUiState("sess-1", "req-0", { defaultTab: "Status" }).state;
+    let ui = createInitialUiState("sess-1", "req-0", { defaultPhase: "auto" }).state;
     let modelSession = "sess-1";
     let modelHighWater = -1;
     let modelVisibility: "Foreground" | "Hidden-Preserved" = "Foreground";

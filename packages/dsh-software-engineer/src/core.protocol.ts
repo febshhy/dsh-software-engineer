@@ -24,6 +24,7 @@ export interface ProtocolSegment {
   readonly raw: string;
   readonly body: string;
   readonly flags: ProtocolFlag[];
+  readonly annotations: readonly string[];
   readonly span?: ProtocolSpan;
 }
 
@@ -34,6 +35,7 @@ export interface ProtocolAstNode {
   readonly raw: string;
   readonly body: string;
   readonly flags: readonly ProtocolFlag[];
+  readonly annotations: readonly string[];
   readonly span: ProtocolSpan;
   readonly children: readonly ProtocolAstNode[];
 }
@@ -51,39 +53,44 @@ const PREVIEW_ADDRESS = /^\[([\w.-]+\.[\w.-]+)\]\s*(.*)$/;
 const PROTOCOL_HEAD = /^(State|In|Query|View|Sub|Err|Fx)(?:\(([^()]*)\))?\s*:/;
 const PROTOCOL_PORT = /^[a-z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$/;
 
-/** Strip trailing annotations but keep parenthesized arrow expressions as payload. */
-function protocolAnnotations(label: string): { text: string; flags: ProtocolFlag[] } {
+/** Strip trailing annotations, separating known protocol flags from freeform annotations. */
+function protocolAnnotations(label: string): { text: string; flags: ProtocolFlag[]; annotations: string[] } {
   const flags = new Set<ProtocolFlag>();
+  const annotations: string[] = [];
   let text = label;
   while (text.endsWith(")")) {
     const start = text.lastIndexOf("(");
     if (start < 1 || !/\s/.test(text[start - 1]!)) break;
     const annotation = text.slice(start + 1, -1);
     if (/\)|->|→/.test(annotation)) break;
+    const groupNotes: string[] = [];
     for (const part of annotation.split(",")) {
       const token = part.trim().replace(/\s+/g, " ");
+      if (!token) continue;
       if (token === "Fact") flags.add("fact");
       else if (token === "duplicate") flags.add("duplicate");
       else if (token === "S unchanged") flags.add("unchanged");
       else if (token === "Fx = []") flags.add("noFx");
+      else groupNotes.push(token);
     }
+    if (groupNotes.length > 0) annotations.unshift(...groupNotes);
     text = text.slice(0, start).trimEnd();
   }
-  return { text, flags: [...flags].sort() };
+  return { text, flags: [...flags].sort(), annotations };
 }
 
 function protocolSegment(segment: string, mode: ProtocolSyntaxMode, span?: ProtocolSpan): ProtocolSegment {
   const address = (mode === "strict" ? STRICT_ADDRESS : PREVIEW_ADDRESS).exec(segment);
   const node = address?.[1] ?? null;
   const raw = address ? address[2]!.trim() : segment;
-  const { text, flags } = protocolAnnotations(raw);
+  const { text, flags, annotations } = protocolAnnotations(raw);
   const head = PROTOCOL_HEAD.exec(text);
   const sp = span ? { span } : {};
   if (head && (head[1] === "Fx" || head[2] === undefined)) {
     const kind = head[1] as ProtocolKind;
-    return { kind, node, raw, flags, key: head[2]?.trim() ?? null, body: text.slice(head[0].length).trim(), ...sp };
+    return { kind, node, raw, flags, annotations, key: head[2]?.trim() ?? null, body: text.slice(head[0].length).trim(), ...sp };
   }
-  return { kind: PROTOCOL_PORT.test(text) ? "Port" : "Plain", node, raw, flags, key: null, body: text, ...sp };
+  return { kind: PROTOCOL_PORT.test(text) ? "Port" : "Plain", node, raw, flags, annotations, key: null, body: text, ...sp };
 }
 
 /** Lex a single protocol line into positioned tokens, respecting quotes and nested delimiters. */
@@ -182,6 +189,7 @@ interface MutableAstNode {
   readonly raw: string;
   readonly body: string;
   readonly flags: readonly ProtocolFlag[];
+  readonly annotations: readonly string[];
   readonly span: ProtocolSpan;
   readonly children: MutableAstNode[];
 }
@@ -207,6 +215,7 @@ export function parseProtocolAst(text: string, mode: ProtocolSyntaxMode = "previ
         raw: seg.raw,
         body: seg.body,
         flags: seg.flags,
+        annotations: seg.annotations,
         span: seg.span ?? { line: idx + 1, col: indent + 1, endCol: line.length + 1 },
         children: [],
       };
