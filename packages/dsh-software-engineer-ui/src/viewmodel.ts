@@ -1,17 +1,28 @@
-import type {
-  ActiveTab,
-  CopyNotice,
-  PresenceMode,
-  RemoteData,
-  Selection,
-  UiState,
-  WorkflowUiSnapshot,
+import {
+  deriveLivePhase,
+  resolveViewPhase,
+  type CopyNotice,
+  type PresenceMode,
+  type RemoteData,
+  type Selection,
+  type UiState,
+  type ViewPhase,
+  type WorkflowPhase,
+  type WorkflowUiSnapshot,
 } from "./core.js";
 
 // ── §3 & §4: Pure ViewModel Derivation (View(S) -> Screen) ──────────────────
 
+export interface PhaseStepView {
+  readonly id: WorkflowPhase;
+  readonly index: 1 | 2 | 3;
+  readonly status: "done" | "active" | "pending";
+  readonly hasFailure?: boolean;
+}
+
 export interface AlertBannerView {
   readonly tone: "info" | "warning" | "danger";
+  readonly urgency: "assertive" | "polite";
   readonly glyph: string;
   readonly title: string;
   readonly detail: string;
@@ -22,16 +33,32 @@ export interface UiViewModel {
   readonly layout: "single-column" | "split-column";
   readonly bodyPresence: PresenceMode;
   readonly guideModalPresence: PresenceMode;
+  readonly livePhase: WorkflowPhase;
+  readonly viewPhase: ViewPhase;
+  readonly isPeeking: boolean;
+  readonly phases: readonly PhaseStepView[];
   readonly headerBadge: { readonly glyph: string; readonly label: string; readonly tone: "neutral" | "active" | "warning" | "danger" };
   readonly alertBanner: AlertBannerView | null;
   readonly freshnessBanner: string | null;
   readonly notice: CopyNotice;
   readonly copyAnnouncement: string | null;
-  readonly activeTab: ActiveTab;
   readonly locksDrawer: "Collapsed" | "Expanded";
   readonly reducedMotion: boolean;
   readonly remote: RemoteData;
   readonly selection: Selection;
+}
+
+function buildPhases(snap: WorkflowUiSnapshot | null, livePhase: WorkflowPhase): readonly PhaseStepView[] {
+  const order: readonly WorkflowPhase[] = ["context", "execute", "impl"];
+  const activeIdx = order.indexOf(livePhase);
+  const statusOf = (idx: number): "done" | "active" | "pending" =>
+    idx < activeIdx ? "done" : idx === activeIdx ? "active" : "pending";
+  const implFailed = Boolean(snap && (snap.stateTag === "Impl" || snap.stateTag === "Migration") && snap.failureSummary.lastFailedGate);
+  return [
+    { id: "context", index: 1, status: statusOf(0) },
+    { id: "execute", index: 2, status: statusOf(1) },
+    { id: "impl", index: 3, status: statusOf(2), ...(implFailed ? { hasFailure: true } : {}) },
+  ];
 }
 
 function buildAlertBanner(snap: WorkflowUiSnapshot | null): AlertBannerView | null {
@@ -39,6 +66,7 @@ function buildAlertBanner(snap: WorkflowUiSnapshot | null): AlertBannerView | nu
   if (snap.stateTag === "Halted") {
     return {
       tone: "danger",
+      urgency: "assertive",
       glyph: "✕",
       title: "Run Halted",
       detail: snap.haltReason ?? "No halt reason reported.",
@@ -49,6 +77,7 @@ function buildAlertBanner(snap: WorkflowUiSnapshot | null): AlertBannerView | nu
       (snap.afterWave === undefined || a.wave === snap.afterWave));
     return {
       tone: "info",
+      urgency: "polite",
       glyph: "⏸",
       title: `Waiting for sign-off${snap.afterWave !== undefined ? ` after W${snap.afterWave}` : ""}`,
       detail: review?.path ?? "",
@@ -59,6 +88,7 @@ function buildAlertBanner(snap: WorkflowUiSnapshot | null): AlertBannerView | nu
   if (lastFailedGate || consecutiveFailureCount > 0 || lastErrorSig) {
     return {
       tone: "warning",
+      urgency: lastFailedGate ? "assertive" : "polite",
       glyph: "▲",
       title: lastFailedGate ? `Last failed gate: ${lastFailedGate}` : "Last failure",
       detail: [consecutiveFailureCount > 0 ? `Consecutive failures: ${consecutiveFailureCount}` : null, lastErrorSig].filter(Boolean).join(" · "),
@@ -128,16 +158,23 @@ export function deriveViewModel(state: UiState): UiViewModel {
         : "Stale snapshot"
       : null;
 
+  const livePhase = deriveLivePhase(snap);
+  const viewPhase = resolveViewPhase(state);
+  const isPeeking = state.viewPhase !== "auto" && viewPhase !== "files" && viewPhase !== livePhase;
+  const phases = buildPhases(snap, livePhase);
   return {
     layout,
     bodyPresence,
     guideModalPresence,
+    livePhase,
+    viewPhase,
+    isPeeking,
+    phases,
     headerBadge: buildHeaderBadge(snap),
     alertBanner: buildAlertBanner(snap),
     freshnessBanner,
     notice: state.copyNotice,
     copyAnnouncement: formatNoticeAnnouncement(state.copyNotice),
-    activeTab: state.activeTab,
     locksDrawer: state.locksDrawer,
     reducedMotion: state.reducedMotion,
     remote: state.remote,

@@ -5,7 +5,7 @@ import {
   parseSnapshot,
   stepUi,
   subscriptionsOf,
-  type ActiveTab,
+  type PhaseSelection,
   type UiEffect,
   type UiInput,
   type UiState,
@@ -26,7 +26,7 @@ export interface ClientRpcLike {
 }
 
 export interface ClientUiConfig {
-  readonly defaultTab?: ActiveTab;
+  readonly defaultPhase?: PhaseSelection;
   readonly initialVisibility?: UiState["panelVisibility"];
   readonly copyNoticeDurationMs?: number;
 }
@@ -61,7 +61,7 @@ export function createUiController(
   const viewListeners = new Set<(vm: UiViewModel) => void>();
 
   const initial = createInitialUiState(sessionId, nextId("req"), {
-    ...(config?.defaultTab ? { defaultTab: config.defaultTab } : {}),
+    ...(config?.defaultPhase ? { defaultPhase: config.defaultPhase } : {}),
     ...(config?.initialVisibility ? { panelVisibility: config.initialVisibility } : {}),
   });
   let state: UiState = initial.state;

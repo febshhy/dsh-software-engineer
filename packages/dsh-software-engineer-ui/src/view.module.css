@@ -1228,8 +1228,7 @@
     stroke-width: 1.5;
   }
 
-  .protocolEdgeLabelBg,
-  .protocolSeqActivation {
+  .protocolEdgeLabelBg {
     fill: Canvas;
     stroke: CanvasText;
     stroke-width: 1.5;
@@ -1315,7 +1314,6 @@
 
   .protocolSvgNode text,
   .protocolEdgeLabel,
-  .protocolSeqError text,
   .protocolRelationNode .protocolNodeDomain {
     fill: var(--dsw-alias-label-primary);
   }
@@ -1686,91 +1684,6 @@
   fill: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 74%, var(--dsw-alias-label-primary));
 }
 
-.protocolSeqLifeline {
-  stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 55%, var(--se-border-subtle));
-  stroke-width: 1.25;
-}
-
-.protocolSeqActivation {
-  fill: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 20%, var(--se-surface-card));
-  stroke: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 68%, var(--dsw-alias-label-primary));
-  stroke-width: 1.1;
-}
-
-.protocolSeqPortActivation {
-  fill: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 18%, var(--se-surface-card));
-  stroke: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 70%, var(--dsw-alias-label-primary));
-}
-
-.protocolSeqHeader rect {
-  fill: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 11%, var(--se-surface-card));
-  stroke: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 65%, var(--dsw-alias-label-secondary));
-}
-
-.protocolSeqHeader text {
-  font-weight: 600;
-}
-
-.protocolSeqPort rect {
-  fill: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 10%, var(--dsw-alias-bg-base));
-  stroke: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 72%, var(--dsw-alias-label-primary));
-  stroke-dasharray: 4 2.5;
-}
-
-.protocolSeqState rect {
-  fill: color-mix(in oklch, var(--dsw-alias-state-success-primary) 11%, var(--dsw-alias-bg-base));
-  stroke: color-mix(in oklch, var(--dsw-alias-state-success-primary) 66%, var(--dsw-alias-label-primary));
-}
-
-.protocolSeqError rect {
-  fill: color-mix(in oklch, var(--dsw-alias-state-error-primary) 11%, var(--dsw-alias-bg-base));
-  stroke: color-mix(in oklch, var(--dsw-alias-state-error-primary) 72%, var(--dsw-alias-label-primary));
-}
-
-.protocolSeqError text {
-  fill: color-mix(in oklch, var(--dsw-alias-state-error-primary) 55%, var(--dsw-alias-label-primary));
-  font-weight: 600;
-}
-
-.protocolSeqView rect {
-  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-base));
-  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 64%, var(--dsw-alias-label-primary));
-}
-
-.protocolSeqSub rect {
-  fill: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 9%, var(--dsw-alias-bg-base));
-  stroke: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 64%, var(--dsw-alias-label-primary));
-  stroke-dasharray: 3 2;
-}
-
-.protocolSeqNote rect {
-  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 8%, var(--se-surface-card));
-  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 48%, var(--se-border-subtle));
-}
-
-.protocolSeqAltFrame,
-.protocolSeqAltDivider {
-  stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 55%, var(--se-border-subtle));
-  stroke-width: 1.2;
-}
-
-.protocolSeqAltTab {
-  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 16%, var(--se-surface-card));
-  stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 55%, var(--se-border-subtle));
-  stroke-width: 1;
-}
-
-.protocolSeqAltTabText,
-.protocolSeqAltGuard {
-  font-size: 10.5px;
-  font-weight: 600;
-  fill: var(--dsw-alias-label-secondary);
-}
-
-.protocolSeqAltUnhappy {
-  fill: color-mix(in oklch, var(--dsw-alias-state-error-primary) 70%, var(--dsw-alias-label-primary));
-}
-
 .coverageBar {
   height: 6px;
   width: 100%;
@@ -2025,16 +1938,6 @@
   fill: color-mix(in oklch, var(--dsw-alias-label-primary) 82%, var(--dsw-alias-label-secondary));
 }
 
-.protocolSeqStepNumBg {
-  fill: var(--dsw-alias-brand-primary);
-}
-
-.protocolSeqStepNum {
-  font-size: 10.5px;
-  font-weight: 700;
-  fill: var(--dsw-alias-bg-base);
-}
-
 svg[data-interactive-graph] [data-graph-node] {
   cursor: pointer;
 }
@@ -2176,12 +2079,270 @@ li.protocolCrossFocused {
 .timelineLabel { font-size: 11.5px; font-weight: 600; fill: var(--dsw-alias-label-primary); }
 .timelineSeq { font-size: 11px; font-weight: 500; fill: color-mix(in oklch, var(--dsw-alias-label-primary) 80%, var(--dsw-alias-label-secondary)); }
 
+.phaseNav {
+  width: 100%;
+  margin-top: var(--se-space-2);
+}
+
+.phaseRail {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: var(--se-space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.phaseStep {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--se-space-2);
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: var(--se-radius-sm);
+  border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-secondary);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.phaseStep-files {
+  justify-content: center;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.phaseStep-done {
+  border-color: color-mix(in oklch, var(--dsw-alias-state-success-primary) 45%, var(--dsw-alias-border-l2, var(--se-border-subtle)));
+  color: var(--dsw-alias-label-primary);
+}
+
+.phaseStep-done .phaseStepGlyph {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+/* 3-Phase Identity Accents (Context=Slate, Execute=Brand, Impl=Success/Error) */
+.phaseStep[data-phase="context"].phaseStep-active,
+.phaseStep[data-phase="context"].phaseStep-selected {
+  border-color: var(--dsw-alias-border-l2);
+  background: color-mix(in oklch, var(--dsw-alias-label-secondary) 12%, var(--dsw-alias-bg-layer-2));
+  color: var(--dsw-alias-label-primary);
+  box-shadow: inset 3px 0 0 var(--dsw-alias-label-secondary);
+}
+
+.phaseStep[data-phase="execute"].phaseStep-active,
+.phaseStep[data-phase="execute"].phaseStep-selected {
+  border-color: var(--dsw-alias-brand-primary);
+  background: color-mix(in oklch, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-layer-2));
+  color: var(--dsw-alias-label-primary);
+  box-shadow: inset 3px 0 0 var(--dsw-alias-brand-primary);
+}
+
+.phaseStep[data-phase="execute"].phaseStep-active .phaseStepGlyph {
+  color: var(--dsw-alias-brand-primary);
+}
+
+.phaseStep[data-phase="impl"].phaseStep-active,
+.phaseStep[data-phase="impl"].phaseStep-selected {
+  border-color: var(--dsw-alias-state-success-primary);
+  background: color-mix(in oklch, var(--dsw-alias-state-success-primary) 10%, var(--dsw-alias-bg-layer-2));
+  color: var(--dsw-alias-label-primary);
+  box-shadow: inset 3px 0 0 var(--dsw-alias-state-success-primary);
+}
+
+.phaseStep[data-phase="impl"].phaseStep-active .phaseStepGlyph {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.phaseStep-error {
+  border-color: var(--dsw-alias-state-error-primary) !important;
+  background: color-mix(in oklch, var(--dsw-alias-state-error-primary) 10%, var(--dsw-alias-bg-layer-2)) !important;
+  box-shadow: inset 3px 0 0 var(--dsw-alias-state-error-primary) !important;
+}
+
+.phaseStep-error .phaseStepGlyph {
+  color: var(--dsw-alias-state-error-primary) !important;
+}
+
+.phaseStep-files.phaseStep-selected {
+  border-color: var(--dsw-alias-brand-primary);
+  background: color-mix(in oklch, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-layer-2));
+  color: var(--dsw-alias-label-primary);
+}
+
+.bannerSlot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--se-space-2);
+  padding: var(--se-space-2) var(--se-space-3) 0;
+}
+
+.slotPrimary, .slotVisual, .slotSecondary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--se-space-3);
+  min-width: 0;
+}
+
+.bodySplit .slotPrimary {
+  grid-column: 2;
+  grid-row: 1;
+  position: sticky;
+  top: 96px;
+  align-self: start;
+}
+
+.bodySplit .slotPrimary:only-child {
+  grid-column: 1 / -1;
+  position: static;
+}
+
+.bodySplit .slotVisual {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.bodySplit .slotVisual:only-child {
+  grid-column: 1 / -1;
+}
+
+.bodySplit .slotSecondary {
+  grid-column: 1 / -1;
+}
+
+.evidenceDrawer {
+  border-radius: var(--se-radius-md);
+  border: 1px solid var(--dsw-alias-border-l1, var(--se-border-subtle));
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.drawerSummary {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.drawerBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--se-space-3);
+  padding: 0 12px 12px;
+}
+
+@container (max-width: 440px) {
+  .phaseStepSub {
+    display: none;
+  }
+}
+
+.phaseStep:focus-visible,
+.guideTrigger:focus-visible,
+.gateButton:focus-visible,
+.commandChip:focus-visible,
+.artifactButton:focus-visible,
+.retryButton:focus-visible,
+.iconButton:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+  scroll-margin-top: 96px;
+}
+
+.phaseStepGlyph {
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.phaseStepText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.phaseStepLabel {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.phaseStepSub {
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.guidePhaseGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--se-space-2);
+  margin-top: var(--se-space-3);
+}
+
+.guidePhaseHeading {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.alertDetail, .graphHint {
+  max-width: 72ch;
+  line-height: 1.5;
+}
+
+.sectionMeta, .badge, .stagePill {
+  font-variant-numeric: tabular-nums;
+}
+
+.tabButton, .guideTrigger, .gateButton, .commandChip, .retryButton, .iconButton {
+  min-height: 32px;
+}
+
+.tabButton:focus-visible,
+.guideTrigger:focus-visible,
+.gateButton:focus-visible,
+.commandChip:focus-visible,
+.artifactButton:focus-visible,
+.retryButton:focus-visible,
+.iconButton:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+
 @media (forced-colors: active) {
   .protocolEdgeObserved, .protocolEdgeExpected, .protocolEdgeMismatch, .dagEdgeCritical {
     stroke: CanvasText;
   }
   .protocolCluster rect, .dagGroupBox {
     stroke: CanvasText;
+  }
+  .phaseStep {
+    border-color: ButtonBorder;
+    color: CanvasText;
+  }
+  .phaseStep-active {
+    border-color: Highlight;
+    box-shadow: inset 0 0 0 1px Highlight;
   }
 }
 }

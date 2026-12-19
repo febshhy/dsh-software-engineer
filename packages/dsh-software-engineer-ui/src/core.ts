@@ -7,7 +7,9 @@ export const err = <E>(error: E): Result<never, E> => ({ ok: false, error });
 export type UiStateTag = "Idle" | "Pipeline" | "WaitingSignOff" | "Impl" | "Migration" | "Halted";
 export type WorktreeStage = "all" | "context" | "trigger" | "impl";
 export type GateName = "GATE_BEH" | "GATE_PERF" | "GATE_RUN" | "GATE_SEC" | "GATE_DOCS";
-export type ActiveTab = "Status" | "Artifacts";
+export type WorkflowPhase = "context" | "execute" | "impl";
+export type ViewPhase = WorkflowPhase | "files";
+export type PhaseSelection = ViewPhase | "auto";
 export type PresenceMode = "Foreground" | "Inert" | "Hidden-Preserved" | "Unmounted";
 
 export interface UiAttemptView {
@@ -167,7 +169,7 @@ export type Selection =
 
 export interface UiState {
   readonly sessionId: string;
-  readonly activeTab: ActiveTab;
+  readonly viewPhase: PhaseSelection;
   readonly selection: Selection;
   readonly panelVisibility: "Foreground" | "Hidden-Preserved";
   readonly remote: RemoteData;
@@ -182,7 +184,8 @@ export interface UiState {
 // ── §5: Closed Inputs (User, Host/OS, Async) ────────────────────────────────
 
 export type UiInput =
-  | { readonly tag: "SelectTab"; readonly tab: ActiveTab }
+  | { readonly tag: "SelectPhase"; readonly phase: ViewPhase }
+  | { readonly tag: "FollowLivePhase" }
   | { readonly tag: "SelectTarget"; readonly selection: Selection }
   | { readonly tag: "ToggleLocks" }
   | { readonly tag: "CopyCommand"; readonly noticeId: string; readonly label: string; readonly text: string }
@@ -490,12 +493,12 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
 export function createInitialUiState(
   sessionId: string,
   reqId: string,
-  opts?: { paneWidth?: number; reducedMotion?: boolean; defaultTab?: ActiveTab; panelVisibility?: UiState["panelVisibility"] }
+  opts?: { paneWidth?: number; reducedMotion?: boolean; defaultPhase?: PhaseSelection; panelVisibility?: UiState["panelVisibility"] }
 ): UiStepOutcome {
   const panelVisibility = opts?.panelVisibility ?? "Foreground";
   const state: UiState = {
     sessionId,
-    activeTab: opts?.defaultTab ?? "Status",
+    viewPhase: opts?.defaultPhase ?? "auto",
     selection: { tag: "None" },
     panelVisibility,
     remote: { tag: "Loading", reqId },
@@ -553,9 +556,10 @@ function snapshotRemote(snap: WorkflowUiSnapshot): RemoteData {
 
 export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
   switch (input.tag) {
-    case "SelectTab":
-      if (state.activeTab === input.tab) return { state, effects: [] };
-      return { state: { ...state, activeTab: input.tab }, effects: [] };
+    case "SelectPhase":
+      return state.viewPhase === input.phase ? { state, effects: [] } : { state: { ...state, viewPhase: input.phase }, effects: [] };
+    case "FollowLivePhase":
+      return state.viewPhase === "auto" ? { state, effects: [] } : { state: { ...state, viewPhase: "auto" }, effects: [] };
 
     case "SelectTarget": {
       if (selectionsEqual(state.selection, input.selection)) return { state, effects: [] };
@@ -722,16 +726,30 @@ export function subscriptionsOf(state: UiState): readonly UiSubscription[] {
   return [{ tag: "WorkflowStream", sessionId: state.sessionId }];
 }
 
+const PHASE_ORDER: readonly ViewPhase[] = ["context", "execute", "impl", "files"];
+
+export function deriveLivePhase(snap: WorkflowUiSnapshot | null): WorkflowPhase {
+  if (!snap) return "context";
+  if (snap.stateTag === "Impl" || snap.stateTag === "Migration") return "impl";
+  if (snap.stateTag === "Pipeline" || snap.stateTag === "WaitingSignOff") return "execute";
+  return snap.stateTag === "Halted" ? (snap.unitId || snap.handoffFile ? "impl" : "execute") : "context";
+}
+
+export function resolveViewPhase(state: UiState): ViewPhase {
+  return state.viewPhase !== "auto" ? state.viewPhase : deriveLivePhase(state.remote.tag === "Ready" ? state.remote.snapshot : null);
+}
+
 export function mapKeyToInput(state: UiState, key: string): UiInput | null {
-  if (state.guideModal === "Open") {
-    return key === "Escape" ? { tag: "CloseGuide" } : null;
-  }
+  if (state.guideModal === "Open") return key === "Escape" ? { tag: "CloseGuide" } : null;
   if (key === "?") return { tag: "OpenGuide" };
+  if (key === "1" || key === "2" || key === "3") return { tag: "SelectPhase", phase: PHASE_ORDER[Number(key) - 1]! };
+  if (key === "f" || key === "F") return resolveViewPhase(state) === "files" ? { tag: "FollowLivePhase" } : { tag: "SelectPhase", phase: "files" };
   if (key === "ArrowRight" || key === "ArrowLeft") {
-    return { tag: "SelectTab", tab: state.activeTab === "Status" ? "Artifacts" : "Status" };
+    const idx = PHASE_ORDER.indexOf(resolveViewPhase(state));
+    return { tag: "SelectPhase", phase: PHASE_ORDER[(idx + (key === "ArrowRight" ? 1 : PHASE_ORDER.length - 1)) % PHASE_ORDER.length]! };
   }
-  if (key === "Home") return { tag: "SelectTab", tab: "Status" };
-  if (key === "End") return { tag: "SelectTab", tab: "Artifacts" };
+  if (key === "Home") return { tag: "SelectPhase", phase: "context" };
+  if (key === "End") return { tag: "SelectPhase", phase: "files" };
   return null;
 }
 
@@ -741,10 +759,12 @@ export function mapActionToInput(
   ids: { readonly reqId: string; readonly noticeId: string }
 ): UiInput | null {
   switch (action) {
-    case "select-tab": {
-      const tab = dataset.tab;
-      return tab === "Status" || tab === "Artifacts" ? { tag: "SelectTab", tab } : null;
+    case "select-phase": {
+      const p = dataset.phase;
+      return p === "context" || p === "execute" || p === "impl" || p === "files" ? { tag: "SelectPhase", phase: p } : null;
     }
+    case "follow-live":
+      return { tag: "FollowLivePhase" };
     case "copy-command":
       return typeof dataset.label === "string" && typeof dataset.text === "string" && dataset.text.length > 0
         ? { tag: "CopyCommand", noticeId: ids.noticeId, label: dataset.label, text: dataset.text }

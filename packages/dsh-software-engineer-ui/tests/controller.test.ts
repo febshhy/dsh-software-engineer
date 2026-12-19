@@ -14,7 +14,13 @@ import type { UiViewModel } from '../src/viewmodel.js';
 import { hydrateSnapshotFromJournalReadOnly, indexSlotArtifactsReadOnly, indexWorkspaceTasksReadOnly } from '../src/index.js';
 import type { WorkflowUiObserverService } from '../src/index.js';
 import { renderContextMachines } from '../src/context.render.js';
-import { parseMessageProtocol, renderProtocolVisualizer } from '../src/protocol.js';
+import {
+  computeProtocolCoverage,
+  lintParsedProtocol,
+  mergeParsedProtocols,
+  parseMessageProtocol,
+  renderProtocolVisualizer,
+} from '../src/protocol.js';
 import { parseProtocolLine } from '../src/protocol.syntax.js';
 import { computeSugiyamaLayout } from '../src/layout.js';
 import { parseGateObserveMetrics } from '../src/extract.js';
@@ -115,19 +121,17 @@ test('sign-off prioritizes existing wave evidence and omits the restart prompt',
 test('only Workflow and Files participate in tab navigation', () => {
   const copied: string[] = [];
   const c = createUiController('session-1', { copyText: (text: string) => { copied.push(text); } });
-  const tabs = [...c.renderHtml().matchAll(/data-tab="([^"]+)"[^>]*>([^<]+)</g)];
-  assert.deepEqual(tabs.map(match => match.slice(1)), [['Status', 'Workflow'], ['Artifacts', 'Files']]);
-  assert.equal(c.getViewModel().activeTab, 'Status');
-  for (const tab of ['Context', 'Execute', 'Impl']) {
-    assert.equal(c.handleAction('select-tab', { tab }), false);
-  }
+  const phases = [...c.renderHtml().matchAll(/role="tab"[^>]*data-phase="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(phases, ['context', 'execute', 'impl', 'files']);
+  assert.equal(c.getViewModel().viewPhase, 'context');
+  assert.equal(c.handleAction('select-phase', { phase: 'invalid' }), false);
   const navCases: ReadonlyArray<readonly [string, string]> = [
-    ['ArrowRight', 'Artifacts'], ['ArrowRight', 'Status'], ['ArrowLeft', 'Artifacts'],
-    ['Home', 'Status'], ['End', 'Artifacts'],
+    ['ArrowRight', 'execute'], ['ArrowRight', 'impl'], ['ArrowRight', 'files'], ['ArrowRight', 'context'],
+    ['ArrowLeft', 'files'], ['Home', 'context'], ['End', 'files'],
   ];
   for (const [key, expected] of navCases) {
     assert.equal(c.handleKeyDown(key), true);
-    assert.equal(c.getViewModel().activeTab, expected);
+    assert.equal(c.getViewModel().viewPhase, expected);
   }
   assert.deepEqual(copied, []);
   c.dispose();
@@ -142,8 +146,8 @@ test('both inspector views omit commands and workflow advice in every run state'
     assert.equal(remote.tag, 'Ready');
     assert.equal(remote.snapshot.stateTag, stateTag);
     assert.equal('commandStrip' in c.getViewModel(), false);
-    for (const tab of ['Status', 'Artifacts']) {
-      c.handleAction('select-tab', { tab });
+    for (const phase of ['context', 'execute', 'impl', 'files']) {
+      c.handleAction('select-phase', { phase });
       assert.doesNotMatch(c.renderHtml(), /commandStrip|lifecycleFlow|copy-command|commandPreview|\b(?:CONTEXT|EXECUTE|IMPL|RESET|GO|REVISE)\b|reset the run/);
     }
   }
@@ -152,7 +156,7 @@ test('both inspector views omit commands and workflow advice in every run state'
 
 test('failed connection remains visible in Files and never claims Idle', () => {
   const c = createUiController('session-1', {});
-  c.handleAction('select-tab', { tab: 'Artifacts' });
+  c.handleAction('select-phase', { phase: 'files' });
   assert.match(c.renderHtml(), /data-action="retry-fetch"/);
   assert.match(c.renderHtml(), /Connection Error/);
   assert.doesNotMatch(c.renderHtml(), /No workflow artifacts|stage:all|>Idle</);
@@ -169,7 +173,7 @@ test('Files provides a search field and exposes artifacts across all phases', as
   } });
   await Promise.resolve(); await Promise.resolve();
   assert.doesNotMatch(c.renderHtml(), /data-file-filter/);
-  c.handleAction('select-tab', { tab: 'Artifacts' });
+  c.handleAction('select-phase', { phase: 'files' });
   const html = c.renderHtml();
   assert.match(html, /<input\b(?=[^>]*type="search")(?=[^>]*data-file-filter)[^>]*>/);
   assert.match(html, /data-path="\.wave\/example\/\.context"/);
@@ -516,7 +520,7 @@ test('stale evidence warning and refresh remain visible in every operator view',
   await flush();
   c.dispatch({ tag: 'StreamDropped' });
   for (const tab of ['Status', 'Artifacts']) {
-    c.handleAction('select-tab', { tab });
+    c.handleAction('select-phase', { phase: tab === 'Artifacts' ? 'files' : 'execute' });
     assert.match(c.renderHtml(), /Showing the last received state/);
     assert.equal((c.renderHtml().match(/data-action="retry-fetch"/g) ?? []).length, 1);
   }
@@ -566,8 +570,8 @@ test('localized views keep commands and untrusted evidence escaped and instance 
   assert.ok(first.includes(VIEW_MESSAGES.zh.files));
   assert.match(first, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.doesNotMatch(first, /<script>/);
-  assert.match(first, /id="pane-a-tab-status"/);
-  assert.match(second, /aria-labelledby="pane-b-tab-status"/);
+  assert.match(first, /id="pane-a-tab-context"/);
+  assert.match(second, /aria-labelledby="pane-b-tab-context"/);
   assert.doesNotMatch(second, /pane-a/);
   c.handleAction('open-guide');
   const guideModal = renderOperatorPanelHtml(c.getViewModel(), zh, 'pane-b');
@@ -784,7 +788,7 @@ test('wave-attributed artifact indexer groups W0-W5 docs and parses handoff summ
       subscribe: () => () => {},
     } });
     await flush();
-    c.handleAction('select-tab', { tab: 'Artifacts' });
+    c.handleAction('select-phase', { phase: 'files' });
     const filesHtml = c.renderHtml();
     for (const w of [0, 1, 2, 3, 4, 5]) {
       assert.match(filesHtml, new RegExp(`data-wave-group="${w}"`));
@@ -949,7 +953,7 @@ test('band inspector preserves host order for wave artifacts and shows updated m
   assert.ok(designPos > 0 && proofPos > designPos, 'The inspector should preserve the snapshot order');
   assert.match(html, /data-updated-since-signoff="true"/);
   assert.doesNotMatch(html, /data-updated-count/);
-  c.handleAction('select-tab', { tab: 'Artifacts' });
+  c.handleAction('select-phase', { phase: 'files' });
   assert.match(c.renderHtml(), /data-updated-count="1"/);
   c.handleAction('open-artifact', { path: 'provness/s/INV-1/v2/result.md' });
   assert.equal(opened[0], 'dsh-resource://file/session/session-1/provness/s/INV-1/v2/result.md');
@@ -1051,13 +1055,18 @@ test('idle disconnection exposes Refresh and an unconfigured pipeline is not bla
   c.dispose();
 });
 
-test('both workflow tabs have panel targets, with only the selected panel exposed', () => {
+test('all 3 phase tabs and Files have panel targets, roving tabindex, and DSH WCAG invariants', () => {
   const c = createUiController('session-1', {});
-  for (const tab of ['Status', 'Artifacts']) {
-    c.handleAction('select-tab', { tab });
+  for (const phase of ['context', 'execute', 'impl', 'files']) {
+    c.handleAction('select-phase', { phase });
     const html = c.renderHtml();
-    const targets = [...html.matchAll(/role="tab" id="([^"]+)" aria-controls="([^"]+)"[^>]+aria-selected="(true|false)"/g)];
-    assert.equal(targets.length, 2);
+    assert.doesNotMatch(html, /<main\b|<h1\b/i, 'DSH panel must not emit <main> or <h1>');
+    const buttonsWithoutType = [...html.matchAll(/<button\b(?![^>]*type="button")[^>]*>/g)];
+    assert.equal(buttonsWithoutType.length, 0, 'every button must have explicit type="button"');
+    const targets = [...html.matchAll(/role="tab" id="([^"]+)" aria-controls="([^"]+)" aria-selected="(true|false)"/g)];
+    assert.equal(targets.length, 4);
+    const activeTabindex = [...html.matchAll(/role="tab"[^>]*tabindex="0"/g)];
+    assert.equal(activeTabindex.length, 1, 'roving tabindex must expose exactly one tabindex="0" tab');
     for (const [, id, panel, selected] of targets) {
       assert.ok(id && panel && selected);
       const tag = html.match(new RegExp(`<div id="${panel}" role="tabpanel" aria-labelledby="${id}"[^>]*>`));
@@ -1139,19 +1148,19 @@ test('indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
     const flow = selected.protocols[1]!;
     assert.equal(flow.sourcePath, '.wave/euro-invoices/.02.impl');
     assert.equal(flow.text, trace);
-    assert.deepEqual(parseMessageProtocol(flow.text).subsystems[0]?.states, ['Draft', 'Paid']);
+    assert.deepEqual(parseMessageProtocol(flow.text).machines[0]?.states, ['Draft', 'Paid']);
     const diagram = renderProtocolVisualizer([flow], key => key, 'test');
     assert.match(diagram, /Expected test · payments · pay-order/);
     assert.match(diagram, /protocolEdgeSelf/);
-    assert.match(diagram, /<title>OrderView<\/title>/);
+    assert.match(diagram, /Query: Get → read\.fake → OrderView/);
     assert.match(diagram, />FAKE</);
     const indexed = indexSlotArtifactsReadOnly(tmp, '.wave/euro-invoices');
     assert.equal(indexed.protocols.length, 1);
     const parsed = parseMessageProtocol(indexed.protocols[0]!.text);
-    assert.equal(parsed.subsystems.length, 1);
-    assert.equal(parsed.subsystems[0]?.name, 'Orders.Order');
-    assert.deepEqual(parsed.subsystems[0]?.states, ['Draft', 'AwaitingPayment']);
-    assert.deepEqual(parsed.subsystems[0]?.errors, ['EmptyOrder']);
+    assert.equal(parsed.machines.length, 1);
+    assert.equal(parsed.machines[0]?.name, 'Orders.Order');
+    assert.deepEqual(parsed.machines[0]?.states, ['Draft', 'AwaitingPayment']);
+    assert.deepEqual(parsed.machines[0]?.errors, ['EmptyOrder']);
 
     const c = createUiController('session-1', {
       rpc: {
@@ -1184,9 +1193,8 @@ test('context keeps rejection, query and unresolved evidence without drawing inv
   assert.match(html, /FR-001 · In: Submit → Err: EmptyOrder/);
   assert.match(html, /Draft → \?/);
   assert.match(html, /Query: Get → productRepo.db → ProductView/);
-  assert.equal(html.match(/<svg/g)?.length, 1);
+  assert.equal(html.match(/<svg/g)?.length ?? 0, 0);
   assert.doesNotMatch(html, /<title>Draft →|contextExamples ·/);
-  assert.match(html, /<title>ProductView<\/title>/);
 });
 
 test('placeholder Before/After states and single-participant traces do not draw fake diagrams', () => {
@@ -1195,23 +1203,41 @@ test('placeholder Before/After states and single-participant traces do not draw 
     '[Orders.Order] In: Submit -> Draft -> Pending',
   ] }], key => key);
   assert.doesNotMatch(html, /<title>Before<\/title>|<title>After<\/title>/);
-  assert.doesNotMatch(html, /data-focus-key="sequence:context:/);
+  assert.doesNotMatch(html, /data-focus-key="cfsm:context:/);
   assert.match(html, /<title>Draft → Pending: Submit<\/title>/);
   assert.doesNotMatch(html, /protocolStateFinal/);
 });
 
-test('sequence diagram models happy/unhappy alt branching and state invariants', () => {
+test('CFSM causal effect graph, static linter, and merged system view work end-to-end', () => {
   const text = [
     '[Orders.Order] In: Submit -> Draft -> Pending -> Fx: Charge -> paymentPort.live',
     '[Orders.Order] In: Submit -> Err: EmptyOrder',
+    '[Orders.Order] In: Confirm (duplicate) -> Draft -> Pending -> Fx: Dangling',
   ].join('\n');
-  const html = renderProtocolVisualizer([{ sourcePath: 'flow.md', label: 'Flow', text }], key => key, 'seq');
-  assert.match(html, /protocolSeqAltFrame/);
-  assert.match(html, /protocolSeqAltDivider/);
-  assert.match(html, /\[happy: Submit\]/);
-  assert.match(html, /protocolSeqAltUnhappy[^>]*>\[unhappy: Err: EmptyOrder\]/);
-  assert.match(html, /protocolSeqInvariant[^>]*><title>Draft → Pending<\/title>.*\{Draft → Pending\}/);
-  assert.doesNotMatch(html, /<rect[^>]*\sx="-/);
+  const parsed = parseMessageProtocol(text);
+  const diags = lintParsedProtocol(parsed, { isTestTrace: true });
+  assert.ok(diags.some((d) => d.code === 'live-port-in-test'));
+  assert.ok(diags.some((d) => d.code === 'idempotency-violation'));
+  assert.ok(diags.some((d) => d.code === 'dangling-effect'));
+
+  const merged = mergeParsedProtocols([
+    parseMessageProtocol('[Orders.Order] In: Submit -> Draft -> Pending -> Fx: Charge -> [Payments.Gateway] In: Charge -> Open -> Paid'),
+    parseMessageProtocol('[Orders.Order] In: Cancel -> Pending -> Cancelled'),
+  ]);
+  const order = merged.machines.find((m) => m.name === 'Orders.Order');
+  assert.deepEqual(order?.states, ['Draft', 'Pending', 'Cancelled']);
+  assert.equal(merged.effects.length, 1);
+
+  const cov = computeProtocolCoverage(merged, parseMessageProtocol('[Orders.Order] In: Submit -> Draft -> Pending'));
+  assert.equal(cov.visitedStates, 2);
+  assert.equal(cov.totalStates, 5);
+  assert.equal(cov.matchedTransitions, 1);
+
+  const html = renderProtocolVisualizer([{ sourcePath: 'flow.impl', label: 'Flow', text }], key => key, 'cfsm');
+  assert.match(html, /data-focus-key="cfsm:/);
+  assert.match(html, /Orders\.Order → paymentPort\.live: Charge/);
+  assert.match(html, /Err: EmptyOrder/);
+  assert.match(html, /Test trace uses live port/);
 });
 
 test('context distinguishes qualified inputs, feedback scopes and repeated edges', () => {
@@ -1221,11 +1247,10 @@ test('context distinguishes qualified inputs, feedback scopes and repeated edges
   assert.equal(html.match(/<title>Paid → Paid: Confirm \(duplicate\)<\/title>/g)?.length, 1);
   assert.match(html, /<title>Paid → Cancelled: Cancel \/ Refund<\/title>/);
   assert.match(html, /<title>Captured → Refunded: Refund<\/title>/);
-  const [states, refund] = html.split('data-focus-key="sequence:context:');
+  const [states, refund] = html.split('data-focus-key="cfsm:context:');
   assert.equal(states!.match(/<path class="protocolEdge/g)?.length, 3);
-  assert.equal(html.match(/data-focus-key="sequence:context:/g)?.length, 1);
-  assert.match(refund!, /Orders.Order.*Payments.Payment.*In: Refund/);
-  assert.equal(refund!.match(/class="protocolEdgeHead"/g)?.length, 1);
+  assert.equal(html.match(/data-focus-key="cfsm:context:/g)?.length, 1);
+  assert.match(refund!, /Orders\.Order → Payments\.Payment: Refund/);
   assert.doesNotMatch(html, /Cancelled → Captured|Refunded → Paid/);
 });
 
@@ -1263,15 +1288,13 @@ test('WaitingSignOff renders protocol visualizer without injecting command butto
   assert.match(html, /Web\.Checkout/);
   assert.match(html, /Submitting/);
   assert.match(html, /<svg class="protocolSvg"/);
-  for (const kind of ['protocol', 'machine', 'domains', 'objects', 'sequence', 'trace']) {
+  for (const kind of ['protocol', 'machine', 'cfsm', 'trace']) {
     assert.ok(html.includes(`data-focus-key="${kind}:`), kind);
   }
   assert.match(html, /<details open class="protocolMachine"><summary/);
   assert.match(html, /class="protocolSvgWrap" tabindex="0"/);
-  assert.match(html, /aria-label="Sequence diagram"[^]*?stroke-dasharray="4 4"[^]*?paymentPort\.live[^]*?<polygon/);
   assert.match(html, /aria-label="Web\.Checkout state diagram"[^]*?>Click\(Submit\)<\/text>/);
-  assert.match(html, /aria-label="Domain dependencies"><g><title>Web → Orders<\/title>/);
-  assert.match(html, /aria-label="Object interactions"[^]*?<title>Orders\.Order → Web\.Checkout<\/title>/);
+  assert.match(html, /aria-label="Object interactions"[^]*?<title>Orders\.Order → Web\.Checkout: Notify<\/title>/);
   assert.match(html, />LIVE</);
   c.dispose();
 });
@@ -1362,7 +1385,7 @@ test('Idle task cards, Idle Files tab, header slotDir, and concrete write-scope 
   assert.deepEqual(opened, ['dsh-resource://file/session/session-1/.wave/euro-invoices/.context']);
 
   // Idle Files tab exposes discovered task files
-  c.handleAction('select-tab', { tab: 'Artifacts' });
+  c.handleAction('select-phase', { phase: 'files' });
   const filesHtml = c.renderHtml();
   assert.match(filesHtml, /euro-invoices · \.context/);
   assert.match(filesHtml, /euro-invoices · REVIEW\.md/);
@@ -1403,26 +1426,26 @@ test('protocol lexer and parser support chained transitions, compact arrows, and
   }
 
   const chained = parseMessageProtocol('[Orders.Order] In: Advance -> Draft -> Pending -> Paid');
-  assert.deepEqual(chained.subsystems[0]?.states, ['Draft', 'Pending', 'Paid']);
-  assert.deepEqual(chained.subsystems[0]?.transitions, [
+  assert.deepEqual(chained.machines[0]?.states, ['Draft', 'Pending', 'Paid']);
+  assert.deepEqual(chained.machines[0]?.transitions.map(({ from, to, trigger }) => ({ from, to, trigger })), [
     { from: 'Draft', to: 'Pending', trigger: 'Advance' },
     { from: 'Pending', to: 'Paid', trigger: 'Advance' },
   ]);
 
   const compact = parseMessageProtocol('[Orders.Order] In: Pay->Draft->Paid');
-  assert.deepEqual(compact.subsystems[0]?.states, ['Draft', 'Paid']);
-  assert.deepEqual(compact.subsystems[0]?.transitions, [
+  assert.deepEqual(compact.machines[0]?.states, ['Draft', 'Paid']);
+  assert.deepEqual(compact.machines[0]?.transitions.map(({ from, to, trigger }) => ({ from, to, trigger })), [
     { from: 'Draft', to: 'Paid', trigger: 'Pay' },
   ]);
 
   // Arrows inside parentheses do not split a segment
   const parens = parseMessageProtocol('[Orders.Order] In: Check (a -> b) -> Draft -> Paid');
-  assert.deepEqual(parens.subsystems[0]?.transitions, [
+  assert.deepEqual(parens.machines[0]?.transitions.map(({ from, to, trigger }) => ({ from, to, trigger })), [
     { from: 'Draft', to: 'Paid', trigger: 'Check (a -> b)' },
   ]);
 
   const nested = parseMessageProtocol('[A.B] In: Move([A -> B], Route(C → D)) → S->T');
-  assert.deepEqual(nested.subsystems[0]?.transitions, [
+  assert.deepEqual(nested.machines[0]?.transitions.map(({ from, to, trigger }) => ({ from, to, trigger })), [
     { from: 'S', to: 'T', trigger: 'Move([A -> B], Route(C → D))' },
   ]);
   const unclosed = parseProtocolLine('[A.B] In: Move(A -> B', 'preview');
@@ -1431,7 +1454,7 @@ test('protocol lexer and parser support chained transitions, compact arrows, and
 
   // Oversized input returns empty without throwing
   const oversized = parseMessageProtocol('[Orders.Order] State: ' + 'x'.repeat(70_000));
-  assert.deepEqual(oversized, { subsystems: [], steps: [] });
+  assert.deepEqual(oversized, { machines: [], effects: [], steps: [], ast: { roots: [] } });
 });
 
 test('idle handoff task cards preserve CONTEXT diagrams and render completed design diagrams', async () => {
@@ -1537,33 +1560,18 @@ test('state, relation, and sequence diagrams render as 2D layered graphs and UML
   const cancelledY = stateSection.match(/<title>Cancelled<\/title>[^]*?<rect[^>]*y="([^"]+)"/)?.[1];
   assert.ok(paidY && cancelledY && paidY !== cancelledY, `expected Paid (${paidY}) and Cancelled (${cancelledY}) on distinct 2D rows`);
 
-  const gatewayState = html.slice(html.indexOf('aria-label="Payments.Gateway state diagram"'), html.indexOf('aria-label="domainLinks"'));
+  const gatewayState = html.slice(html.indexOf('aria-label="Payments.Gateway state diagram"'), html.indexOf('aria-label="objectLinks"'));
   assert.match(gatewayState, /protocolStateTerminal/);
 
-  // Relation graphs render component cards with accent bars, domain tones, and domain eyebrows (no UML init dots)
-  const objectGraph = html.slice(html.indexOf('aria-label="objectLinks"'), html.indexOf('aria-label="sequenceDiagram"'));
-  assert.match(objectGraph, /protocolRelationNode protocolTone-[0-3]/);
-  assert.match(objectGraph, /protocolNodeAccent/);
-  assert.match(objectGraph, /protocolNodeDomain/);
-  assert.match(objectGraph, /protocolNodeTitle/);
-  assert.doesNotMatch(objectGraph, /protocolInitDot|protocolStateFinal/);
-
-  // UML sequence diagram renders domain-toned activation bars, port stereotype, typed arrows, and lifeline badges
-  const seqSection = html.slice(html.indexOf('aria-label="sequenceDiagram"'));
-  assert.match(seqSection, /protocolSeqHeader protocolTone-[0-3]/);
-  assert.match(seqSection, /protocolSeqPort/);
-  assert.match(seqSection, /protocolSeqLifeline/);
-  assert.match(seqSection, /protocolSeqActivation protocolTone-[0-3]/);
-  assert.match(seqSection, /protocolSeqPortActivation/);
-  assert.match(seqSection, /protocolSeqFooter/);
-  assert.match(seqSection, /protocolSeqMessage/);
-  assert.match(seqSection, /protocolEdgePort/);
-  assert.match(seqSection, /protocolEdgeReturn/);
-  assert.match(seqSection, /protocolSeqState/);
-  assert.match(seqSection, /protocolSeqError/);
-  assert.match(seqSection, /protocolSeqView/);
-  assert.match(seqSection, /protocolSeqSub/);
-  assert.match(seqSection, /stroke-dasharray="5 3"/);
+  // CFSM causal effect graph renders component cards with accent bars, domain tones, and domain eyebrows (no init dots)
+  const cfsmGraph = html.slice(html.indexOf('aria-label="objectLinks"'));
+  assert.match(cfsmGraph, /protocolRelationNode protocolTone-[0-3]/);
+  assert.match(cfsmGraph, /protocolNodeAccent/);
+  assert.match(cfsmGraph, /protocolNodeDomain/);
+  assert.match(cfsmGraph, /protocolNodeTitle/);
+  assert.doesNotMatch(cfsmGraph, /protocolInitDot|protocolStateFinal/);
+  assert.match(html, /Ready · View: Foreground\(Form: enabled\)/);
+  assert.match(html, /Ready · Sub: BeforeUnload/);
   assert.doesNotMatch(html, /NaN|Infinity/);
 });
 
@@ -1771,7 +1779,7 @@ test('Sugiyama layout inserts dummy waypoints, distributes ports, groups domain 
   assert.match(html, /protocolEdgeObserved/);
   assert.match(html, /protocolEdgeExpected/);
   assert.match(html, /Observed 1\/2/);
-  assert.match(html, /protocolSeqStepNum/);
+  assert.match(html, /2\/4S/);
   assert.match(html, /data-protocol-symbol="Orders\.Cart"/);
 });
 
@@ -1911,11 +1919,18 @@ test('Wave 0..5 extractors populate traceability, architecture, insights, critic
     assert.equal(gateMetrics[0]!.metrics.TEST_PASSED, 12);
 
     const html = renderOperatorPanelHtml({
-      activeTab: 'Status',
       selection: { tag: 'None' },
       layout: 'single-column',
       bodyPresence: 'Foreground',
       guideModalPresence: 'Unmounted',
+      livePhase: 'impl',
+      viewPhase: 'impl',
+      isPeeking: false,
+      phases: [
+        { id: 'context', index: 1, status: 'done' },
+        { id: 'execute', index: 2, status: 'done' },
+        { id: 'impl', index: 3, status: 'active' },
+      ],
       reducedMotion: false,
       headerBadge: { label: 'Impl', tone: 'active', glyph: '◐' },
       alertBanner: null,
@@ -1985,8 +2000,10 @@ test('Host marked GFM lexer, ELK orthogonal pre-layout, and Protocol AST preserv
   const parsed = parseMessageProtocol(traceText);
   assert.ok(parsed.ast && parsed.ast.roots.length === 2);
   assert.equal(parsed.steps.some((s) => s.kind === 'query'), true);
-  assert.deepEqual(parsed.subsystems[0]?.transitions[0]?.flags, ['noFx']);
-  assert.equal(parsed.subsystems[0]?.transitions[0]?.output, 'Fx(charge): ChargeCard');
+  assert.deepEqual(parsed.machines[0]?.transitions[0]?.flags, ['duplicate', 'noFx']);
+  assert.equal(parsed.machines[0]?.transitions[0]?.triggerKind, 'duplicate');
+  assert.equal(parsed.machines[0]?.transitions[0]?.output, 'Fx(charge): ChargeCard');
+  assert.deepEqual(parsed.machines[0]?.queries, [{ query: 'Status', port: 'read.fake', portMode: 'fake', returns: 'OrderView' }]);
 
   const elkLayout = await computeElkGraphLayout(['Draft', 'Pending', 'Paid'], [{ from: 0, to: 1 }, { from: 1, to: 2 }, { from: 0, to: 2 }], 'state');
   assert.ok(elkLayout && elkLayout.engine === 'elk');
@@ -2000,4 +2017,123 @@ test('Host marked GFM lexer, ELK orthogonal pre-layout, and Protocol AST preserv
   const html = renderProtocolVisualizer([{ sourcePath: '.wave/demo/.01.impl', label: 'Expected test · U1 · pay', text: traceText }], msg, 'elk-test', undefined, precomputed);
   assert.match(html, /data-layout-engine="elk"/);
   assert.match(html, />ELK</);
+});
+
+test('parseMessageProtocol extracts 2-layer Extended FSM and causal effect links losslessly', () => {
+  const full = [
+    '[Web.Checkout] State: Ready(tab = Payment)',
+    '  → View: Foreground(PaymentForm: enabled) | Hidden(ShippingForm)',
+    '  → Sub: BeforeUnload (while dirty)',
+    '  → In: Click(Submit)',
+    '    → Ready -> Submitting',
+    '    → View: Foreground(PaymentForm: disabled)',
+    '    → Fx(charge): POST /orders/:id/submit',
+    '      → [Orders.Order] In: Submit',
+    '        → Draft -> AwaitingPayment',
+    '        → Fx: ChargeCard',
+    '          → paymentPort.live (retry, timeout)',
+    '            → [Orders.Order] In: PaymentSucceeded (Fact)',
+    '              → AwaitingPayment -> Paid',
+    '              → Fx: SendReceipt -> emailPort.live',
+    '              → Fx: ReserveStock -> [Inventory.Stock] In: Reserve -> Available -> Reserved',
+    '              → Fx: NotifyPaid -> [Web.Checkout] In: ChargeOk(id)',
+    '                → Submitting -> Done',
+    '[Orders.Order] In: Submit -> Err: EmptyOrder (S unchanged, Fx = [])',
+    '[Orders.Order] Query: GetById -> readRepo.db -> OrderView',
+  ].join('\n');
+
+  const parsed = parseMessageProtocol(full);
+  const checkout = parsed.machines.find((m) => m.name === 'Web.Checkout');
+  const order = parsed.machines.find((m) => m.name === 'Orders.Order');
+  const stock = parsed.machines.find((m) => m.name === 'Inventory.Stock');
+  assert.ok(checkout && order && stock);
+
+  // Parameterized state is normalized to base state name with params, views, and subs preserved
+  assert.equal(checkout.initialState, 'Ready');
+  assert.deepEqual(checkout.states, ['Ready', 'Submitting', 'Done']);
+  const readyDetail = checkout.stateDetails.find((s) => s.name === 'Ready');
+  assert.equal(readyDetail?.params, 'tab = Payment');
+  assert.deepEqual(readyDetail?.views, ['Foreground(PaymentForm: enabled) | Hidden(ShippingForm)']);
+  assert.deepEqual(readyDetail?.subs, ['BeforeUnload (while dirty)']);
+  const submittingDetail = checkout.stateDetails.find((s) => s.name === 'Submitting');
+  assert.deepEqual(submittingDetail?.views, ['Foreground(PaymentForm: disabled)']);
+
+  // Fact flag propagates to transition; stateless Err is recorded on machine
+  const paidTx = order.transitions.find((t) => t.from === 'AwaitingPayment' && t.to === 'Paid');
+  assert.equal(paidTx?.triggerKind, 'fact');
+  assert.deepEqual(paidTx?.flags, ['fact']);
+  const errTx = order.transitions.find((t) => t.error === 'EmptyOrder');
+  assert.ok(errTx);
+  assert.equal(errTx.from, '*');
+  assert.equal(errTx.to, '*');
+  assert.deepEqual(errTx.flags, ['noFx', 'unchanged']);
+
+  // Query is extracted with port and return type
+  assert.deepEqual(order.queries, [{ query: 'GetById', port: 'readRepo.db', returns: 'OrderView' }]);
+
+  // Causal effect graph captures Fx -> Port(mode, annotations) -> Target.In
+  const chargeFx = parsed.effects.find((e) => e.intent === 'ChargeCard');
+  assert.equal(chargeFx?.fromNode, 'Orders.Order');
+  assert.equal(chargeFx?.port, 'paymentPort.live');
+  assert.equal(chargeFx?.portMode, 'live');
+  assert.deepEqual(chargeFx?.portAnnotations, ['retry', 'timeout']);
+  assert.equal(chargeFx?.toNode, 'Orders.Order');
+  assert.equal(chargeFx?.toInput, 'PaymentSucceeded');
+  assert.equal(chargeFx?.toInputKind, 'fact');
+
+  const reserveFx = parsed.effects.find((e) => e.intent === 'ReserveStock');
+  assert.equal(reserveFx?.fromNode, 'Orders.Order');
+  assert.equal(reserveFx?.toNode, 'Inventory.Stock');
+  assert.equal(reserveFx?.toInput, 'Reserve');
+});
+
+test('3-phase stepper rail reflects Context, Execute, and Impl with aria-current and grouped Command Guide', async () => {
+  const makeCtrl = (stateTag: 'Idle' | 'Pipeline' | 'Impl') =>
+    createUiController('session-phase', {
+      rpc: {
+        fetchSnapshot: async () => ({
+          ...snapshot,
+          stateTag,
+          wave: stateTag === 'Pipeline' ? 2 : undefined,
+          unitId: stateTag === 'Impl' ? 'U1' : undefined,
+        }),
+        subscribe: () => () => {},
+      },
+    });
+
+  const cIdle = makeCtrl('Idle');
+  await flush();
+  const idleHtml = cIdle.renderHtml();
+  assert.match(idleHtml, /data-live-phase="context"/);
+  assert.match(idleHtml, /aria-current="step"[^>]*data-phase="context" data-phase-status="active"/);
+  assert.match(idleHtml, /data-phase="execute" data-phase-status="pending"/);
+  assert.match(idleHtml, /data-phase="impl" data-phase-status="pending"/);
+  cIdle.dispatch({ tag: 'OpenGuide' });
+  const guideHtml = cIdle.renderHtml();
+  assert.match(guideHtml, /1\. Context · Scope &amp; Domain/);
+  assert.match(guideHtml, /2\. Execute · Exploration &amp; Sign-Off/);
+  assert.match(guideHtml, /3\. Impl · Real Coding &amp; Gates/);
+  cIdle.dispose();
+
+  const cExec = makeCtrl('Pipeline');
+  await flush();
+  const execHtml = cExec.renderHtml();
+  assert.match(execHtml, /data-live-phase="execute"/);
+  assert.match(execHtml, /data-phase="context" data-phase-status="done"/);
+  assert.match(execHtml, /aria-current="step"[^>]*data-phase="execute" data-phase-status="active"/);
+  cExec.handleAction('select-phase', { phase: 'context' });
+  const peekHtml = cExec.renderHtml();
+  assert.match(peekHtml, /peekBanner/);
+  assert.match(peekHtml, /data-action="follow-live"/);
+  cExec.handleAction('follow-live', {});
+  assert.equal(cExec.getViewModel().viewPhase, 'execute');
+  cExec.dispose();
+
+  const cImpl = makeCtrl('Impl');
+  await flush();
+  const implHtml = cImpl.renderHtml();
+  assert.match(implHtml, /data-live-phase="impl"/);
+  assert.match(implHtml, /data-phase="execute" data-phase-status="done"/);
+  assert.match(implHtml, /aria-current="step"[^>]*data-phase="impl" data-phase-status="active"/);
+  cImpl.dispose();
 });

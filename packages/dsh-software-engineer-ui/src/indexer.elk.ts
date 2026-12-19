@@ -151,48 +151,33 @@ export async function precomputeProtocolLayouts(
     const limit = block.sourcePath.endsWith(".impl") ? 16_384 : 4_000;
     if (block.text.length > limit) continue;
     const parsed = parseMessageProtocol(block.text);
-    for (const sub of parsed.subsystems) {
-      if (budget <= 0 || sub.states.length < 2 || sub.transitions.length === 0) continue;
-      const title = `${sub.name} state diagram`;
+    for (const m of parsed.machines) {
+      if (budget <= 0 || m.states.length < 2 || m.transitions.length === 0) continue;
+      const title = `${m.name} state diagram`;
       if (layouts[title]) continue;
-      const idxMap = new Map(sub.states.map((s, i) => [s, i]));
+      const idxMap = new Map(m.states.map((s, i) => [s, i]));
       const edges: ElkEdgeSpec[] = [];
-      for (const tr of sub.transitions) {
+      for (const tr of m.transitions) {
         const from = idxMap.get(tr.from);
         const to = idxMap.get(tr.to);
         if (from !== undefined && to !== undefined) edges.push({ from, to });
       }
-      const layout = await computeElkGraphLayout(sub.states, edges, "state");
+      const layout = await computeElkGraphLayout(m.states, edges, "state");
       if (layout) {
         layouts[title] = layout;
         budget -= 1;
       }
     }
-    // Also pre-compute ELK relation graphs (domain & object links with compound clusters)
-    const links: { from: string; to: string }[] = [];
-    const stack: { depth: number; owner: string }[] = [];
-    for (const step of parsed.steps) {
-      if (!step.subsystem) continue;
-      while (stack.length && stack.at(-1)!.depth >= step.depth) stack.pop();
-      if (step.kind === "node") {
-        const owner = stack.at(-1)?.owner;
-        if (owner && owner !== step.subsystem) links.push({ from: owner, to: step.subsystem });
-        stack.push({ depth: step.depth, owner: step.subsystem });
-      }
-    }
+    // Also pre-compute ELK CFSM causal effect graph (nodes + leaf ports with domain clusters)
+    const links: { from: string; to: string }[] = parsed.effects
+      .map((fx) => ({ from: fx.fromNode, to: fx.toNode ?? fx.port }))
+      .filter((l): l is { from: string; to: string } => Boolean(l.to));
     if (links.length > 0 && budget > 0) {
       const key = JSON.stringify([block.sourcePath, block.label]).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
       const objLabels = [...new Set(links.flatMap((l) => [l.from, l.to]))];
       const objIdx = new Map(objLabels.map((l, i) => [l, i]));
-      const objLayout = await computeElkGraphLayout(objLabels, links.map((l) => ({ from: objIdx.get(l.from)!, to: objIdx.get(l.to)! })), "relation");
-      if (objLayout) { layouts[`objects:${key}`] = objLayout; budget -= 1; }
-      const domLinks = links.map((l) => ({ from: l.from.split(".")[0]!, to: l.to.split(".")[0]! })).filter((l) => l.from !== l.to);
-      if (domLinks.length > 0 && budget > 0) {
-        const domLabels = [...new Set(domLinks.flatMap((l) => [l.from, l.to]))];
-        const domIdx = new Map(domLabels.map((l, i) => [l, i]));
-        const domLayout = await computeElkGraphLayout(domLabels, domLinks.map((l) => ({ from: domIdx.get(l.from)!, to: domIdx.get(l.to)! })), "relation");
-        if (domLayout) { layouts[`domains:${key}`] = domLayout; budget -= 1; }
-      }
+      const cfsmLayout = await computeElkGraphLayout(objLabels, links.map((l) => ({ from: objIdx.get(l.from)!, to: objIdx.get(l.to)! })), "relation");
+      if (cfsmLayout) { layouts[`cfsm:${key}`] = cfsmLayout; budget -= 1; }
     }
   }
   return layouts;

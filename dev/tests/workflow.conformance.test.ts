@@ -730,7 +730,7 @@ test("Conformance C11: UI core parser, true reducer immutability, monotonic sequ
   assert.equal(parseSnapshot(null).ok, false);
 
   // True immutability of original state object + monotonic sequence enforcement
-  const initial = createInitialUiState("sess-1", "req-1", { defaultTab: "Status" }).state;
+  const initial = createInitialUiState("sess-1", "req-1", { defaultPhase: "auto" }).state;
   const initialCopy = JSON.stringify(initial);
   const loaded = stepUi(initial, { tag: "SnapshotOk", reqId: "req-1", snapshot: snap(5, "Impl") }).state;
   assert.equal(JSON.stringify(initial), initialCopy, "stepUi must not mutate the input state");
@@ -762,7 +762,7 @@ test("Conformance C11: UI core parser, true reducer immutability, monotonic sequ
   assert.equal(expired.copyNotice.tag, "None");
 
   assert.deepEqual(mapKeyToInput(stale, "?"), { tag: "OpenGuide" });
-  assert.deepEqual(mapActionToInput("select-tab", { tab: "Artifacts" }, { reqId: "r", noticeId: "n" }), { tag: "SelectTab", tab: "Artifacts" });
+  assert.deepEqual(mapActionToInput("select-phase", { phase: "files" }, { reqId: "r", noticeId: "n" }), { tag: "SelectPhase", phase: "files" });
   const vm = deriveViewModel(stale);
   assert.equal(vm.headerBadge.tone, "active");
   assert.ok(vm.headerBadge.label.length > 0);
@@ -1025,7 +1025,7 @@ test("Conformance C12: Graph projection, failure summary, config parser, state e
   if (parsedSnap.ok) {
     assert.equal(parsedSnap.value.epoch, 3);
   }
-  const uiInit = createInitialUiState("sess-c12", "req-1", { defaultTab: "Status" }).state;
+  const uiInit = createInitialUiState("sess-c12", "req-1", { defaultPhase: "auto" }).state;
   const uiRunning = stepUi(uiInit, { tag: "SnapshotOk", reqId: "req-1", snapshot: snapWithAttempt }).state;
   assert.equal(deriveViewModel(uiRunning).headerBadge.glyph, "◐");
 
