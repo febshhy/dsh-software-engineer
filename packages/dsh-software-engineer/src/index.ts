@@ -8,6 +8,7 @@ import {
   DEFAULT_WORKTREE_STAGE,
   STRATEGY_REGISTRY,
   VARIANT_REGISTRY,
+  WorkflowDomainError,
   isExpectedWorkflowError,
   type CordisContext,
   type CordisGuardAttemptView,
@@ -409,7 +410,7 @@ function activeCoordinatorDirective(state: PluginState): UserMessageLike | null 
         const agent = options.sessionId ? ctx.get("agents")?.get(options.sessionId) : undefined;
         const access = host.access(agent);
         const violation = active(access) ? normalExecutionViolation(options) ?? host.bindRoute(access, options) : undefined;
-        if (violation) throw new Error(`Workflow request rejected: ${violation}`);
+        if (violation) throw new WorkflowDomainError(`Workflow request rejected: ${violation}`);
         yield* next();
       }),
       ctx.on("agent/turn-stopping", ({ agent, turn }) => {

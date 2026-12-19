@@ -773,8 +773,6 @@ export function mapActionToInput(
       return typeof dataset.path === "string" && dataset.path.length > 0
         ? { tag: "OpenArtifact", path: dataset.path }
         : null;
-    case "toggle-locks":
-      return { tag: "ToggleLocks" };
     case "open-guide":
       return { tag: "OpenGuide" };
     case "close-guide":

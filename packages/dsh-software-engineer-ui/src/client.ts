@@ -35,6 +35,18 @@ export const name = "dsh-software-engineer-ui-client";
 
 // ── Thin Shell Runtime (FIFO Dispatch, Fx, Sub(S), Focus Ownership) ─────────
 
+export interface UiController {
+  readonly getState: () => UiState;
+  readonly getViewModel: () => UiViewModel;
+  readonly renderHtml: () => string;
+  readonly dispatch: (input: UiInput) => void;
+  readonly handleKeyDown: (key: string) => boolean;
+  readonly handleAction: (action: string, dataset?: Readonly<Record<string, string | undefined>>) => void;
+  readonly subscribeViewModel: (listener: (vm: UiViewModel) => void) => () => void;
+  readonly subscribe: (listener: (vm: UiViewModel, html: string) => void) => () => void;
+  readonly dispose: () => void;
+}
+
 export function createUiController(
   sessionId: string,
   ports: {
@@ -45,7 +57,7 @@ export function createUiController(
     setTimer?: (ms: number, fn: () => void) => () => void;
   },
   config?: ClientUiConfig
-) {
+): UiController {
   let disposed = false;
   let reqCounter = 0;
   const nextId = (prefix: string) => `${prefix}-${++reqCounter}`;

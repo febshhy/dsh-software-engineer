@@ -31,7 +31,7 @@ import { parsePluginInput, stepPlugin } from "./core.state.js";
 import { canonicalizeWorkspacePath } from "./guards.js";
 import { createNodePathOracle, DEFAULT_GIT_PORT, type GitPort } from "./host.git.js";
 import { createHandoffReader } from "./store.handoff.js";
-import { type PersistedRun, type RunJournalAddress, type WorkerAttempt } from "./store.journal.js";
+import type { PersistedRun, RunJournalAddress, WorkerAttempt } from "./store.journal.js";
 
 // ── Workflow Host Helpers ───────────────────────────────────────────────────
 
@@ -142,7 +142,7 @@ export function scopeState(state: PluginState): state is Extract<PluginState, { 
   return state.tag === "Pipeline" || state.tag === "Impl" || state.tag === "Migration";
 }
 
-export function inspectHandoff(cell: RunCell, slot: string, candidate: unknown) {
+export function inspectHandoff(cell: RunCell, slot: string, candidate: unknown): { fileName: string; plan: ReturnType<ReturnType<typeof createHandoffReader>>["plan"]; digest: string } {
   if (!STRICT_KEBAB_SLOT_PATTERN.test(slot)) deny("Invalid workflow slot.");
   if (typeof candidate !== "string" || !HANDOFF_FILE_PATTERN.test(candidate) || candidate === ".00.impl") {
     deny("A numbered handoff such as .01.impl is required.");

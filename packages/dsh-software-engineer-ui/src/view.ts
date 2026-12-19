@@ -1,5 +1,5 @@
 import { escapeHtml, VIEW_MESSAGES, type ViewTranslator } from "./messages.js";
-import type { ViewPhase, WorkflowPhase, WorkflowUiSnapshot } from "./core.js";
+import type { ViewPhase, WorkflowPhase, } from "./core.js";
 import type { UiViewModel } from "./viewmodel.js";
 import {
   glyphSpan,
@@ -154,7 +154,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     </div>
     ${renderPhaseRail()}
   </header>
-  ${renderBanners()}
+  <div class="banners"${vm.guideModalPresence === "Foreground" ? " inert" : ""}>${renderBanners()}</div>
   <div id="${panelId(vm.viewPhase)}" role="tabpanel" aria-labelledby="${tabId(vm.viewPhase)}" tabindex="0" class="${bodyCls}"${vm.bodyPresence === "Inert" ? " inert" : ""}>${renderActiveWorkspace()}</div>
   ${inactivePanels}
   ${modal}

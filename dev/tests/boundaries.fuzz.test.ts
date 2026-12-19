@@ -5,9 +5,6 @@ import {
   type GateName,
   type PluginInput,
   type PluginState,
-  type PositiveEpoch,
-  type SlotDir,
-  type UnitId,
   type WorkerRole,
 } from "../../packages/dsh-software-engineer/src/core.types.js";
 import { parseClosingResult } from "../../packages/dsh-software-engineer/src/core.pipeline.js";

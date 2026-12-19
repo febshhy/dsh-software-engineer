@@ -4,9 +4,11 @@ import path from "node:path";
 import {
   infraError,
   normalizeSlotDir,
+  parseError,
   VALID_GATES,
   VALID_ROLES,
   WorkflowInfraError,
+  WorkflowParseError,
   type InfraErrorCode,
   type NodeId,
   type PluginState,
@@ -390,7 +392,7 @@ function readValidatedFrame(addr: RunJournalAddress, sequence: number): Frame {
 
 /** Resolve the canonical, immutable address for a workspace + root session journal. */
 export function openRunJournal(workspaceDir: string, rootId: string): RunJournalAddress {
-  if (!isNonemptyString(rootId)) throw new Error("A root session ID is required for the run journal");
+  if (!isNonemptyString(rootId)) throw new WorkflowParseError(parseError("A root session ID is required for the run journal"));
   const workspace = fs.realpathSync.native(workspaceDir);
   const scope = hash(JSON.stringify([workspace, rootId]));
   const wave = path.join(workspace, ".wave");
@@ -410,7 +412,7 @@ export function loadRunJournal(addr: RunJournalAddress): LoadedRunJournal {
 
 /** Direct read projection: latest `limit` events, oldest first; no aggregate mutation. */
 export function readRunJournalEvents(addr: RunJournalAddress, limit: number): readonly RunJournalEvent[] {
-  if (!isNonnegativeInteger(limit)) throw new RangeError("Run journal event limit must be a nonnegative integer");
+  if (!isNonnegativeInteger(limit)) throw new WorkflowParseError(parseError("Run journal event limit must be a nonnegative integer"));
   if (limit === 0) return [];
   const count = countStreamFrames(addr);
   const events: RunJournalEvent[] = [];

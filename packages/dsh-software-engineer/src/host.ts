@@ -4,20 +4,24 @@ import path from "node:path";
 import {
   assertNever,
   DEFAULT_WORKTREE_STAGE,
+  infraError,
   NODE_ID_PATTERN,
+  parseGateName,
   parseNodeId,
+  parseRunId,
+  parseSessionId,
   parseSlotDir,
+  parseWorkerRole,
   VALID_GATES,
   VALID_ROLES,
+  WorkflowInfraError,
+  WorkflowParseError,
   type AgentLike,
   type CordisContext,
-  type GateName,
-  type NodeId,
+  type ParseError,
   type PluginEffect,
   type PluginInput,
-  type RunId,
-  type SessionId,
-  type SlotDir,
+  type Result,
   type WorkerRole,
   type WorktreeStage,
 } from "./core.types.js";
@@ -67,6 +71,11 @@ import {
 } from "./host.runtime.js";
 import { DEFAULT_GIT_PORT, type GitPort } from "./host.git.js";
 import { resetObservedTraces, verifyGateBehHostChecks } from "./host.trace.js";
+
+function must<T>(res: Result<T, ParseError>): T {
+  if (!res.ok) throw new WorkflowParseError(res.error);
+  return res.value;
+}
 
 export interface WorkflowHost {
   access(agent: AgentLike | undefined): RunAccess | undefined;
@@ -119,7 +128,9 @@ export function createWorkflowHost(
   function expectIgnored(workspace: string, slot: string): void {
     for (const probe of [".wave/.dsh-workflows/probe", `${slot}/.01.impl`]) {
       try { gitPort.exec(workspace, "check-ignore", "-q", "--", probe); }
-      catch { deny("Configure Git to ignore .wave/ before starting a workflow (e.g. add '.wave/' to .git/info/exclude or a committed .gitignore)."); }
+      catch (error) {
+        throw new WorkflowInfraError(infraError("IO_FAILED", "Configure Git to ignore .wave/ before starting a workflow (e.g. add '.wave/' to .git/info/exclude or a committed .gitignore).", error));
+      }
     }
   }
 
@@ -227,7 +238,7 @@ export function createWorkflowHost(
           ...(attempt.codeRevision !== undefined ? { codeRevision: attempt.codeRevision } : {}),
           ...(attempt.invalidated !== undefined ? { invalidated: attempt.invalidated } : {}),
           status: "running",
-          sessionId: info.id as SessionId,
+          sessionId: must(parseSessionId(info.id)),
           activationId: info.runId,
         },
       },
@@ -264,7 +275,7 @@ export function createWorkflowHost(
           delete cell.fault;
         } catch (error) {
           cell.fault = `Cannot load workflow journal: ${errorText(error)}`;
-          deny(cell.fault);
+          throw new WorkflowInfraError(infraError("IO_FAILED", cell.fault, error));
         }
       }
       await reconcile(access, signal);
@@ -367,9 +378,9 @@ export function createWorkflowHost(
       deny("Resolve reserved workers or wait for running workers before changing the workflow phase.");
     }
 
-    let next: PersistedRun = record ?? { runId: crypto.randomUUID() as RunId, state: IDLE, attempts: {} };
+    let next: PersistedRun = record ?? { runId: must(parseRunId(crypto.randomUUID())), state: IDLE, attempts: {} };
     if (starting && record) {
-      next = { runId: crypto.randomUUID() as RunId, state: IDLE, attempts: {} };
+      next = { runId: must(parseRunId(crypto.randomUUID())), state: IDLE, attempts: {} };
     }
     let input: PluginInput;
     let event: Record<string, unknown> = { tag };
@@ -520,7 +531,7 @@ export function createWorkflowHost(
     const warm = value.tag === "PrepareRepair";
     const priorId = warm ? textField(value.attemptId, "attemptId") : undefined;
     const previous = priorId ? Object.hasOwn(record.attempts, priorId) && record.attempts[priorId] : undefined;
-    const role = warm ? "Ui.repair.code" : textField(value.role, "role") as WorkerRole;
+    const role: WorkerRole = warm ? "Ui.repair.code" : must(parseWorkerRole(textField(value.role, "role")));
     if (!VALID_ROLES.has(role) || !roleAllowed(state, role)) deny("Worker role is not admissible in the active phase.");
     const scope = workerScope(value.writeScope);
     if (warm && (state.tag !== "Impl" || !previous || previous.status !== "settled" || !previous.sessionId
@@ -567,7 +578,7 @@ export function createWorkflowHost(
     if (Object.values(record.attempts).some(a => a.nodeId === nodeId && inFlight(a))) deny("A worker is already outstanding for that node.");
     const attemptId = crypto.randomUUID();
     const name = warm && previous ? previous.name : `w-${nodeId.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 12)}-${attemptId.replace(/-/g, "").slice(0, 16)}`;
-    state = transition(state, { tag: "RegisterWorkerScope", sessionId: name as SessionId, role, writeScope: scope }, { worktreeStage: worktreeStage }).state;
+    state = transition(state, { tag: "RegisterWorkerScope", sessionId: must(parseSessionId(name)), role, writeScope: scope }, { worktreeStage: worktreeStage }).state;
     if (VALID_GATES.has(role)) {
       if (state.tag !== "Impl" && state.tag !== "Migration") deny("Gates are not allowed in this phase.");
       state = transition(state, checkedInput({ tag: "RegisterGateAttempt", gate: role, attemptId, unitId: value.unitId, epoch: value.epoch }), { worktreeStage: worktreeStage }).state;
@@ -612,15 +623,15 @@ export function createWorkflowHost(
     if (value.tag === "CancelWorker") {
       if (attempt.status !== "reserved") deny("Only a reservation that has not started can be cancelled.");
       const reason = textField(value.reason, "reason");
-      if (scopeState(state)) state = transition(state, { tag: "UnregisterWorkerScope", sessionId: attempt.name as SessionId }, { worktreeStage: worktreeStage }).state;
+      if (scopeState(state)) state = transition(state, { tag: "UnregisterWorkerScope", sessionId: must(parseSessionId(attempt.name)) }, { worktreeStage: worktreeStage }).state;
       if (state.tag === "Impl" && (attempt.role === "Ui.code" || attempt.role.startsWith("Ui.repair."))
         && attempt.codeRevision === codeRevision && (codeRevision ?? 0) > 0) {
         codeRevision = codeRevision! - 1;
       }
       if ((state.tag === "Impl" || state.tag === "Migration") && VALID_GATES.has(attempt.role)
-        && state.gateAttempts[attempt.role as GateName] === attemptId) {
+        && state.gateAttempts[must(parseGateName(attempt.role))] === attemptId) {
         const gateAttempts = { ...state.gateAttempts };
-        delete gateAttempts[attempt.role as GateName];
+        delete gateAttempts[must(parseGateName(attempt.role))];
         state = { ...state, gateAttempts };
       }
       updated = { ...attempt, status: "cancelled", outcome: "admission-cancelled" };
@@ -665,7 +676,7 @@ export function createWorkflowHost(
 
   function settle(cell: RunCell, record: PersistedRun, [attemptId, attempt]: [string, WorkerAttempt], outcome: string, closing: ClosingResult): void {
     let state = record.state;
-    if (scopeState(state)) state = transition(state, { tag: "UnregisterWorkerScope", sessionId: attempt.name as SessionId }).state;
+    if (scopeState(state)) state = transition(state, { tag: "UnregisterWorkerScope", sessionId: must(parseSessionId(attempt.name)) }).state;
     cell.recovering.delete(attemptId);
     const next: WorkerAttempt = {
       name: attempt.name,
@@ -728,7 +739,7 @@ export function createWorkflowHost(
         const child = descendants.find(row => row.kind === "child" && row.parentId === access.root.id
           && (attempt.sessionId ? row.id === attempt.sessionId : row.name === attempt.name));
         if (cell.recovering.has(attemptId) && child?.activity === "running" && attempt.status === "reserved") {
-          publish(cell, { ...current, attempts: { ...current.attempts, [attemptId]: { ...attempt, status: "running", sessionId: child.id as SessionId } } },
+          publish(cell, { ...current, attempts: { ...current.attempts, [attemptId]: { ...attempt, status: "running", sessionId: must(parseSessionId(child.id)) } } },
             { tag: "WorkerRecovered", attemptId, nodeId: attempt.nodeId, name: attempt.name });
         } else if (attempt.status === "running" && child?.activity !== "running") {
           settle(cell, current, [attemptId, attempt], "no-verified-settlement", { verdict: "FAIL" });
@@ -736,7 +747,7 @@ export function createWorkflowHost(
       }
     })();
     cell.reconciling = job;
-    job.finally(() => { if (cell.reconciling === job) delete cell.reconciling; }).catch(() => {});
+    job.finally(() => { if (cell.reconciling === job) delete cell.reconciling; }).catch(() => { /* callers await job directly */ });
     await awaitWithSignal(job, signal);
   }
 

@@ -1,4 +1,3 @@
-import { hash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { importLanguage, importSpecifiers, type Language } from "./host.imports.js";
@@ -100,22 +99,10 @@ const forbidden: Record<Language, readonly RegExp[]> = {
   py: [PY_FORBIDDEN],
 };
 
-// The policy is static per language. Keep only clean fingerprints, never paths,
-// source text or gate verdicts. Read and hash the same bytes we would parse.
-const MAX_CLEAN_IMPORTS = 512;
-const cleanImports = new Set<string>();
-
 function forbiddenImport(language: Language, bytes: Buffer): string | null {
-  const key = `${language}:${hash("sha256", bytes)}`;
-  if (cleanImports.delete(key)) {
-    cleanImports.add(key);
-    return null;
-  }
   for (const spec of importSpecifiers(language, bytes.toString("utf8"))) {
     if (forbidden[language].some(pattern => pattern.test(spec))) return spec;
   }
-  if (cleanImports.size >= MAX_CLEAN_IMPORTS) cleanImports.delete(cleanImports.values().next().value!);
-  cleanImports.add(key);
   return null;
 }
 

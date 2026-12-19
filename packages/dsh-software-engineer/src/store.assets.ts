@@ -8,6 +8,7 @@ import {
   ok,
   parseError,
   VALID_ROLES,
+  WorkflowParseError,
   type ParseError,
   type Result,
   type SkillRegistrationLike,
@@ -223,7 +224,7 @@ export function parseCanonicalPrompt(
     impl: renderStageCoordinator(coordinatorSections, "impl"),
   };
   function coordinatorForStage(stage: WorktreeStage, preserveDesignCache = false): string {
-    if (!Object.hasOwn(stagePrompts, stage)) throw new Error(`Unknown worktree stage: ${stage}`);
+    if (!Object.hasOwn(stagePrompts, stage)) throw new WorkflowParseError(parseError(`Unknown worktree stage: ${stage}`));
     return stagePrompts[stage].replace("<!-- CLEANUP_TARGET -->", preserveDesignCache
       ? "preserveDesignCache=true: remove ONLY '.wave/<active-slot>/scratchs'; never delete the slot or retained documents."
       : "preserveDesignCache=false: remove only '.wave/<active-slot>'.");
@@ -233,13 +234,13 @@ export function parseCanonicalPrompt(
     Object.freeze({
       coordinator: coordinatorForStage("all"),
       idleForStage(stage: WorktreeStage): string {
-        if (!Object.hasOwn(idle, stage)) throw new Error(`Unknown worktree stage: ${stage}`);
+        if (!Object.hasOwn(idle, stage)) throw new WorkflowParseError(parseError(`Unknown worktree stage: ${stage}`));
         return idle[stage];
       },
       coordinatorForStage,
       workerForRole(role: WorkerRole): string {
         if (!Object.hasOwn(workers, role)) {
-          throw new Error(`Unknown worker role: ${role}`);
+          throw new WorkflowParseError(parseError(`Unknown worker role: ${role}`));
         }
         return workers[role];
       },
@@ -250,7 +251,7 @@ export function parseCanonicalPrompt(
 export function loadCanonicalPrompt(text: string, routeTable: string): CanonicalPrompt {
   const result = parseCanonicalPrompt(text, routeTable);
   if (!result.ok) {
-    throw new Error(result.error.message);
+    throw new WorkflowParseError(result.error);
   }
   return result.value;
 }

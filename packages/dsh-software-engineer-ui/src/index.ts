@@ -7,7 +7,7 @@ import {
   type WorkflowUiSnapshot,
 } from "./core.js";
 import { parseGateObserveMetrics, type PrecomputedGraphLayout } from "./extract.js";
-import { clearElkLayoutCache, precomputeProtocolLayouts } from "./indexer.elk.js";
+import { createElkLayoutCache, precomputeProtocolLayouts } from "./indexer.elk.js";
 import {
   hydrateSnapshotFromJournalReadOnly,
   indexSlotArtifactsReadOnly,
@@ -68,6 +68,7 @@ export function apply(ctx: HostCordisContext): void {
   const indexCache = new Map<string, { at: number; result: SlotIndexResult }>();
   const hydrationCache = new Map<string, { at: number; snapshot: WorkflowUiSnapshot | null }>();
   const workspaceTasksCache = new Map<string, { at: number; tasks: readonly UiWaveTask[] }>();
+  const elkGraphCache = createElkLayoutCache();
   const elkCache = new Map<string, Readonly<Record<string, PrecomputedGraphLayout>>>();
   const elkPending = new Set<string>();
   const lastGoodHandoff = new Map<string, { units: readonly UiHandoffUnit[]; summary?: UiHandoffSummary }>();
@@ -77,7 +78,7 @@ export function apply(ctx: HostCordisContext): void {
     if (cached) return cached;
     if (!alive || protocols.length === 0 || elkPending.has(cacheKey)) return undefined;
     elkPending.add(cacheKey);
-    void precomputeProtocolLayouts(protocols)
+    void precomputeProtocolLayouts(protocols, elkGraphCache)
       .then((layouts) => {
         if (alive && Object.keys(layouts).length > 0) setLru(elkCache, cacheKey, layouts, 64);
       })
@@ -243,7 +244,7 @@ export function apply(ctx: HostCordisContext): void {
       elkCache.clear();
       elkPending.clear();
       lastGoodHandoff.clear();
-      clearElkLayoutCache();
+      elkGraphCache.clear();
     };
   });
 }

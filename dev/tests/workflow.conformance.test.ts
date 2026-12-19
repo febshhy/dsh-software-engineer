@@ -9,7 +9,6 @@ import {
   normalizeSlotDir,
   type CordisGuardSnapshot,
   type GuardDecision,
-  type PluginInput,
   type PluginState,
   type PositiveEpoch,
   type SlotDir,

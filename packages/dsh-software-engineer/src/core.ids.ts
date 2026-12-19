@@ -464,3 +464,25 @@ export function parsePositiveEpoch(raw: unknown): Result<PositiveEpoch, ParseErr
   }
   return ok(raw as PositiveEpoch);
 }
+
+export function parseRunId(raw: unknown): Result<RunId, ParseError> {
+  const s = asNonEmptyString(raw);
+  if (s === null) {
+    return err(parseError("Expected non-empty runId.", "INVALID_INPUT"));
+  }
+  return ok(s as RunId);
+}
+
+export function parseWorkerRole(raw: unknown): Result<WorkerRole, ParseError> {
+  if (typeof raw !== "string" || !VALID_ROLES.has(raw as WorkerRole)) {
+    return err(parseError(`Unknown worker role: ${String(raw)}`, "INVALID_INPUT"));
+  }
+  return ok(raw as WorkerRole);
+}
+
+export function parseGateName(raw: unknown): Result<GateName, ParseError> {
+  if (typeof raw !== "string" || !VALID_GATES.has(raw as GateName)) {
+    return err(parseError(`Unknown gate name: ${String(raw)}`, "INVALID_INPUT"));
+  }
+  return ok(raw as GateName);
+}

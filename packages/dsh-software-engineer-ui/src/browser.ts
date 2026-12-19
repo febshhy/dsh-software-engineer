@@ -472,7 +472,8 @@ function handleDiagramToolbarAction(btn: HTMLElement): boolean {
     void navigator.clipboard?.writeText(svg.outerHTML).then(() => {
       const prev = btn.textContent;
       btn.textContent = "✓";
-      setTimeout(() => { btn.textContent = prev; }, 1200);
+      const timer = setTimeout(() => { btn.textContent = prev; }, 1200);
+      btn.dataset.copyTimer = String(timer);
     }).catch(() => undefined);
   }
   return true;
@@ -523,7 +524,7 @@ function handleDiagramToolbarAction(btn: HTMLElement): boolean {
         const start = currentTab ? tabs.indexOf(currentTab) : -1;
         const ordered = [...tabs.slice(start + 1), ...tabs.slice(0, start + 1)];
         const match = ordered.find((item) => (item.textContent ?? "").toLowerCase().startsWith(event.key.toLowerCase()));
-        if (match) { event.preventDefault(); controller.handleAction("select-tab", match.dataset); return; }
+        if (match) { event.preventDefault(); controller.handleAction("select-phase", match.dataset); return; }
       }
       if ((event.key === "Enter" || event.key === " ") && event.target.closest("[data-graph-node]")) {
         event.preventDefault();

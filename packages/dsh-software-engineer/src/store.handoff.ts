@@ -586,8 +586,10 @@ interface ParsedHandoff {
   readonly digest: string;
 }
 
+export type HandoffReader = (workspace: string, slot: string, file: string) => ParsedHandoff;
+
 /** One parsed plan per owner. File identity, content and write paths are checked on every use. */
-export function createHandoffReader() {
+export function createHandoffReader(): HandoffReader {
   let previous: ParsedHandoff | undefined;
   return (workspace: string, slot: string, file: string): ParsedHandoff => {
     const next = loadHandoff(workspace, slot, file, MAX_UNIT_BYTES, previous);

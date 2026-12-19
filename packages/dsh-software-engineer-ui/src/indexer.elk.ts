@@ -12,14 +12,15 @@ const elk: ElkInstance = new ElkConstructor();
 const MAX_ELK_NODES = 48;
 const MAX_ELK_EDGES = 96;
 const MAX_ELK_CACHE_ENTRIES = 64;
-const elkLayoutCache = new Map<string, PrecomputedGraphLayout>();
+
+export type ElkLayoutCache = Map<string, PrecomputedGraphLayout>;
+
+export function createElkLayoutCache(): ElkLayoutCache {
+  return new Map<string, PrecomputedGraphLayout>();
+}
 
 function elkCacheKey(labels: readonly string[], edges: readonly ElkEdgeSpec[], mode: "state" | "relation"): string {
   return `${mode}|${labels.join("\0")}|${edges.map((e) => `${e.from}>${e.to}`).join(",")}`;
-}
-
-export function clearElkLayoutCache(): void {
-  elkLayoutCache.clear();
 }
 
 export interface ElkEdgeSpec {
@@ -33,13 +34,14 @@ export async function computeElkGraphLayout(
   labels: readonly string[],
   edges: readonly ElkEdgeSpec[],
   mode: "state" | "relation",
+  cache?: ElkLayoutCache
 ): Promise<PrecomputedGraphLayout | null> {
   if (labels.length === 0 || labels.length > MAX_ELK_NODES || edges.length > MAX_ELK_EDGES) return null;
   const cacheKey = elkCacheKey(labels, edges, mode);
-  const cached = elkLayoutCache.get(cacheKey);
-  if (cached) {
-    elkLayoutCache.delete(cacheKey);
-    elkLayoutCache.set(cacheKey, cached);
+  const cached = cache?.get(cacheKey);
+  if (cached && cache) {
+    cache.delete(cacheKey);
+    cache.set(cacheKey, cached);
     return cached;
   }
   const nodeH = mode === "relation" ? 42 : 34;
@@ -152,11 +154,13 @@ export async function computeElkGraphLayout(
       edges: edgeRoutes,
       ...(clusters.length > 0 ? { clusters } : {}),
     };
-    if (elkLayoutCache.size >= MAX_ELK_CACHE_ENTRIES) {
-      const oldest = elkLayoutCache.keys().next().value;
-      if (oldest !== undefined) elkLayoutCache.delete(oldest);
+    if (cache) {
+      if (cache.size >= MAX_ELK_CACHE_ENTRIES) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
+      cache.set(cacheKey, layout);
     }
-    elkLayoutCache.set(cacheKey, layout);
     return layout;
   } catch {
     return null;
@@ -166,6 +170,7 @@ export async function computeElkGraphLayout(
 /** Pre-compute ELK orthogonal layouts for state machines and relation graphs in protocol blocks. */
 export async function precomputeProtocolLayouts(
   protocols: readonly UiProtocolBlock[],
+  cache?: ElkLayoutCache
 ): Promise<Readonly<Record<string, PrecomputedGraphLayout>>> {
   const layouts: Record<string, PrecomputedGraphLayout> = {};
   let budget = 24;
@@ -185,7 +190,7 @@ export async function precomputeProtocolLayouts(
         const to = idxMap.get(tr.to);
         if (from !== undefined && to !== undefined) edges.push({ from, to });
       }
-      const layout = await computeElkGraphLayout(m.states, edges, "state");
+      const layout = await computeElkGraphLayout(m.states, edges, "state", cache);
       if (layout) {
         layouts[title] = layout;
         budget -= 1;
@@ -199,7 +204,7 @@ export async function precomputeProtocolLayouts(
       const key = JSON.stringify([block.sourcePath, block.label]).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
       const objLabels = [...new Set(links.flatMap((l) => [l.from, l.to]))];
       const objIdx = new Map(objLabels.map((l, i) => [l, i]));
-      const cfsmLayout = await computeElkGraphLayout(objLabels, links.map((l) => ({ from: objIdx.get(l.from)!, to: objIdx.get(l.to)! })), "relation");
+      const cfsmLayout = await computeElkGraphLayout(objLabels, links.map((l) => ({ from: objIdx.get(l.from)!, to: objIdx.get(l.to)! })), "relation", cache);
       if (cfsmLayout) { layouts[`cfsm:${key}`] = cfsmLayout; budget -= 1; }
     }
   }
