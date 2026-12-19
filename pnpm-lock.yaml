@@ -188,6 +188,12 @@ importers:
       '@deepseek-ai/cordis':
         specifier: ~4.1.0
         version: 4.1.0
+      elkjs:
+        specifier: ^0.12.2
+        version: 0.12.2
+      marked:
+        specifier: ^18.4.2
+        version: 18.4.2
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -214,6 +220,12 @@ importers:
       '@deepseek-ai/cordis':
         specifier: ~4.1.0
         version: 4.1.0
+      elkjs:
+        specifier: ^0.12.2
+        version: 0.12.2
+      marked:
+        specifier: ^18.4.2
+        version: 18.4.2
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -245,6 +257,14 @@ packages:
   '@types/node@22.20.7':
     resolution: {integrity: sha512-F/Mcc4pD3YwXQCG50hb8BjB5RmrOere6hge7n2XHf0V8tpkZOVEjwYv9Ql7n0MpMn8Bv7+q12P9w6UHsBm0Sfw==}
 
+  elkjs@0.12.2:
+    resolution: {integrity: sha512-YC42gyUwsOeKWB/EVTr1abEnNhDEoz+qeLshCBufNW0qrJPcxk+/s1lih4Sbke4BOgjficJGvJ2D9jL/QTC/ew==}
+
+  marked@18.4.2:
+    resolution: {integrity: sha512-EHujIgGWudiac7qfNcbxZNaxyQej0dGsZhcxGzbnO4HeqaAntrvOnVE5RGrDRMMLjnmooblSINei/xD05Ma0wQ==}
+    engines: {node: '>= 20'}
+    hasBin: true
+
   typescript@5.9.3:
     resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
     engines: {node: '>=14.17'}
@@ -267,6 +287,10 @@ snapshots:
   '@types/node@22.20.7':
     dependencies:
       undici-types: 6.21.0
+
+  elkjs@0.12.2: {}
+
+  marked@18.4.2: {}
 
   typescript@5.9.3: {}
 

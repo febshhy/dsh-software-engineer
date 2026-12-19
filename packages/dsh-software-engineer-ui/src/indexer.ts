@@ -17,17 +17,20 @@ import {
   type WorkflowUiSnapshot,
 } from "./core.js";
 import {
-  parseAdrMetadata,
-  parseArchitectureMarkdown,
   parseContextDocument,
   parseGateObserveMetrics,
+  type UiObservedTrace,
+  type UiSurfaceDigest,
+} from "./extract.js";
+import {
+  extractProtocolBlocksFromMarkdown,
+  parseAdrMetadata,
+  parseArchitectureMarkdown,
   parseOverviewMarkdown,
   parseResearchDocs,
   parseReviewMarkdown,
   parseSurfaceMarkdown,
-  type UiObservedTrace,
-  type UiSurfaceDigest,
-} from "./extract.js";
+} from "./indexer.markdown.js";
 
 const MAX_HANDOFF_READ_BYTES = 131_072;
 const MAX_JOURNAL_FRAME_BYTES = 524_288;
@@ -35,11 +38,11 @@ const INDEX_CACHE_TTL_MS = 2_000;
 const MIGRATION_UNIT_ID = "MIGRATION";
 const MIGRATION_GATES = ["GATE_BEH", "GATE_PERF", "GATE_RUN", "GATE_SEC", "GATE_DOCS"] as const;
 const BAND_WAVE_ORDER: ReadonlyArray<readonly [string, number]> = [
-  ["W0_EXPLORE", 0], ["W0_CHALLENGE", 0], ["W0_RESEARCH", 0],
-  ["W1_OVERVIEW", 1],
-  ["W2_DESIGN", 2], ["W2_VERIFY", 2],
-  ["W3_REVIEW", 3], ["W3_FIX", 3],
-  ["W4_HANDOFF", 4], ["W4_VERIFY", 4],
+  ["Ci", 0], ["RCi", 0], ["REFS", 0], ["RSi", 0],
+  ["DESIGN_CORE", 1],
+  ["FVi", 2], ["APP_DESIGN", 2], ["Si", 2], ["HARNESS", 2],
+  ["AFVi", 3], ["Pi", 3], ["REVIEW", 3],
+  ["ADR_WRITER", 4], ["IMPL_PROMPT", 4],
 ];
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -109,8 +112,7 @@ function parseHandoffJsonReadOnly(fullPath: string, sourcePath?: string): {
       const ri = isRecord(item.roleInputs) ? item.roleInputs : undefined;
       const codeWp = isRecord(ri?.code) ? asStringArray(ri.code.writePaths) : [];
       const testWp = isRecord(ri?.tests) ? asStringArray(ri.tests.writePaths) : [];
-      const topWp = asStringArray(item.writePaths);
-      const writePaths = [...new Set([...codeWp, ...testWp, ...topWp])];
+      const writePaths = [...new Set([...codeWp, ...testWp])];
       const frIds = asStringArray(item.frIds);
       const invariantSlugs = asStringArray(item.invariantSlugs);
       const domainShapes = asStringArray(item.domainShapes);
@@ -149,14 +151,14 @@ function parseHandoffJsonReadOnly(fullPath: string, sourcePath?: string): {
         ...(sourcePath ? { handoffFile: path.basename(sourcePath) } : {}),
       });
     }
-    const meta = isRecord(parsed.metadata) ? parsed.metadata : parsed;
-    const frCoverage = asStringArray(meta.frCoverage);
-    const verifiedInvariants = asStringArray(meta.verifiedInvariants);
-    const deferredFrs = asStringArray(meta.deferredFrs);
-    const summaryText = typeof meta.summary === "string" && meta.summary.trim().length > 0 ? meta.summary.trim() : undefined;
-    const variant = typeof meta.variant === "string" && meta.variant.trim() ? meta.variant.trim() : undefined;
-    const strategies = asStringArray(meta.strategies);
-    const sequence = typeof meta.sequence === "number" && Number.isInteger(meta.sequence) ? meta.sequence : undefined;
+    const meta = isRecord(parsed.metadata) ? parsed.metadata : undefined;
+    const frCoverage = meta ? asStringArray(meta.frCoverage) : [];
+    const verifiedInvariants = meta ? asStringArray(meta.verifiedInvariants) : [];
+    const deferredFrs = meta ? asStringArray(meta.deferredFrs) : [];
+    const summaryText = meta && typeof meta.summary === "string" && meta.summary.trim().length > 0 ? meta.summary.trim() : undefined;
+    const variant = meta && typeof meta.variant === "string" && meta.variant.trim() ? meta.variant.trim() : undefined;
+    const strategies = meta ? asStringArray(meta.strategies) : [];
+    const sequence = meta && typeof meta.sequence === "number" && Number.isInteger(meta.sequence) ? meta.sequence : undefined;
     const summary: UiHandoffSummary | undefined =
       summaryText || frCoverage.length > 0 || verifiedInvariants.length > 0 || deferredFrs.length > 0 || variant
         ? {
@@ -251,36 +253,8 @@ function extractSlotDigestsReadOnly(rootReal: string, slotFull: string): UiSnaps
 
 const MAX_PROTOCOL_FILE_BYTES = 65_536;
 const MAX_PROTOCOL_BLOCKS = 8;
-const MAX_PROTOCOL_BLOCK_CHARS = 4_000;
 const MAX_CONTEXT_READ_BYTES = 8_192;
 const MAX_WAVE_TASKS = 24;
-
-function extractProtocolBlocksFromMarkdown(sourcePath: string, label: string, content: string): UiProtocolBlock[] {
-  const blocks: UiProtocolBlock[] = [];
-  const fenceRe = /```(?:text|txt|protocol)?[ \t]*\r?\n([\s\S]*?)```/g;
-  let match: RegExpExecArray | null;
-  let idx = 0;
-  while ((match = fenceRe.exec(content)) !== null) {
-    const body = match[1]?.trim();
-    if (!body || body.length > MAX_PROTOCOL_BLOCK_CHARS) continue;
-    if (!/\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\]/.test(body)) continue;
-    if (!/(?:->|→)/.test(body)) continue;
-    idx += 1;
-    const before = content.slice(Math.max(0, match.index - 600), match.index);
-    const headings = [...before.matchAll(/^#{1,6}\s+(.+)$/gm)];
-    const heading = headings.at(-1)?.[1]?.trim().replace(/[*`]/g, "").slice(0, 64);
-    const modeMatch = before.match(/(?:^|\n)\s*(?:\*\*)?(Production|Tests)(?:\*\*)?\s*:?\s*$/i);
-    const mode = modeMatch?.[1] ? ` (${modeMatch[1]})` : "";
-    const blockLabel = heading ? `${label} · ${heading}${mode}` : idx === 1 ? `${label}${mode}` : `${label}${mode} #${idx}`;
-    blocks.push({
-      sourcePath,
-      label: blockLabel,
-      text: body,
-    });
-    if (blocks.length >= MAX_PROTOCOL_BLOCKS) break;
-  }
-  return blocks;
-}
 
 function extractSlotProtocolsReadOnly(rootReal: string, slotFull: string, slotDir: string): readonly UiProtocolBlock[] {
   const designsDir = path.join(slotFull, "designs");

@@ -14,9 +14,12 @@ import type { UiViewModel } from '../src/viewmodel.js';
 import { hydrateSnapshotFromJournalReadOnly, indexSlotArtifactsReadOnly, indexWorkspaceTasksReadOnly } from '../src/index.js';
 import type { WorkflowUiObserverService } from '../src/index.js';
 import { renderContextMachines } from '../src/context.render.js';
-import { lexProtocolLine, parseMessageProtocol, renderProtocolVisualizer } from '../src/protocol.js';
+import { parseMessageProtocol, renderProtocolVisualizer } from '../src/protocol.js';
+import { parseProtocolLine } from '../src/protocol.syntax.js';
 import { computeSugiyamaLayout } from '../src/layout.js';
 import { parseGateObserveMetrics } from '../src/extract.js';
+import { lexMarkedSections } from '../src/indexer.markdown.js';
+import { computeElkGraphLayout, precomputeProtocolLayouts } from '../src/indexer.elk.js';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { BASE_SNAPSHOT as snapshot, createDeferred as createDeferredVoid, type Deferred as DeferredVoid } from './controller.harness.js';
@@ -497,7 +500,7 @@ test('sequence watermarks reset across runs and returning to no active run', asy
 test('pure reducer ignores completed/superseded fetch results and resets selection on session change', () => {
   const initial = createInitialUiState('session-1', 'request-1').state;
   const ready = stepUi(initial, { tag: 'SnapshotOk', reqId: 'request-1', snapshot }).state;
-  const selected = stepUi(ready, { tag: 'SelectTarget', selection: { tag: 'Band', band: 'W1_OVERVIEW' } }).state;
+  const selected = stepUi(ready, { tag: 'SelectTarget', selection: { tag: 'Band', band: 'DESIGN_CORE' } }).state;
   assert.equal(stepUi(ready, { tag: 'SnapshotOk', reqId: 'request-1', snapshot: idleSnapshot }).state, ready);
   assert.equal(stepUi(ready, { tag: 'SnapshotErr', reqId: 'obsolete', reason: 'late' }).state, ready);
   const next = stepUi(selected, { tag: 'SessionChanged', sessionId: 'session-2', reqId: 'request-2' }).state;
@@ -745,11 +748,14 @@ test('wave-attributed artifact indexer groups W0-W5 docs and parses handoff summ
     fs.writeFileSync(path.join(tmp, 'adr', 'ADR-001.md'), 'adr');
     fs.writeFileSync(path.join(tmp, 'tests', 'EXECUTION.md'), 'exec');
     fs.writeFileSync(path.join(slot, '.01.impl'), JSON.stringify({
-      summary: 'Core implementation',
-      frCoverage: ['FR-1', 'FR-2'],
-      verifiedInvariants: ['INV-1'],
-      deferredFrs: [],
-      units: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], writePaths: ['src/core.ts'] }],
+      metadata: {
+        sequence: 1,
+        summary: 'Core implementation',
+        frCoverage: ['FR-1', 'FR-2'],
+        verifiedInvariants: ['INV-1'],
+        deferredFrs: [],
+      },
+      units: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], roleInputs: { code: { writePaths: ['src/core.ts'] } } }],
     }));
 
     const res = indexSlotArtifactsReadOnly(tmp, '.wave/feat');
@@ -804,7 +810,7 @@ test('cold-start RunJournal hydration reads verified frames and rejects tampered
       record: {
         runId: 'run-cold-7',
         state: { tag: 'Pipeline', slotDir: '.wave/cold', wave: 2, workerScopes: {} },
-        pipelinePlan: { W1_OVERVIEW: { completed: true, nodes: [{ nodeId: 'd1' }] } },
+        pipelinePlan: { DESIGN_CORE: { completed: true, nodes: [{ nodeId: 'd1' }] } },
         attempts: {},
       },
       event: { tag: 'AdvanceWave' },
@@ -1113,7 +1119,7 @@ test('indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
     fs.writeFileSync(path.join(slot, '.context'), 'PROBLEM: Add euro invoices while keeping USD default.\n');
     fs.writeFileSync(path.join(slot, 'designs', '01-overview.md'), '# Overview\n```text\n[Orders.Order] In: Submit\n  → Draft -> AwaitingPayment\n  → Err: EmptyOrder\n```\n');
     fs.writeFileSync(path.join(slot, '.01.impl'), JSON.stringify({
-      units: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], writePaths: ['src/orders.ts'] }],
+      units: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], roleInputs: { code: { writePaths: ['src/orders.ts'] } } }],
     }));
 
     const tasks = indexWorkspaceTasksReadOnly(tmp);
@@ -1124,7 +1130,7 @@ test('indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
     assert.match(tasks[0]?.problem ?? '', /Add euro invoices/);
 
     const trace = '[Orders.Order] In: Pay -> Draft -> Paid -> Fx: Receipt -> mail.fake\n[Orders.Order] In: Pay (duplicate) -> Paid -> Paid (Fx = [])\n[Orders.Order] Query: Get -> read.fake -> OrderView';
-    fs.writeFileSync(path.join(slot, '.02.impl'), JSON.stringify({ version: 3, units: [
+    fs.writeFileSync(path.join(slot, '.02.impl'), JSON.stringify({ units: [
       { id: 'payments', protocolTraces: { tag: 'Traces', flows: [{ id: 'pay-order', trace }] } },
       { id: 'other', protocolTraces: { tag: 'None', reason: 'No messages' } },
     ] }));
@@ -1386,11 +1392,15 @@ test('Idle task cards, Idle Files tab, header slotDir, and concrete write-scope 
 });
 
 test('protocol lexer and parser support chained transitions, compact arrows, and malformed/oversized fallback', () => {
-  const tokens = lexProtocolLine('[Orders.Order] In: Advance -> Draft->Pending->Paid -> Fx: Notify');
-  assert.deepEqual(
-    tokens.map((t) => t.kind),
-    ['address', 'input', 'plain', 'plain', 'plain', 'effect']
-  );
+  const line = parseProtocolLine('[Orders.Order] In: Advance -> Draft->Pending->Paid -> Fx: Notify', 'preview');
+  assert.equal(line.ok, true);
+  if (line.ok) {
+    assert.deepEqual(
+      line.segments.map((s) => s.kind),
+      ['In', 'Plain', 'Plain', 'Plain', 'Fx']
+    );
+    assert.equal(line.segments[0]?.node, 'Orders.Order');
+  }
 
   const chained = parseMessageProtocol('[Orders.Order] In: Advance -> Draft -> Pending -> Paid');
   assert.deepEqual(chained.subsystems[0]?.states, ['Draft', 'Pending', 'Paid']);
@@ -1415,7 +1425,9 @@ test('protocol lexer and parser support chained transitions, compact arrows, and
   assert.deepEqual(nested.subsystems[0]?.transitions, [
     { from: 'S', to: 'T', trigger: 'Move([A -> B], Route(C → D))' },
   ]);
-  assert.deepEqual(lexProtocolLine('[A.B] In: Move(A -> B').map(t => t.kind), ['address', 'input']);
+  const unclosed = parseProtocolLine('[A.B] In: Move(A -> B', 'preview');
+  assert.equal(unclosed.ok, true);
+  if (unclosed.ok) assert.deepEqual(unclosed.segments.map(s => [s.node, s.kind]), [['A.B', 'In']]);
 
   // Oversized input returns empty without throwing
   const oversized = parseMessageProtocol('[Orders.Order] State: ' + 'x'.repeat(70_000));
@@ -1619,8 +1631,7 @@ test('UX extractions surface design headings/modes, openQuestions, unit contract
     fs.writeFileSync(
       path.join(slot, '.01.impl'),
       JSON.stringify({
-        version: 3,
-        metadata: { sequence: 1, summary: 'Checkout v3', frCoverage: ['FR-1'], verifiedInvariants: ['no-double-charge'], deferredFrs: [] },
+        metadata: { sequence: 1, summary: 'Checkout', frCoverage: ['FR-1'], verifiedInvariants: ['no-double-charge'], deferredFrs: [] },
         units: [
           {
             id: 'U1',
@@ -1859,7 +1870,6 @@ test('Wave 0..5 extractors populate traceability, architecture, insights, critic
     fs.writeFileSync(path.join(tmp, 'adr', 'ADR-001.md'), '# ADR-001: Durable Charge Keys\n- Date: 2026-12-19\n- Status: Accepted\n- Scope: billing-core\nReferences ADR-000.');
 
     fs.writeFileSync(path.join(slot, '.01.impl'), JSON.stringify({
-      version: 3,
       metadata: { sequence: 1, summary: 'Billing core', frCoverage: ['FR-1'], verifiedInvariants: ['no-double-charge'], deferredFrs: [], variant: 'standard', strategies: ['clean-room'] },
       units: [
         {
@@ -1951,4 +1961,43 @@ test('Wave 0..5 extractors populate traceability, architecture, insights, critic
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('Host marked GFM lexer, ELK orthogonal pre-layout, and Protocol AST preserve flags, queries, and Fx keys', async () => {
+  const md = [
+    '# System Overview',
+    '```markdown',
+    '## Fake Heading Inside Fence',
+    '| Fake | Table |',
+    '| --- | --- |',
+    '| x | y |',
+    '```',
+    '## Real Table',
+    '| ColA | ColB |',
+    '| --- | --- |',
+    '| alpha | beta |',
+  ].join('\n');
+  const { sections } = lexMarkedSections(md);
+  assert.equal(sections.some((s) => /Fake Heading/.test(s.heading)), false, 'fenced headings must not become sections');
+  assert.equal(sections.some((s) => /Real Table/.test(s.heading)), true);
+
+  const traceText = '[Orders.Order] In: Pay (duplicate)\n  → Draft -> Paid (Fx = [])\n  → Fx(charge): ChargeCard\n[Orders.Order] Query: Status -> read.fake -> OrderView';
+  const parsed = parseMessageProtocol(traceText);
+  assert.ok(parsed.ast && parsed.ast.roots.length === 2);
+  assert.equal(parsed.steps.some((s) => s.kind === 'query'), true);
+  assert.deepEqual(parsed.subsystems[0]?.transitions[0]?.flags, ['noFx']);
+  assert.equal(parsed.subsystems[0]?.transitions[0]?.output, 'Fx(charge): ChargeCard');
+
+  const elkLayout = await computeElkGraphLayout(['Draft', 'Pending', 'Paid'], [{ from: 0, to: 1 }, { from: 1, to: 2 }, { from: 0, to: 2 }], 'state');
+  assert.ok(elkLayout && elkLayout.engine === 'elk');
+  assert.equal(elkLayout.nodes.length, 3);
+  assert.equal(elkLayout.edges.length, 3);
+
+  const precomputed = await precomputeProtocolLayouts([{ sourcePath: '.wave/demo/.01.impl', label: 'Expected test · U1 · pay', text: traceText }]);
+  assert.ok(precomputed['Orders.Order state diagram']);
+  const msg = (k: keyof typeof VIEW_MESSAGES.en, v?: Readonly<Record<string, string | number>>) =>
+    VIEW_MESSAGES.en[k].replace(/\{(\w+)\}/g, (_, n: string) => String(v?.[n] ?? ''));
+  const html = renderProtocolVisualizer([{ sourcePath: '.wave/demo/.01.impl', label: 'Expected test · U1 · pay', text: traceText }], msg, 'elk-test', undefined, precomputed);
+  assert.match(html, /data-layout-engine="elk"/);
+  assert.match(html, />ELK</);
 });

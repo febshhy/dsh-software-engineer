@@ -29,7 +29,7 @@ interface TraceInput {
 
 // ── 1. End-to-End Traceability SVG (FR -> Invariant -> Module -> Unit -> Gate)
 
-export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix: string): string {
+export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix: string, defaultOpen = true): string {
   interface ColItem { readonly id: string; readonly label: string; readonly sub?: string | undefined; readonly tone: string }
   const cols: { readonly title: string; readonly items: ColItem[] }[] = [];
 
@@ -195,7 +195,7 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
 
   const title = msg("traceabilityGraph");
   const svg = `<svg class="protocolSvg" data-interactive-graph viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${colHeaders.join("")}${edgeSvg}${nodeSvg}</svg>`;
-  return `<section class="graphCard graphSpanFull" aria-labelledby="${prefix}-traceability-title"><div class="graphHeader"><h3 id="${prefix}-traceability-title" class="graphTitle">${escapeHtml(title)}</h3><span class="sectionMeta">${cols.length} stages · ${edges.length} links</span></div><p class="graphHint">${escapeHtml(msg("traceabilityHint"))}</p>${wrapDiagramFrame(title, `traceability:${prefix}`, svg, `${pos.size} nodes`)}</section>`;
+  return `<details class="graphCard graphSpanFull"${defaultOpen ? " open" : ""} aria-labelledby="${prefix}-traceability-title"><summary class="graphHeader protocolSummary" data-focus-key="traceability:${prefix}"><h3 id="${prefix}-traceability-title" class="graphTitle">${escapeHtml(title)}</h3><span class="sectionMeta">${cols.length} stages · ${edges.length} links</span></summary><p class="graphHint">${escapeHtml(msg("traceabilityHint"))}</p>${wrapDiagramFrame(title, `traceability:${prefix}`, svg, `${pos.size} nodes`)}</details>`;
 }
 
 // ── 2. C4-Style Architecture / Port-Adapter SVG ─────────────────────────────
@@ -205,6 +205,7 @@ export function renderArchitectureDiagram(
   units: readonly UiHandoffUnit[],
   msg: MsgFn,
   prefix: string,
+  defaultOpen = true,
 ): string {
   const portSet = new Set<string>();
   for (const m of arch.modules) for (const p of m.ports) portSet.add(p);
@@ -285,7 +286,7 @@ export function renderArchitectureDiagram(
     ? `<div class="openQuestionsBox"><span class="badge badgeDanger">${escapeHtml(msg("securityFindings"))} (${arch.securityFindings.length})</span><ul class="contextTraces">${arch.securityFindings.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ul></div>`
     : "";
 
-  return `<section class="graphCard graphSpanFull" aria-labelledby="${prefix}-arch-title"><div class="graphHeader"><h3 id="${prefix}-arch-title" class="graphTitle">${escapeHtml(msg("architectureGraph"))}</h3></div>${diagramHtml}${errBar}${secHtml}</section>`;
+  return `<details class="graphCard graphSpanFull"${defaultOpen ? " open" : ""} aria-labelledby="${prefix}-arch-title"><summary class="graphHeader protocolSummary" data-focus-key="arch:${prefix}"><h3 id="${prefix}-arch-title" class="graphTitle">${escapeHtml(msg("architectureGraph"))}</h3><span class="sectionMeta">${modules.length} modules · ${ports.length} ports</span></summary>${diagramHtml}${errBar}${secHtml}</details>`;
 }
 
 // ── 3. Execution Timeline SVG & Gate Telemetry ──────────────────────────────

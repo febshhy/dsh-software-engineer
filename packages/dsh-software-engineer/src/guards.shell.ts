@@ -94,7 +94,7 @@ export function evaluateReservedToolMutationPure(
     );
   }
   return reserved
-    ? { kind: "deny", reason: "Workflow metadata guard: the run journal and legacy workflow state are plugin-owned." }
+    ? { kind: "deny", reason: "Workflow metadata guard: the run journal is plugin-owned." }
     : { kind: "allow" };
 }
 

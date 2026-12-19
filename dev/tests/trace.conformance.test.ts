@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { diffTrace, parseTrace, renderTrace, type Trace, type TraceFlag, type TraceNode, type TraceStep } from "../../packages/dsh-software-engineer/src/core.trace.js";
+import { lexProtocolSourceLine, parseProtocolAst, parseProtocolLine } from "../../packages/dsh-software-engineer/src/core.protocol.js";
 import { resetObservedTraces, verifyCoreImportBoundary, verifyObservedTraces } from "../../packages/dsh-software-engineer/src/host.trace.js";
 import { parseHandoffBytes } from "../../packages/dsh-software-engineer/src/store.handoff.js";
 import { makeHandoffBytes } from "./workflow.fixtures.js";
@@ -148,27 +149,27 @@ test("Trace syntax keeps nested arrows in their payload and checks the next port
   }
 });
 
-function makeV3Plan(protocolTraces: unknown): Uint8Array {
-  return makeHandoffBytes({ version: 3, summary: "Trace handoff test", protocolTraces });
+function makePlan(protocolTraces: unknown): Uint8Array {
+  return makeHandoffBytes({ summary: "Trace handoff test", protocolTraces });
 }
 
-test("Conformance TRACE-8: handoff v3 decodes protocolTraces (Traces | None) and rejects invalid", () => {
-  const validTraces = parseHandoffBytes(makeV3Plan({
+test("Conformance TRACE-8: handoff decodes protocolTraces (Traces | None) and rejects invalid", () => {
+  const validTraces = parseHandoffBytes(makePlan({
     tag: "Traces",
     flows: [{ id: "checkout-ok", trace: CHECKOUT_TESTS }],
   }), 1);
   assert.equal(validTraces.ok, true);
 
-  const validNone = parseHandoffBytes(makeV3Plan({ tag: "None", reason: "pure math helper" }), 1);
+  const validNone = parseHandoffBytes(makePlan({ tag: "None", reason: "pure math helper" }), 1);
   assert.equal(validNone.ok, true);
 
-  assert.equal(parseHandoffBytes(makeV3Plan(undefined), 1).ok, false);
-  assert.equal(parseHandoffBytes(makeV3Plan({
+  assert.equal(parseHandoffBytes(makePlan(undefined), 1).ok, false);
+  assert.equal(parseHandoffBytes(makePlan({
     tag: "Traces",
     flows: [{ id: "bad-live", trace: "[A.B] In: X -> paymentPort.live" }],
   }), 1).ok, false);
 
-  const missingConformanceObj = JSON.parse(Buffer.from(makeV3Plan({
+  const missingConformanceObj = JSON.parse(Buffer.from(makePlan({
     tag: "Traces",
     flows: [{ id: "checkout-ok", trace: CHECKOUT_TESTS }],
   })).toString("utf8")) as { units: Array<{ roleInputs: { tests: { writePaths: string[] } } }> };
@@ -294,4 +295,34 @@ test("Conformance TRACE-11: host verifyCoreImportBoundary enforces pure Core acr
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });
   }
+});
+
+test("Conformance TRACE-12: shared protocol lexer, quote-aware line parser, and span-annotated AST", () => {
+  const toks = lexProtocolSourceLine('  → In: Parse("a -> b") -> Ready -> Done', 4);
+  assert.equal(toks[0]?.kind, "indent");
+  assert.equal(toks[1]?.kind, "causal");
+  const segs = toks.filter((t) => t.kind === "segment");
+  assert.deepEqual(segs.map((s) => s.value), ['In: Parse("a -> b")', "Ready", "Done"]);
+  assert.equal(segs[0]?.span.line, 4);
+
+  const strictLine = parseProtocolLine('[Orders.Core] In: Parse("a -> b") -> Ready -> Done', "strict", 1);
+  assert.equal(strictLine.ok, true);
+  if (strictLine.ok) {
+    assert.equal(strictLine.segments.length, 3);
+    assert.equal(strictLine.segments[0]?.body, 'Parse("a -> b")');
+  }
+  const unterminated = parseProtocolLine('[Orders.Core] In: Parse("unterminated) -> Done', "strict", 1);
+  assert.equal(unterminated.ok, false);
+
+  const ast = parseProtocolAst('[Orders.Order] In: Submit (Fact)\n  → Draft -> Paid\n  → Fx(charge): ChargeCard', "preview");
+  assert.equal(ast.roots.length, 1);
+  const root = ast.roots[0]!;
+  assert.equal(root.node, "Orders.Order");
+  assert.deepEqual(root.flags, ["fact"]);
+  assert.equal(root.span.line, 1);
+  assert.equal(root.children.length, 2);
+  assert.equal(root.children[0]?.body, "Draft");
+  assert.equal(root.children[0]?.children[0]?.body, "Paid");
+  assert.equal(root.children[1]?.kind, "Fx");
+  assert.equal(root.children[1]?.key, "charge");
 });

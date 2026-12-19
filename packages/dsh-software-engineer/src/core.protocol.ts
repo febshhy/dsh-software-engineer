@@ -3,7 +3,19 @@
 export type ProtocolSyntaxMode = "strict" | "preview";
 export type ProtocolFlag = "fact" | "duplicate" | "unchanged" | "noFx";
 
-type ProtocolKind = "State" | "In" | "Query" | "View" | "Sub" | "Err" | "Fx" | "Port" | "Plain";
+export type ProtocolKind = "State" | "In" | "Query" | "View" | "Sub" | "Err" | "Fx" | "Port" | "Plain";
+
+export interface ProtocolSpan {
+  readonly line: number;
+  readonly col: number;
+  readonly endCol: number;
+}
+
+export interface ProtocolLexToken {
+  readonly kind: "indent" | "causal" | "arrow" | "segment";
+  readonly value: string;
+  readonly span: ProtocolSpan;
+}
 
 export interface ProtocolSegment {
   readonly kind: ProtocolKind;
@@ -12,6 +24,22 @@ export interface ProtocolSegment {
   readonly raw: string;
   readonly body: string;
   readonly flags: ProtocolFlag[];
+  readonly span?: ProtocolSpan;
+}
+
+export interface ProtocolAstNode {
+  readonly kind: ProtocolKind;
+  readonly node: string | null;
+  readonly key: string | null;
+  readonly raw: string;
+  readonly body: string;
+  readonly flags: readonly ProtocolFlag[];
+  readonly span: ProtocolSpan;
+  readonly children: readonly ProtocolAstNode[];
+}
+
+export interface ProtocolAst {
+  readonly roots: readonly ProtocolAstNode[];
 }
 
 type ProtocolLine =
@@ -44,44 +72,148 @@ function protocolAnnotations(label: string): { text: string; flags: ProtocolFlag
   return { text, flags: [...flags].sort() };
 }
 
-function protocolSegment(segment: string, mode: ProtocolSyntaxMode): ProtocolSegment {
+function protocolSegment(segment: string, mode: ProtocolSyntaxMode, span?: ProtocolSpan): ProtocolSegment {
   const address = (mode === "strict" ? STRICT_ADDRESS : PREVIEW_ADDRESS).exec(segment);
   const node = address?.[1] ?? null;
   const raw = address ? address[2]!.trim() : segment;
   const { text, flags } = protocolAnnotations(raw);
   const head = PROTOCOL_HEAD.exec(text);
+  const sp = span ? { span } : {};
   if (head && (head[1] === "Fx" || head[2] === undefined)) {
     const kind = head[1] as ProtocolKind;
-    return { kind, node, raw, flags, key: head[2]?.trim() ?? null, body: text.slice(head[0].length).trim() };
+    return { kind, node, raw, flags, key: head[2]?.trim() ?? null, body: text.slice(head[0].length).trim(), ...sp };
   }
-  return { kind: PROTOCOL_PORT.test(text) ? "Port" : "Plain", node, raw, flags, key: null, body: text };
+  return { kind: PROTOCOL_PORT.test(text) ? "Port" : "Plain", node, raw, flags, key: null, body: text, ...sp };
 }
 
-/** Parse an inline chain, recognizing arrows only at the outermost nesting level. */
-export function parseProtocolLine(line: string, mode: ProtocolSyntaxMode): ProtocolLine {
+/** Lex a single protocol line into positioned tokens, respecting quotes and nested delimiters. */
+export function lexProtocolSourceLine(line: string, lineNo = 1): readonly ProtocolLexToken[] {
+  const tokens: ProtocolLexToken[] = [];
+  const indentLen = line.length - line.trimStart().length;
+  let pos = indentLen;
+  if (indentLen > 0) {
+    tokens.push({ kind: "indent", value: line.slice(0, indentLen), span: { line: lineNo, col: 1, endCol: indentLen + 1 } });
+  }
+  if (line[pos] === "→") {
+    tokens.push({ kind: "causal", value: "→", span: { line: lineNo, col: pos + 1, endCol: pos + 2 } });
+    pos += 1;
+    while (pos < line.length && line[pos] === " ") pos += 1;
+  }
+  const delimiters: string[] = [];
+  let quote: string | null = null;
+  let start = pos;
+  for (let i = pos; i <= line.length; i++) {
+    const ch = line[i];
+    const end = i === line.length;
+    if (!end && quote) {
+      if (ch === "\\" && i + 1 < line.length) { i += 1; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (!end && (ch === '"' || ch === "'")) { quote = ch; continue; }
+    if (!end && (ch === "(" || ch === "[")) delimiters.push(ch === "(" ? ")" : "]");
+    else if (!end && (ch === ")" || ch === "]") && delimiters.at(-1) === ch) delimiters.pop();
+    const isArrow = !end && delimiters.length === 0 && (ch === "→" || (ch === "-" && line[i + 1] === ">"));
+    if (!end && !isArrow) continue;
+    const rawSeg = line.slice(start, i);
+    const trimmed = rawSeg.trim();
+    if (trimmed) {
+      const lead = rawSeg.length - rawSeg.trimStart().length;
+      const col = start + lead + 1;
+      tokens.push({ kind: "segment", value: trimmed, span: { line: lineNo, col, endCol: col + trimmed.length } });
+    }
+    if (isArrow) {
+      const len = ch === "-" ? 2 : 1;
+      tokens.push({ kind: "arrow", value: line.slice(i, i + len), span: { line: lineNo, col: i + 1, endCol: i + 1 + len } });
+      if (len === 2) i += 1;
+      start = i + 1;
+    }
+  }
+  return tokens;
+}
+
+/** Parse an inline chain, recognizing arrows only at the outermost nesting level (quote-aware). */
+export function parseProtocolLine(line: string, mode: ProtocolSyntaxMode, lineNo = 1): ProtocolLine {
   const segments: ProtocolSegment[] = [];
   const delimiters: string[] = [];
+  let quote: string | null = null;
   let start = 0;
   for (let i = 0; i <= line.length; i++) {
     const ch = line[i];
-    if (ch === "(" || ch === "[") delimiters.push(ch === "(" ? ")" : "]");
-    else if (ch === ")" || ch === "]") {
+    const end = i === line.length;
+    if (!end && quote) {
+      if (ch === "\\" && i + 1 < line.length) { i += 1; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (!end && (ch === '"' || ch === "'")) { quote = ch; continue; }
+    if (!end && (ch === "(" || ch === "[")) delimiters.push(ch === "(" ? ")" : "]");
+    else if (!end && (ch === ")" || ch === "]")) {
       if (delimiters.at(-1) === ch) delimiters.pop();
       else if (mode === "strict") return { ok: false, reason: `unexpected '${ch}'` };
     }
-    const end = i === line.length;
     if (!end && (delimiters.length || (ch !== "→" && !(ch === "-" && line[i + 1] === ">")))) continue;
     if (mode === "strict") {
+      if (quote) return { ok: false, reason: `unterminated ${quote}` };
       if (delimiters.length) return { ok: false, reason: `missing '${delimiters.at(-1)}'` };
       if (!end && (ch !== "-" || line[i - 1] !== " " || line[i + 2] !== " ")) {
         return { ok: false, reason: "inline arrows must use ' -> '" };
       }
     }
-    const segment = line.slice(start, i).trim();
-    if (segment) segments.push(protocolSegment(segment, mode));
-    else if (mode === "strict") return { ok: false, reason: "empty '->' segment" };
+    const rawSlice = line.slice(start, i);
+    const segment = rawSlice.trim();
+    if (segment) {
+      const lead = rawSlice.length - rawSlice.trimStart().length;
+      const col = start + lead + 1;
+      segments.push(protocolSegment(segment, mode, { line: lineNo, col, endCol: col + segment.length }));
+    } else if (mode === "strict") {
+      return { ok: false, reason: "empty '->' segment" };
+    }
     if (ch === "-") i++;
     start = i + 1;
   }
   return { ok: true, segments };
+}
+
+interface MutableAstNode {
+  readonly kind: ProtocolKind;
+  readonly node: string | null;
+  readonly key: string | null;
+  readonly raw: string;
+  readonly body: string;
+  readonly flags: readonly ProtocolFlag[];
+  readonly span: ProtocolSpan;
+  readonly children: MutableAstNode[];
+}
+
+/** Parse a multi-line message-protocol block into a typed, span-annotated AST. */
+export function parseProtocolAst(text: string, mode: ProtocolSyntaxMode = "preview"): ProtocolAst {
+  const roots: MutableAstNode[] = [];
+  const stack: { indent: number; tail: MutableAstNode }[] = [];
+  const lines = text.split(/\r?\n/);
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx]!;
+    if (!line.trim()) continue;
+    const indent = line.length - line.trimStart().length;
+    while (stack.length && stack.at(-1)!.indent >= indent) stack.pop();
+    const parsed = parseProtocolLine(line, mode, idx + 1);
+    if (!parsed.ok || parsed.segments.length === 0) continue;
+    let tail: MutableAstNode | undefined = stack.at(-1)?.tail;
+    for (const seg of parsed.segments) {
+      const astNode: MutableAstNode = {
+        kind: seg.kind,
+        node: seg.node,
+        key: seg.key,
+        raw: seg.raw,
+        body: seg.body,
+        flags: seg.flags,
+        span: seg.span ?? { line: idx + 1, col: indent + 1, endCol: line.length + 1 },
+        children: [],
+      };
+      (tail?.children ?? roots).push(astNode);
+      tail = astNode;
+    }
+    if (tail) stack.push({ indent, tail });
+  }
+  return { roots };
 }

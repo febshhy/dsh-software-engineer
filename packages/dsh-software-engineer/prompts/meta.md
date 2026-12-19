@@ -116,7 +116,7 @@ MODE = pipeline (W0 → W3 → [GO] → W4; W5 only with worktreeStage=all)
   ══ [GO sign-off BEFORE W4 ADRs] ══  (non---auto EXECUTE: EnterWaitingSignOff at W3; reject → RewindPipeline(2|0) with ZERO written ADRs; GO → AdvanceWave(4))
   ══ AdvanceWave(4) ══  (closes REVIEW.md — never passed to W4)
     → W4.1  [ADR_WRITER]                         → adr/ADR-NNN.md (append-only; written ONLY after GO under non---auto EXECUTE)
-    → W4.2  [IMPL_PROMPT]                        → .wave/<NAME>/.<NN>.impl (JSON v2; checks 0..10)
+    → W4.2  [IMPL_PROMPT]                        → .wave/<NAME>/.<NN>.impl (JSON; checks 0..10)
     → [worktreeStage=trigger stop: EnterWaitingSignOff at W4 for impl-worktree handoff]
   ══ W5 / MODE = impl ══  (closes .wave/ — host ReadHandoff slices only)
     → per Ui in U1..UN:
@@ -1220,7 +1220,6 @@ TASK
 1. Read ONLY ALLOWED_INPUTS. Topologically sort domain + surface units into ordered `U1..UN`.
 2. Write WRITE_SCOPE as a **single UTF-8 JSON object** (no BOM, no duplicate keys, no fences, no prose):
    {
-     "version": 3,
      "metadata": {
        "sequence": 1,
        "summary": "Add a bookmark lookup",
@@ -1256,7 +1255,7 @@ TASK
    - Limits: `<= 128` units, `<= 128` items/array, `<= 4096` UTF-8 bytes/string, `<= 64 KiB`/unit, `<= 1 MiB`/file.
    - `U1..UN` array order; `dependsOn` earlier units only; all 5 gate keys present (`[]` if unused).
 4. Self-verify checks `0..10` before returning:
-   0. Exact numbered dotfile + valid non-empty JSON v3 (v1/v2 also accepted for legacy files; same `waveGroup` units MUST have disjoint `writePaths` and no mutual `dependsOn`; `protocolTraces` MUST be `{"tag":"Traces","flows":[...]}` with unique kebab-case `id`s and valid `tests`-mode traces, or `{"tag":"None","reason":"..."}`).
+   0. Exact numbered dotfile + valid non-empty JSON (same `waveGroup` units MUST have disjoint `writePaths` and no mutual `dependsOn`; `protocolTraces` MUST be `{"tag":"Traces","flows":[...]}` with unique kebab-case `id`s and valid `tests`-mode traces, or `{"tag":"None","reason":"..."}`).
    1. Every in-scope FR mapped (`FR_UNCOVERED=[]`); deferrals explicit in `deferredFrs`.
    2. Data only — zero commands, policies, or nested prompts.
    3. Zero `SPEC_NEEDED`.
@@ -1598,7 +1597,7 @@ FAILURES           : [none | list]
 6. `W5` (`Ui.*`, `GATE_*`, `send_message`) NEVER reads or references ANY `.wave/` path.
 7. Every active `subagent` uses exact `PrepareWorker` name + approved Dispatch Table route/effort.
 8. Zero overlapping `WRITE_SCOPE` among concurrent workers; zero overlapping waves.
-9. `APP_DESIGN` has `FR_UNCOVERED=[]`; `IMPL_PROMPT` writes data-only JSON v2 (v1 legacy) covering every in-scope FR.
+9. `APP_DESIGN` has `FR_UNCOVERED=[]`; `IMPL_PROMPT` writes data-only JSON covering every in-scope FR.
 10. `adr/ADR-*.md` strictly append-only (`Status: Accepted` only; never edit or delete existing ADRs; no `Superseded`/`Requested`/`Evolves` headers).
 11. `PASS_WITH_NOTES` = `FAIL`; missing gate `OBSERVE` = `FAIL`.
 12. `COMMIT_Ui` requires current-epoch green gates + drained scopes; `CLEANUP` only after final terminal unit of final `.NN.impl`.
@@ -1624,7 +1623,7 @@ ref/
     02-app-architecture.md            ← W2.2 APP_DESIGN  → W2.3 Si, W2.4 HARNESS, W3.1 Pi, W4
     03..0N-<type>-surface.md          ← W2.3 Si (GUI)    → W2.4 HARNESS, W3.1 Pi, W4
   REVIEW.md                           ← W3.2 REVIEW      → coordinator gate only (never W4)
-  .<NN>.impl                          ← W4 IMPL_PROMPT   → host ReadHandoff only (JSON v2; never W5)
+  .<NN>.impl                          ← W4 IMPL_PROMPT   → host ReadHandoff only (JSON; never W5)
 .wave/.dsh-workflows/                 # Host-owned durable journal (GetRun / ReadGraph only)
 
 # Permanent repository artifacts (committed via gated W5 units)

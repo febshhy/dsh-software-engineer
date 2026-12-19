@@ -1,4 +1,6 @@
 name: Publish dsh-software-engineer to npm
+run-name: >-
+  Publish dsh-software-engineer ${{ github.event_name == 'push' && github.ref_name || (inputs.dry_run && '(dry-run)' || '(from package.json)') }}
 
 on:
   push:
@@ -79,6 +81,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Audit production dependencies
+        run: pnpm audit --prod --audit-level=high
+
       - name: Verify (lint + typecheck + single build + tests + UI)
         run: |
           pnpm run lint
@@ -110,6 +115,7 @@ jobs:
           retention-days: 1
 
   publish:
+    name: Publish dsh-software-engineer@${{ needs.verify.outputs.version }} (${{ needs.verify.outputs.dist_tag }})
     needs: verify
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     runs-on: ubuntu-latest
@@ -149,6 +155,8 @@ jobs:
         run: |
           if npm view "dsh-software-engineer@${VERSION}" version >/dev/null 2>&1; then
             echo "AlreadyPublished: dsh-software-engineer@${VERSION} exists on npm; skipping."
+            echo "### dsh-software-engineer@${VERSION} (${DIST_TAG}) — already published (skipped)" >> "${GITHUB_STEP_SUMMARY}"
           else
             npm publish "${TARBALL}" --access public --provenance --tag "${DIST_TAG}"
+            echo "### Published dsh-software-engineer@${VERSION} (dist-tag: \`${DIST_TAG}\`)" >> "${GITHUB_STEP_SUMMARY}"
           fi

@@ -54,8 +54,7 @@ function clip(text: string | null): string {
 }
 
 /** Deterministic Fact: Ok when every expected flow has a matching observed trace. */
-export function verifyObservedTraces(workspace: string, traces: ProtocolTraces | undefined): Result<TraceVerdict, string> {
-  if (traces === undefined) return ok({ tag: "NotRequired", reason: "legacy v1/v2 handoff without protocolTraces" });
+export function verifyObservedTraces(workspace: string, traces: ProtocolTraces): Result<TraceVerdict, string> {
   if (traces.tag === "None") return ok({ tag: "NotRequired", reason: traces.reason });
   for (const flow of traces.flows) {
     const expected = parseTrace(flow.trace, "tests");
@@ -141,7 +140,8 @@ export function verifyCoreImportBoundary(workspace: string, codeWritePaths: read
 export function verifyGateBehHostChecks(workspace: string, unit: HandoffUnit | undefined): Result<TraceVerdict, string> {
   const boundary = verifyCoreImportBoundary(workspace, unit?.roleInputs.code.writePaths ?? []);
   if (!boundary.ok) return err(`Host core-import boundary check failed; record RecordGateFail with errorSig '${boundary.error}'.`);
-  const verdict = verifyObservedTraces(workspace, unit?.protocolTraces);
+  if (!unit) return ok({ tag: "NotRequired", reason: "no handoff unit" });
+  const verdict = verifyObservedTraces(workspace, unit.protocolTraces);
   if (!verdict.ok) {
     return err(`Host trace check failed; record RecordGateFail with errorSig '${verdict.error}'. Route: code wrong -> Ui.repair.code (trace unchanged); design wrong -> RewindPipeline(wave 2).`);
   }

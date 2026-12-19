@@ -1,6 +1,6 @@
 {
   "name": "dsh-software-engineer-ui",
-  "version": "0.0.353",
+  "version": "0.0.354",
   "type": "module",
   "main": "./dist/src/index.js",
   "exports": {
@@ -62,5 +62,9 @@
     "dsh-plugin",
     "cordis"
   ],
-  "private": true
+  "private": true,
+  "dependencies": {
+    "elkjs": "^0.12.2",
+    "marked": "^18.4.2"
+  }
 }

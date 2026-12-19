@@ -215,8 +215,8 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
         ? `<div class="openQuestionsBox"><span class="badge badgeWarning">Open questions (${task.openQuestions.length})</span><ul class="contextTraces">${task.openQuestions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")}</ul></div>`
         : "";
       const taskInsightsHtml = renderWaveInsightsSection(task, message, `${prefix}-task-${escapeHtml(task.slug)}`);
-      const taskTraceHtml = renderTraceabilityDiagram(task, message, `${prefix}-task-${escapeHtml(task.slug)}`);
-      const taskArchHtml = task.architecture ? renderArchitectureDiagram(task.architecture, [], message, `${prefix}-task-${escapeHtml(task.slug)}`) : "";
+      const taskTraceHtml = renderTraceabilityDiagram(task, message, `${prefix}-task-${escapeHtml(task.slug)}`, false);
+      const taskArchHtml = task.architecture ? renderArchitectureDiagram(task.architecture, [], message, `${prefix}-task-${escapeHtml(task.slug)}`, false) : "";
       return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}${openQuestionsHtml}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${contextDiagramsHtml}${taskTraceHtml}${taskArchHtml}${hasVerifiedProtocols ? renderProtocolVisualizer(task.protocols!, message, `${prefix}-task-${escapeHtml(task.slug)}`, task.observedTraces) : ""}${taskInsightsHtml}${actionsHtml}</article>`;
     }).join("");
     return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-tasks-title"><div class="sectionHeader"><h3 id="${prefix}-tasks-title" class="sectionTitle">${label("projectTasks")}</h3><span class="sectionMeta">${tasks.length}</span></div><p class="graphHint">${label("projectTasksHint")}</p><div class="taskList">${cards}</div></section>`;
@@ -327,7 +327,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
             return aMatch - bMatch;
           })
         : snap.protocols;
-      parts.push(renderProtocolVisualizer(orderedProtocols, message, prefix, snap.observedTraces));
+      parts.push(renderProtocolVisualizer(orderedProtocols, message, prefix, snap.observedTraces, snap.precomputedLayouts));
     }
     const traceHtml = renderTraceabilityDiagram(snap, message, prefix);
     if (traceHtml) parts.push(traceHtml);
