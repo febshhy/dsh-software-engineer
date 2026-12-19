@@ -2,9 +2,6 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  contextDomainObjects,
-  contextExamples,
-  contextStrings,
   isGateName,
   parseSnapshot,
   type UiAdrDigest,
@@ -13,10 +10,24 @@ import {
   type UiHandoffUnit,
   type UiInvariantView,
   type UiProtocolBlock,
+  type UiSnapshotExtras,
+  type UiTimelineEvent,
   type UiWaveTask,
   type WaveTaskStage,
   type WorkflowUiSnapshot,
 } from "./core.js";
+import {
+  parseAdrMetadata,
+  parseArchitectureMarkdown,
+  parseContextDocument,
+  parseGateObserveMetrics,
+  parseOverviewMarkdown,
+  parseResearchDocs,
+  parseReviewMarkdown,
+  parseSurfaceMarkdown,
+  type UiObservedTrace,
+  type UiSurfaceDigest,
+} from "./extract.js";
 
 const MAX_HANDOFF_READ_BYTES = 131_072;
 const MAX_JOURNAL_FRAME_BYTES = 524_288;
@@ -104,6 +115,11 @@ function parseHandoffJsonReadOnly(fullPath: string, sourcePath?: string): {
       const invariantSlugs = asStringArray(item.invariantSlugs);
       const domainShapes = asStringArray(item.domainShapes);
       const errorTypes = asStringArray(item.errorTypes);
+      const portDeps = asStringArray(item.portDeps);
+      const requirements = isRecord(ri?.code) ? asStringArray(ri.code.requirements).slice(0, 12) : [];
+      const testCases = isRecord(ri?.tests) ? asStringArray(ri.tests.cases).slice(0, 12) : [];
+      const protocolReason = isRecord(traces) && traces.tag === "None" && typeof traces.reason === "string" && traces.reason.trim()
+        ? traces.reason.trim().slice(0, 140) : undefined;
       units.push({
         id: item.id,
         ...(typeof item.slug === "string" && item.slug.trim() ? { slug: item.slug.trim() } : {}),
@@ -115,6 +131,13 @@ function parseHandoffJsonReadOnly(fullPath: string, sourcePath?: string): {
         ...(invariantSlugs.length > 0 ? { invariantSlugs } : {}),
         ...(domainShapes.length > 0 ? { domainShapes } : {}),
         ...(errorTypes.length > 0 ? { errorTypes } : {}),
+        ...(portDeps.length > 0 ? { portDeps } : {}),
+        ...(codeWp.length > 0 ? { codePaths: codeWp } : {}),
+        ...(testWp.length > 0 ? { testPaths: testWp } : {}),
+        ...(requirements.length > 0 ? { requirements } : {}),
+        ...(testCases.length > 0 ? { testCases } : {}),
+        ...(protocolReason ? { protocolReason } : {}),
+        ...(sourcePath ? { handoffFile: path.basename(sourcePath) } : {}),
       });
     }
     const meta = isRecord(parsed.metadata) ? parsed.metadata : parsed;
@@ -122,9 +145,18 @@ function parseHandoffJsonReadOnly(fullPath: string, sourcePath?: string): {
     const verifiedInvariants = asStringArray(meta.verifiedInvariants);
     const deferredFrs = asStringArray(meta.deferredFrs);
     const summaryText = typeof meta.summary === "string" && meta.summary.trim().length > 0 ? meta.summary.trim() : undefined;
+    const variant = typeof meta.variant === "string" && meta.variant.trim() ? meta.variant.trim() : undefined;
+    const strategies = asStringArray(meta.strategies);
+    const sequence = typeof meta.sequence === "number" && Number.isInteger(meta.sequence) ? meta.sequence : undefined;
     const summary: UiHandoffSummary | undefined =
-      summaryText || frCoverage.length > 0 || verifiedInvariants.length > 0 || deferredFrs.length > 0
-        ? { ...(summaryText ? { summary: summaryText } : {}), frCoverage, verifiedInvariants, deferredFrs }
+      summaryText || frCoverage.length > 0 || verifiedInvariants.length > 0 || deferredFrs.length > 0 || variant
+        ? {
+            ...(summaryText ? { summary: summaryText } : {}),
+            frCoverage, verifiedInvariants, deferredFrs,
+            ...(variant ? { variant } : {}),
+            ...(strategies.length > 0 ? { strategies } : {}),
+            ...(sequence !== undefined ? { sequence } : {}),
+          }
         : undefined;
     return { ok: true, units, protocols, ...(summary ? { summary } : {}) };
   } catch {
@@ -141,13 +173,71 @@ function listDirFilesSafe(rootReal: string, dirPath: string, filter: (name: stri
   }
 }
 
-export interface SlotIndexResult {
+export interface SlotIndexResult extends UiSnapshotExtras {
   readonly artifacts: readonly UiArtifactLink[];
   readonly handoffUnits: readonly UiHandoffUnit[];
   readonly handoffSummary?: UiHandoffSummary;
   readonly protocols: readonly UiProtocolBlock[];
   readonly invariants: readonly UiInvariantView[];
   readonly adrs: readonly UiAdrDigest[];
+}
+
+function readSafeText(rootReal: string, fullPath: string, maxBytes = 65_536): string | undefined {
+  const info = statSafeRegularFile(rootReal, fullPath);
+  if (!info.safe || info.size > maxBytes) return undefined;
+  try { return fs.readFileSync(fullPath, "utf8"); } catch { return undefined; }
+}
+
+function readObservedTracesReadOnly(rootReal: string): readonly UiObservedTrace[] {
+  const tracesDir = path.join(rootReal, ".dsh-traces");
+  const files = listDirFilesSafe(rootReal, tracesDir, (f) => f.endsWith(".trace")).slice(0, 24);
+  const out: UiObservedTrace[] = [];
+  for (const file of files) {
+    const text = readSafeText(rootReal, path.join(tracesDir, file), 16_384);
+    if (text && text.trim()) out.push({ flowId: file.replace(/\.trace$/, ""), trace: text.trim(), sourcePath: `.dsh-traces/${file}` });
+  }
+  return out;
+}
+
+function extractSlotDigestsReadOnly(rootReal: string, slotFull: string): UiSnapshotExtras {
+  const ctxText = readSafeText(rootReal, path.join(slotFull, ".context"), 16_384);
+  const contextSummary = ctxText ? parseContextDocument(ctxText) : undefined;
+  const scratchDir = path.join(slotFull, "scratchs");
+  const scratchFiles = listDirFilesSafe(rootReal, scratchDir, (f) => f.endsWith(".md"));
+  const explore = scratchFiles.filter((f) => /^c\d/i.test(f)).slice(0, 8).map((f) => readSafeText(rootReal, path.join(scratchDir, f), 32_768) ?? "").filter(Boolean);
+  const reviews = scratchFiles.filter((f) => /^rc\d/i.test(f)).slice(0, 8).map((f) => readSafeText(rootReal, path.join(scratchDir, f), 32_768) ?? "").filter(Boolean);
+  const refIndex = readSafeText(rootReal, path.join(rootReal, "ref", "INDEX.md"), 32_768);
+  const researchDir = path.join(slotFull, "researchs");
+  const threads = listDirFilesSafe(rootReal, researchDir, (f) => f.endsWith(".md")).slice(0, 8)
+    .map((f) => ({ slug: f.replace(/\.md$/, ""), text: readSafeText(rootReal, path.join(researchDir, f), 32_768) ?? "" }))
+    .filter((t) => Boolean(t.text));
+  const research = parseResearchDocs({ explore, reviews, ...(refIndex ? { refIndex } : {}), threads });
+  const designsDir = path.join(slotFull, "designs");
+  const designFiles = listDirFilesSafe(rootReal, designsDir, (f) => f.endsWith(".md"));
+  const overviewFile = designFiles.find((f) => /^01[-_.]/.test(f));
+  const archFile = designFiles.find((f) => /^02[-_.]/.test(f));
+  const overview = overviewFile ? parseOverviewMarkdown(readSafeText(rootReal, path.join(designsDir, overviewFile)) ?? "") : undefined;
+  const architecture = archFile ? parseArchitectureMarkdown(readSafeText(rootReal, path.join(designsDir, archFile)) ?? "") : undefined;
+  const surfaces: UiSurfaceDigest[] = [];
+  for (const f of designFiles.filter((name) => /surface\.md$/i.test(name)).slice(0, 8)) {
+    const parsed = parseSurfaceMarkdown(f, readSafeText(rootReal, path.join(designsDir, f)) ?? "");
+    if (parsed) surfaces.push(parsed);
+  }
+  const reviewText = readSafeText(rootReal, path.join(slotFull, "REVIEW.md"), 32_768);
+  const passDocs = scratchFiles.filter((f) => /^p\d/i.test(f)).slice(0, 8)
+    .map((f) => ({ area: f.replace(/^p\d+[_-](?:review[_-])?/i, "").replace(/\.md$/, ""), text: readSafeText(rootReal, path.join(scratchDir, f), 32_768) ?? "" }))
+    .filter((p) => Boolean(p.text));
+  const review = parseReviewMarkdown(reviewText, passDocs);
+  const observedTraces = readObservedTracesReadOnly(rootReal);
+  return {
+    ...(contextSummary ? { contextSummary } : {}),
+    ...(research ? { research } : {}),
+    ...(overview ? { overview } : {}),
+    ...(architecture ? { architecture } : {}),
+    ...(surfaces.length > 0 ? { surfaces } : {}),
+    ...(review ? { review } : {}),
+    ...(observedTraces.length > 0 ? { observedTraces } : {}),
+  };
 }
 
 const MAX_PROTOCOL_FILE_BYTES = 65_536;
@@ -227,10 +317,15 @@ function parseAdrDigestReadOnly(rootReal: string, fullPath: string, id: string, 
     const heading = text.match(/^#\s+(?:ADR-\d+[:\s—–-]+)?(.+)$/m)?.[1]?.trim();
     const status = text.match(/^(?:\*\*)?Status(?:\*\*)?:\s*(.+)$/im)?.[1]?.trim();
     const title = heading ? (heading.length > 100 ? `${heading.slice(0, 97)}...` : heading) : id;
+    const meta = parseAdrMetadata(text);
+    const refs = meta.refs.filter((r) => r !== id);
     return {
       id,
       title,
       ...(status ? { status: status.slice(0, 32) } : {}),
+      ...(meta.date ? { date: meta.date } : {}),
+      ...(meta.scope ? { scope: meta.scope } : {}),
+      ...(refs.length > 0 ? { refs } : {}),
       path: relPath,
     };
   } catch {
@@ -238,41 +333,17 @@ function parseAdrDigestReadOnly(rootReal: string, fullPath: string, id: string, 
   }
 }
 
-function readContextSummary(rootReal: string, contextPath: string): Pick<UiWaveTask, "problem" | "examples" | "domainObjects" | "openQuestions"> {
-  const info = statSafeRegularFile(rootReal, contextPath);
-  if (!info.safe || info.size > MAX_CONTEXT_READ_BYTES) return {};
-  let text: string;
-  try { text = fs.readFileSync(contextPath, "utf8"); } catch { return {}; }
-  const raw = text.match(/^PROBLEM:[ \t]*(.+)$/m)?.[1]?.trim();
-  let summary: Pick<UiWaveTask, "problem" | "examples" | "domainObjects" | "openQuestions"> = raw
-    ? { problem: raw.length > 160 ? `${raw.slice(0, 157)}...` : raw }
-    : {};
-  const rawDomainObjects = text.match(/^DOMAIN_OBJECTS:[ \t]*(.+)$/m)?.[1];
-  if (rawDomainObjects) {
-    try {
-      const domainObjects = contextDomainObjects(JSON.parse(rawDomainObjects));
-      if (domainObjects.length) summary = { ...summary, domainObjects };
-    } catch {
-      // Partial write: keep the card usable until the next snapshot.
-    }
-  }
-  const rawOpenQuestions = text.match(/^OPEN_QUESTIONS:[ \t]*(.+)$/m)?.[1];
-  if (rawOpenQuestions) {
-    try {
-      const openQuestions = contextStrings(JSON.parse(rawOpenQuestions));
-      if (openQuestions.length) summary = { ...summary, openQuestions };
-    } catch {
-      // Partial write: keep the card usable until the next snapshot.
-    }
-  }
-  const requirements = text.match(/^REQUIREMENTS:[ \t]*(.+)$/m)?.[1];
-  if (!requirements) return summary;
-  try {
-    const examples = contextExamples(JSON.parse(requirements));
-    return examples.length ? { ...summary, examples } : summary;
-  } catch {
-    return summary; // Partial write: keep the card usable until the next snapshot.
-  }
+function readContextSummary(rootReal: string, contextPath: string): Pick<UiWaveTask, "problem" | "examples" | "domainObjects" | "openQuestions" | "contextSummary"> {
+  const text = readSafeText(rootReal, contextPath, 16_384);
+  if (!text) return {};
+  const ctx = parseContextDocument(text);
+  return {
+    ...(ctx.problem ? { problem: ctx.problem.length > 160 ? `${ctx.problem.slice(0, 157)}...` : ctx.problem } : {}),
+    ...(ctx.examples.length > 0 ? { examples: ctx.examples } : {}),
+    ...(ctx.domainObjects.length > 0 ? { domainObjects: ctx.domainObjects } : {}),
+    ...(ctx.openQuestions.length > 0 ? { openQuestions: ctx.openQuestions } : {}),
+    contextSummary: ctx,
+  };
 }
 
 /** Read-only workspace .wave/<slug> task discovery. */
@@ -317,10 +388,12 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
       } catch {
         mtimeMs = undefined;
       }
+      const digests = extractSlotDigestsReadOnly(rootReal, slotFull);
       tasks.push({
         slug,
         slotDir,
         stage,
+        ...digests,
         ...(contextInfo.safe ? readContextSummary(rootReal, contextPath) : {}),
         ...(protocols.length > 0 ? { protocols } : {}),
         artifactCount,
@@ -408,11 +481,18 @@ export function indexSlotArtifactsReadOnly(
           wave: 2,
         });
         if (isSafeRegularFile(rootReal, resultFull)) {
+          const resultText = readSafeText(rootReal, resultFull, MAX_CONTEXT_READ_BYTES) ?? "";
+          const stmt = resultText.match(/^##\s*Invariant\s*\n+([^\n]+)/im)?.[1]?.trim().slice(0, 140);
+          const tool: "quint" | "bend2" | undefined = /\bquint\b/i.test(resultText) ? "quint" : /\bbend2\b/i.test(resultText) ? "bend2" : undefined;
           invariants.push({
             id: inv,
             version: latest,
             status: parseInvariantStatusReadOnly(rootReal, resultFull),
             path: relPath,
+            ...(versions.length > 1 ? { versions } : {}),
+            ...(inv.startsWith("app-") ? { appSurface: true } : {}),
+            ...(tool ? { tool } : {}),
+            ...(stmt ? { statement: stmt } : {}),
           });
         }
       }
@@ -480,7 +560,9 @@ export function indexSlotArtifactsReadOnly(
       if (parsed.ok) {
         protocols.push(...(parsed.protocols ?? []));
         handoffUnits = parsed.units;
-        handoffSummary = parsed.summary;
+        handoffSummary = parsed.summary
+          ? { ...parsed.summary, ...(implFiles.length > 1 ? { fileCount: implFiles.length } : {}) }
+          : undefined;
         break;
       }
     }
@@ -493,7 +575,8 @@ export function indexSlotArtifactsReadOnly(
       wave: 5,
     });
 
-    return { artifacts, handoffUnits, protocols, invariants, adrs, ...(handoffSummary ? { handoffSummary } : {}) };
+    const digests = extractSlotDigestsReadOnly(rootReal, slotFull);
+    return { artifacts, handoffUnits, protocols, invariants, adrs, ...digests, ...(handoffSummary ? { handoffSummary } : {}) };
   } catch {
     return { artifacts: [], handoffUnits: [], protocols: [], invariants: [], adrs: [] };
   }
@@ -534,17 +617,29 @@ export function hydrateSnapshotFromJournalReadOnly(
       if (!st || typeof st.tag !== "string") continue;
       const currentRunId = typeof rec.runId === "string" ? rec.runId : null;
       let lastSignOffRewindAtMs: number | undefined;
+      const timeline: UiTimelineEvent[] = [];
       if (currentRunId !== null) {
         const floor = Math.max(0, i - 31);
         for (let j = i; j >= floor; j -= 1) {
           const prior = j === i ? verified : readVerifiedFrame(frames[j]!);
           if (!prior || !isRecord(prior.frame.record)) continue;
           if (prior.frame.record.runId !== currentRunId) break;
-          if (isRecord(prior.frame.event) && prior.frame.event.tag === "RewindToWave") {
-            lastSignOffRewindAtMs = prior.mtimeMs;
-            break;
+          const ev = isRecord(prior.frame.event) ? prior.frame.event : undefined;
+          const evTag = typeof ev?.tag === "string" ? ev.tag : undefined;
+          if (evTag === "RewindToWave" && lastSignOffRewindAtMs === undefined) lastSignOffRewindAtMs = prior.mtimeMs;
+          if (evTag && typeof prior.frame.sequence === "number") {
+            const kind: UiTimelineEvent["kind"] =
+              evTag === "RewindToWave" ? "rewind"
+              : evTag.includes("Gate") ? "gate"
+              : evTag.includes("SignOff") ? "signoff"
+              : evTag.includes("Commit") ? "commit"
+              : evTag.includes("Wave") || evTag.includes("Band") ? "wave"
+              : "attempt";
+            const evWave = typeof ev?.wave === "number" ? ev.wave : undefined;
+            timeline.push({ seq: prior.frame.sequence, label: evTag, kind, ...(evWave !== undefined ? { wave: evWave } : {}) });
           }
         }
+        timeline.reverse();
       }
       const plan = isRecord(rec.pipelinePlan) ? rec.pipelinePlan : undefined;
       const bands = BAND_WAVE_ORDER.flatMap(([band, wave]) => {
@@ -644,6 +739,11 @@ export function hydrateSnapshotFromJournalReadOnly(
           lastErrorSig: typeof st.lastErrorSig === "string" ? st.lastErrorSig : null,
           ...(st.tag === "Impl" && isGateName(st.lastFailedGate) ? { lastFailedGate: st.lastFailedGate } : {}),
         },
+        ...(timeline.length > 0 ? { timeline } : {}),
+        ...(() => {
+          const gm = parseGateObserveMetrics(attempts);
+          return gm.length > 0 ? { gateMetrics: gm } : {};
+        })(),
       });
       if (parsed.ok) return parsed.value;
     }

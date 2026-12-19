@@ -104,7 +104,9 @@ export function apply(ctx: HostCordisContext): void {
         !snap.handoffSummary ||
         !snap.protocols ||
         !snap.invariants ||
-        !snap.adrs;
+        !snap.adrs ||
+        !snap.contextSummary ||
+        !snap.architecture;
       if (!needsSlotIndex) {
         return tasks && tasks.length > 0 ? { ...snap, tasks } : snap;
       }
@@ -117,6 +119,13 @@ export function apply(ctx: HostCordisContext): void {
         ...(snap.protocols && snap.protocols.length > 0 ? {} : indexed.protocols.length > 0 ? { protocols: indexed.protocols } : {}),
         ...(snap.invariants && snap.invariants.length > 0 ? {} : indexed.invariants.length > 0 ? { invariants: indexed.invariants } : {}),
         ...(snap.adrs && snap.adrs.length > 0 ? {} : indexed.adrs.length > 0 ? { adrs: indexed.adrs } : {}),
+        ...(snap.contextSummary ? {} : indexed.contextSummary ? { contextSummary: indexed.contextSummary } : {}),
+        ...(snap.research ? {} : indexed.research ? { research: indexed.research } : {}),
+        ...(snap.overview ? {} : indexed.overview ? { overview: indexed.overview } : {}),
+        ...(snap.architecture ? {} : indexed.architecture ? { architecture: indexed.architecture } : {}),
+        ...(snap.surfaces && snap.surfaces.length > 0 ? {} : indexed.surfaces && indexed.surfaces.length > 0 ? { surfaces: indexed.surfaces } : {}),
+        ...(snap.review ? {} : indexed.review ? { review: indexed.review } : {}),
+        ...(snap.observedTraces && snap.observedTraces.length > 0 ? {} : indexed.observedTraces && indexed.observedTraces.length > 0 ? { observedTraces: indexed.observedTraces } : {}),
         ...(tasks && tasks.length > 0 ? { tasks } : {}),
       };
     },

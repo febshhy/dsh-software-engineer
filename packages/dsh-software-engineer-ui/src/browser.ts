@@ -362,12 +362,106 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       captureFiles(event.currentTarget, files.current, event.target);
       filterFiles(event.currentTarget, files.current);
     };
+function clearSvgFocus(svg: Element): void {
+  svg.classList.remove("graphHasFocus");
+  delete (svg as HTMLElement).dataset.focusedTarget;
+  for (const el of svg.querySelectorAll(".graphFocused")) el.classList.remove("graphFocused");
+}
+
+function handleSvgGraphInteraction(target: Element): boolean {
+  const svg = target.closest<SVGSVGElement>("svg[data-interactive-graph]");
+  if (!svg) return false;
+  const node = target.closest<SVGGElement>("[data-graph-node]");
+  const edge = target.closest<SVGGElement>("[data-graph-edge]");
+  if (!node && !edge) {
+    clearSvgFocus(svg);
+    return true;
+  }
+  const key = node ? `n:${node.dataset.graphNode}` : `e:${edge!.dataset.edgeFrom}->${edge!.dataset.edgeTo}`;
+  if (svg.dataset.focusedTarget === key) {
+    clearSvgFocus(svg);
+    return true;
+  }
+  clearSvgFocus(svg);
+  svg.classList.add("graphHasFocus");
+  svg.dataset.focusedTarget = key;
+  const activeNodes = new Set<string>();
+  const markEdge = (e: Element): void => {
+    e.classList.add("graphFocused");
+    if (e.tagName.toLowerCase() === "path" && e.parentElement) e.parentElement.classList.add("graphFocused");
+  };
+  if (node && node.dataset.graphNode !== undefined) {
+    const id = node.dataset.graphNode;
+    activeNodes.add(id);
+    for (const e of svg.querySelectorAll<SVGElement>("[data-graph-edge],[data-graph-edge-label]")) {
+      if (e.dataset.edgeFrom === id || e.dataset.edgeTo === id) {
+        markEdge(e);
+        if (e.dataset.edgeFrom) activeNodes.add(e.dataset.edgeFrom);
+        if (e.dataset.edgeTo) activeNodes.add(e.dataset.edgeTo);
+      }
+    }
+  } else if (edge) {
+    const from = edge.dataset.edgeFrom ?? "";
+    const to = edge.dataset.edgeTo ?? "";
+    if (from) activeNodes.add(from);
+    if (to) activeNodes.add(to);
+    for (const e of svg.querySelectorAll<SVGElement>("[data-graph-edge],[data-graph-edge-label]")) {
+      if (e.dataset.edgeFrom === from && e.dataset.edgeTo === to) markEdge(e);
+    }
+  }
+  for (const n of svg.querySelectorAll<SVGGElement>("[data-graph-node]")) {
+    if (n.dataset.graphNode && activeNodes.has(n.dataset.graphNode)) n.classList.add("graphFocused");
+  }
+  return true;
+}
+
+function handleDiagramToolbarAction(btn: HTMLElement): boolean {
+  const action = btn.dataset.diagramAction;
+  if (!action) return false;
+  const frame = btn.closest<HTMLElement>("[data-diagram-frame]");
+  const wrap = frame?.querySelector<HTMLElement>(".protocolSvgWrap");
+  const svg = wrap?.querySelector<SVGSVGElement>("svg");
+  if (!frame || !wrap || !svg) return false;
+  const applyZoom = (z: number) => {
+    const clamped = Math.max(0.4, Math.min(2.5, Math.round(z * 100) / 100));
+    frame.dataset.zoom = String(clamped);
+    const baseW = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
+    const baseH = Number(svg.getAttribute("height")) || svg.viewBox.baseVal.height || 200;
+    svg.style.width = `${Math.round(baseW * clamped)}px`;
+    svg.style.height = `${Math.round(baseH * clamped)}px`;
+  };
+  const current = Number(frame.dataset.zoom) || 1;
+  if (action === "zoom-in") applyZoom(current * 1.2);
+  else if (action === "zoom-out") applyZoom(current / 1.2);
+  else if (action === "zoom-fit") {
+    const baseW = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
+    const availW = Math.max(180, wrap.clientWidth - 20);
+    const fit = Math.min(1, availW / baseW);
+    applyZoom(Math.abs(current - fit) < 0.04 ? 1 : fit);
+  } else if (action === "expand") {
+    frame.classList.toggle("diagramFrameExpanded");
+  } else if (action === "copy-svg") {
+    void navigator.clipboard?.writeText(svg.outerHTML).then(() => {
+      const prev = btn.textContent;
+      btn.textContent = "✓";
+      setTimeout(() => { btn.textContent = prev; }, 1200);
+    }).catch(() => undefined);
+  }
+  return true;
+}
+
     const click = (event: { target: EventTarget | null }): void => {
       if (!(event.target instanceof Element)) return;
       if (event.target instanceof HTMLDialogElement && event.target.open) {
         controller?.handleAction("close-guide");
         return;
       }
+      const diagramBtn = event.target.closest<HTMLElement>("[data-diagram-action]");
+      if (diagramBtn && root.current?.contains(diagramBtn)) {
+        handleDiagramToolbarAction(diagramBtn);
+        return;
+      }
+      if (handleSvgGraphInteraction(event.target)) return;
       const target = event.target.closest<HTMLElement>("[data-action]");
       if (!target || !root.current?.contains(target) || target.tagName === "SELECT") return;
       if ("disabled" in target && (target as HTMLButtonElement).disabled) return;
@@ -402,6 +496,12 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         const ordered = [...tabs.slice(start + 1), ...tabs.slice(0, start + 1)];
         const match = ordered.find((item) => (item.textContent ?? "").toLowerCase().startsWith(event.key.toLowerCase()));
         if (match) { event.preventDefault(); controller.handleAction("select-tab", match.dataset); return; }
+      }
+      if (event.key === "Escape" && root.current) {
+        const expanded = root.current.querySelector<HTMLElement>(".diagramFrameExpanded");
+        if (expanded) { event.preventDefault(); expanded.classList.remove("diagramFrameExpanded"); return; }
+        const focusedSvg = root.current.querySelector<SVGSVGElement>("svg.graphHasFocus");
+        if (focusedSvg) { event.preventDefault(); clearSvgFocus(focusedSvg); return; }
       }
       if (event.key !== "Escape" && event.key !== "?" && !event.target.closest('[role="tablist"]')) return;
       if (controller.handleKeyDown(event.key)) event.preventDefault();

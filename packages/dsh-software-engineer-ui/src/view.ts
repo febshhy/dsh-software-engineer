@@ -2,6 +2,7 @@ import { escapeHtml, VIEW_MESSAGES, type ViewTranslator } from "./messages.js";
 import { renderPipelineGraph, renderUnitDependencyGraph } from "./graph.js";
 import { renderContextMachines } from "./context.render.js";
 import { renderProtocolVisualizer } from "./protocol.js";
+import { renderArchitectureDiagram, renderTimelineAndTelemetry, renderTraceabilityDiagram, renderWaveInsightsSection } from "./diagrams.js";
 import type { ActiveTab, GateName, UiAdrDigest, UiArtifactLink, UiAttemptView, UiInvariantView, UiWaveTask, WorkflowUiSnapshot } from "./core.js";
 import type { UiViewModel } from "./viewmodel.js";
 
@@ -104,7 +105,9 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     const items = invariants.map((inv) => {
       const cls = inv.status === "PROVED" ? "badge badgeSuccess" : inv.status === "FAILED" ? "badge badgeDanger" : "badge";
       const glyph = inv.status === "PROVED" ? "✓" : inv.status === "FAILED" ? "✕" : "○";
-      return `<button type="button" class="${cls} gateButton" data-action="open-artifact" data-path="${escapeHtml(inv.path)}" title="${escapeHtml(inv.path)}">${glyphSpan(glyph)} ${escapeHtml(inv.id)} ${escapeHtml(inv.version)} · ${escapeHtml(inv.status)}</button>`;
+      const meta = [inv.appSurface ? "App↔Surface" : "", inv.tool ?? "", inv.versions && inv.versions.length > 1 ? `${inv.versions.length}v` : ""].filter(Boolean).join(" · ");
+      const title = inv.statement ? `${inv.path} — ${inv.statement}` : inv.path;
+      return `<button type="button" class="${cls} gateButton" data-action="open-artifact" data-path="${escapeHtml(inv.path)}" title="${escapeHtml(title)}">${glyphSpan(glyph)} ${escapeHtml(inv.id)} ${escapeHtml(inv.version)} · ${escapeHtml(inv.status)}${meta ? ` (${escapeHtml(meta)})` : ""}</button>`;
     }).join("");
     return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-invariants-title"><div class="sectionHeader"><h3 id="${prefix}-invariants-title" class="sectionTitle">${label("invariantMatrix")}</h3><span class="sectionMeta">${proved}/${invariants.length}</span></div><div class="gateMatrix">${items}</div></section>`;
   }
@@ -113,7 +116,9 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     if (adrs.length === 0) return "";
     const items = adrs.map((adr) => {
       const statusPill = adr.status ? `<span class="stagePill">${escapeHtml(adr.status)}</span>` : "";
-      return `<button type="button" class="artifactButton" data-action="open-artifact" data-path="${escapeHtml(adr.path)}"><div class="artifactTop"><span class="artifactLabel">${escapeHtml(adr.id)} · ${escapeHtml(adr.title)}</span>${statusPill}</div></button>`;
+      const metaParts = [adr.date, adr.scope, adr.refs?.length ? `Refs: ${adr.refs.join(", ")}` : undefined].filter(Boolean).join(" · ");
+      const metaLine = metaParts ? `<code class="artifactPath">${escapeHtml(metaParts)}</code>` : "";
+      return `<button type="button" class="artifactButton" data-action="open-artifact" data-path="${escapeHtml(adr.path)}"><div class="artifactTop"><span class="artifactLabel">${escapeHtml(adr.id)} · ${escapeHtml(adr.title)}</span>${statusPill}</div>${metaLine}</button>`;
     }).join("");
     return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-adrs-title"><div class="sectionHeader"><h3 id="${prefix}-adrs-title" class="sectionTitle">${label("adrDigest")}</h3><span class="sectionMeta">${adrs.length}</span></div><div class="adrList">${items}</div></section>`;
   }
@@ -209,7 +214,9 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       const openQuestionsHtml = task.openQuestions && task.openQuestions.length > 0
         ? `<div class="openQuestionsBox"><span class="badge badgeWarning">Open questions (${task.openQuestions.length})</span><ul class="contextTraces">${task.openQuestions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")}</ul></div>`
         : "";
-      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}${openQuestionsHtml}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${contextDiagramsHtml}${hasVerifiedProtocols ? renderProtocolVisualizer(task.protocols!, message, `${prefix}-task-${escapeHtml(task.slug)}`) : ""}${actionsHtml}</article>`;
+      const taskInsightsHtml = renderWaveInsightsSection(task, message, `${prefix}-task-${escapeHtml(task.slug)}`);
+      const taskArchHtml = task.architecture ? renderArchitectureDiagram(task.architecture, [], message, `${prefix}-task-${escapeHtml(task.slug)}`) : "";
+      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}${openQuestionsHtml}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${contextDiagramsHtml}${taskArchHtml}${hasVerifiedProtocols ? renderProtocolVisualizer(task.protocols!, message, `${prefix}-task-${escapeHtml(task.slug)}`, task.observedTraces) : ""}${taskInsightsHtml}${actionsHtml}</article>`;
     }).join("");
     return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-tasks-title"><div class="sectionHeader"><h3 id="${prefix}-tasks-title" class="sectionTitle">${label("projectTasks")}</h3><span class="sectionMeta">${tasks.length}</span></div><p class="graphHint">${label("projectTasksHint")}</p><div class="taskList">${cards}</div></section>`;
   }
@@ -290,6 +297,9 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
             unit.invariantSlugs?.length ? `<p class="alertDetail">Invariants: ${escapeHtml(unit.invariantSlugs.join(", "))}</p>` : "",
             unit.domainShapes?.length ? `<p class="alertDetail">Domain shapes: ${escapeHtml(unit.domainShapes.join(", "))}</p>` : "",
             unit.errorTypes?.length ? `<p class="alertDetail">Errors: ${escapeHtml(unit.errorTypes.join(", "))}</p>` : "",
+            unit.portDeps?.length ? `<p class="alertDetail">Ports: ${escapeHtml(unit.portDeps.join(", "))}</p>` : "",
+            unit.codePaths?.length || unit.testPaths?.length ? `<p class="alertDetail">Code (${unit.codePaths?.length ?? 0}) ∥ Tests (${unit.testPaths?.length ?? 0})</p>` : "",
+            unit.protocolReason ? `<p class="alertDetail">Protocol: ${escapeHtml(unit.protocolReason)}</p>` : "",
           ].filter(Boolean).join("");
           const unitTitle = unit.slug ? `${label("unit", { id: unit.id })} · ${escapeHtml(unit.slug)}` : label("unit", { id: unit.id });
           const contractBox = contractLines ? `<div class="unitContractGrid">${contractLines}</div>` : "";
@@ -310,8 +320,18 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
             return aMatch - bMatch;
           })
         : snap.protocols;
-      parts.push(renderProtocolVisualizer(orderedProtocols, message, prefix));
+      parts.push(renderProtocolVisualizer(orderedProtocols, message, prefix, snap.observedTraces));
     }
+    const traceHtml = renderTraceabilityDiagram(snap, message, prefix);
+    if (traceHtml) parts.push(traceHtml);
+    if (snap.architecture) {
+      const archHtml = renderArchitectureDiagram(snap.architecture, snap.handoffUnits, message, prefix);
+      if (archHtml) parts.push(archHtml);
+    }
+    const insightsHtml = renderWaveInsightsSection(snap, message, prefix);
+    if (insightsHtml) parts.push(insightsHtml);
+    const telemetryHtml = renderTimelineAndTelemetry(snap.timeline, snap.gateMetrics, message, prefix);
+    if (telemetryHtml) parts.push(telemetryHtml);
     if (snap.invariants && snap.invariants.length > 0) {
       parts.push(renderInvariantsMatrix(snap.invariants));
     }

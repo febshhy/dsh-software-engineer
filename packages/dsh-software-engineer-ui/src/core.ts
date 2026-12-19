@@ -37,16 +37,14 @@ export interface UiBandSummary {
 }
 
 export interface UiHandoffUnit {
-  readonly id: string;
-  readonly slug?: string;
-  readonly waveGroup?: number;
-  readonly dependsOn: readonly string[];
-  readonly requiredGates: readonly GateName[];
-  readonly writePaths: readonly string[];
-  readonly frIds?: readonly string[];
-  readonly invariantSlugs?: readonly string[];
-  readonly domainShapes?: readonly string[];
-  readonly errorTypes?: readonly string[];
+  readonly id: string; readonly slug?: string; readonly waveGroup?: number;
+  readonly dependsOn: readonly string[]; readonly requiredGates: readonly GateName[]; readonly writePaths: readonly string[];
+  readonly frIds?: readonly string[]; readonly invariantSlugs?: readonly string[];
+  readonly domainShapes?: readonly string[]; readonly errorTypes?: readonly string[];
+  readonly portDeps?: readonly string[]; readonly codePaths?: readonly string[]; readonly testPaths?: readonly string[];
+  readonly requirements?: readonly string[]; readonly testCases?: readonly string[];
+  readonly gateCriteria?: Readonly<Record<string, readonly string[]>>;
+  readonly protocolReason?: string; readonly handoffFile?: string;
 }
 
 export interface UiArtifactLink {
@@ -71,44 +69,23 @@ export interface UiFailureSummary {
 }
 
 export interface UiHandoffSummary {
-  readonly summary?: string;
-  readonly frCoverage: readonly string[];
-  readonly verifiedInvariants: readonly string[];
-  readonly deferredFrs: readonly string[];
+  readonly summary?: string; readonly frCoverage: readonly string[];
+  readonly verifiedInvariants: readonly string[]; readonly deferredFrs: readonly string[];
+  readonly variant?: string; readonly strategies?: readonly string[]; readonly sequence?: number; readonly fileCount?: number;
 }
 
 export type WaveTaskStage = "Empty" | "Context" | "Designing" | "Review" | "Handoff" | "Implementing";
 
-import {
-  contextDomainObjects,
-  contextExamples,
-  contextStrings,
-  type ContextDomainObject,
-  type ContextExample,
-} from "./context.js";
-export {
-  contextDomainObjects,
-  contextExamples,
-  contextStrings,
-  type ContextDomainObject,
-  type ContextExample,
-};
+import { contextDomainObjects, contextExamples, contextStrings, type ContextDomainObject, type ContextExample } from "./context.js";
+import { parseSnapshotExtras, type UiArchitectureDigest, type UiContextSummary, type UiGateMetric, type UiObservedTrace, type UiOverviewDigest, type UiResearchSummary, type UiReviewDigest, type UiSnapshotExtras, type UiSurfaceDigest, type UiTimelineEvent } from "./extract.js";
+export { contextDomainObjects, contextExamples, contextStrings, type ContextDomainObject, type ContextExample, type UiArchitectureDigest, type UiContextSummary, type UiGateMetric, type UiObservedTrace, type UiOverviewDigest, type UiResearchSummary, type UiReviewDigest, type UiSnapshotExtras, type UiSurfaceDigest, type UiTimelineEvent };
 
-export interface UiWaveTask {
-  readonly examples?: readonly ContextExample[];
-  readonly domainObjects?: readonly ContextDomainObject[];
-  readonly openQuestions?: readonly string[];
-  readonly protocols?: readonly UiProtocolBlock[];
-  readonly slug: string;
-  readonly slotDir: string;
-  readonly stage: WaveTaskStage;
-  readonly problem?: string;
-  readonly artifactCount: number;
-  readonly handoffFiles: readonly string[];
-  readonly hasContext?: boolean;
-  readonly hasReview?: boolean;
-  readonly unitCount?: number;
-  readonly mtimeMs?: number;
+export interface UiWaveTask extends UiSnapshotExtras {
+  readonly examples?: readonly ContextExample[]; readonly domainObjects?: readonly ContextDomainObject[];
+  readonly openQuestions?: readonly string[]; readonly protocols?: readonly UiProtocolBlock[];
+  readonly slug: string; readonly slotDir: string; readonly stage: WaveTaskStage;
+  readonly problem?: string; readonly artifactCount: number; readonly handoffFiles: readonly string[];
+  readonly hasContext?: boolean; readonly hasReview?: boolean; readonly unitCount?: number; readonly mtimeMs?: number;
 }
 
 export interface UiProtocolBlock {
@@ -118,20 +95,16 @@ export interface UiProtocolBlock {
 }
 
 export interface UiInvariantView {
-  readonly id: string;
-  readonly version: string;
-  readonly status: "PROVED" | "FAILED" | "UNKNOWN";
-  readonly path: string;
+  readonly id: string; readonly version: string; readonly status: "PROVED" | "FAILED" | "UNKNOWN"; readonly path: string;
+  readonly versions?: readonly string[]; readonly appSurface?: boolean; readonly tool?: "quint" | "bend2"; readonly statement?: string;
 }
 
 export interface UiAdrDigest {
-  readonly id: string;
-  readonly title: string;
-  readonly status?: string;
-  readonly path: string;
+  readonly id: string; readonly title: string; readonly status?: string; readonly path: string;
+  readonly date?: string; readonly scope?: string; readonly refs?: readonly string[];
 }
 
-export interface WorkflowUiSnapshot {
+export interface WorkflowUiSnapshot extends UiSnapshotExtras {
   readonly schemaVersion: 1;
   readonly sequence: number;
   readonly runId: string | null;
@@ -340,6 +313,13 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
           ...(Array.isArray(u.invariantSlugs) && u.invariantSlugs.length ? { invariantSlugs: u.invariantSlugs.filter((x): x is string => typeof x === "string") } : {}),
           ...(Array.isArray(u.domainShapes) && u.domainShapes.length ? { domainShapes: u.domainShapes.filter((x): x is string => typeof x === "string") } : {}),
           ...(Array.isArray(u.errorTypes) && u.errorTypes.length ? { errorTypes: u.errorTypes.filter((x): x is string => typeof x === "string") } : {}),
+          ...(Array.isArray(u.portDeps) && u.portDeps.length ? { portDeps: u.portDeps.filter((x): x is string => typeof x === "string") } : {}),
+          ...(Array.isArray(u.codePaths) && u.codePaths.length ? { codePaths: u.codePaths.filter((x): x is string => typeof x === "string") } : {}),
+          ...(Array.isArray(u.testPaths) && u.testPaths.length ? { testPaths: u.testPaths.filter((x): x is string => typeof x === "string") } : {}),
+          ...(Array.isArray(u.requirements) && u.requirements.length ? { requirements: u.requirements.filter((x): x is string => typeof x === "string") } : {}),
+          ...(Array.isArray(u.testCases) && u.testCases.length ? { testCases: u.testCases.filter((x): x is string => typeof x === "string") } : {}),
+          ...(asString(u.protocolReason) ? { protocolReason: asString(u.protocolReason)! } : {}),
+          ...(asString(u.handoffFile) ? { handoffFile: asString(u.handoffFile)! } : {}),
         }))
     : [];
   const artifacts: UiArtifactLink[] = Array.isArray(raw.artifacts)
@@ -390,6 +370,7 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
             ...(t.hasReview === true ? { hasReview: true } : {}),
             ...(typeof t.unitCount === "number" && Number.isInteger(t.unitCount) && t.unitCount >= 0 ? { unitCount: t.unitCount } : {}),
             ...(typeof t.mtimeMs === "number" && Number.isFinite(t.mtimeMs) && t.mtimeMs >= 0 ? { mtimeMs: Math.floor(t.mtimeMs) } : {}),
+            ...parseSnapshotExtras(t),
           };
         })
     : undefined;
@@ -399,10 +380,12 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
         .filter(isRecord)
         .filter((inv) => asString(inv.id) && asString(inv.version) && asString(inv.path))
         .map((inv) => ({
-          id: asString(inv.id)!,
-          version: asString(inv.version)!,
-          status: inv.status === "PROVED" || inv.status === "FAILED" ? inv.status : "UNKNOWN",
-          path: asString(inv.path)!,
+          id: asString(inv.id)!, version: asString(inv.version)!,
+          status: inv.status === "PROVED" || inv.status === "FAILED" ? inv.status : "UNKNOWN", path: asString(inv.path)!,
+          ...(Array.isArray(inv.versions) && inv.versions.length ? { versions: inv.versions.filter((x): x is string => typeof x === "string") } : {}),
+          ...(inv.appSurface === true ? { appSurface: true } : {}),
+          ...(inv.tool === "quint" || inv.tool === "bend2" ? { tool: inv.tool } : {}),
+          ...(asString(inv.statement) ? { statement: asString(inv.statement)! } : {}),
         }))
     : undefined;
   const adrs: UiAdrDigest[] | undefined = Array.isArray(raw.adrs)
@@ -410,10 +393,11 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
         .filter(isRecord)
         .filter((a) => asString(a.id) && asString(a.title) && asString(a.path))
         .map((a) => ({
-          id: asString(a.id)!,
-          title: asString(a.title)!,
+          id: asString(a.id)!, title: asString(a.title)!, path: asString(a.path)!,
           ...(asString(a.status) ? { status: asString(a.status)! } : {}),
-          path: asString(a.path)!,
+          ...(asString(a.date) ? { date: asString(a.date)! } : {}),
+          ...(asString(a.scope) ? { scope: asString(a.scope)! } : {}),
+          ...(Array.isArray(a.refs) && a.refs.length ? { refs: a.refs.filter((x): x is string => typeof x === "string") } : {}),
         }))
     : undefined;
   const activeScopes: UiWriteLock[] = Array.isArray(raw.activeScopes)
@@ -477,8 +461,13 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
         frCoverage: Array.isArray(raw.handoffSummary.frCoverage) ? raw.handoffSummary.frCoverage.filter((x): x is string => typeof x === "string") : [],
         verifiedInvariants: Array.isArray(raw.handoffSummary.verifiedInvariants) ? raw.handoffSummary.verifiedInvariants.filter((x): x is string => typeof x === "string") : [],
         deferredFrs: Array.isArray(raw.handoffSummary.deferredFrs) ? raw.handoffSummary.deferredFrs.filter((x): x is string => typeof x === "string") : [],
+        ...(asString(raw.handoffSummary.variant) ? { variant: asString(raw.handoffSummary.variant)! } : {}),
+        ...(Array.isArray(raw.handoffSummary.strategies) && raw.handoffSummary.strategies.length ? { strategies: raw.handoffSummary.strategies.filter((x): x is string => typeof x === "string") } : {}),
+        ...(typeof raw.handoffSummary.sequence === "number" ? { sequence: raw.handoffSummary.sequence } : {}),
+        ...(typeof raw.handoffSummary.fileCount === "number" ? { fileCount: raw.handoffSummary.fileCount } : {}),
       },
     } : {}),
+    ...parseSnapshotExtras(raw),
     bands,
     attempts,
     handoffUnits,

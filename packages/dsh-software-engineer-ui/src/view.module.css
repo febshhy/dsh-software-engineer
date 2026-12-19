@@ -1901,6 +1901,232 @@
 .slotLink:hover::after {
   opacity: 1;
 }
+
+.diagramFrame {
+  display: flex;
+  flex-direction: column;
+  gap: var(--se-space-1);
+  border-radius: var(--se-radius-sm);
+}
+
+.diagramFrameExpanded {
+  position: fixed;
+  inset: 16px;
+  z-index: 90;
+  padding: var(--se-space-3);
+  background: var(--dsw-alias-bg-base);
+  border: 1px solid var(--se-border-strong);
+  box-shadow: 0 16px 48px color-mix(in oklch, var(--dsw-alias-label-primary) 28%, transparent);
+  overflow: auto;
+}
+
+.diagramToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--se-space-2);
+}
+
+.diagramToolbarMeta {
+  font-size: 11px;
+  color: var(--se-text-muted);
+}
+
+.diagramControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.diagramBtn {
+  appearance: none;
+  border: 0.5px solid var(--se-border-subtle);
+  background: var(--se-surface-card);
+  color: var(--se-text-secondary);
+  border-radius: var(--se-radius-xs);
+  padding: 2px 6px;
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.diagramBtn:hover {
+  border-color: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-label-primary);
+}
+
+.protocolCluster rect {
+  fill: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 6%, var(--se-surface-card));
+  stroke: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 40%, var(--se-border-subtle));
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.protocolClusterLabel {
+  font-size: 10px;
+  font-weight: 600;
+  fill: var(--se-tone, var(--se-text-secondary));
+}
+
+.edgeHitTarget {
+  stroke: transparent;
+  stroke-width: 12;
+  cursor: pointer;
+}
+
+.protocolEdgeObserved {
+  stroke: var(--dsw-alias-state-success-primary);
+  stroke-width: 2;
+}
+
+.protocolEdgeHead.protocolEdgeObserved {
+  fill: var(--dsw-alias-state-success-primary);
+}
+
+.protocolEdgeExpected {
+  stroke: var(--dsw-alias-state-warn-primary);
+  stroke-dasharray: 4 3;
+}
+
+.protocolEdgeHead.protocolEdgeExpected {
+  fill: var(--dsw-alias-state-warn-primary);
+}
+
+.protocolEdgeMismatch {
+  stroke: var(--dsw-alias-state-error-primary);
+  stroke-width: 2;
+}
+
+.protocolEdgeHead.protocolEdgeMismatch {
+  fill: var(--dsw-alias-state-error-primary);
+}
+
+.protocolEdgeLabelSub {
+  font-size: 9.5px;
+  fill: var(--se-text-muted);
+}
+
+.protocolSeqStepNumBg {
+  fill: var(--dsw-alias-brand-primary);
+}
+
+.protocolSeqStepNum {
+  font-size: 9px;
+  font-weight: 700;
+  fill: var(--dsw-alias-bg-base);
+}
+
+svg[data-interactive-graph] [data-graph-node] {
+  cursor: pointer;
+}
+
+svg.graphHasFocus [data-graph-node]:not(.graphFocused),
+svg.graphHasFocus [data-graph-edge]:not(.graphFocused),
+svg.graphHasFocus g:has(> [data-graph-edge]):not(.graphFocused),
+svg.graphHasFocus [data-graph-edge-label]:not(.graphFocused) {
+  opacity: 0.22;
+}
+
+svg.graphHasFocus .graphFocused rect {
+  stroke-width: 2;
+}
+
+.dagEdgeCritical {
+  stroke: var(--dsw-alias-brand-primary);
+  stroke-width: 2.2;
+}
+
+.dagNodeCritical {
+  border-color: var(--dsw-alias-brand-primary);
+}
+
+.dagGroupBox {
+  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 5%, transparent);
+  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 30%, var(--se-border-subtle));
+  stroke-dasharray: 4 3;
+  stroke-width: 1;
+}
+
+.dagGroupLabel {
+  font-size: 9.5px;
+  font-weight: 600;
+  fill: var(--se-text-muted);
+}
+
+.diagramColHeader {
+  font-size: 10.5px;
+  font-weight: 600;
+  fill: var(--se-text-secondary);
+}
+
+.insightGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--se-space-2);
+}
+
+.insightBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.insightSubTitle {
+  font-size: 11px;
+  color: var(--se-text-secondary);
+}
+
+.insightPillRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--se-space-1);
+}
+
+.surfaceRow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--se-space-1);
+  padding: var(--se-space-2);
+  border-radius: var(--se-radius-xs);
+  border: 0.5px solid var(--se-border-subtle);
+}
+
+.telemetryList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--se-space-1);
+  margin-top: var(--se-space-2);
+}
+
+.telemetryRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--se-space-2);
+}
+
+.telemetryPills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.timelineNodeBase circle { fill: var(--dsw-alias-brand-primary); }
+.timelineNodeRewind circle { fill: var(--dsw-alias-state-warn-primary); }
+.timelineNodeGate circle { fill: var(--dsw-alias-state-success-primary); }
+.timelineNodeCommit circle { fill: var(--dsw-alias-state-success-primary); stroke: var(--dsw-alias-bg-base); stroke-width: 2; }
+.timelineLabel { font-size: 9.5px; fill: var(--se-text-secondary); }
+.timelineSeq { font-size: 9px; fill: var(--se-text-muted); }
+
+@media (forced-colors: active) {
+  .protocolEdgeObserved, .protocolEdgeExpected, .protocolEdgeMismatch, .dagEdgeCritical {
+    stroke: CanvasText;
+  }
+  .protocolCluster rect, .dagGroupBox {
+    stroke: CanvasText;
+  }
+}
 }
 
 @keyframes se-pulse {
