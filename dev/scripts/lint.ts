@@ -153,27 +153,38 @@ for (const file of allFiles) {
         }
       }
       if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
-        const extendsError = node.heritageClauses?.some(
-          (clause) =>
-            clause.token === ts.SyntaxKind.ExtendsKeyword &&
-            clause.types.some((t) => ts.isIdentifier(t.expression) && /Error$/.test(t.expression.text))
-        ) ?? false;
-        if (!extendsError) {
+        const isAbstract = node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AbstractKeyword) ?? false;
+        const hasImplements = node.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ImplementsKeyword) ?? false;
+        if (isAbstract || hasImplements) {
           const name = node.name?.text ?? "<anonymous>";
-          reportNode(rel, sf, node.getStart(sf), "no-oop-classes", `Stateful OOP class '${name}' is forbidden in production src/; use plain data, pure functions, and narrow capability ports.`);
+          reportNode(rel, sf, node.getStart(sf), "no-enterprise-oop-hierarchy", `Class '${name}' uses abstract/implements inheritance ceremony; prefer plain functions, structural types, or standalone classes.`);
         }
       }
-      if (
-        (ts.isInterfaceDeclaration(node) ||
-          ts.isTypeAliasDeclaration(node) ||
-          ts.isClassDeclaration(node) ||
-          ts.isFunctionDeclaration(node) ||
-          ts.isVariableDeclaration(node)) &&
-        node.name &&
-        ts.isIdentifier(node.name) &&
-        /(?:Repository|Repo|DAO|CrudFacade|CrudService|EntityManager)$/.test(node.name.text)
-      ) {
-        reportNode(rel, sf, node.name.getStart(sf), "no-repository-pattern", `Generic Repository/DAO/CRUD facade '${node.name.text}' is forbidden; prefer narrow capability-scoped ports.`);
+      if (ts.isInterfaceDeclaration(node) || ts.isClassDeclaration(node)) {
+        const members = node.members;
+        const readMethods: string[] = [];
+        const writeMethods: string[] = [];
+        for (const member of members) {
+          if (!member.name || !ts.isIdentifier(member.name)) continue;
+          const isMethod =
+            ts.isMethodSignature(member) ||
+            ts.isMethodDeclaration(member) ||
+            (ts.isPropertySignature(member) && member.type !== undefined && ts.isFunctionTypeNode(member.type));
+          if (!isMethod) continue;
+          const mName = member.name.text;
+          if (/^(?:get|find|list|fetch|load)(?:[A-Z]|$)/.test(mName)) readMethods.push(mName);
+          if (/^(?:save|create|update|upsert|delete|remove|insert|put)(?:[A-Z]|$)/.test(mName)) writeMethods.push(mName);
+        }
+        if (readMethods.length > 0 && writeMethods.length > 0) {
+          const name = node.name?.text ?? "<anonymous>";
+          reportNode(
+            rel,
+            sf,
+            node.getStart(sf),
+            "no-crud-facade",
+            `'${name}' mixes CRUD read (${readMethods.join(", ")}) and write (${writeMethods.join(", ")}) methods on one facade; split read projections from versioned write capabilities (CQS).`
+          );
+        }
       }
     }
 
