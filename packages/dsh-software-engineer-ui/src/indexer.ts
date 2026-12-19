@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  contextDomainObjects,
   contextExamples,
+  contextStrings,
   isGateName,
   parseSnapshot,
   type UiAdrDigest,
@@ -98,18 +100,28 @@ function parseHandoffJsonReadOnly(fullPath: string, sourcePath?: string): {
       const testWp = isRecord(ri?.tests) ? asStringArray(ri.tests.writePaths) : [];
       const topWp = asStringArray(item.writePaths);
       const writePaths = [...new Set([...codeWp, ...testWp, ...topWp])];
+      const frIds = asStringArray(item.frIds);
+      const invariantSlugs = asStringArray(item.invariantSlugs);
+      const domainShapes = asStringArray(item.domainShapes);
+      const errorTypes = asStringArray(item.errorTypes);
       units.push({
         id: item.id,
+        ...(typeof item.slug === "string" && item.slug.trim() ? { slug: item.slug.trim() } : {}),
         ...(typeof item.waveGroup === "number" && Number.isInteger(item.waveGroup) ? { waveGroup: item.waveGroup } : {}),
         dependsOn,
         requiredGates,
         writePaths,
+        ...(frIds.length > 0 ? { frIds } : {}),
+        ...(invariantSlugs.length > 0 ? { invariantSlugs } : {}),
+        ...(domainShapes.length > 0 ? { domainShapes } : {}),
+        ...(errorTypes.length > 0 ? { errorTypes } : {}),
       });
     }
-    const frCoverage = asStringArray(parsed.frCoverage);
-    const verifiedInvariants = asStringArray(parsed.verifiedInvariants);
-    const deferredFrs = asStringArray(parsed.deferredFrs);
-    const summaryText = typeof parsed.summary === "string" && parsed.summary.trim().length > 0 ? parsed.summary.trim() : undefined;
+    const meta = isRecord(parsed.metadata) ? parsed.metadata : parsed;
+    const frCoverage = asStringArray(meta.frCoverage);
+    const verifiedInvariants = asStringArray(meta.verifiedInvariants);
+    const deferredFrs = asStringArray(meta.deferredFrs);
+    const summaryText = typeof meta.summary === "string" && meta.summary.trim().length > 0 ? meta.summary.trim() : undefined;
     const summary: UiHandoffSummary | undefined =
       summaryText || frCoverage.length > 0 || verifiedInvariants.length > 0 || deferredFrs.length > 0
         ? { ...(summaryText ? { summary: summaryText } : {}), frCoverage, verifiedInvariants, deferredFrs }
@@ -155,9 +167,15 @@ function extractProtocolBlocksFromMarkdown(sourcePath: string, label: string, co
     if (!/\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\]/.test(body)) continue;
     if (!/(?:->|→)/.test(body)) continue;
     idx += 1;
+    const before = content.slice(Math.max(0, match.index - 600), match.index);
+    const headings = [...before.matchAll(/^#{1,6}\s+(.+)$/gm)];
+    const heading = headings.at(-1)?.[1]?.trim().replace(/[*`]/g, "").slice(0, 64);
+    const modeMatch = before.match(/(?:^|\n)\s*(?:\*\*)?(Production|Tests)(?:\*\*)?\s*:?\s*$/i);
+    const mode = modeMatch?.[1] ? ` (${modeMatch[1]})` : "";
+    const blockLabel = heading ? `${label} · ${heading}${mode}` : idx === 1 ? `${label}${mode}` : `${label}${mode} #${idx}`;
     blocks.push({
       sourcePath,
-      label: idx === 1 ? label : `${label} #${idx}`,
+      label: blockLabel,
       text: body,
     });
     if (blocks.length >= MAX_PROTOCOL_BLOCKS) break;
@@ -220,13 +238,33 @@ function parseAdrDigestReadOnly(rootReal: string, fullPath: string, id: string, 
   }
 }
 
-function readContextSummary(rootReal: string, contextPath: string): Pick<UiWaveTask, "problem" | "examples"> {
+function readContextSummary(rootReal: string, contextPath: string): Pick<UiWaveTask, "problem" | "examples" | "domainObjects" | "openQuestions"> {
   const info = statSafeRegularFile(rootReal, contextPath);
   if (!info.safe || info.size > MAX_CONTEXT_READ_BYTES) return {};
   let text: string;
   try { text = fs.readFileSync(contextPath, "utf8"); } catch { return {}; }
   const raw = text.match(/^PROBLEM:[ \t]*(.+)$/m)?.[1]?.trim();
-  const summary = raw ? { problem: raw.length > 160 ? `${raw.slice(0, 157)}...` : raw } : {};
+  let summary: Pick<UiWaveTask, "problem" | "examples" | "domainObjects" | "openQuestions"> = raw
+    ? { problem: raw.length > 160 ? `${raw.slice(0, 157)}...` : raw }
+    : {};
+  const rawDomainObjects = text.match(/^DOMAIN_OBJECTS:[ \t]*(.+)$/m)?.[1];
+  if (rawDomainObjects) {
+    try {
+      const domainObjects = contextDomainObjects(JSON.parse(rawDomainObjects));
+      if (domainObjects.length) summary = { ...summary, domainObjects };
+    } catch {
+      // Partial write: keep the card usable until the next snapshot.
+    }
+  }
+  const rawOpenQuestions = text.match(/^OPEN_QUESTIONS:[ \t]*(.+)$/m)?.[1];
+  if (rawOpenQuestions) {
+    try {
+      const openQuestions = contextStrings(JSON.parse(rawOpenQuestions));
+      if (openQuestions.length) summary = { ...summary, openQuestions };
+    } catch {
+      // Partial write: keep the card usable until the next snapshot.
+    }
+  }
   const requirements = text.match(/^REQUIREMENTS:[ \t]*(.+)$/m)?.[1];
   if (!requirements) return summary;
   try {

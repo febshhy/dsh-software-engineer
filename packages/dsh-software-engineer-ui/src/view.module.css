@@ -1840,6 +1840,67 @@
   border-color: var(--se-border-hover);
   color: var(--dsw-alias-label-primary);
 }
+
+/* Focal panel accents & verified vs unverified visual separation */
+.panelFocal {
+  background: color-mix(in oklch, var(--dsw-alias-brand-primary) 5%, var(--se-surface-elevated));
+  border-left: 3px solid var(--dsw-alias-brand-primary);
+  box-shadow: var(--se-inner-highlight);
+}
+
+.panelWarningAccent {
+  background: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 6%, var(--se-surface-elevated));
+  border-left: 3px solid var(--dsw-alias-state-warn-primary);
+}
+
+.contextUnverifiedBlock {
+  border-style: dashed;
+  border-color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 50%, var(--se-border-subtle));
+  background: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 5%, var(--se-surface-card));
+}
+
+.openQuestionsBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--se-space-1);
+  padding: var(--se-space-2);
+  border-radius: var(--se-radius-sm);
+  border: 0.5px solid color-mix(in oklch, var(--dsw-alias-state-warn-primary) 50%, var(--se-border-subtle));
+  background: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 10%, var(--se-surface-card));
+}
+
+.unitContractGrid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--se-space-1);
+  padding: var(--se-space-2);
+  border-radius: var(--se-radius-sm);
+  background: color-mix(in oklch, var(--dsw-alias-state-success-primary) 6%, var(--dsw-alias-bg-base));
+  border: 0.5px solid color-mix(in oklch, var(--dsw-alias-state-success-primary) 35%, var(--se-border-subtle));
+  border-left: 3px solid var(--dsw-alias-state-success-primary);
+}
+
+.domainGroupHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--se-space-2);
+  padding: var(--se-space-1) var(--se-space-2);
+  border-radius: var(--se-radius-xs);
+  border-left: 3px solid var(--se-tone, var(--dsw-alias-brand-primary));
+  background: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 10%, var(--se-surface-card));
+}
+
+.gateButton::after,
+.slotLink::after {
+  content: " ↗";
+  opacity: 0.65;
+  font-size: 10px;
+}
+
+.gateButton:hover::after,
+.slotLink:hover::after {
+  opacity: 1;
+}
 }
 
 @keyframes se-pulse {

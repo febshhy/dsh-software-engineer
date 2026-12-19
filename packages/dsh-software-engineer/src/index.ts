@@ -187,8 +187,9 @@ function idleCommandDirective(command: IdleTurnCommand, worktreeStage: string): 
         'FACTS: ["..."]',
         'ASSUMPTIONS: ["..."]',
         'OPEN_QUESTIONS: ["..."]',
+        'DOMAIN_OBJECTS: [{"domain":"DomainName","object":"ObjectName","states":["Draft","Pending"],"behaviour":["Submit: Draft -> Pending"],"sideEffects":["EmitSubmissionNotice"]}]',
         'REQUIREMENTS: [{"id":"FR-001","domain":"DomainName","object":"ObjectName","statement":"...","source":"user","acceptance":["[DomainName.ObjectName] In: Submit -> Draft -> Pending"]}]',
-        "Rules: use FR-001 etc., null for unknown domain/object, source references for facts/requirements, and `[Domain.Object] In: <Event> -> <FromState> -> <ToState>` message-protocol examples in `acceptance` using concrete domain state names (never generic `Before -> After` or call graphs). Preserve valid existing fields, user notes, and stable FR IDs; keep unresolved conflicts or missing outcomes in `OPEN_QUESTIONS`, never invent requirements. Write ONLY `.wave/<slug>/.context`, report its path, and stop immediately.",
+        "Rules: use FR-001 etc., null for unknown domain/object, source references for facts/requirements, and `[Domain.Object] In: <Event> -> <FromState> -> <ToState>` message-protocol examples in `acceptance` using concrete domain state names (never generic `Before -> After` or call graphs). In `DOMAIN_OBJECTS`, record only supplied or observed domain objects (`states`, `behaviour`, `sideEffects`; use `[]` when unknown, never invent states/effects or design solutions). Preserve valid existing fields, user notes, and stable FR IDs; keep unresolved conflicts or missing outcomes in `OPEN_QUESTIONS`, never invent requirements. Write ONLY `.wave/<slug>/.context`, report its path, and stop immediately.",
       ].join("\n")
     );
   }

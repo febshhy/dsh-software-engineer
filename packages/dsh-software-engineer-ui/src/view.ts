@@ -1,6 +1,7 @@
 import { escapeHtml, VIEW_MESSAGES, type ViewTranslator } from "./messages.js";
 import { renderPipelineGraph, renderUnitDependencyGraph } from "./graph.js";
-import { renderContextMachines, renderProtocolVisualizer } from "./protocol.js";
+import { renderContextMachines } from "./context.render.js";
+import { renderProtocolVisualizer } from "./protocol.js";
 import type { ActiveTab, GateName, UiAdrDigest, UiArtifactLink, UiAttemptView, UiInvariantView, UiWaveTask, WorkflowUiSnapshot } from "./core.js";
 import type { UiViewModel } from "./viewmodel.js";
 
@@ -52,7 +53,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       }
       return `<span class="${cls}" data-gate="${escapeHtml(gate)}" data-status="${status}">${glyphSpan(glyph)} ${escapeHtml(gate)} ${status}</span>`;
     });
-    return `<section class="panelCard" aria-label="${label("unitGates")}"><div class="sectionHeader"><h3 class="sectionTitle">${label("unitGates")}</h3><span class="sectionMeta">${snap.passedGates.length}/${snap.requiredGates.length}</span></div><div class="gateMatrix" role="group" aria-label="${label("unitGates")}">${items.join("")}</div></section>`;
+    return `<section class="panelCard panelFocal" aria-label="${label("unitGates")}"><div class="sectionHeader"><h3 class="sectionTitle">${label("unitGates")}</h3><span class="sectionMeta">${snap.passedGates.length}/${snap.requiredGates.length}</span></div><div class="gateMatrix" role="group" aria-label="${label("unitGates")}">${items.join("")}</div></section>`;
   }
 
   function renderWorkerRow(a: UiAttemptView): string {
@@ -198,7 +199,17 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
         actions.push(`<button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">${escapeHtml(latest)}</button>`);
       }
       const actionsHtml = actions.length > 0 ? `<div class="taskCardActions">${actions.join("")}</div>` : "";
-      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${task.examples && task.examples.length > 0 ? renderContextMachines(task.examples, message) : ""}${task.protocols && task.protocols.length > 0 ? renderProtocolVisualizer(task.protocols, message, `${prefix}-task-${escapeHtml(task.slug)}`) : ""}${actionsHtml}</article>`;
+      const hasContextDiagram = (task.examples && task.examples.length > 0) || (task.domainObjects && task.domainObjects.length > 0);
+      const hasVerifiedProtocols = Boolean(task.protocols && task.protocols.length > 0);
+      const contextDiagramsHtml = hasContextDiagram
+        ? (hasVerifiedProtocols
+            ? `<details class="protocolBlock contextUnverifiedBlock"><summary class="protocolSummary">${escapeHtml(message("contextExamples"))}</summary><div class="protocolBody">${renderContextMachines(task.examples ?? [], message, task.domainObjects)}</div></details>`
+            : renderContextMachines(task.examples ?? [], message, task.domainObjects))
+        : "";
+      const openQuestionsHtml = task.openQuestions && task.openQuestions.length > 0
+        ? `<div class="openQuestionsBox"><span class="badge badgeWarning">Open questions (${task.openQuestions.length})</span><ul class="contextTraces">${task.openQuestions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")}</ul></div>`
+        : "";
+      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}${openQuestionsHtml}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${contextDiagramsHtml}${hasVerifiedProtocols ? renderProtocolVisualizer(task.protocols!, message, `${prefix}-task-${escapeHtml(task.slug)}`) : ""}${actionsHtml}</article>`;
     }).join("");
     return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-tasks-title"><div class="sectionHeader"><h3 id="${prefix}-tasks-title" class="sectionTitle">${label("projectTasks")}</h3><span class="sectionMeta">${tasks.length}</span></div><p class="graphHint">${label("projectTasksHint")}</p><div class="taskList">${cards}</div></section>`;
   }
@@ -274,7 +285,15 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
           const downstreamLine = unitGraph.downstreamIds.length > 0
             ? `<p class="alertDetail">${label("downstreamDeps")}: ${escapeHtml(unitGraph.downstreamIds.join(", "))}</p>`
             : "";
-          parts.push(`<section class="inspectorCard"><h3 class="inspectorTitle">${label("unit", { id: unit.id })}</h3><p class="alertDetail">${label("dependencies")}: ${escapeHtml(unit.dependsOn.join(", ") || message("none"))}</p>${downstreamLine}<p class="alertDetail">${label("requiredGates")}: ${escapeHtml(unit.requiredGates.join(", ") || message("unspecified"))}</p><p class="alertDetail">${label("writePaths")}: ${escapeHtml(unit.writePaths.join(", ") || message("unspecified"))}</p></section>`);
+          const contractLines = [
+            unit.frIds?.length ? `<p class="alertDetail">FRs: ${escapeHtml(unit.frIds.join(", "))}</p>` : "",
+            unit.invariantSlugs?.length ? `<p class="alertDetail">Invariants: ${escapeHtml(unit.invariantSlugs.join(", "))}</p>` : "",
+            unit.domainShapes?.length ? `<p class="alertDetail">Domain shapes: ${escapeHtml(unit.domainShapes.join(", "))}</p>` : "",
+            unit.errorTypes?.length ? `<p class="alertDetail">Errors: ${escapeHtml(unit.errorTypes.join(", "))}</p>` : "",
+          ].filter(Boolean).join("");
+          const unitTitle = unit.slug ? `${label("unit", { id: unit.id })} · ${escapeHtml(unit.slug)}` : label("unit", { id: unit.id });
+          const contractBox = contractLines ? `<div class="unitContractGrid">${contractLines}</div>` : "";
+          parts.push(`<section class="inspectorCard panelFocal"><h3 class="inspectorTitle">${unitTitle}</h3>${contractBox}<p class="alertDetail">${label("dependencies")}: ${escapeHtml(unit.dependsOn.join(", ") || message("none"))}</p>${downstreamLine}<p class="alertDetail">${label("requiredGates")}: ${escapeHtml(unit.requiredGates.join(", ") || message("unspecified"))}</p><p class="alertDetail">${label("writePaths")}: ${escapeHtml(unit.writePaths.join(", ") || message("unspecified"))}</p></section>`);
         }
       }
       if (vm.selection.tag !== "Unit" || vm.selection.unitId === snap.unitId) parts.push(renderGateMatrix(snap));
@@ -283,7 +302,15 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       parts.push(renderPipelineGraph(snap, vm.selection, message, prefix, renderWorkerRow));
     }
     if (snap.protocols && snap.protocols.length > 0) {
-      parts.push(renderProtocolVisualizer(snap.protocols, message, prefix));
+      const selectedUnit = vm.selection.tag === "Unit" ? vm.selection.unitId : snap.unitId;
+      const orderedProtocols = selectedUnit
+        ? [...snap.protocols].sort((a, b) => {
+            const aMatch = a.label.includes(` · ${selectedUnit} · `) ? 0 : 1;
+            const bMatch = b.label.includes(` · ${selectedUnit} · `) ? 0 : 1;
+            return aMatch - bMatch;
+          })
+        : snap.protocols;
+      parts.push(renderProtocolVisualizer(orderedProtocols, message, prefix));
     }
     if (snap.invariants && snap.invariants.length > 0) {
       parts.push(renderInvariantsMatrix(snap.invariants));

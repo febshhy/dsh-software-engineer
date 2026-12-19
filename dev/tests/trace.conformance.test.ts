@@ -167,6 +167,15 @@ test("Conformance TRACE-8: handoff v3 decodes protocolTraces (Traces | None) and
     tag: "Traces",
     flows: [{ id: "bad-live", trace: "[A.B] In: X -> paymentPort.live" }],
   }), 1).ok, false);
+
+  const missingConformanceObj = JSON.parse(Buffer.from(makeV3Plan({
+    tag: "Traces",
+    flows: [{ id: "checkout-ok", trace: CHECKOUT_TESTS }],
+  })).toString("utf8")) as { units: Array<{ roleInputs: { tests: { writePaths: string[] } } }> };
+  missingConformanceObj.units[0]!.roleInputs.tests.writePaths = ["tests/checkout.smoke.test.ts"];
+  const rejected = parseHandoffBytes(Buffer.from(JSON.stringify(missingConformanceObj), "utf8"), 1);
+  assert.equal(rejected.ok, false);
+  if (!rejected.ok) assert.match(rejected.error.message, /must include a \*\.conformance\.test\.<ext> path/);
 });
 
 test("Conformance TRACE-9: host verifyObservedTraces and resetObservedTraces are deterministic", () => {
