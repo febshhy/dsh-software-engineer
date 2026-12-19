@@ -75,16 +75,29 @@ function dispatchContract(role: string, lines: readonly string[]): string {
   const outputs: string[] = [];
   let observe: string | undefined;
   let section: "inputs" | "task" | "outputs" = "inputs";
+  const sectionHandlers: Readonly<
+    Record<"inputs" | "task" | "outputs", (line: string, field: { key: string; value: string }) => void>
+  > = {
+    inputs: (line, field) => {
+      if (field.key !== "ROLE" && !/^\s/.test(line)) inputs.push(line);
+    },
+    task: () => {},
+    outputs: (_line, field) => {
+      if (field.key !== "TASK_INPUTS") outputs.push(field.key);
+    },
+  };
   for (const line of lines) {
     if (line.startsWith("EMIT OBSERVE:")) observe ??= line;
-    if (/^TASK\b/.test(line)) section = "task";
-    else if (/^RETURN\b/.test(line)) section = "outputs";
-    else if (section !== "task") {
-      const field = readContractField(line);
-      if (!field) continue;
-      if (section === "inputs" && field.key !== "ROLE" && !/^\s/.test(line)) inputs.push(line);
-      if (section === "outputs" && field.key !== "TASK_INPUTS") outputs.push(field.key);
+    if (/^TASK\b/.test(line)) {
+      section = "task";
+      continue;
     }
+    if (/^RETURN\b/.test(line)) {
+      section = "outputs";
+      continue;
+    }
+    const field = readContractField(line);
+    if (field) sectionHandlers[section](line, field);
   }
   return ["```text", `Dispatch: ${role}`, ...inputs, `Result fields: ${outputs.join(", ")}`, observe, "```"]
     .filter(Boolean)

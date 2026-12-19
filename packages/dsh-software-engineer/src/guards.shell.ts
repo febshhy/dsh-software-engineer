@@ -348,36 +348,48 @@ function isSafeBinaryProbe(probe: readonly string[]): boolean {
   return probe.length === 3 && probe[0] === "command" && probe[1] === "-v" && /^[A-Za-z0-9_.-]+$/.test(probe[2]!);
 }
 
+const TIMEOUT_FLAG_ARITY: Readonly<Record<string, number>> = {
+  "--preserve-status": 1,
+  "--foreground": 1,
+  "-k": 2,
+  "-s": 2,
+};
+
+const WRAPPER_UNWRAPPERS: Readonly<Record<string, (words: readonly string[]) => string[] | null>> = {
+  timeout: (words) => {
+    let i = 1;
+    while (i < words.length && words[i]!.startsWith("-")) {
+      const flag = words[i]!;
+      const arity = Object.hasOwn(TIMEOUT_FLAG_ARITY, flag) ? TIMEOUT_FLAG_ARITY[flag] : undefined;
+      if (arity !== undefined) {
+        i += arity;
+      } else if (/^--(?:kill-after|signal)=[A-Za-z0-9._-]+$/.test(flag)) {
+        i++;
+      } else {
+        return null;
+      }
+    }
+    if (i >= words.length || !/^\d+(?:\.\d+)?(?:ms|s|m|h)?$/.test(words[i]!)) return null;
+    const rest = words.slice(i + 1);
+    return rest.length > 0 ? rest : null;
+  },
+  "/usr/bin/time": (words) => {
+    let i = 1;
+    while (i < words.length && (words[i] === "-v" || words[i] === "-p")) i++;
+    const rest = words.slice(i);
+    return rest.length > 0 ? rest : null;
+  },
+};
+
 function unwrapVerificationWrapper(probe: readonly string[]): string[] | null {
   let words = [...probe];
   for (let depth = 0; depth < 2 && words.length > 0; depth++) {
-    if (words[0] === "timeout") {
-      let i = 1;
-      while (i < words.length && words[i]!.startsWith("-")) {
-        const flag = words[i]!;
-        if (flag === "--preserve-status" || flag === "--foreground") {
-          i++;
-        } else if (flag === "-k" || flag === "-s") {
-          i += 2;
-        } else if (/^--(?:kill-after|signal)=[A-Za-z0-9._-]+$/.test(flag)) {
-          i++;
-        } else {
-          return null;
-        }
-      }
-      if (i >= words.length || !/^\d+(?:\.\d+)?(?:ms|s|m|h)?$/.test(words[i]!)) return null;
-      words = words.slice(i + 1);
-      if (words.length === 0) return null;
-      continue;
-    }
-    if (words[0] === "/usr/bin/time") {
-      let i = 1;
-      while (i < words.length && (words[i] === "-v" || words[i] === "-p")) i++;
-      words = words.slice(i);
-      if (words.length === 0) return null;
-      continue;
-    }
-    break;
+    const bin = words[0]!;
+    const unwrap = Object.hasOwn(WRAPPER_UNWRAPPERS, bin) ? WRAPPER_UNWRAPPERS[bin] : undefined;
+    if (!unwrap) break;
+    const next = unwrap(words);
+    if (!next) return null;
+    words = next;
   }
   return words.length > 0 ? words : null;
 }
