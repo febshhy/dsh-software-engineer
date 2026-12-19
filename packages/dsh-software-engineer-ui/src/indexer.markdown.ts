@@ -96,6 +96,16 @@ function bulletsFromTokens(tokens: readonly Token[], maxItems = 16, maxLen = 160
   return out;
 }
 
+export interface TextExtractor<T> {
+  readonly extract: (item: T, lines: string[]) => void;
+}
+
+function collectText<T>(items: readonly T[], extractor: TextExtractor<T>): string {
+  const lines: string[] = [];
+  for (const item of items) extractor.extract(item, lines);
+  return lines.join("\n").trim();
+}
+
 const TOKEN_TEXT_HANDLERS: Readonly<Record<string, (tok: Token, lines: string[]) => void>> = {
   paragraph: (tok, lines) => lines.push((tok as Tokens.Paragraph).text),
   text: (tok, lines) => lines.push((tok as Tokens.Paragraph).text),
@@ -107,13 +117,15 @@ const TOKEN_TEXT_HANDLERS: Readonly<Record<string, (tok: Token, lines: string[])
   },
 };
 
+const MARKED_TOKEN_TEXT_EXTRACTOR: TextExtractor<Token> = {
+  extract: (tok, lines) => {
+    const handler = Object.hasOwn(TOKEN_TEXT_HANDLERS, tok.type) ? TOKEN_TEXT_HANDLERS[tok.type] : undefined;
+    handler?.(tok, lines);
+  },
+};
+
 function plainTextFromTokens(tokens: readonly Token[]): string {
-  const lines: string[] = [];
-  for (const tok of tokens) {
-    const trait = Object.hasOwn(TOKEN_TEXT_HANDLERS, tok.type) ? TOKEN_TEXT_HANDLERS[tok.type] : undefined;
-    trait?.(tok, lines);
-  }
-  return lines.join("\n").trim();
+  return collectText(tokens, MARKED_TOKEN_TEXT_EXTRACTOR);
 }
 
 // ── Protocol Code-Fence Extraction via `marked` Token AST ───────────────────

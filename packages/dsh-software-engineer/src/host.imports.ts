@@ -125,75 +125,91 @@ function jsImport(t: readonly string[], i: number): string | null {
   return t[j] === "from" ? literal(t[j + 1]) : null;
 }
 
-const languageImportTraits: Readonly<Record<Language, (t: readonly string[]) => Generator<string>>> = {
-  *js(t) {
-    for (let i = 0; i < t.length; i++) {
-      const spec = jsImport(t, i);
-      if (spec) yield spec;
-    }
+export interface SpecifierExtractor<TInput> {
+  readonly extract: (input: TInput) => Generator<string>;
+}
+
+export function* extractSpecifiers<TInput>(input: TInput, extractor: SpecifierExtractor<TInput>): Generator<string> {
+  yield* extractor.extract(input);
+}
+
+const languageImportTraits: Readonly<Record<Language, SpecifierExtractor<readonly string[]>>> = {
+  js: {
+    *extract(t) {
+      for (let i = 0; i < t.length; i++) {
+        const spec = jsImport(t, i);
+        if (spec) yield spec;
+      }
+    },
   },
-  *go(t) {
-    for (let i = 0; i < t.length; i++) {
-      if (t[i] !== "import") continue;
-      const group = t[i + 1] === "(";
-      if (group) i++;
-      while (++i < t.length && t[i] !== ")") {
-        const spec = literal(t[i]);
-        if (spec) {
-          yield spec;
-          if (!group) break;
+  go: {
+    *extract(t) {
+      for (let i = 0; i < t.length; i++) {
+        if (t[i] !== "import") continue;
+        const group = t[i + 1] === "(";
+        if (group) i++;
+        while (++i < t.length && t[i] !== ")") {
+          const spec = literal(t[i]);
+          if (spec) {
+            yield spec;
+            if (!group) break;
+          }
         }
       }
-    }
+    },
   },
-  *py(t) {
-    for (let i = 0; i < t.length; i++) {
-      if (t[i] !== "from" && t[i] !== "import") continue;
-      const from = t[i] === "from";
-      do {
-        let name = "";
-        while (t[i + 1] === ".") {
+  py: {
+    *extract(t) {
+      for (let i = 0; i < t.length; i++) {
+        if (t[i] !== "from" && t[i] !== "import") continue;
+        const from = t[i] === "from";
+        do {
+          let name = "";
+          while (t[i + 1] === ".") {
+            i++;
+            name += ".";
+          }
+          if (t[i + 1] !== "import") name += t[++i] ?? "";
+          while (t[i + 1] === ".") {
+            i += 2;
+            name += `.${t[i]}`;
+          }
+          if (name) yield name;
+          if (from) {
+            if (t[i + 1] === "import") i++;
+            break;
+          }
+          if (t[i + 1] === "as") i += 2;
+          if (t[i + 1] !== ",") break;
           i++;
-          name += ".";
-        }
-        if (t[i + 1] !== "import") name += t[++i] ?? "";
-        while (t[i + 1] === ".") {
-          i += 2;
-          name += `.${t[i]}`;
-        }
-        if (name) yield name;
-        if (from) {
-          if (t[i + 1] === "import") i++;
-          break;
-        }
-        if (t[i + 1] === "as") i += 2;
-        if (t[i + 1] !== ",") break;
-        i++;
-      } while (i < t.length);
-    }
-  },
-  *rs(t) {
-    for (let i = 0; i < t.length; i++) {
-      if (t[i] !== "use") continue;
-      const prefix: string[] = [];
-      let name = "";
-      while (++i < t.length) {
-        const token = t[i]!;
-        if (token === "{") {
-          prefix.push(name);
-          name = "";
-        } else if (token === "," || token === "}" || token === ";") {
-          if (name) yield prefix.join("") + name;
-          if (token === "}") prefix.pop();
-          if (token === ";") break;
-          name = "";
-        } else if (token === "as") i++;
-        else name += token;
+        } while (i < t.length);
       }
-    }
+    },
+  },
+  rs: {
+    *extract(t) {
+      for (let i = 0; i < t.length; i++) {
+        if (t[i] !== "use") continue;
+        const prefix: string[] = [];
+        let name = "";
+        while (++i < t.length) {
+          const token = t[i]!;
+          if (token === "{") {
+            prefix.push(name);
+            name = "";
+          } else if (token === "," || token === "}" || token === ";") {
+            if (name) yield prefix.join("") + name;
+            if (token === "}") prefix.pop();
+            if (token === ";") break;
+            name = "";
+          } else if (token === "as") i++;
+          else name += token;
+        }
+      }
+    },
   },
 };
 
 export function* importSpecifiers(language: Language, source: string): Generator<string> {
-  yield* languageImportTraits[language](tokens(source, language));
+  yield* extractSpecifiers(tokens(source, language), languageImportTraits[language]);
 }
