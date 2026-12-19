@@ -112,8 +112,7 @@ function parseHandoffJsonReadOnly(fullPath: string, sourcePath?: string): {
       const ri = isRecord(item.roleInputs) ? item.roleInputs : undefined;
       const codeWp = isRecord(ri?.code) ? asStringArray(ri.code.writePaths) : [];
       const testWp = isRecord(ri?.tests) ? asStringArray(ri.tests.writePaths) : [];
-      const topWp = asStringArray(item.writePaths);
-      const writePaths = [...new Set([...codeWp, ...testWp, ...topWp])];
+      const writePaths = [...new Set([...codeWp, ...testWp])];
       const frIds = asStringArray(item.frIds);
       const invariantSlugs = asStringArray(item.invariantSlugs);
       const domainShapes = asStringArray(item.domainShapes);
@@ -152,14 +151,14 @@ function parseHandoffJsonReadOnly(fullPath: string, sourcePath?: string): {
         ...(sourcePath ? { handoffFile: path.basename(sourcePath) } : {}),
       });
     }
-    const meta = isRecord(parsed.metadata) ? parsed.metadata : parsed;
-    const frCoverage = asStringArray(meta.frCoverage);
-    const verifiedInvariants = asStringArray(meta.verifiedInvariants);
-    const deferredFrs = asStringArray(meta.deferredFrs);
-    const summaryText = typeof meta.summary === "string" && meta.summary.trim().length > 0 ? meta.summary.trim() : undefined;
-    const variant = typeof meta.variant === "string" && meta.variant.trim() ? meta.variant.trim() : undefined;
-    const strategies = asStringArray(meta.strategies);
-    const sequence = typeof meta.sequence === "number" && Number.isInteger(meta.sequence) ? meta.sequence : undefined;
+    const meta = isRecord(parsed.metadata) ? parsed.metadata : undefined;
+    const frCoverage = meta ? asStringArray(meta.frCoverage) : [];
+    const verifiedInvariants = meta ? asStringArray(meta.verifiedInvariants) : [];
+    const deferredFrs = meta ? asStringArray(meta.deferredFrs) : [];
+    const summaryText = meta && typeof meta.summary === "string" && meta.summary.trim().length > 0 ? meta.summary.trim() : undefined;
+    const variant = meta && typeof meta.variant === "string" && meta.variant.trim() ? meta.variant.trim() : undefined;
+    const strategies = meta ? asStringArray(meta.strategies) : [];
+    const sequence = meta && typeof meta.sequence === "number" && Number.isInteger(meta.sequence) ? meta.sequence : undefined;
     const summary: UiHandoffSummary | undefined =
       summaryText || frCoverage.length > 0 || verifiedInvariants.length > 0 || deferredFrs.length > 0 || variant
         ? {

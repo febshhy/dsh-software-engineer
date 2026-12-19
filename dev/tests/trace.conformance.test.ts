@@ -149,27 +149,27 @@ test("Trace syntax keeps nested arrows in their payload and checks the next port
   }
 });
 
-function makeV3Plan(protocolTraces: unknown): Uint8Array {
-  return makeHandoffBytes({ version: 3, summary: "Trace handoff test", protocolTraces });
+function makePlan(protocolTraces: unknown): Uint8Array {
+  return makeHandoffBytes({ summary: "Trace handoff test", protocolTraces });
 }
 
-test("Conformance TRACE-8: handoff v3 decodes protocolTraces (Traces | None) and rejects invalid", () => {
-  const validTraces = parseHandoffBytes(makeV3Plan({
+test("Conformance TRACE-8: handoff decodes protocolTraces (Traces | None) and rejects invalid", () => {
+  const validTraces = parseHandoffBytes(makePlan({
     tag: "Traces",
     flows: [{ id: "checkout-ok", trace: CHECKOUT_TESTS }],
   }), 1);
   assert.equal(validTraces.ok, true);
 
-  const validNone = parseHandoffBytes(makeV3Plan({ tag: "None", reason: "pure math helper" }), 1);
+  const validNone = parseHandoffBytes(makePlan({ tag: "None", reason: "pure math helper" }), 1);
   assert.equal(validNone.ok, true);
 
-  assert.equal(parseHandoffBytes(makeV3Plan(undefined), 1).ok, false);
-  assert.equal(parseHandoffBytes(makeV3Plan({
+  assert.equal(parseHandoffBytes(makePlan(undefined), 1).ok, false);
+  assert.equal(parseHandoffBytes(makePlan({
     tag: "Traces",
     flows: [{ id: "bad-live", trace: "[A.B] In: X -> paymentPort.live" }],
   }), 1).ok, false);
 
-  const missingConformanceObj = JSON.parse(Buffer.from(makeV3Plan({
+  const missingConformanceObj = JSON.parse(Buffer.from(makePlan({
     tag: "Traces",
     flows: [{ id: "checkout-ok", trace: CHECKOUT_TESTS }],
   })).toString("utf8")) as { units: Array<{ roleInputs: { tests: { writePaths: string[] } } }> };

@@ -59,21 +59,20 @@ export const MAX_TRACE_FLOWS = 16;
 
 export interface HandoffUnit {
   readonly id: string;
-  readonly slug?: string;
+  readonly slug: string;
   readonly dependsOn: readonly string[];
   readonly requiredGates: readonly GateName[];
-  readonly frIds?: readonly string[];
-  readonly invariantSlugs?: readonly string[];
-  readonly domainShapes?: readonly string[];
-  readonly errorTypes?: readonly string[];
-  readonly portDeps?: readonly string[];
+  readonly frIds: readonly string[];
+  readonly invariantSlugs: readonly string[];
+  readonly domainShapes: readonly string[];
+  readonly errorTypes: readonly string[];
+  readonly portDeps: readonly string[];
   readonly waveGroup?: number;
-  readonly protocolTraces?: ProtocolTraces;
+  readonly protocolTraces: ProtocolTraces;
   readonly roleInputs: HandoffRoleInputs;
 }
 
 export interface HandoffPlan {
-  readonly version: 1 | 2 | 3;
   readonly metadata: {
     readonly sequence: number;
     readonly summary: string;
@@ -222,20 +221,14 @@ function decodeUnit(
   index: number,
   earlier: Set<string>,
   maxBytes: number,
-  version: 1 | 2 | 3,
   flowIds: Set<string>
 ): HandoffUnit {
-  const v2Keys = ["id", "slug", "dependsOn", "requiredGates", "frIds", "invariantSlugs", "domainShapes", "errorTypes", "portDeps", "roleInputs"];
-  const requiredKeys = version === 3
-    ? [...v2Keys, "protocolTraces"]
-    : version === 2
-      ? v2Keys
-      : ["id", "dependsOn", "requiredGates", "roleInputs"];
+  const requiredKeys = ["id", "slug", "dependsOn", "requiredGates", "frIds", "invariantSlugs", "domainShapes", "errorTypes", "portDeps", "roleInputs", "protocolTraces"];
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     fail(`${field} must be a JSON object`);
   }
   const unit = value as Record<string, unknown>;
-  const allowedKeys = version === 1 ? requiredKeys : [...requiredKeys, "waveGroup"];
+  const allowedKeys = [...requiredKeys, "waveGroup"];
   for (const key of Object.keys(unit)) {
     if (!allowedKeys.includes(key)) fail(`${field} contains unknown field '${key}'`);
   }
@@ -301,9 +294,6 @@ function decodeUnit(
     }
   }
   earlier.add(id);
-  if (version === 1) {
-    return { id, dependsOn, requiredGates, roleInputs };
-  }
   const slug = decodeUnitText(unit.slug, `${field}.slug`);
   if (!UNIT_SLUG_PATTERN.test(slug) || slug.length > 64) {
     fail(`${field}.slug must be a 1-64 char kebab-case identifier`);
@@ -320,9 +310,9 @@ function decodeUnit(
     }
     waveGroup = unit.waveGroup;
   }
-  const protocolTraces = version === 3 ? decodeProtocolTraces(unit.protocolTraces, `${field}.protocolTraces`, flowIds) : undefined;
+  const protocolTraces = decodeProtocolTraces(unit.protocolTraces, `${field}.protocolTraces`, flowIds);
   if (
-    protocolTraces?.tag === "Traces" &&
+    protocolTraces.tag === "Traces" &&
     !roleInputs.tests.writePaths.some((p) => /(?:^|\/)[^/]+\.conformance\.test\.[^/]+$/.test(p) || p === "tests")
   ) {
     fail(`${field}.roleInputs.tests.writePaths must include a *.conformance.test.<ext> path when protocolTraces.tag is 'Traces'`);
@@ -338,7 +328,7 @@ function decodeUnit(
     errorTypes,
     portDeps,
     ...(waveGroup !== undefined ? { waveGroup } : {}),
-    ...(protocolTraces !== undefined ? { protocolTraces } : {}),
+    protocolTraces,
     roleInputs,
   };
 }
@@ -400,7 +390,7 @@ function validateWaveGroups(units: readonly HandoffUnit[]): void {
   }
 }
 
-/** Pure zero-I/O JSON v1/v2 handoff decoder. */
+/** Pure zero-I/O JSON handoff decoder. */
 export function parseHandoffBytes(
   source: Uint8Array,
   expectedSequence: number,
@@ -416,9 +406,7 @@ export function parseHandoffBytes(
     return err(parseError(`source exceeds ${MAX_FILE_BYTES} bytes`, "INVALID_HANDOFF"));
   }
   try {
-    const parsed = decodeRecord(parseStrictJson(source), "plan", ["version", "metadata", "units"]);
-    if (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3) fail("version must be 1, 2 or 3");
-    const version = parsed.version;
+    const parsed = decodeRecord(parseStrictJson(source), "plan", ["metadata", "units"]);
     if (typeof parsed.metadata !== "object" || parsed.metadata === null || Array.isArray(parsed.metadata)) {
       fail("metadata must be a JSON object");
     }
@@ -468,12 +456,12 @@ export function parseHandoffBytes(
     const units = decodeArray(
       parsed.units,
       "units",
-      (value, field, index) => decodeUnit(value, field, index, earlier, unitByteLimit, version, flowIds),
+      (value, field, index) => decodeUnit(value, field, index, earlier, unitByteLimit, flowIds),
       MAX_UNITS,
       1
     );
-    if (version !== 1) validateWaveGroups(units);
-    return ok({ version, metadata, units });
+    validateWaveGroups(units);
+    return ok({ metadata, units });
   } catch (error) {
     if (error instanceof ParseFailure) {
       return err(parseError(error.message, "INVALID_HANDOFF"));

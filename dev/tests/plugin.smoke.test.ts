@@ -325,7 +325,6 @@ test("Smoke S2: staged consumer dist/ plugins boot on real Cordis with prompts, 
       fs.writeFileSync(
         path.join(slotDir, ".01.impl"),
         JSON.stringify({
-          version: 2,
           metadata: { sequence: 1, summary: "Smoke unit", frCoverage: ["FR-1"], verifiedInvariants: ["INV-1"], deferredFrs: [] },
           units: [
             {
@@ -338,6 +337,7 @@ test("Smoke S2: staged consumer dist/ plugins boot on real Cordis with prompts, 
               domainShapes: ["FeatureInput"],
               errorTypes: ["InvalidFeature"],
               portDeps: [],
+              protocolTraces: { tag: "None", reason: "smoke" },
               roleInputs: {
                 code: { writePaths: ["src/feature.ts"], requirements: ["Export compute()"] },
                 tests: { writePaths: ["tests/feature.conformance.test.ts"], cases: ["compute() obeys contract"] },

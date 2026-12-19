@@ -748,11 +748,14 @@ test('wave-attributed artifact indexer groups W0-W5 docs and parses handoff summ
     fs.writeFileSync(path.join(tmp, 'adr', 'ADR-001.md'), 'adr');
     fs.writeFileSync(path.join(tmp, 'tests', 'EXECUTION.md'), 'exec');
     fs.writeFileSync(path.join(slot, '.01.impl'), JSON.stringify({
-      summary: 'Core implementation',
-      frCoverage: ['FR-1', 'FR-2'],
-      verifiedInvariants: ['INV-1'],
-      deferredFrs: [],
-      units: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], writePaths: ['src/core.ts'] }],
+      metadata: {
+        sequence: 1,
+        summary: 'Core implementation',
+        frCoverage: ['FR-1', 'FR-2'],
+        verifiedInvariants: ['INV-1'],
+        deferredFrs: [],
+      },
+      units: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], roleInputs: { code: { writePaths: ['src/core.ts'] } } }],
     }));
 
     const res = indexSlotArtifactsReadOnly(tmp, '.wave/feat');
@@ -1116,7 +1119,7 @@ test('indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
     fs.writeFileSync(path.join(slot, '.context'), 'PROBLEM: Add euro invoices while keeping USD default.\n');
     fs.writeFileSync(path.join(slot, 'designs', '01-overview.md'), '# Overview\n```text\n[Orders.Order] In: Submit\n  → Draft -> AwaitingPayment\n  → Err: EmptyOrder\n```\n');
     fs.writeFileSync(path.join(slot, '.01.impl'), JSON.stringify({
-      units: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], writePaths: ['src/orders.ts'] }],
+      units: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], roleInputs: { code: { writePaths: ['src/orders.ts'] } } }],
     }));
 
     const tasks = indexWorkspaceTasksReadOnly(tmp);
@@ -1127,7 +1130,7 @@ test('indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
     assert.match(tasks[0]?.problem ?? '', /Add euro invoices/);
 
     const trace = '[Orders.Order] In: Pay -> Draft -> Paid -> Fx: Receipt -> mail.fake\n[Orders.Order] In: Pay (duplicate) -> Paid -> Paid (Fx = [])\n[Orders.Order] Query: Get -> read.fake -> OrderView';
-    fs.writeFileSync(path.join(slot, '.02.impl'), JSON.stringify({ version: 3, units: [
+    fs.writeFileSync(path.join(slot, '.02.impl'), JSON.stringify({ units: [
       { id: 'payments', protocolTraces: { tag: 'Traces', flows: [{ id: 'pay-order', trace }] } },
       { id: 'other', protocolTraces: { tag: 'None', reason: 'No messages' } },
     ] }));
@@ -1628,8 +1631,7 @@ test('UX extractions surface design headings/modes, openQuestions, unit contract
     fs.writeFileSync(
       path.join(slot, '.01.impl'),
       JSON.stringify({
-        version: 3,
-        metadata: { sequence: 1, summary: 'Checkout v3', frCoverage: ['FR-1'], verifiedInvariants: ['no-double-charge'], deferredFrs: [] },
+        metadata: { sequence: 1, summary: 'Checkout', frCoverage: ['FR-1'], verifiedInvariants: ['no-double-charge'], deferredFrs: [] },
         units: [
           {
             id: 'U1',
@@ -1868,7 +1870,6 @@ test('Wave 0..5 extractors populate traceability, architecture, insights, critic
     fs.writeFileSync(path.join(tmp, 'adr', 'ADR-001.md'), '# ADR-001: Durable Charge Keys\n- Date: 2026-12-19\n- Status: Accepted\n- Scope: billing-core\nReferences ADR-000.');
 
     fs.writeFileSync(path.join(slot, '.01.impl'), JSON.stringify({
-      version: 3,
       metadata: { sequence: 1, summary: 'Billing core', frCoverage: ['FR-1'], verifiedInvariants: ['no-double-charge'], deferredFrs: [], variant: 'standard', strategies: ['clean-room'] },
       units: [
         {

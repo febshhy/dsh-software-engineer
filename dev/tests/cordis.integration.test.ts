@@ -10,11 +10,11 @@ import { routesForRole } from "../../packages/dsh-software-engineer/src/guards.j
 import type { AgentLike } from "../../packages/dsh-software-engineer/src/core.types.js";
 import type { WorkflowUiObserverService } from "../../packages/dsh-software-engineer-ui/src/index.js";
 import { mountCordisHarness, withTempGitRepo } from "./cordis.harness.js";
-import { seedV2Handoff } from "./workflow.fixtures.js";
+import { seedHandoff } from "./workflow.fixtures.js";
 
 test("Handoff reuse checks source bytes, sequence and current write paths on cache hits", async () => {
   await withTempGitRepo("dsh-int-cache-", async ws => {
-    const slot = seedV2Handoff(ws, "cached");
+    const slot = seedHandoff(ws, "cached");
     const read = createHandoffReader();
     const load = () => read(ws, ".wave/cached", ".01.impl");
     const first = load();
@@ -33,7 +33,7 @@ test("Handoff reuse checks source bytes, sequence and current write paths on cac
 
 test("Integration I1: Cordis waterfall hooks (agent/pre-step & llm/stream) enforce normal execution, worker routes, mid-run route lock, and detach on disposal", async () => {
   await withTempGitRepo("dsh-int-hooks-", async (ws) => {
-    seedV2Handoff(ws, "hook-slot");
+    seedHandoff(ws, "hook-slot");
     const h = await mountCordisHarness({ ws });
     const root = h.registerRoot("root-hooks");
     const fast = { provider: "openai-fast", model: "gpt-5.4", speed: "fast" };
@@ -171,7 +171,7 @@ test("Integration I1: Cordis waterfall hooks (agent/pre-step & llm/stream) enfor
 
 test("Integration I2: Cordis serial agent/turn-stopping steers unfinished root turns up to per-turn cap and stays silent when idle or delegated", async () => {
   await withTempGitRepo("dsh-int-stop-", async (ws) => {
-    seedV2Handoff(ws, "stop-slot");
+    seedHandoff(ws, "stop-slot");
     const h = await mountCordisHarness({ ws });
     const root = h.registerRoot("root-stop");
 
@@ -213,8 +213,8 @@ test("Integration I2: Cordis serial agent/turn-stopping steers unfinished root t
 
 test("Integration I3: Cordis tools.guard (with frozen arguments) enforces coordinator authority, multi-session slot access, spawn cwd confinement, and poll cooldown", async () => {
   await withTempGitRepo("dsh-int-guard-", async (ws) => {
-    fs.writeFileSync(path.join(seedV2Handoff(ws, "slot-a"), ".context"), "ctx-a\n", "utf8");
-    fs.writeFileSync(path.join(seedV2Handoff(ws, "slot-b"), ".context"), "ctx-b\n", "utf8");
+    fs.writeFileSync(path.join(seedHandoff(ws, "slot-a"), ".context"), "ctx-a\n", "utf8");
+    fs.writeFileSync(path.join(seedHandoff(ws, "slot-b"), ".context"), "ctx-b\n", "utf8");
     const h = await mountCordisHarness({ ws, config: { pollCooldownMs: 60_000 } });
     const rootA = h.registerRoot("root-a");
     const rootB = h.registerRoot("root-b");
@@ -328,7 +328,7 @@ test("Gate admission cancellation preserves sibling passes and permits same-epoc
 
 test("Integration I4: RunJournal persists across Cordis restart with monotonic UI sequence and fail-closed SHA-256 tamper detection", async () => {
   await withTempGitRepo("dsh-int-journal-", async (ws) => {
-    seedV2Handoff(ws, "journal-slot");
+    seedHandoff(ws, "journal-slot");
 
     // First process lifecycle
     const h1 = await mountCordisHarness({ ws, withUi: true });
@@ -394,7 +394,7 @@ test("Integration I4: RunJournal persists across Cordis restart with monotonic U
 
 test("Default planning releases documents for independent sessions without activating implementation", async () => {
   await withTempGitRepo("dsh-int-preview-", async ws => {
-    seedV2Handoff(ws, "shared", ".01.impl", 1);
+    seedHandoff(ws, "shared", ".01.impl", 1);
     const h = await mountCordisHarness({ ws, config: {} });
     const owner = h.registerRoot("planner");
     const next = h.registerRoot("next");
@@ -423,7 +423,7 @@ test("Default planning releases documents for independent sessions without activ
 
 test("Integration I5: ReadHandoff pagination/symlink safety and real Git CLI RecordCommit + CleanupCompleted contracts", async () => {
   await withTempGitRepo("dsh-int-git-", async (ws) => {
-    const slotDir = seedV2Handoff(ws, "git-slot", ".01.impl", 1);
+    const slotDir = seedHandoff(ws, "git-slot", ".01.impl", 1);
     const outsideFile = path.join(os.tmpdir(), `dsh-escape-${Date.now()}.json`);
     fs.writeFileSync(outsideFile, "{}", "utf8");
 
@@ -435,7 +435,7 @@ test("Integration I5: ReadHandoff pagination/symlink safety and real Git CLI Rec
       assert.equal(started.ok, true, started.summary);
       const runId = started.data!.runId as string;
 
-      seedV2Handoff(ws, "git-slot", ".02.impl", 3);
+      seedHandoff(ws, "git-slot", ".02.impl", 3);
       fs.symlinkSync(outsideFile, path.join(slotDir, ".03.impl"));
       const page = await h.transition(root.agent, { tag: "ReadHandoff", runId, slotDir: ".wave/git-slot", fileName: ".02.impl", limit: 2, offset: 1 });
       assert.equal(page.ok, true, page.summary);
@@ -509,7 +509,7 @@ test("Integration I5: ReadHandoff pagination/symlink safety and real Git CLI Rec
 test("Integration I6: UI remote HTTP endpoint enforces admission, owner-only access, sessionId validation, workspace isolation, and symlink safety", async () => {
   await withTempGitRepo("dsh-int-ui-a-", async (wsA) => {
     await withTempGitRepo("dsh-int-ui-b-", async (wsB) => {
-      const slotA = seedV2Handoff(wsA, "ui-a");
+      const slotA = seedHandoff(wsA, "ui-a");
       fs.mkdirSync(path.join(slotA, "designs"), { recursive: true });
       fs.writeFileSync(path.join(slotA, "designs", "core.md"), "# Core\n", "utf8");
       const secretFile = path.join(os.tmpdir(), `dsh-secret-${Date.now()}.md`);
@@ -598,7 +598,7 @@ test("Integration I7: Cordis inject activation waits for tools/connection servic
 
 test("Integration I8: SQLite-style fault injection — truncated journal crash, orphaned worker recovery, and concurrent GetRun coalescing", async () => {
   await withTempGitRepo("dsh-int-fault-", async (ws) => {
-    seedV2Handoff(ws, "fault-slot");
+    seedHandoff(ws, "fault-slot");
 
     // 1. Start run, reserve worker, simulate abrupt crash (dispose without settling worker)
     const h1 = await mountCordisHarness({ ws });
@@ -710,7 +710,7 @@ test("Integration I8: SQLite-style fault injection — truncated journal crash, 
 
 test("Integration I9: Real host anti-fabrication (forged RecordGatePass on FAIL verdict) & real OS symlink guard", async () => {
   await withTempGitRepo("dsh-int-sec-", async (ws) => {
-    seedV2Handoff(ws, "sec-slot");
+    seedHandoff(ws, "sec-slot");
     const extTarget = path.join(os.tmpdir(), `dsh-symlink-ext-${Date.now()}.ts`);
     fs.writeFileSync(extTarget, "export const secret = 1;\n", "utf8");
 

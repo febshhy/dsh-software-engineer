@@ -450,10 +450,7 @@ export function implUnitComplete(state: Extract<PluginState, { tag: "Impl" }>): 
 }
 
 export function isReservedWorkflowPath(target: string): boolean {
-  return (
-    underPath(target, ".wave/.dsh-workflows") ||
-    /^\.wave\/(?:[^/]+\/)*\.(?:state\.graph|plugin-state\.json)(?:\/|$)/.test(target)
-  );
+  return underPath(target, ".wave/.dsh-workflows");
 }
 
 export function terminalSlot(state: Extract<PluginState, { tag: "Impl" | "Migration" }>): string | null {

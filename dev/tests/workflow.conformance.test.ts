@@ -574,12 +574,11 @@ test("Conformance C7: Multi-session Cordis tool guard allows shared slots while 
   assertDeny(evaluateCordisToolGuard(baseSnap({ toolName: "send_message", args: { agent: "w-repair" } }), null), /PrepareRepair is required/);
 });
 
-test("Conformance C8: Handoff v2 schema parser enforces version, sequence, unique IDs, valid gates, and acyclic dependsOn", () => {
+test("Conformance C8: Handoff schema parser enforces sequence, unique IDs, valid gates, and acyclic dependsOn", () => {
   const okPlan = parseHandoffBytes(validHandoffJson(), 1);
   assert.equal(okPlan.ok, true);
   assert.equal(okPlan.value.units.length, 1);
 
-  assert.equal(parseHandoffBytes(validHandoffJson({ version: 99 }), 1).ok, false);
   assert.equal(parseHandoffBytes(validHandoffJson({ sequence: 2 }), 1).ok, false);
   const u1 = JSON.parse(validHandoffJson().toString("utf8")).units[0];
   assert.equal(parseHandoffBytes(validHandoffJson({ units: [u1, u1] }), 1).ok, false);

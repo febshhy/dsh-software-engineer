@@ -76,7 +76,6 @@ export function baseImplState(
 }
 
 export interface HandoffFixtureOptions {
-  version?: number;
   sequence?: number;
   summary?: string;
   units?: unknown[];
@@ -94,7 +93,9 @@ export function makeHandoffBytes(overrides?: HandoffFixtureOptions): Buffer {
     domainShapes: ["Input"],
     errorTypes: ["InvalidInput"],
     portDeps: [],
-    ...(overrides?.protocolTraces !== undefined ? { protocolTraces: overrides.protocolTraces } : {}),
+    ...(overrides && "protocolTraces" in overrides
+      ? (overrides.protocolTraces !== undefined ? { protocolTraces: overrides.protocolTraces } : {})
+      : { protocolTraces: { tag: "None", reason: "fixture" } }),
     roleInputs: {
       code: { writePaths: ["src/core.ts"], requirements: ["Implement core"] },
       tests: { writePaths: ["tests/core.conformance.test.ts"], cases: ["Verify core"] },
@@ -103,7 +104,6 @@ export function makeHandoffBytes(overrides?: HandoffFixtureOptions): Buffer {
   };
   return Buffer.from(
     JSON.stringify({
-      version: overrides?.version ?? 2,
       metadata: {
         sequence: overrides?.sequence ?? 1,
         summary: overrides?.summary ?? "Conformance handoff",
@@ -117,7 +117,7 @@ export function makeHandoffBytes(overrides?: HandoffFixtureOptions): Buffer {
   );
 }
 
-export function seedV2Handoff(ws: string, slot: string, fileName = ".01.impl", unitCount = 1): string {
+export function seedHandoff(ws: string, slot: string, fileName = ".01.impl", unitCount = 1): string {
   const slotDir = path.join(ws, ".wave", slot);
   fs.mkdirSync(slotDir, { recursive: true });
   const seq = Number(/^\.(\d+)\.impl$/.exec(fileName)?.[1] ?? 1);
@@ -133,6 +133,7 @@ export function seedV2Handoff(ws: string, slot: string, fileName = ".01.impl", u
       domainShapes: [`Shape${i + 1}`],
       errorTypes: [`Err${i + 1}`],
       portDeps: [],
+      protocolTraces: { tag: "None", reason: "fixture" },
       roleInputs: {
         code: { writePaths: [`src/u${i + 1}.ts`], requirements: [`Implement ${id}`] },
         tests: { writePaths: [`tests/u${i + 1}.conformance.test.ts`], cases: [`Verify ${id}`] },
@@ -143,7 +144,6 @@ export function seedV2Handoff(ws: string, slot: string, fileName = ".01.impl", u
   fs.writeFileSync(
     path.join(slotDir, fileName),
     JSON.stringify({
-      version: 2,
       metadata: {
         sequence: seq,
         summary: "Integration handoff",
