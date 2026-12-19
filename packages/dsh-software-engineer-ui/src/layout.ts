@@ -65,7 +65,7 @@ export function diagramLabel(value: string, columns = 28): string {
   return escapeHtml(value);
 }
 
-export function textColumns(value: string): number {
+function textColumns(value: string): number {
   let width = 0;
   for (const char of value) width += char.charCodeAt(0) > 255 ? 2 : 1;
   return width;
