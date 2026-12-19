@@ -5,6 +5,7 @@ import type {
   UiHandoffUnit,
   WorkflowUiSnapshot,
 } from "./core.js";
+import { roundedOrthogonalPath, round1 } from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 
 // Pure declarative workflow & unit dependency graph renderer (Zero DOM, Zero I/O).
@@ -237,6 +238,55 @@ function computeUnitDagLayout(units: readonly UiHandoffUnit[]): {
   return { positions, width, height, nodeW, nodeH };
 }
 
+function computeCriticalPath(units: readonly UiHandoffUnit[]): { readonly nodes: ReadonlySet<string>; readonly edges: ReadonlySet<string> } {
+  const byId = new Map(units.map((u) => [u.id, u]));
+  const memo = new Map<string, { readonly len: number; readonly prev?: string }>();
+  const visiting = new Set<string>();
+  const longest = (id: string): { readonly len: number; readonly prev?: string } => {
+    if (memo.has(id)) return memo.get(id)!;
+    if (visiting.has(id)) return { len: 1 };
+    visiting.add(id);
+    const u = byId.get(id);
+    let bestLen = 1;
+    let bestPrev: string | undefined;
+    if (u) {
+      for (const dep of u.dependsOn) {
+        if (!byId.has(dep)) continue;
+        const cand = longest(dep).len + 1;
+        if (cand > bestLen) {
+          bestLen = cand;
+          bestPrev = dep;
+        }
+      }
+    }
+    visiting.delete(id);
+    const res = { len: bestLen, ...(bestPrev ? { prev: bestPrev } : {}) };
+    memo.set(id, res);
+    return res;
+  };
+  let tail: string | undefined;
+  let maxLen = 1;
+  for (const u of units) {
+    const r = longest(u.id);
+    if (r.len > maxLen) {
+      maxLen = r.len;
+      tail = u.id;
+    }
+  }
+  const nodes = new Set<string>();
+  const edges = new Set<string>();
+  if (tail && maxLen > 1) {
+    let cur: string | undefined = tail;
+    while (cur) {
+      nodes.add(cur);
+      const prev: string | undefined = memo.get(cur)?.prev;
+      if (prev) edges.add(`${prev}->${cur}`);
+      cur = prev;
+    }
+  }
+  return { nodes, edges };
+}
+
 export function renderUnitDependencyGraph(
   snap: WorkflowUiSnapshot,
   selectedUnitId: string | undefined,
@@ -246,6 +296,7 @@ export function renderUnitDependencyGraph(
   if (snap.handoffUnits.length === 0) return { html: "", downstreamIds: [] };
 
   const layout = computeUnitDagLayout(snap.handoffUnits);
+  const critical = computeCriticalPath(snap.handoffUnits);
   const posById = new Map<string, DagNodePos>();
   for (const p of layout.positions) posById.set(p.unit.id, p);
   const downstreamIds = selectedUnitId
@@ -259,6 +310,7 @@ export function renderUnitDependencyGraph(
   ]);
 
   const edgePaths: string[] = [];
+  let skipGutter = 0;
   for (const target of layout.positions) {
     for (const depId of target.unit.dependsOn) {
       const source = posById.get(depId);
@@ -267,16 +319,56 @@ export function renderUnitDependencyGraph(
       const y1 = source.y + layout.nodeH / 2;
       const x2 = target.x;
       const y2 = target.y + layout.nodeH / 2;
-      const cpx = Math.round((x1 + x2) / 2);
       const isActiveEdge = selectedUnitId !== undefined && (target.unit.id === selectedUnitId || source.unit.id === selectedUnitId);
-      const cls = isActiveEdge ? "dagEdge dagEdgeActive" : selectedUnitId ? "dagEdge dagEdgeDim" : "dagEdge";
+      const isCritical = critical.edges.has(`${source.unit.id}->${target.unit.id}`);
+      const cls = isActiveEdge
+        ? "dagEdge dagEdgeActive"
+        : selectedUnitId
+          ? "dagEdge dagEdgeDim"
+          : isCritical
+            ? "dagEdge dagEdgeCritical"
+            : "dagEdge";
+      const marker = isActiveEdge || (!selectedUnitId && isCritical) ? "active" : "base";
+      let d: string;
+      if (target.col - source.col > 1) {
+        const laneY = Math.max(4, Math.min(source.y, target.y) - 8 - (skipGutter++ % 3) * 6);
+        d = roundedOrthogonalPath([
+          { x: x1, y: y1 },
+          { x: x1 + 14, y: y1 },
+          { x: x1 + 14, y: laneY },
+          { x: x2 - 14, y: laneY },
+          { x: x2 - 14, y: y2 },
+          { x: x2 - 4, y: y2 },
+        ], 6);
+      } else {
+        const cpx = Math.round((x1 + x2) / 2);
+        d = `M ${round1(x1)} ${round1(y1)} C ${cpx} ${round1(y1)}, ${cpx} ${round1(y2)}, ${round1(x2 - 4)} ${round1(y2)}`;
+      }
       edgePaths.push(
-        `<path class="${cls}" d="M ${x1} ${y1} C ${cpx} ${y1}, ${cpx} ${y2}, ${x2 - 4} ${y2}" marker-end="url(#${prefix}-arrow-${isActiveEdge ? "active" : "base"})"/>`
+        `<path class="${cls}"${isCritical ? ' data-critical="true"' : ""} d="${d}" marker-end="url(#${prefix}-arrow-${marker})"/>`
       );
     }
   }
 
-  const svgOverlay = `<svg class="dagEdges" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" aria-hidden="true" focusable="false"><defs><marker id="${prefix}-arrow-base" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 7 4 L 0 7 z" class="dagArrowBase"/></marker><marker id="${prefix}-arrow-active" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 7 4 L 0 7 z" class="dagArrowActive"/></marker></defs>${edgePaths.join("")}</svg>`;
+  // Optional wave-group swimlane boxes when waveGroup metadata is present
+  const groupBoxes: string[] = [];
+  const byGroup = new Map<number, DagNodePos[]>();
+  for (const p of layout.positions) {
+    if (p.unit.waveGroup !== undefined) {
+      (byGroup.get(p.unit.waveGroup) ?? byGroup.set(p.unit.waveGroup, []).get(p.unit.waveGroup)!).push(p);
+    }
+  }
+  if (byGroup.size > 1) {
+    for (const [grp, members] of byGroup) {
+      const gx1 = Math.min(...members.map((m) => m.x)) - 6;
+      const gy1 = Math.min(...members.map((m) => m.y)) - 6;
+      const gx2 = Math.max(...members.map((m) => m.x + layout.nodeW)) + 6;
+      const gy2 = Math.max(...members.map((m) => m.y + layout.nodeH)) + 6;
+      groupBoxes.push(`<rect class="dagGroupBox" x="${gx1}" y="${gy1}" width="${gx2 - gx1}" height="${gy2 - gy1}" rx="8" /><text class="dagGroupLabel" x="${gx1 + 6}" y="${gy1 + 10}">G${grp}</text>`);
+    }
+  }
+
+  const svgOverlay = `<svg class="dagEdges" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" aria-hidden="true" focusable="false"><defs><marker id="${prefix}-arrow-base" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 7 4 L 0 7 z" class="dagArrowBase"/></marker><marker id="${prefix}-arrow-active" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 7 4 L 0 7 z" class="dagArrowActive"/></marker></defs>${groupBoxes.join("")}${edgePaths.join("")}</svg>`;
 
   const nodeButtons = layout.positions
     .map((pos) => {
@@ -284,6 +376,7 @@ export function renderUnitDependencyGraph(
       const isActiveUnit = u.id === snap.unitId;
       const isSelected = u.id === selectedUnitId;
       const isRelated = relatedIds.has(u.id);
+      const isCritical = !selectedUnitId && critical.nodes.has(u.id);
       const explicitOutcome = snap.unitStatuses?.[u.id] ?? (isActiveUnit ? snap.unitOutcome : undefined);
       const status =
         explicitOutcome === "Committed" ? "done"
@@ -293,6 +386,7 @@ export function renderUnitDependencyGraph(
         "dagNode",
         status ? `graphNode-${status}` : "",
         isSelected ? "graphNodeSelected" : "",
+        isCritical ? "dagNodeCritical" : "",
         selectedUnitId && !isRelated ? "dagNodeDim" : "",
       ]
         .filter(Boolean)
@@ -312,6 +406,7 @@ export function renderUnitDependencyGraph(
     })
     .join("");
 
-  const html = `<section class="graphCard graphSpanFull" aria-labelledby="${prefix}-unit-graph-title"><div class="graphHeader"><h3 id="${prefix}-unit-graph-title" class="graphTitle">${escapeHtml(msg("unitGraph"))}</h3><span class="sectionMeta">${escapeHtml(`${snap.handoffUnits.length}`)}</span></div><p class="graphHint">${escapeHtml(msg("graphHint"))}</p><div class="graphScroll" data-scroll-key="unit-graph"><div class="dagCanvas" role="group" aria-label="${escapeHtml(msg("implementationUnits"))}" style="width:${layout.width}px;height:${layout.height}px">${svgOverlay}${nodeButtons}</div></div></section>`;
+  const criticalBadge = critical.nodes.size > 1 ? `<span class="sectionMeta">${escapeHtml(msg("criticalPathCount", { count: critical.nodes.size }))}</span>` : "";
+  const html = `<section class="graphCard graphSpanFull" aria-labelledby="${prefix}-unit-graph-title"><div class="graphHeader"><h3 id="${prefix}-unit-graph-title" class="graphTitle">${escapeHtml(msg("unitGraph"))}</h3><span class="sectionMeta">${escapeHtml(`${snap.handoffUnits.length}`)}${criticalBadge ? ` · ${criticalBadge}` : ""}</span></div><p class="graphHint">${escapeHtml(msg("graphHint"))}</p><div class="graphScroll" data-scroll-key="unit-graph"><div class="dagCanvas" role="group" aria-label="${escapeHtml(msg("implementationUnits"))}" style="width:${layout.width}px;height:${layout.height}px">${svgOverlay}${nodeButtons}</div></div></section>`;
   return { html, downstreamIds };
 }

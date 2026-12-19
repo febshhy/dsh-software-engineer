@@ -15,6 +15,8 @@ import { hydrateSnapshotFromJournalReadOnly, indexSlotArtifactsReadOnly, indexWo
 import type { WorkflowUiObserverService } from '../src/index.js';
 import { renderContextMachines } from '../src/context.render.js';
 import { lexProtocolLine, parseMessageProtocol, renderProtocolVisualizer } from '../src/protocol.js';
+import { computeSugiyamaLayout } from '../src/layout.js';
+import { parseGateObserveMetrics } from '../src/extract.js';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { BASE_SNAPSHOT as snapshot, createDeferred as createDeferredVoid, type Deferred as DeferredVoid } from './controller.harness.js';
@@ -1700,6 +1702,252 @@ test('UX extractions surface design headings/modes, openQuestions, unit contract
     // U2's expected test trace is ordered before U1's
     assert.ok(implHtml.indexOf('Expected test · U2 · pay-charge') < implHtml.indexOf('Expected test · U1 · cart-pay'));
     implCtrl.dispose();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Sugiyama layout inserts dummy waypoints, distributes ports, groups domain clusters, and renders interactive toolbar + step numbers', () => {
+  const layout = computeSugiyamaLayout(
+    ['A', 'B', 'C', 'D'],
+    [
+      { from: 'A', to: 'B', trigger: 'Start', output: 'Fx: init' },
+      { from: 'B', to: 'C', trigger: 'Step' },
+      { from: 'C', to: 'D', trigger: 'Finish' },
+      { from: 'A', to: 'D', trigger: 'FastTrack' },
+    ],
+    'state',
+  );
+  const skipEdge = layout.edges.find((e) => e.from === 0 && e.to === 3);
+  assert.ok(skipEdge, 'expected skip-rank edge A -> D');
+  assert.equal(skipEdge.waypoints.length, 2, 'skip-rank edge across 2 intermediate ranks should have 2 dummy waypoints');
+  const abEdge = layout.edges.find((e) => e.from === 0 && e.to === 1)!;
+  assert.notEqual(abEdge.srcPortY, skipEdge.srcPortY, 'fan-out ports from A should be vertically separated');
+  assert.equal(abEdge.triggerLine1, 'Start');
+  assert.equal(abEdge.triggerLine2, '/ Fx: init');
+
+  const relLayout = computeSugiyamaLayout(
+    ['Orders.Cart', 'Orders.Checkout', 'Payments.Gateway'],
+    [
+      { from: 'Orders.Cart', to: 'Orders.Checkout' },
+      { from: 'Orders.Checkout', to: 'Payments.Gateway' },
+    ],
+    'relation',
+  );
+  assert.equal(relLayout.clusters.length, 1);
+  assert.equal(relLayout.clusters[0]!.name, 'Orders');
+
+  const msg = (k: keyof typeof VIEW_MESSAGES.en, v?: Readonly<Record<string, string | number>>) =>
+    VIEW_MESSAGES.en[k].replace(/\{(\w+)\}/g, (_, n: string) => String(v?.[n] ?? ''));
+  const html = renderProtocolVisualizer(
+    [{
+      sourcePath: '.wave/demo/.01.impl',
+      label: 'Expected test · U1 · order-flow',
+      text: '[Orders.Cart] In: Checkout -> Open -> Paid\n  → Fx: Charge -> [Payments.Gateway] In: Authorize -> Pending -> Settled',
+    }],
+    msg,
+    'test',
+    [{
+      flowId: 'order-flow',
+      sourcePath: '.dsh-traces/order-flow.trace',
+      trace: '[Orders.Cart] In: Checkout -> Open -> Paid',
+    }],
+  );
+  assert.match(html, /data-diagram-frame/);
+  assert.match(html, /data-diagram-action="zoom-fit"/);
+  assert.match(html, /data-interactive-graph/);
+  assert.match(html, /edgeHitTarget/);
+  assert.match(html, /protocolEdgeObserved/);
+  assert.match(html, /protocolEdgeExpected/);
+  assert.match(html, /Observed 1\/2/);
+  assert.match(html, /protocolSeqStepNum/);
+  assert.match(html, /data-protocol-symbol="Orders\.Cart"/);
+});
+
+test('Wave 0..5 extractors populate traceability, architecture, insights, critical path DAG, and gate telemetry', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-wave-all-'));
+  try {
+    const slot = path.join(tmp, '.wave', 'billing');
+    fs.mkdirSync(path.join(slot, 'scratchs'), { recursive: true });
+    fs.mkdirSync(path.join(slot, 'researchs'), { recursive: true });
+    fs.mkdirSync(path.join(slot, 'designs'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'ref'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'provness', 'billing', 'no-double-charge', 'v1'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'provness', 'billing', 'no-double-charge', 'v2'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'adr'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, '.dsh-traces'), { recursive: true });
+
+    fs.writeFileSync(path.join(slot, '.context'), [
+      'PROJECT_TYPE: existing',
+      'GUI_PRESENT: true',
+      'TOOLCHAIN: npm',
+      'VERIFICATION_TIER: targeted_fv',
+      'PROBLEM: Prevent duplicate invoice charges.',
+      'IN_SCOPE: ["Idempotent charge command"]',
+      'OUT_OF_SCOPE: ["Refund workflows"]',
+      'CONSTRAINTS: ["Zero external runtime deps"]',
+      'BOUNDARIES: ["Core stays pure"]',
+      'FACTS: ["src/billing.ts: existing charge endpoint"]',
+      'ASSUMPTIONS: ["Provider supports idempotency keys"]',
+      'OPEN_QUESTIONS: ["Should retries expire after 24h?"]',
+      'REQUIREMENTS: [{"id":"FR-1","domain":"Billing","object":"Invoice","statement":"Charge is idempotent","source":"spec","acceptance":["[Billing.Invoice] In: Charge -> Open -> Paid"]}]',
+    ].join('\n'));
+
+    fs.writeFileSync(path.join(slot, 'scratchs', 'c1_idempotency.md'), 'KNOWN: Stripe uses Idempotency-Key.\nUNKNOWN: TTL policy.\nCONTESTED: Retry window.');
+    fs.writeFileSync(path.join(slot, 'scratchs', 'rc1_review_idempotency.md'), [
+      '# Cross-Examination: idempotency',
+      '## Verdict: PASS',
+      '## Claim Inventory',
+      '| Claim | Status | Source |',
+      '| --- | --- | --- |',
+      '| Stripe key | VERIFIED | docs |',
+      '| Old TTL | DISPUTED | RFC |',
+      '## Coverage Gaps',
+      '| Gap | Type | Priority |',
+      '| --- | --- | --- |',
+      '| Multi-currency | MISSING_UNKNOWN | High |',
+    ].join('\n'));
+    fs.writeFileSync(path.join(tmp, 'ref', 'INDEX.md'), '| Name | Kind | URL | Description | Node |\n| --- | --- | --- | --- | --- |\n| stripe | ref | https://example.com | API | C1 |');
+    fs.writeFileSync(path.join(slot, 'researchs', '01-idempotency.md'), '# billing — idempotency\n## Synopsis\nIdempotent charges require durable keys.\n## Known Gaps\n- Missing TTL rule\n## Open Questions\n1. Key retention?');
+
+    fs.writeFileSync(path.join(slot, 'designs', '01-system-overview.md'), [
+      '# billing — System Overview',
+      '## 5. Module / Crate Plan',
+      '| Module/Crate | Action | Responsibility | Rationale |',
+      '| --- | --- | --- | --- |',
+      '| billing-core | create | Pure invoice FSM | Isolation |',
+      '## 6. Functional Requirements',
+      '| FR-id | Statement | Segment | Status | Design Section |',
+      '| --- | --- | --- | --- | --- |',
+      '| FR-1 | Idempotent charge | Core | addressed | §2 |',
+      '## Invariants',
+      '- no-double-charge: Never charge twice (shape, SEC)',
+      'FV_REQUIRED: [no-double-charge]',
+    ].join('\n'));
+
+    fs.writeFileSync(path.join(slot, 'designs', '02-app-architecture.md'), [
+      '# billing — Application Design',
+      '## §Error Topology',
+      'ParseError for bad payload, DomainError for DuplicateCharge, InfraError for timeout.',
+      '## §Crate / Module Implementation Plan',
+      '| Module/Crate | Action | Primary Types | Message Protocol Flows | Error Types Scoped | R Requirements |',
+      '| --- | --- | --- | --- | --- | --- |',
+      '| billing-core | create | Invoice, ChargeKey | Charge | DomainError | ChargeGatewayPort |',
+      '## §Security Findings',
+      '- Replay attack prevented by ChargeKey uniqueness',
+      '## §Surface Inventory',
+      '| Surface | Type | User | Production-Required | Rationale |',
+      '| --- | --- | --- | --- | --- |',
+      '| BillingPanel | web | Operator | true | Inspect charges |',
+    ].join('\n'));
+
+    fs.writeFileSync(path.join(slot, 'designs', '03-web-surface.md'), [
+      '# billing — web Design',
+      '## Job',
+      'Let operators trigger and audit invoice charges.',
+      '## Surfaces',
+      '- ChargeButton',
+      '## Void States',
+      '- loading spinner, empty state, error banner, denied notice',
+    ].join('\n'));
+
+    fs.writeFileSync(path.join(tmp, 'provness', 'billing', 'no-double-charge', 'v1', 'result.md'), '# no-double-charge\n## Verdict: COUNTEREXAMPLE\n## Invariant\nNever charge twice.\nquint run failed');
+    fs.writeFileSync(path.join(tmp, 'provness', 'billing', 'no-double-charge', 'v2', 'result.md'), '# no-double-charge\n## Verdict: PROVED\n## Invariant\nNever charge twice.\nquint run ok');
+
+    fs.writeFileSync(path.join(slot, 'scratchs', 'p1_review_core.md'), '# Review: core\n## Verdict: PASS\n## Findings\n| Item | Severity | Location | Required Resolution |\n| --- | --- | --- | --- |\n| Ok | OK | §1 | none |');
+    fs.writeFileSync(path.join(slot, 'REVIEW.md'), '# Pre-Impl Review\n## Verdict: PASS\n## Blockers\nNone\n## Gaps\nNone\n## Weak Specs\nNone');
+    fs.writeFileSync(path.join(tmp, 'adr', 'ADR-001.md'), '# ADR-001: Durable Charge Keys\n- Date: 2026-12-19\n- Status: Accepted\n- Scope: billing-core\nReferences ADR-000.');
+
+    fs.writeFileSync(path.join(slot, '.01.impl'), JSON.stringify({
+      version: 3,
+      metadata: { sequence: 1, summary: 'Billing core', frCoverage: ['FR-1'], verifiedInvariants: ['no-double-charge'], deferredFrs: [], variant: 'standard', strategies: ['clean-room'] },
+      units: [
+        {
+          id: 'U1', slug: 'billing-core', waveGroup: 1, dependsOn: [], requiredGates: ['GATE_BEH', 'GATE_SEC'],
+          frIds: ['FR-1'], invariantSlugs: ['no-double-charge'], domainShapes: ['Invoice'], errorTypes: ['DuplicateCharge'], portDeps: ['ChargeGatewayPort'],
+          protocolTraces: { tag: 'Traces', flows: [{ id: 'charge-ok', trace: '[Billing.Invoice] In: Charge -> Open -> Paid' }] },
+          roleInputs: { code: { writePaths: ['src/billing-core.ts'], requirements: ['Pure step'] }, tests: { writePaths: ['tests/billing.conformance.test.ts'], cases: ['Idempotent'] }, gates: { GATE_BEH: ['Idempotency check passes'], GATE_PERF: [], GATE_RUN: [], GATE_SEC: [], GATE_DOCS: [] } },
+        },
+        {
+          id: 'U2', slug: 'billing-ui', waveGroup: 2, dependsOn: ['U1'], requiredGates: ['GATE_BEH'],
+          frIds: ['FR-1'], protocolTraces: { tag: 'None', reason: 'Pure layout view' },
+          roleInputs: { code: { writePaths: ['src/billing-ui.ts'], requirements: [] }, tests: { writePaths: ['tests/billing-ui.conformance.test.ts'], cases: [] }, gates: { GATE_BEH: [], GATE_PERF: [], GATE_RUN: [], GATE_SEC: [], GATE_DOCS: [] } },
+        },
+      ],
+    }));
+    fs.writeFileSync(path.join(tmp, '.dsh-traces', 'charge-ok.trace'), '[Billing.Invoice] In: Charge -> Open -> Paid');
+
+    const indexed = indexSlotArtifactsReadOnly(tmp, '.wave/billing', '.01.impl');
+    assert.equal(indexed.contextSummary?.toolchain, 'npm');
+    assert.equal(indexed.research?.verifiedClaims, 1);
+    assert.equal(indexed.research?.disputedClaims, 1);
+    assert.equal(indexed.overview?.modules[0]?.name, 'billing-core');
+    assert.equal(indexed.architecture?.modules[0]?.ports[0], 'ChargeGatewayPort');
+    assert.equal(indexed.surfaces?.[0]?.voidStates.denied, true);
+    assert.equal(indexed.review?.verdict, 'PASS');
+    assert.equal(indexed.invariants[0]?.versions?.length, 2);
+    assert.equal(indexed.invariants[0]?.tool, 'quint');
+    assert.equal(indexed.adrs[0]?.scope, 'billing-core');
+    assert.equal(indexed.handoffUnits[0]?.portDeps?.[0], 'ChargeGatewayPort');
+    assert.deepEqual(indexed.handoffUnits[0]?.gateCriteria?.GATE_BEH, ['Idempotency check passes']);
+    assert.equal(indexed.handoffUnits[1]?.protocolReason, 'Pure layout view');
+    assert.equal(indexed.observedTraces?.[0]?.flowId, 'charge-ok');
+
+    const gateMetrics = parseGateObserveMetrics([
+      { role: 'GATE_BEH', verdict: 'PASS', summary: 'OBSERVE: {"TEST_PASSED":12,"TEST_FAILED":0,"LINT_WARNS":0}' },
+      { role: 'GATE_PERF', verdict: 'PASS', summary: 'SIZE_DELTA=1024 COMPILE_TIME=2.4' },
+    ]);
+    assert.equal(gateMetrics.length, 2);
+    assert.equal(gateMetrics[0]!.metrics.TEST_PASSED, 12);
+
+    const html = renderOperatorPanelHtml({
+      activeTab: 'Status',
+      selection: { tag: 'None' },
+      layout: 'single-column',
+      bodyPresence: 'Foreground',
+      guideModalPresence: 'Unmounted',
+      reducedMotion: false,
+      headerBadge: { label: 'Impl', tone: 'active', glyph: '◐' },
+      alertBanner: null,
+      freshnessBanner: null,
+      notice: { tag: 'None' },
+      locksDrawer: 'Collapsed',
+      copyAnnouncement: null,
+      remote: {
+        tag: 'Ready',
+        freshness: 'Live',
+        snapshot: {
+          schemaVersion: 1, sequence: 5, runId: 'run-b', stateTag: 'Impl', worktreeStage: 'all',
+          slotDir: '.wave/billing', handoffFile: '.01.impl', unitId: 'U1', handoffUnitIndex: 0,
+          requiredGates: ['GATE_BEH', 'GATE_SEC'], passedGates: ['GATE_BEH'],
+          bands: [], attempts: [], activeScopes: [],
+          failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+          ...indexed,
+          gateMetrics,
+          timeline: [
+            { seq: 1, label: 'StartPipeline', kind: 'wave', wave: 0 },
+            { seq: 2, label: 'RewindToWave', kind: 'rewind', wave: 2 },
+            { seq: 3, label: 'RecordGatePass', kind: 'gate' },
+          ],
+        },
+      },
+    });
+    assert.match(html, /End-to-End Traceability/);
+    assert.match(html, /Architecture &amp; Port Map/);
+    assert.match(html, /Wave Evidence &amp; Insights/);
+    assert.match(html, /Execution Timeline &amp; Gate Telemetry/);
+    assert.match(html, /data-critical="true"/);
+    assert.match(html, /Critical path 2/);
+    assert.match(html, /dagGroupBox/);
+    assert.match(html, /Observed 1\/1/);
+    assert.match(html, /TEST_PASSED=12/);
+    assert.match(html, /Ports: ChargeGatewayPort/);
+    assert.match(html, /Requirements \(1\)/);
+    assert.match(html, /Test cases \(1\)/);
+    assert.match(html, /Gate criteria \(1\)/);
+    assert.match(html, /Idempotency check passes/);
+    assert.match(html, /clean-room/);
+    assert.match(html, /Charge is idempotent/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
