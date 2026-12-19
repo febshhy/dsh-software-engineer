@@ -318,6 +318,10 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
           ...(Array.isArray(u.testPaths) && u.testPaths.length ? { testPaths: u.testPaths.filter((x): x is string => typeof x === "string") } : {}),
           ...(Array.isArray(u.requirements) && u.requirements.length ? { requirements: u.requirements.filter((x): x is string => typeof x === "string") } : {}),
           ...(Array.isArray(u.testCases) && u.testCases.length ? { testCases: u.testCases.filter((x): x is string => typeof x === "string") } : {}),
+          ...(isRecord(u.gateCriteria) ? (() => {
+            const gc = Object.fromEntries(Object.entries(u.gateCriteria).filter((e): e is [string, unknown[]] => isGateName(e[0]) && Array.isArray(e[1])).map(([k, v]): [string, string[]] => [k, v.filter((x): x is string => typeof x === "string")]).filter(([, v]) => v.length > 0));
+            return Object.keys(gc).length ? { gateCriteria: gc } : {};
+          })() : {}),
           ...(asString(u.protocolReason) ? { protocolReason: asString(u.protocolReason)! } : {}),
           ...(asString(u.handoffFile) ? { handoffFile: asString(u.handoffFile)! } : {}),
         }))

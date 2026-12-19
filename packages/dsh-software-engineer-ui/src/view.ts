@@ -215,8 +215,9 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
         ? `<div class="openQuestionsBox"><span class="badge badgeWarning">Open questions (${task.openQuestions.length})</span><ul class="contextTraces">${task.openQuestions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")}</ul></div>`
         : "";
       const taskInsightsHtml = renderWaveInsightsSection(task, message, `${prefix}-task-${escapeHtml(task.slug)}`);
+      const taskTraceHtml = renderTraceabilityDiagram(task, message, `${prefix}-task-${escapeHtml(task.slug)}`);
       const taskArchHtml = task.architecture ? renderArchitectureDiagram(task.architecture, [], message, `${prefix}-task-${escapeHtml(task.slug)}`) : "";
-      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}${openQuestionsHtml}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${contextDiagramsHtml}${taskArchHtml}${hasVerifiedProtocols ? renderProtocolVisualizer(task.protocols!, message, `${prefix}-task-${escapeHtml(task.slug)}`, task.observedTraces) : ""}${taskInsightsHtml}${actionsHtml}</article>`;
+      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}${openQuestionsHtml}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${contextDiagramsHtml}${taskTraceHtml}${taskArchHtml}${hasVerifiedProtocols ? renderProtocolVisualizer(task.protocols!, message, `${prefix}-task-${escapeHtml(task.slug)}`, task.observedTraces) : ""}${taskInsightsHtml}${actionsHtml}</article>`;
     }).join("");
     return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-tasks-title"><div class="sectionHeader"><h3 id="${prefix}-tasks-title" class="sectionTitle">${label("projectTasks")}</h3><span class="sectionMeta">${tasks.length}</span></div><p class="graphHint">${label("projectTasksHint")}</p><div class="taskList">${cards}</div></section>`;
   }
@@ -251,12 +252,15 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       parts.push(`<div class="alert alertWarning graphSpanFull" role="status"><p class="alertDetail">${glyphSpan("↺")} ${label("rewoundToWave", { wave: snap.lastRewind.wave, reason: snap.lastRewind.reason })}</p></div>`);
     }
     if (snap.handoffSummary) {
-      const { summary, frCoverage, verifiedInvariants, deferredFrs } = snap.handoffSummary;
+      const { summary, frCoverage, verifiedInvariants, deferredFrs, variant, strategies, fileCount } = snap.handoffSummary;
       const counts = [
         frCoverage.length && label("frCoverageCount", { count: frCoverage.length }),
         verifiedInvariants.length && label("invariantCount", { count: verifiedInvariants.length }),
         deferredFrs.length && label("deferredFrCount", { count: deferredFrs.length }),
+        fileCount && fileCount > 1 ? `${fileCount} .impl files` : "",
       ].filter(Boolean);
+      const metaTags = [variant, ...(strategies ?? [])].filter((x): x is string => Boolean(x))
+        .map((t) => `<span class="stagePill">${escapeHtml(t)}</span>`).join("");
       const totalFrs = frCoverage.length + deferredFrs.length;
       const pct = totalFrs > 0 ? Math.round((frCoverage.length / totalFrs) * 100) : 0;
       const barHtml = totalFrs > 0
@@ -265,8 +269,8 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       const pillsHtml = frCoverage.length > 0 || deferredFrs.length > 0
         ? `<div class="coveragePills">${frCoverage.map((fr) => `<span class="badge badgeSuccess">${escapeHtml(fr)}</span>`).join("")}${deferredFrs.map((fr) => `<span class="badge badgeWarning">${escapeHtml(fr)}</span>`).join("")}</div>`
         : "";
-      if (summary || counts.length) {
-        parts.push(`<section class="panelCard graphSpanFull">${summary ? `<p class="alertDetail">${escapeHtml(summary)}</p>` : ""}${counts.length ? `<p class="sectionMeta">${counts.join(" · ")}</p>` : ""}${barHtml}${pillsHtml}</section>`);
+      if (summary || counts.length || metaTags) {
+        parts.push(`<section class="panelCard graphSpanFull">${summary ? `<p class="alertDetail">${escapeHtml(summary)}</p>` : ""}${counts.length || metaTags ? `<p class="sectionMeta">${counts.join(" · ")}${metaTags ? ` ${metaTags}` : ""}</p>` : ""}${barHtml}${pillsHtml}</section>`);
       }
     }
     if (snap.stateTag === "Impl" || snap.stateTag === "Migration") {
@@ -300,6 +304,9 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
             unit.portDeps?.length ? `<p class="alertDetail">Ports: ${escapeHtml(unit.portDeps.join(", "))}</p>` : "",
             unit.codePaths?.length || unit.testPaths?.length ? `<p class="alertDetail">Code (${unit.codePaths?.length ?? 0}) ∥ Tests (${unit.testPaths?.length ?? 0})</p>` : "",
             unit.protocolReason ? `<p class="alertDetail">Protocol: ${escapeHtml(unit.protocolReason)}</p>` : "",
+            unit.requirements?.length ? `<details class="unitListDetails"><summary>Requirements (${unit.requirements.length})</summary><ul class="contextTraces">${unit.requirements.map((r) => `<li>${escapeHtml(r)}</li>`).join("")}</ul></details>` : "",
+            unit.testCases?.length ? `<details class="unitListDetails"><summary>Test cases (${unit.testCases.length})</summary><ul class="contextTraces">${unit.testCases.map((tc) => `<li>${escapeHtml(tc)}</li>`).join("")}</ul></details>` : "",
+            unit.gateCriteria && Object.keys(unit.gateCriteria).length > 0 ? `<details class="unitListDetails"><summary>Gate criteria (${Object.keys(unit.gateCriteria).length})</summary><ul class="contextTraces">${Object.entries(unit.gateCriteria).map(([g, items]) => `<li><strong>${escapeHtml(g)}</strong>: ${escapeHtml(items.join("; "))}</li>`).join("")}</ul></details>` : "",
           ].filter(Boolean).join("");
           const unitTitle = unit.slug ? `${label("unit", { id: unit.id })} · ${escapeHtml(unit.slug)}` : label("unit", { id: unit.id });
           const contractBox = contractLines ? `<div class="unitContractGrid">${contractLines}</div>` : "";

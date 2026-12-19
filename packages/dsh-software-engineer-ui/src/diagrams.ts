@@ -147,12 +147,28 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
       }
     }
   }
-  // Link FRs to Modules if no unit links exist yet
-  if (edges.length === 0 && frItems.length && modItems.length) {
+  // Pre-W4 links (when units do not yet exist): link FRs & Invariants to matching Modules by token overlap
+  const tokensOf = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
+  if ((input.handoffUnits?.length ?? 0) === 0 && modItems.length > 0) {
     for (const r of input.contextSummary?.requirements ?? []) {
-      if (!r.domain) continue;
+      const toks = tokensOf(`${r.domain ?? ""} ${r.object ?? ""} ${r.statement}`);
       for (const m of modItems) {
-        if (m.label.toLowerCase().includes(r.domain.toLowerCase())) link(`fr:${r.id}`, m.id);
+        const ml = m.label.toLowerCase();
+        if (toks.some((t) => ml.includes(t))) link(`fr:${r.id}`, m.id);
+      }
+    }
+    for (const f of input.overview?.frs ?? []) {
+      const toks = tokensOf(f.statement);
+      for (const m of modItems) {
+        const ml = m.label.toLowerCase();
+        if (toks.some((t) => ml.includes(t))) link(`fr:${f.id}`, m.id);
+      }
+    }
+    for (const inv of invItems) {
+      const toks = tokensOf(inv.label);
+      for (const m of modItems) {
+        const ml = m.label.toLowerCase();
+        if (toks.some((t) => ml.includes(t))) link(inv.id, m.id);
       }
     }
   }
@@ -246,7 +262,18 @@ export function renderArchitectureDiagram(
       for (const p of m.ports) drawLink(`m:${m.name}`, `p:${p}`);
     }
     if (surfaces.length && modules.length) {
-      for (const s of surfaces) drawLink(`s:${s.name}`, `m:${modules[0]!.name}`);
+      const toks = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
+      for (const s of surfaces) {
+        if (modules.length === 1) {
+          drawLink(`s:${s.name}`, `m:${modules[0]!.name}`);
+          continue;
+        }
+        const sToks = toks(`${s.name} ${s.type}`);
+        for (const m of modules) {
+          const mText = `${m.name} ${m.types.join(" ")}`.toLowerCase();
+          if (sToks.some((t) => mText.includes(t))) drawLink(`s:${s.name}`, `m:${m.name}`);
+        }
+      }
     }
 
     const title = msg("architectureGraph");
@@ -325,7 +352,10 @@ export function renderWaveInsightsSection(
     if (hasDetails) {
       const list = (title: string, items: readonly string[], tone = "") =>
         items.length ? `<div class="insightBlock"><strong class="insightSubTitle ${tone}">${escapeHtml(title)} (${items.length})</strong><ul class="contextTraces">${items.slice(0, 8).map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul></div>` : "";
-      blocks.push(`<details class="protocolBlock"><summary class="protocolSummary" data-focus-key="insight-context:${prefix}"><span>${escapeHtml(msg("contextScope"))}</span><span class="sectionMeta">${metaPills}</span></summary><div class="protocolBody insightGrid">${list("In Scope", c.inScope)}${list("Out of Scope", c.outOfScope)}${list("Constraints", c.constraints)}${list("Boundaries", c.boundaries)}${list("Facts", c.facts)}${list("Assumptions", c.assumptions)}</div></details>`);
+      const reqList = c.requirements.length
+        ? `<div class="insightBlock"><strong class="insightSubTitle">Requirements (${c.requirements.length})</strong><ul class="contextTraces">${c.requirements.slice(0, 12).map((r) => `<li><strong>${escapeHtml(r.id)}</strong>${r.domain ? ` [${escapeHtml(r.domain)}${r.object ? `.${escapeHtml(r.object)}` : ""}]` : ""}: ${escapeHtml(r.statement)}</li>`).join("")}</ul></div>`
+        : "";
+      blocks.push(`<details class="protocolBlock"><summary class="protocolSummary" data-focus-key="insight-context:${prefix}"><span>${escapeHtml(msg("contextScope"))}</span><span class="sectionMeta">${metaPills}</span></summary><div class="protocolBody insightGrid">${list("In Scope", c.inScope)}${list("Out of Scope", c.outOfScope)}${list("Constraints", c.constraints)}${list("Boundaries", c.boundaries)}${list("Facts", c.facts)}${list("Assumptions", c.assumptions)}${reqList}</div></details>`);
     }
   }
 

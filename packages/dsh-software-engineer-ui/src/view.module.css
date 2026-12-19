@@ -2031,6 +2031,21 @@ svg.graphHasFocus .graphFocused rect {
   stroke-width: 2;
 }
 
+.protocolCrossFocused rect {
+  stroke: var(--dsw-alias-brand-primary);
+  stroke-width: 2;
+}
+
+li.protocolCrossFocused {
+  background: color-mix(in oklch, var(--dsw-alias-brand-primary) 12%, transparent);
+  border-radius: var(--se-radius-xs);
+}
+
+.unitListDetails {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
 .dagEdgeCritical {
   stroke: var(--dsw-alias-brand-primary);
   stroke-width: 2.2;

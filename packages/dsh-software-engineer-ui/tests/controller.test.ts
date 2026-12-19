@@ -1761,6 +1761,7 @@ test('Sugiyama layout inserts dummy waypoints, distributes ports, groups domain 
   assert.match(html, /protocolEdgeExpected/);
   assert.match(html, /Observed 1\/2/);
   assert.match(html, /protocolSeqStepNum/);
+  assert.match(html, /data-protocol-symbol="Orders\.Cart"/);
 });
 
 test('Wave 0..5 extractors populate traceability, architecture, insights, critical path DAG, and gate telemetry', async () => {
@@ -1865,7 +1866,7 @@ test('Wave 0..5 extractors populate traceability, architecture, insights, critic
           id: 'U1', slug: 'billing-core', waveGroup: 1, dependsOn: [], requiredGates: ['GATE_BEH', 'GATE_SEC'],
           frIds: ['FR-1'], invariantSlugs: ['no-double-charge'], domainShapes: ['Invoice'], errorTypes: ['DuplicateCharge'], portDeps: ['ChargeGatewayPort'],
           protocolTraces: { tag: 'Traces', flows: [{ id: 'charge-ok', trace: '[Billing.Invoice] In: Charge -> Open -> Paid' }] },
-          roleInputs: { code: { writePaths: ['src/billing-core.ts'], requirements: ['Pure step'] }, tests: { writePaths: ['tests/billing.conformance.test.ts'], cases: ['Idempotent'] }, gates: { GATE_BEH: [], GATE_PERF: [], GATE_RUN: [], GATE_SEC: [], GATE_DOCS: [] } },
+          roleInputs: { code: { writePaths: ['src/billing-core.ts'], requirements: ['Pure step'] }, tests: { writePaths: ['tests/billing.conformance.test.ts'], cases: ['Idempotent'] }, gates: { GATE_BEH: ['Idempotency check passes'], GATE_PERF: [], GATE_RUN: [], GATE_SEC: [], GATE_DOCS: [] } },
         },
         {
           id: 'U2', slug: 'billing-ui', waveGroup: 2, dependsOn: ['U1'], requiredGates: ['GATE_BEH'],
@@ -1888,6 +1889,7 @@ test('Wave 0..5 extractors populate traceability, architecture, insights, critic
     assert.equal(indexed.invariants[0]?.tool, 'quint');
     assert.equal(indexed.adrs[0]?.scope, 'billing-core');
     assert.equal(indexed.handoffUnits[0]?.portDeps?.[0], 'ChargeGatewayPort');
+    assert.deepEqual(indexed.handoffUnits[0]?.gateCriteria?.GATE_BEH, ['Idempotency check passes']);
     assert.equal(indexed.handoffUnits[1]?.protocolReason, 'Pure layout view');
     assert.equal(indexed.observedTraces?.[0]?.flowId, 'charge-ok');
 
@@ -1940,6 +1942,12 @@ test('Wave 0..5 extractors populate traceability, architecture, insights, critic
     assert.match(html, /Observed 1\/1/);
     assert.match(html, /TEST_PASSED=12/);
     assert.match(html, /Ports: ChargeGatewayPort/);
+    assert.match(html, /Requirements \(1\)/);
+    assert.match(html, /Test cases \(1\)/);
+    assert.match(html, /Gate criteria \(1\)/);
+    assert.match(html, /Idempotency check passes/);
+    assert.match(html, /clean-room/);
+    assert.match(html, /Charge is idempotent/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

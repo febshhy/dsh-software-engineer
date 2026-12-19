@@ -31,6 +31,7 @@ interface FilesFilterState {
 interface TabScrollPosition {
   top: number;
   graphs: Map<string, number>;
+  zooms: Map<string, number>;
   expanded: Map<string, boolean>;
 }
 
@@ -256,15 +257,21 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         focusSelectedTab.current = Boolean(visibleTab && visibleTab !== vm.activeTab);
         if (visibleTab && container) {
           const graphs = new Map<string, number>();
+          const zooms = new Map<string, number>();
           for (const el of container.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
             const key = el.dataset.scrollKey;
-            if (key !== undefined) graphs.set(key, el.scrollLeft);
+            if (key !== undefined) {
+              graphs.set(key, el.scrollLeft);
+              const frame = el.closest<HTMLElement>("[data-diagram-frame]");
+              const z = frame ? Number(frame.dataset.zoom) : 1;
+              if (Number.isFinite(z) && z !== 1) zooms.set(key, z);
+            }
           }
           const expanded = new Map<string, boolean>();
           for (const summary of container.querySelectorAll<HTMLElement>("details:not([data-wave-group]) > summary[data-focus-key]")) {
             expanded.set(datasetKey(summary), summary.parentElement!.hasAttribute("open"));
           }
-          tabPositions.current.set(visibleTab, { expanded, top: container.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.scrollTop ?? 0, graphs });
+          tabPositions.current.set(visibleTab, { expanded, top: container.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.scrollTop ?? 0, graphs, zooms });
         }
         const active = document.activeElement;
         const input = container?.querySelector<HTMLInputElement>("input[data-file-filter]");
@@ -349,6 +356,18 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
           const key = el.dataset.scrollKey;
           const saved = key !== undefined ? position.graphs.get(key) : undefined;
           if (typeof saved === "number") el.scrollLeft = saved;
+          const z = key !== undefined ? position.zooms.get(key) : undefined;
+          if (typeof z === "number" && z !== 1) {
+            const frame = el.closest<HTMLElement>("[data-diagram-frame]");
+            const svg = el.querySelector<SVGSVGElement>("svg");
+            if (frame && svg) {
+              frame.dataset.zoom = String(z);
+              const baseW = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
+              const baseH = Number(svg.getAttribute("height")) || svg.viewBox.baseVal.height || 200;
+              svg.style.width = `${Math.round(baseW * z)}px`;
+              svg.style.height = `${Math.round(baseH * z)}px`;
+            }
+          }
         }
       }
       return () => { lifetime.abort(); if (dialog?.open) dialog.close(); };
@@ -366,13 +385,15 @@ function clearSvgFocus(svg: Element): void {
   svg.classList.remove("graphHasFocus");
   delete (svg as HTMLElement).dataset.focusedTarget;
   for (const el of svg.querySelectorAll(".graphFocused")) el.classList.remove("graphFocused");
+  const block = svg.closest(".protocolBlock");
+  if (block) for (const el of block.querySelectorAll(".protocolCrossFocused")) el.classList.remove("protocolCrossFocused");
 }
 
 function handleSvgGraphInteraction(target: Element): boolean {
   const svg = target.closest<SVGSVGElement>("svg[data-interactive-graph]");
   if (!svg) return false;
   const node = target.closest<SVGGElement>("[data-graph-node]");
-  const edge = target.closest<SVGGElement>("[data-graph-edge]");
+  const edge = target.closest<SVGElement>("[data-graph-edge]");
   if (!node && !edge) {
     clearSvgFocus(svg);
     return true;
@@ -398,6 +419,13 @@ function handleSvgGraphInteraction(target: Element): boolean {
         markEdge(e);
         if (e.dataset.edgeFrom) activeNodes.add(e.dataset.edgeFrom);
         if (e.dataset.edgeTo) activeNodes.add(e.dataset.edgeTo);
+      }
+    }
+    const sym = node.dataset.protocolSymbol;
+    const block = sym ? svg.closest(".protocolBlock") : null;
+    if (sym && block) {
+      for (const peer of block.querySelectorAll<Element>("[data-protocol-symbol]")) {
+        if ((peer as HTMLElement).dataset.protocolSymbol === sym) peer.classList.add("protocolCrossFocused");
       }
     }
   } else if (edge) {
@@ -496,6 +524,11 @@ function handleDiagramToolbarAction(btn: HTMLElement): boolean {
         const ordered = [...tabs.slice(start + 1), ...tabs.slice(0, start + 1)];
         const match = ordered.find((item) => (item.textContent ?? "").toLowerCase().startsWith(event.key.toLowerCase()));
         if (match) { event.preventDefault(); controller.handleAction("select-tab", match.dataset); return; }
+      }
+      if ((event.key === "Enter" || event.key === " ") && event.target.closest("[data-graph-node]")) {
+        event.preventDefault();
+        handleSvgGraphInteraction(event.target);
+        return;
       }
       if (event.key === "Escape" && root.current) {
         const expanded = root.current.querySelector<HTMLElement>(".diagramFrameExpanded");

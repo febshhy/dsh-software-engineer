@@ -422,9 +422,9 @@ function renderDirectedGraphSvg(
       const dot = nd.label.indexOf(".");
       if (dot > 0 && dot < nd.label.length - 1) {
         const dom = nd.label.slice(0, dot), obj = nd.label.slice(dot + 1);
-        return `<g class="protocolSvgNode protocolRelationNode ${tone}" data-graph-node="${nd.index}" tabindex="0"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeDomain" x="${round1(cx + 2)}" y="${round1(cy - 4)}" text-anchor="middle">${diagramLabel(dom, 20)}</text><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 12)}" text-anchor="middle">${diagramLabel(obj, 22)}</text></g>`;
+        return `<g class="protocolSvgNode protocolRelationNode ${tone}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeDomain" x="${round1(cx + 2)}" y="${round1(cy - 4)}" text-anchor="middle">${diagramLabel(dom, 20)}</text><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 12)}" text-anchor="middle">${diagramLabel(obj, 22)}</text></g>`;
       }
-      return `<g class="protocolSvgNode protocolRelationNode ${tone}" data-graph-node="${nd.index}" tabindex="0"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 22)}</text></g>`;
+      return `<g class="protocolSvgNode protocolRelationNode ${tone}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 22)}</text></g>`;
     }
 
     const isFinal = edges.length > 0 && outNonSelf[nd.index] === 0 && TERMINAL_STATE_RE.test(nd.label);
@@ -433,7 +433,7 @@ function renderDirectedGraphSvg(
     const outerRing = isFinal
       ? `<rect class="protocolStateFinal" x="${round1(left - 3.5)}" y="${round1(top - 3.5)}" width="${round1(nd.w + 7)}" height="${round1(nd.h + 7)}" rx="${round1(nd.h / 2 + 3.5)}" fill="none" />`
       : "";
-    return `<g class="protocolSvgNode${stateCls}" data-graph-node="${nd.index}" tabindex="0"><title>${escapeHtml(nd.label)}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="${round1(nd.h / 2)}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 24)}</text></g>`;
+    return `<g class="protocolSvgNode${stateCls}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(nd.label)}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="${round1(nd.h / 2)}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 24)}</text></g>`;
   });
 
   const svg = `<svg class="protocolSvg" data-interactive-graph viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${clusterMarkup}${paths.join("")}${initMarkers.join("")}${nodeMarkup.join("")}<g class="protocolSvgNode">${edgeLabels.join("")}</g></svg>`;
@@ -449,7 +449,7 @@ function renderRelationGraphSvg(name: string, transitions: readonly ProtocolTran
 }
 
 // Only nested calls imply communication. Adjacent top-level traces are independent.
-export function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], title: string, domains?: string, objects?: string): string {
+export function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[], title: string, domains?: string, objects?: string, observedSteps?: readonly ProtocolStep[]): string {
   const links: ProtocolTransition[] = [];
   const lanes = new Map<string, number>();
   const portLanes = new Set<string>();
@@ -539,7 +539,7 @@ export function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[
     const footer = showFooter
       ? `<g class="${cls} protocolSeqFooter"><title>${escapeHtml(name)}</title><rect x="${round1(cx - w / 2)}" y="${lifelineEndY}" width="${w}" height="26" rx="6" /><text text-anchor="middle" x="${cx}" y="${lifelineEndY + 17}">${diagramLabel(name, 22)}</text></g>`
       : "";
-    return `<path class="protocolEdge protocolSeqLifeline" stroke-dasharray="4 4" d="M ${cx} ${headerTop + headerH} V ${lifelineEndY}" />${activation}<g class="${cls}" data-graph-node="${idx}" tabindex="0"><title>${escapeHtml(name)}</title><rect x="${round1(cx - w / 2)}" y="${headerTop}" width="${w}" height="${headerH}" rx="7" /><text text-anchor="middle" x="${cx}" y="${headerTop + 21}">${diagramLabel(name, 22)}</text></g>${footer}`;
+    return `<path class="protocolEdge protocolSeqLifeline" stroke-dasharray="4 4" d="M ${cx} ${headerTop + headerH} V ${lifelineEndY}" />${activation}<g class="${cls}" data-graph-node="${idx}" data-protocol-symbol="${escapeHtml(name)}" tabindex="0"><title>${escapeHtml(name)}</title><rect x="${round1(cx - w / 2)}" y="${headerTop}" width="${w}" height="${headerH}" rx="7" /><text text-anchor="middle" x="${cx}" y="${headerTop + 21}">${diagramLabel(name, 22)}</text></g>${footer}`;
   }).join("");
 
   const altFrame = hasAlt ? (() => {
@@ -557,6 +557,10 @@ export function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[
     });
     return `<g class="protocolSeqAlt">${parts.join("")}</g>`;
   })() : "";
+
+  const observedCallSet = observedSteps
+    ? new Set(observedSteps.filter((s) => s.subsystem).map((s) => `${s.subsystem}|${s.label}`))
+    : undefined;
 
   let stepNum = 0;
   const messages = rows.map(({ from, to, label, kind }, i) => {
@@ -579,8 +583,11 @@ export function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[
     const dir = Math.sign(b - a);
     const startX = round1(a + dir * 5), endX = round1(b - dir * 5), arrowY = round1(y + 20);
     const isPortCall = portLanes.has(to) && kind !== "return";
-    const edgeCls = kind === "return" ? "protocolEdge protocolEdgeBack protocolEdgeReturn" : isPortCall ? "protocolEdge protocolEdgePort" : "protocolEdge";
-    const headCls = kind === "return" ? "protocolEdgeHead protocolEdgeHeadBack protocolEdgeHeadReturn" : isPortCall ? "protocolEdgeHead protocolEdgeHeadPort" : "protocolEdgeHead";
+    const obsCls = observedCallSet
+      ? (observedCallSet.has(`${to}|${label}`) || observedCallSet.has(`${from}|${label}`) ? " protocolEdgeObserved" : " protocolEdgeExpected")
+      : "";
+    const edgeCls = `${kind === "return" ? "protocolEdge protocolEdgeBack protocolEdgeReturn" : isPortCall ? "protocolEdge protocolEdgePort" : "protocolEdge"}${obsCls}`;
+    const headCls = `${kind === "return" ? "protocolEdgeHead protocolEdgeHeadBack protocolEdgeHeadReturn" : isPortCall ? "protocolEdgeHead protocolEdgeHeadPort" : "protocolEdgeHead"}${obsCls}`;
     const dash = kind === "return" ? ` stroke-dasharray="5 3"` : "";
     const head = arrowHeadPoints(endX, arrowY, startX, arrowY, 7.5);
     const badgeX = round1(startX + dir * 13);
@@ -606,7 +613,8 @@ function renderSubsystemCard(sub: ParsedSubsystem, key: string, observedMeta?: s
 function renderProtocolStep(step: ProtocolStep): string {
   const indentPx = Math.min(6, step.depth) * 14;
   const portMode = step.kind === "port" ? (/\.\blive\b/.test(step.label) ? `<span class="stagePill">LIVE</span>` : /\.\bfake\b/.test(step.label) ? `<span class="stagePill">FAKE</span>` : "") : "";
-  return `<li class="protocolStep protocolStep-${step.kind}" style="padding-left:${indentPx}px"><span class="protocolStepText">${escapeHtml(step.label)}</span>${portMode}</li>`;
+  const sym = step.subsystem ? ` data-protocol-symbol="${escapeHtml(step.subsystem)}"` : "";
+  return `<li class="protocolStep protocolStep-${step.kind}"${sym} style="padding-left:${indentPx}px"><span class="protocolStepText">${escapeHtml(step.label)}</span>${portMode}</li>`;
 }
 
 export function renderProtocolVisualizer(
@@ -645,7 +653,7 @@ export function renderProtocolVisualizer(
       ? `<details><summary data-focus-key="trace:${key}">${escapeHtml(msg("protocolTrace"))}</summary><ul class="protocolFlow">${parsed.steps.map(renderProtocolStep).join("")}</ul></details>`
       : "";
     const meta = msg("protocolMeta", { subsystems: overlay.subsystems.length, transitions: transitionCount });
-    return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${observedBadge}${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${machinesHtml}${renderSequenceDiagram(key, parsed.steps, msg("sequenceDiagram"), msg("domainLinks"), msg("objectLinks"))}${flowHtml}</div></details>`;
+    return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${observedBadge}${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${machinesHtml}${renderSequenceDiagram(key, parsed.steps, msg("sequenceDiagram"), msg("domainLinks"), msg("objectLinks"), obsParsed?.steps)}${flowHtml}</div></details>`;
   }).join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-protocol-title"><div class="sectionHeader"><h3 id="${prefix}-protocol-title" class="sectionTitle">${escapeHtml(msg("protocolVisualizer"))}</h3><span class="sectionMeta">${protocols.length}</span></div><p class="graphHint">${escapeHtml(msg("protocolHint"))}</p><div class="protocolList">${items}</div></section>`;
 }

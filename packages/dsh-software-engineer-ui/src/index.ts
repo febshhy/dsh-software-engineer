@@ -5,6 +5,7 @@ import {
   type UiHandoffUnit,
   type WorkflowUiSnapshot,
 } from "./core.js";
+import { parseGateObserveMetrics } from "./extract.js";
 import {
   hydrateSnapshotFromJournalReadOnly,
   indexSlotArtifactsReadOnly,
@@ -66,11 +67,8 @@ export function apply(ctx: HostCordisContext): void {
     const fallback = fresh.handoffUnits.length === 0 ? lastGoodHandoff.get(key) : undefined;
     const result: SlotIndexResult = fallback
       ? {
-          artifacts: fresh.artifacts,
+          ...fresh,
           handoffUnits: fallback.units,
-          protocols: fresh.protocols,
-          invariants: fresh.invariants,
-          adrs: fresh.adrs,
           ...(fallback.summary ? { handoffSummary: fallback.summary } : {}),
         }
       : fresh;
@@ -91,41 +89,43 @@ export function apply(ctx: HostCordisContext): void {
       const snap: WorkflowUiSnapshot = rewindAt !== undefined && base.lastSignOffRewindAtMs === undefined
         ? { ...base, lastSignOffRewindAtMs: rewindAt }
         : base;
-      if (!workspace) return snap;
-      const tasks = snap.stateTag === "Idle" && (!snap.tasks || snap.tasks.length === 0)
+      const liveMetrics = !snap.gateMetrics?.length && snap.attempts.length > 0 ? parseGateObserveMetrics(snap.attempts) : undefined;
+      const withMetrics: WorkflowUiSnapshot = liveMetrics && liveMetrics.length > 0 ? { ...snap, gateMetrics: liveMetrics } : snap;
+      if (!workspace) return withMetrics;
+      const tasks = withMetrics.stateTag === "Idle" && (!withMetrics.tasks || withMetrics.tasks.length === 0)
         ? indexWorkspaceTasksReadOnly(workspace)
-        : snap.tasks;
-      if (!snap.slotDir) {
-        return tasks && tasks.length > 0 ? { ...snap, tasks } : snap;
+        : withMetrics.tasks;
+      if (!withMetrics.slotDir) {
+        return tasks && tasks.length > 0 ? { ...withMetrics, tasks } : withMetrics;
       }
       const needsSlotIndex =
-        snap.artifacts.length === 0 ||
-        snap.handoffUnits.length === 0 ||
-        !snap.handoffSummary ||
-        !snap.protocols ||
-        !snap.invariants ||
-        !snap.adrs ||
-        !snap.contextSummary ||
-        !snap.architecture;
+        withMetrics.artifacts.length === 0 ||
+        withMetrics.handoffUnits.length === 0 ||
+        !withMetrics.handoffSummary ||
+        !withMetrics.protocols ||
+        !withMetrics.invariants ||
+        !withMetrics.adrs ||
+        !withMetrics.contextSummary ||
+        !withMetrics.architecture;
       if (!needsSlotIndex) {
-        return tasks && tasks.length > 0 ? { ...snap, tasks } : snap;
+        return tasks && tasks.length > 0 ? { ...withMetrics, tasks } : withMetrics;
       }
-      const indexed = getCachedSlotIndex(workspace, snap.slotDir, snap.handoffFile);
+      const indexed = getCachedSlotIndex(workspace, withMetrics.slotDir, withMetrics.handoffFile);
       return {
-        ...snap,
-        artifacts: snap.artifacts.length > 0 ? snap.artifacts : indexed.artifacts,
-        handoffUnits: snap.handoffUnits.length > 0 ? snap.handoffUnits : indexed.handoffUnits,
-        ...(snap.handoffSummary ? {} : indexed.handoffSummary ? { handoffSummary: indexed.handoffSummary } : {}),
-        ...(snap.protocols && snap.protocols.length > 0 ? {} : indexed.protocols.length > 0 ? { protocols: indexed.protocols } : {}),
-        ...(snap.invariants && snap.invariants.length > 0 ? {} : indexed.invariants.length > 0 ? { invariants: indexed.invariants } : {}),
-        ...(snap.adrs && snap.adrs.length > 0 ? {} : indexed.adrs.length > 0 ? { adrs: indexed.adrs } : {}),
-        ...(snap.contextSummary ? {} : indexed.contextSummary ? { contextSummary: indexed.contextSummary } : {}),
-        ...(snap.research ? {} : indexed.research ? { research: indexed.research } : {}),
-        ...(snap.overview ? {} : indexed.overview ? { overview: indexed.overview } : {}),
-        ...(snap.architecture ? {} : indexed.architecture ? { architecture: indexed.architecture } : {}),
-        ...(snap.surfaces && snap.surfaces.length > 0 ? {} : indexed.surfaces && indexed.surfaces.length > 0 ? { surfaces: indexed.surfaces } : {}),
-        ...(snap.review ? {} : indexed.review ? { review: indexed.review } : {}),
-        ...(snap.observedTraces && snap.observedTraces.length > 0 ? {} : indexed.observedTraces && indexed.observedTraces.length > 0 ? { observedTraces: indexed.observedTraces } : {}),
+        ...withMetrics,
+        artifacts: withMetrics.artifacts.length > 0 ? withMetrics.artifacts : indexed.artifacts,
+        handoffUnits: withMetrics.handoffUnits.length > 0 ? withMetrics.handoffUnits : indexed.handoffUnits,
+        ...(withMetrics.handoffSummary ? {} : indexed.handoffSummary ? { handoffSummary: indexed.handoffSummary } : {}),
+        ...(withMetrics.protocols && withMetrics.protocols.length > 0 ? {} : indexed.protocols.length > 0 ? { protocols: indexed.protocols } : {}),
+        ...(withMetrics.invariants && withMetrics.invariants.length > 0 ? {} : indexed.invariants.length > 0 ? { invariants: indexed.invariants } : {}),
+        ...(withMetrics.adrs && withMetrics.adrs.length > 0 ? {} : indexed.adrs.length > 0 ? { adrs: indexed.adrs } : {}),
+        ...(withMetrics.contextSummary ? {} : indexed.contextSummary ? { contextSummary: indexed.contextSummary } : {}),
+        ...(withMetrics.research ? {} : indexed.research ? { research: indexed.research } : {}),
+        ...(withMetrics.overview ? {} : indexed.overview ? { overview: indexed.overview } : {}),
+        ...(withMetrics.architecture ? {} : indexed.architecture ? { architecture: indexed.architecture } : {}),
+        ...(withMetrics.surfaces && withMetrics.surfaces.length > 0 ? {} : indexed.surfaces && indexed.surfaces.length > 0 ? { surfaces: indexed.surfaces } : {}),
+        ...(withMetrics.review ? {} : indexed.review ? { review: indexed.review } : {}),
+        ...(withMetrics.observedTraces && withMetrics.observedTraces.length > 0 ? {} : indexed.observedTraces && indexed.observedTraces.length > 0 ? { observedTraces: indexed.observedTraces } : {}),
         ...(tasks && tasks.length > 0 ? { tasks } : {}),
       };
     },

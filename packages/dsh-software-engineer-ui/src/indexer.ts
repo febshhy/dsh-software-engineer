@@ -118,6 +118,14 @@ function parseHandoffJsonReadOnly(fullPath: string, sourcePath?: string): {
       const portDeps = asStringArray(item.portDeps);
       const requirements = isRecord(ri?.code) ? asStringArray(ri.code.requirements).slice(0, 12) : [];
       const testCases = isRecord(ri?.tests) ? asStringArray(ri.tests.cases).slice(0, 12) : [];
+      const gateCriteria: Record<string, readonly string[]> = {};
+      if (isRecord(ri?.gates)) {
+        for (const [gk, gv] of Object.entries(ri.gates)) {
+          if (!isGateName(gk)) continue;
+          const items = asStringArray(gv).slice(0, 8);
+          if (items.length > 0) gateCriteria[gk] = items;
+        }
+      }
       const protocolReason = isRecord(traces) && traces.tag === "None" && typeof traces.reason === "string" && traces.reason.trim()
         ? traces.reason.trim().slice(0, 140) : undefined;
       units.push({
@@ -136,6 +144,7 @@ function parseHandoffJsonReadOnly(fullPath: string, sourcePath?: string): {
         ...(testWp.length > 0 ? { testPaths: testWp } : {}),
         ...(requirements.length > 0 ? { requirements } : {}),
         ...(testCases.length > 0 ? { testCases } : {}),
+        ...(Object.keys(gateCriteria).length > 0 ? { gateCriteria } : {}),
         ...(protocolReason ? { protocolReason } : {}),
         ...(sourcePath ? { handoffFile: path.basename(sourcePath) } : {}),
       });
@@ -333,19 +342,6 @@ function parseAdrDigestReadOnly(rootReal: string, fullPath: string, id: string, 
   }
 }
 
-function readContextSummary(rootReal: string, contextPath: string): Pick<UiWaveTask, "problem" | "examples" | "domainObjects" | "openQuestions" | "contextSummary"> {
-  const text = readSafeText(rootReal, contextPath, 16_384);
-  if (!text) return {};
-  const ctx = parseContextDocument(text);
-  return {
-    ...(ctx.problem ? { problem: ctx.problem.length > 160 ? `${ctx.problem.slice(0, 157)}...` : ctx.problem } : {}),
-    ...(ctx.examples.length > 0 ? { examples: ctx.examples } : {}),
-    ...(ctx.domainObjects.length > 0 ? { domainObjects: ctx.domainObjects } : {}),
-    ...(ctx.openQuestions.length > 0 ? { openQuestions: ctx.openQuestions } : {}),
-    contextSummary: ctx,
-  };
-}
-
 /** Read-only workspace .wave/<slug> task discovery. */
 export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveTask[] {
   try {
@@ -389,12 +385,16 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
         mtimeMs = undefined;
       }
       const digests = extractSlotDigestsReadOnly(rootReal, slotFull);
+      const ctx = digests.contextSummary;
       tasks.push({
         slug,
         slotDir,
         stage,
         ...digests,
-        ...(contextInfo.safe ? readContextSummary(rootReal, contextPath) : {}),
+        ...(ctx?.problem ? { problem: ctx.problem.length > 160 ? `${ctx.problem.slice(0, 157)}...` : ctx.problem } : {}),
+        ...(ctx && ctx.examples.length > 0 ? { examples: ctx.examples } : {}),
+        ...(ctx && ctx.domainObjects.length > 0 ? { domainObjects: ctx.domainObjects } : {}),
+        ...(ctx && ctx.openQuestions.length > 0 ? { openQuestions: ctx.openQuestions } : {}),
         ...(protocols.length > 0 ? { protocols } : {}),
         artifactCount,
         handoffFiles,
