@@ -516,10 +516,14 @@ function renderProtocolStep(step: ProtocolStep): string {
     if (/\.\blive\b/.test(step.label)) pills.push(`<span class="stagePill">LIVE</span>`);
     else if (/\.\bfake\b/.test(step.label)) pills.push(`<span class="stagePill">FAKE</span>`);
   }
+  const FLAG_PILLS: Readonly<Record<string, string>> = {
+    fact: "FACT",
+    duplicate: "DUP",
+    noFx: "NO-FX",
+  };
   for (const f of step.flags ?? []) {
-    if (f === "fact") pills.push(`<span class="stagePill">FACT</span>`);
-    else if (f === "duplicate") pills.push(`<span class="stagePill">DUP</span>`);
-    else if (f === "noFx") pills.push(`<span class="stagePill">NO-FX</span>`);
+    const label = Object.hasOwn(FLAG_PILLS, f) ? FLAG_PILLS[f] : undefined;
+    if (label) pills.push(`<span class="stagePill">${label}</span>`);
   }
   const sym = step.subsystem ? ` data-protocol-symbol="${escapeHtml(step.subsystem)}"` : "";
   return `<li class="protocolStep protocolStep-${step.kind}"${sym} style="padding-left:${indentPx}px"><span class="protocolStepText">${escapeHtml(step.label)}</span>${pills.join("")}</li>`;

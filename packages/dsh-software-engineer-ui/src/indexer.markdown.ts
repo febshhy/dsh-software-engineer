@@ -202,16 +202,12 @@ export function parseResearchDocs(docs: {
   if (docs.refIndex) {
     const { tokens } = lexMarkedSections(docs.refIndex);
     const rows = tableRowsFromTokens(tokens, 128);
-    let repo = 0,
-      ref = 0,
-      doc = 0;
+    const counts: Record<"repo" | "ref" | "doc", number> = { repo: 0, ref: 0, doc: 0 };
     for (const row of rows) {
       const kind = (row[1] ?? "").toLowerCase();
-      if (kind === "repo") repo += 1;
-      else if (kind === "doc") doc += 1;
-      else if (kind === "ref") ref += 1;
+      if (Object.hasOwn(counts, kind)) counts[kind as "repo" | "ref" | "doc"] += 1;
     }
-    if (repo + ref + doc > 0) refCounts = { repo, ref, doc };
+    if (counts.repo + counts.ref + counts.doc > 0) refCounts = counts;
   }
   const threads = docs.threads.slice(0, 12).map(({ slug, text }) => {
     const { sections } = lexMarkedSections(text);
