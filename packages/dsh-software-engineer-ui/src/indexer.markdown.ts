@@ -98,14 +98,19 @@ function bulletsFromTokens(tokens: readonly Token[], maxItems = 16, maxLen = 160
 
 function plainTextFromTokens(tokens: readonly Token[]): string {
   const lines: string[] = [];
-  for (const tok of tokens) {
-    if (tok.type === "paragraph" || tok.type === "text") {
-      lines.push((tok as Tokens.Paragraph).text);
-    } else if (tok.type === "list") {
+  const tokenTextTraits: Readonly<Record<string, (tok: Token) => void>> = {
+    paragraph: (tok) => lines.push((tok as Tokens.Paragraph).text),
+    text: (tok) => lines.push((tok as Tokens.Paragraph).text),
+    list: (tok) => {
       for (const item of (tok as Tokens.List).items) lines.push(item.text);
-    } else if (tok.type === "table") {
+    },
+    table: (tok) => {
       for (const row of (tok as Tokens.Table).rows) lines.push(row.map((c) => c.text).join(" | "));
-    }
+    },
+  };
+  for (const tok of tokens) {
+    const trait = Object.hasOwn(tokenTextTraits, tok.type) ? tokenTextTraits[tok.type] : undefined;
+    trait?.(tok);
   }
   return lines.join("\n").trim();
 }

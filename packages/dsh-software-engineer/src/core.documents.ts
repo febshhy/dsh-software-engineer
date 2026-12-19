@@ -12,12 +12,31 @@ export function parseDocumentJson(text: string): Result<unknown, string> {
     return err("invalid JSON");
   }
   const frames: (Set<string> | null)[] = [];
-  for (const [token, colon] of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"(\s*:)?|[{}[\]]/g)) {
-    if (token === "{" || token === "[") {
-      if (frames.length === MAX_JSON_DEPTH) return err("JSON nesting is too deep");
-      frames.push(token === "{" ? new Set<string>() : null);
-    } else if (token === "}" || token === "]") {
+  const bracketTraits: Readonly<Record<string, () => string | null>> = {
+    "{": () => {
+      if (frames.length === MAX_JSON_DEPTH) return "JSON nesting is too deep";
+      frames.push(new Set<string>());
+      return null;
+    },
+    "[": () => {
+      if (frames.length === MAX_JSON_DEPTH) return "JSON nesting is too deep";
+      frames.push(null);
+      return null;
+    },
+    "}": () => {
       frames.pop();
+      return null;
+    },
+    "]": () => {
+      frames.pop();
+      return null;
+    },
+  };
+  for (const [token, colon] of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"(\s*:)?|[{}[\]]/g)) {
+    const bracketTrait = Object.hasOwn(bracketTraits, token) ? bracketTraits[token] : undefined;
+    if (bracketTrait) {
+      const failure = bracketTrait();
+      if (failure !== null) return err(failure);
     } else if (colon) {
       const keys = frames.at(-1)!;
       const key = JSON.parse(token.slice(0, -colon.length)) as string;
