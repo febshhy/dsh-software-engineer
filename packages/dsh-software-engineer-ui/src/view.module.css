@@ -49,8 +49,8 @@
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
   font-family: inherit;
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 14.5px;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -102,13 +102,14 @@
 .stagePill {
   display: inline-flex;
   align-items: center;
-  padding: 2px var(--se-space-2);
+  padding: 3px var(--se-space-2);
   border-radius: var(--se-radius-pill);
-  border: 0.5px solid var(--se-border-subtle);
+  border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
   background: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-secondary);
+  color: color-mix(in oklch, var(--dsw-alias-label-primary) 86%, var(--dsw-alias-label-secondary));
   font-family: var(--se-code-font);
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
@@ -132,14 +133,14 @@
   display: inline-flex;
   align-items: center;
   gap: var(--se-space-1);
-  padding: 3px var(--se-space-2);
+  padding: 4px 10px;
   border-radius: var(--se-radius-pill);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.3;
   font-variant-numeric: tabular-nums;
   white-space: normal;
-  border: 0.5px solid var(--se-border-subtle);
+  border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
   background: var(--se-surface-card);
   color: var(--dsw-alias-label-primary);
 }
@@ -355,8 +356,9 @@
 
 .alertDetail {
   margin: 0;
-  font-size: 13px;
-  color: var(--dsw-alias-label-secondary);
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: color-mix(in oklch, var(--dsw-alias-label-primary) 88%, var(--dsw-alias-label-secondary));
   overflow-wrap: anywhere;
 }
 
@@ -378,18 +380,19 @@
 .graphCard {
   display: flex;
   flex-direction: column;
-  gap: var(--se-space-2);
-  padding: var(--se-space-3) var(--se-space-4);
+  gap: var(--se-space-3);
+  padding: var(--se-space-4);
   border-radius: var(--se-radius-md);
-  border: 0.5px solid var(--se-border-subtle);
+  border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
   background: var(--se-surface-card);
   box-shadow: var(--se-inner-highlight);
 }
 
 .graphTitle {
   margin: 0;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   line-height: 1.35;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
@@ -402,20 +405,23 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--se-space-2);
+  padding-bottom: var(--se-space-2);
+  border-bottom: 1px solid var(--se-border-subtle);
 }
 
 .graphLegend {
   display: flex;
   align-items: center;
   gap: var(--se-space-2);
-  font-size: 11px;
-  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  color: color-mix(in oklch, var(--dsw-alias-label-primary) 82%, var(--dsw-alias-label-secondary));
 }
 
 .graphHint {
   margin: 0;
-  font-size: 12px;
-  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+  color: color-mix(in oklch, var(--dsw-alias-label-primary) 80%, var(--dsw-alias-label-secondary));
 }
 
 .graphScroll {
@@ -715,16 +721,18 @@
 
 .sectionTitle {
   margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.4;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
   color: var(--dsw-alias-label-primary);
 }
 
 .sectionMeta {
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  color: var(--dsw-alias-label-secondary);
+  color: color-mix(in oklch, var(--dsw-alias-label-primary) 80%, var(--dsw-alias-label-secondary));
 }
 
 .accordionTrigger {
@@ -1561,8 +1569,8 @@
 .protocolSvgNode text {
   fill: var(--dsw-alias-label-primary);
   font-family: var(--se-code-font);
-  font-size: 11px;
-  font-weight: 500;
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .protocolStateStart rect {
@@ -1611,26 +1619,26 @@
 }
 
 .protocolRelationNode .protocolNodeDomain {
-  fill: color-mix(in oklch, var(--dsw-alias-label-primary) 74%, var(--dsw-alias-label-secondary));
-  font-size: 9.5px;
+  fill: color-mix(in oklch, var(--dsw-alias-label-primary) 86%, var(--dsw-alias-label-secondary));
+  font-size: 11px;
   font-weight: 600;
 }
 
 .protocolRelationNode .protocolNodeTitle {
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .protocolEdgeLabelBg {
   fill: var(--dsw-alias-bg-base);
-  stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 45%, var(--se-border-subtle));
-  stroke-width: 0.85;
+  stroke: color-mix(in oklch, var(--dsw-alias-label-primary) 35%, var(--dsw-alias-border-l2, var(--se-border-subtle)));
+  stroke-width: 1;
 }
 
 .protocolEdgeLabel {
   fill: var(--dsw-alias-label-primary);
   font-family: var(--se-code-font);
-  font-size: 10.5px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .protocolEdge {
@@ -1905,17 +1913,20 @@
 .diagramFrame {
   display: flex;
   flex-direction: column;
-  gap: var(--se-space-1);
+  gap: var(--se-space-2);
+  padding: var(--se-space-3);
   border-radius: var(--se-radius-sm);
+  border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
+  background: var(--dsw-alias-bg-base);
 }
 
 .diagramFrameExpanded {
   position: fixed;
   inset: 16px;
   z-index: 90;
-  padding: var(--se-space-3);
+  padding: var(--se-space-4);
   background: var(--dsw-alias-bg-base);
-  border: 1px solid var(--se-border-strong);
+  border: 1.5px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
   box-shadow: 0 16px 48px color-mix(in oklch, var(--dsw-alias-label-primary) 28%, transparent);
   overflow: auto;
 }
@@ -1925,47 +1936,52 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--se-space-2);
+  padding-bottom: var(--se-space-2);
+  border-bottom: 1px solid var(--se-border-subtle);
 }
 
 .diagramToolbarMeta {
-  font-size: 11px;
-  color: var(--se-text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: color-mix(in oklch, var(--dsw-alias-label-primary) 82%, var(--dsw-alias-label-secondary));
 }
 
 .diagramControls {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .diagramBtn {
   appearance: none;
-  border: 0.5px solid var(--se-border-subtle);
+  border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
   background: var(--se-surface-card);
-  color: var(--se-text-secondary);
+  color: var(--dsw-alias-label-primary);
   border-radius: var(--se-radius-xs);
-  padding: 2px 6px;
-  font-size: 11px;
-  line-height: 1.3;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
   cursor: pointer;
 }
 
 .diagramBtn:hover {
   border-color: var(--dsw-alias-brand-primary);
+  background: var(--se-surface-hover);
   color: var(--dsw-alias-label-primary);
 }
 
 .protocolCluster rect {
-  fill: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 6%, var(--se-surface-card));
-  stroke: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 40%, var(--se-border-subtle));
-  stroke-width: 1;
-  stroke-dasharray: 4 3;
+  fill: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 8%, var(--se-surface-card));
+  stroke: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 52%, var(--dsw-alias-border-l2, var(--se-border-subtle)));
+  stroke-width: 1.25;
+  stroke-dasharray: 5 3;
 }
 
 .protocolClusterLabel {
-  font-size: 10px;
-  font-weight: 600;
-  fill: var(--se-tone, var(--se-text-secondary));
+  font-size: 12px;
+  font-weight: 700;
+  fill: var(--dsw-alias-label-primary);
 }
 
 .edgeHitTarget {
@@ -1976,7 +1992,7 @@
 
 .protocolEdgeObserved {
   stroke: var(--dsw-alias-state-success-primary);
-  stroke-width: 2;
+  stroke-width: 2.2;
 }
 
 .protocolEdgeHead.protocolEdgeObserved {
@@ -1994,7 +2010,7 @@
 
 .protocolEdgeMismatch {
   stroke: var(--dsw-alias-state-error-primary);
-  stroke-width: 2;
+  stroke-width: 2.2;
 }
 
 .protocolEdgeHead.protocolEdgeMismatch {
@@ -2002,8 +2018,9 @@
 }
 
 .protocolEdgeLabelSub {
-  font-size: 9.5px;
-  fill: var(--se-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  fill: color-mix(in oklch, var(--dsw-alias-label-primary) 82%, var(--dsw-alias-label-secondary));
 }
 
 .protocolSeqStepNumBg {
@@ -2011,7 +2028,7 @@
 }
 
 .protocolSeqStepNum {
-  font-size: 9px;
+  font-size: 10.5px;
   font-weight: 700;
   fill: var(--dsw-alias-bg-base);
 }
@@ -2028,27 +2045,38 @@ svg.graphHasFocus [data-graph-edge-label]:not(.graphFocused) {
 }
 
 svg.graphHasFocus .graphFocused rect {
-  stroke-width: 2;
+  stroke-width: 2.2;
 }
 
 .protocolCrossFocused rect {
   stroke: var(--dsw-alias-brand-primary);
-  stroke-width: 2;
+  stroke-width: 2.2;
 }
 
 li.protocolCrossFocused {
-  background: color-mix(in oklch, var(--dsw-alias-brand-primary) 12%, transparent);
+  background: color-mix(in oklch, var(--dsw-alias-brand-primary) 16%, transparent);
   border-radius: var(--se-radius-xs);
 }
 
 .unitListDetails {
-  margin-top: 4px;
-  font-size: 12px;
+  margin-top: var(--se-space-2);
+  padding: var(--se-space-2) var(--se-space-3);
+  border-radius: var(--se-radius-sm);
+  border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
+  background: var(--dsw-alias-bg-base);
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.unitListDetails > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
 }
 
 .dagEdgeCritical {
   stroke: var(--dsw-alias-brand-primary);
-  stroke-width: 2.2;
+  stroke-width: 2.4;
 }
 
 .dagNodeCritical {
@@ -2056,61 +2084,69 @@ li.protocolCrossFocused {
 }
 
 .dagGroupBox {
-  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 5%, transparent);
-  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 30%, var(--se-border-subtle));
+  fill: color-mix(in oklch, var(--dsw-alias-brand-primary) 6%, transparent);
+  stroke: color-mix(in oklch, var(--dsw-alias-brand-primary) 42%, var(--dsw-alias-border-l2, var(--se-border-subtle)));
   stroke-dasharray: 4 3;
-  stroke-width: 1;
+  stroke-width: 1.2;
 }
 
 .dagGroupLabel {
-  font-size: 9.5px;
-  font-weight: 600;
-  fill: var(--se-text-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  fill: var(--dsw-alias-label-primary);
 }
 
 .diagramColHeader {
-  font-size: 10.5px;
-  font-weight: 600;
-  fill: var(--se-text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  fill: var(--dsw-alias-label-primary);
 }
 
 .insightGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: var(--se-space-2);
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--se-space-3);
 }
 
 .insightBlock {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--se-space-2);
+  padding: var(--se-space-3);
+  border-radius: var(--se-radius-sm);
+  border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
+  background: var(--dsw-alias-bg-base);
 }
 
 .insightSubTitle {
-  font-size: 11px;
-  color: var(--se-text-secondary);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--dsw-alias-label-primary);
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--se-border-subtle);
 }
 
 .insightPillRow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--se-space-1);
+  gap: var(--se-space-2);
 }
 
 .surfaceRow {
   display: flex;
   flex-direction: column;
-  gap: var(--se-space-1);
-  padding: var(--se-space-2);
-  border-radius: var(--se-radius-xs);
-  border: 0.5px solid var(--se-border-subtle);
+  gap: var(--se-space-2);
+  padding: var(--se-space-3);
+  border-radius: var(--se-radius-sm);
+  border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
+  background: var(--dsw-alias-bg-base);
 }
 
 .telemetryList {
   display: flex;
   flex-direction: column;
-  gap: var(--se-space-1);
+  gap: var(--se-space-2);
   margin-top: var(--se-space-2);
 }
 
@@ -2119,20 +2155,63 @@ li.protocolCrossFocused {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--se-space-2);
+  padding: var(--se-space-2) var(--se-space-3);
+  border-radius: var(--se-radius-sm);
+  border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
+  background: var(--dsw-alias-bg-base);
 }
 
 .telemetryPills {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 6px;
 }
 
 .timelineNodeBase circle { fill: var(--dsw-alias-brand-primary); }
 .timelineNodeRewind circle { fill: var(--dsw-alias-state-warn-primary); }
 .timelineNodeGate circle { fill: var(--dsw-alias-state-success-primary); }
 .timelineNodeCommit circle { fill: var(--dsw-alias-state-success-primary); stroke: var(--dsw-alias-bg-base); stroke-width: 2; }
-.timelineLabel { font-size: 9.5px; fill: var(--se-text-secondary); }
-.timelineSeq { font-size: 9px; fill: var(--se-text-muted); }
+.timelineLabel { font-size: 11.5px; font-weight: 600; fill: var(--dsw-alias-label-primary); }
+.timelineSeq { font-size: 11px; font-weight: 500; fill: color-mix(in oklch, var(--dsw-alias-label-primary) 80%, var(--dsw-alias-label-secondary)); }
+
+.sectionHeader {
+  padding-bottom: var(--se-space-2);
+  border-bottom: 1px solid var(--se-border-subtle);
+}
+
+.contextTraces {
+  font-size: 13px;
+  line-height: 1.55;
+  color: color-mix(in oklch, var(--dsw-alias-label-primary) 90%, var(--dsw-alias-label-secondary));
+}
+
+.protocolSummary {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.protocolMachineName {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.protocolBlock {
+  border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
+  background: var(--se-surface-elevated);
+}
+
+.taskCard {
+  gap: var(--se-space-4);
+  padding: var(--se-space-4);
+  border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
+}
+
+.body {
+  gap: var(--se-space-5);
+  padding: var(--se-space-4);
+}
 
 @media (forced-colors: active) {
   .protocolEdgeObserved, .protocolEdgeExpected, .protocolEdgeMismatch, .dagEdgeCritical {

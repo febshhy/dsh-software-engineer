@@ -72,7 +72,7 @@ export function textColumns(value: string): number {
 }
 
 export function textWidth(value: string, columns = 28): number {
-  return Math.min(columns, textColumns(value)) * 7.4 + 24;
+  return Math.min(columns, textColumns(value)) * 8.2 + 28;
 }
 
 export function domainToneClass(label: string): string {
@@ -191,14 +191,14 @@ export function renderEdgeLabelPill(
   line2?: string,
   columns = 26,
 ): string {
-  const w1 = Math.min(columns, textColumns(line1)) * 6.6 + 16;
-  const w2 = line2 ? Math.min(columns, textColumns(line2)) * 6.2 + 16 : 0;
-  const w = Math.max(40, Math.min(216, Math.max(w1, w2)));
+  const w1 = Math.min(columns, textColumns(line1)) * 7.6 + 20;
+  const w2 = line2 ? Math.min(columns, textColumns(line2)) * 7.0 + 20 : 0;
+  const w = Math.max(48, Math.min(236, Math.max(w1, w2)));
   if (line2) {
-    const h = 30;
-    return `<g class="protocolEdgeLabelGroup"><rect class="protocolEdgeLabelBg" x="${round1(cx - w / 2)}" y="${round1(cy - h / 2)}" width="${round1(w)}" height="${h}" rx="8" /><text class="protocolEdgeLabel" x="${round1(cx)}" y="${round1(cy - 3)}" text-anchor="middle">${diagramLabel(line1, columns)}</text><text class="protocolEdgeLabelSub" x="${round1(cx)}" y="${round1(cy + 10)}" text-anchor="middle">${diagramLabel(line2, columns)}</text></g>`;
+    const h = 34;
+    return `<g class="protocolEdgeLabelGroup"><rect class="protocolEdgeLabelBg" x="${round1(cx - w / 2)}" y="${round1(cy - h / 2)}" width="${round1(w)}" height="${h}" rx="9" /><text class="protocolEdgeLabel" x="${round1(cx)}" y="${round1(cy - 3.5)}" text-anchor="middle">${diagramLabel(line1, columns)}</text><text class="protocolEdgeLabelSub" x="${round1(cx)}" y="${round1(cy + 11.5)}" text-anchor="middle">${diagramLabel(line2, columns)}</text></g>`;
   }
-  return `<g class="protocolEdgeLabelGroup"><rect class="protocolEdgeLabelBg" x="${round1(cx - w / 2)}" y="${round1(cy - 9)}" width="${round1(w)}" height="18" rx="9" /><text class="protocolEdgeLabel" x="${round1(cx)}" y="${round1(cy + 3.5)}" text-anchor="middle">${diagramLabel(line1, columns)}</text></g>`;
+  return `<g class="protocolEdgeLabelGroup"><rect class="protocolEdgeLabelBg" x="${round1(cx - w / 2)}" y="${round1(cy - 11)}" width="${round1(w)}" height="22" rx="11" /><text class="protocolEdgeLabel" x="${round1(cx)}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(line1, columns)}</text></g>`;
 }
 
 export function wrapDiagramFrame(
@@ -318,13 +318,13 @@ export function computeSugiyamaLayout(
   const maxRank = Math.max(0, ...rank);
 
   // 3. Insert virtual dummy nodes for skip-rank forward edges
-  const nodeH = mode === "relation" ? 42 : 34;
+  const nodeH = mode === "relation" ? 48 : 40;
   const realWidths = labels.map((label) => {
     const dot = mode === "relation" ? label.indexOf(".") : -1;
     if (dot > 0 && dot < label.length - 1) {
-      return Math.max(122, Math.max(textWidth(label.slice(0, dot), 20), textWidth(label.slice(dot + 1), 24)) + 8);
+      return Math.max(132, Math.max(textWidth(label.slice(0, dot), 20), textWidth(label.slice(dot + 1), 24)) + 10);
     }
-    return Math.max(112, textWidth(label, 24));
+    return Math.max(122, textWidth(label, 24));
   });
 
   const allNodes: InternalNode[] = labels.map((_, i) => ({
