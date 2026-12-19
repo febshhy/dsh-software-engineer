@@ -1,3 +1,4 @@
+import { matchTag } from "./core.ids.js";
 import type { PipelinePlan } from "./core.pipeline.js";
 import type { PluginState, WorkerRole } from "./core.types.js";
 
@@ -81,38 +82,36 @@ export function formatRunGraphFbp(input: FbpGraphInput): string {
     `RUN: ${runId ?? "none"} | STATE: ${state.tag}${"slotDir" in state ? ` | SLOT: ${state.slotDir}` : ""}`,
   ];
 
-  const stateLineTraits: {
-    readonly [K in PluginState["tag"]]: (state: Extract<PluginState, { tag: K }>) => readonly string[];
-  } = {
-    Idle: () => [],
-    WaitingSignOff: () => [],
-    Pipeline: (s) => {
-      const out = [`WAVE: W${s.wave} | TIER: ${s.verificationTier}`];
-      if (s.lastRewind) out.push(`REWIND: -> W${s.lastRewind.wave} (${s.lastRewind.reason})`);
-      const bandEntries = Object.entries(pipelinePlan ?? {});
-      if (bandEntries.length > 0) {
-        const summary = bandEntries
-          .map(([band, entry]) => {
-            const mark = entry?.completed ? "done" : "open";
-            const count = entry?.nodes.length ?? 0;
-            return `${band}(${mark}:${count}${entry?.skipReason ? ":skipped" : ""})`;
-          })
-          .join(" -> ");
-        out.push(`BANDS: ${summary}`);
-      }
-      return out;
-    },
-    Impl: (s) => [
-      `UNIT: ${s.activeUnit} | HANDOFF: ${handoffFile ?? "none"} | OUTCOME: ${s.unitOutcome.tag} | NEXT: ${s.continuation}`,
-      `GATES[epoch=${s.gateEpoch}]: passed=[${s.passedGates.join(",")}] required=[${s.requiredGates.join(",")}]`,
-    ],
-    Migration: (s) => [
-      `MIGRATION: commit=${s.commitStatus} | GATES[epoch=${s.gateEpoch}]: passed=[${s.passedGates.join(",")}]`,
-    ],
-    Halted: (s) => [`HALT_REASON: ${s.reason}`],
-  };
-
-  lines.push(...(stateLineTraits[state.tag] as (s: PluginState) => readonly string[])(state));
+  lines.push(
+    ...matchTag<PluginState, readonly string[]>(state, {
+      Idle: () => [],
+      WaitingSignOff: () => [],
+      Pipeline: (s) => {
+        const out = [`WAVE: W${s.wave} | TIER: ${s.verificationTier}`];
+        if (s.lastRewind) out.push(`REWIND: -> W${s.lastRewind.wave} (${s.lastRewind.reason})`);
+        const bandEntries = Object.entries(pipelinePlan ?? {});
+        if (bandEntries.length > 0) {
+          const summary = bandEntries
+            .map(([band, entry]) => {
+              const mark = entry?.completed ? "done" : "open";
+              const count = entry?.nodes.length ?? 0;
+              return `${band}(${mark}:${count}${entry?.skipReason ? ":skipped" : ""})`;
+            })
+            .join(" -> ");
+          out.push(`BANDS: ${summary}`);
+        }
+        return out;
+      },
+      Impl: (s) => [
+        `UNIT: ${s.activeUnit} | HANDOFF: ${handoffFile ?? "none"} | OUTCOME: ${s.unitOutcome.tag} | NEXT: ${s.continuation}`,
+        `GATES[epoch=${s.gateEpoch}]: passed=[${s.passedGates.join(",")}] required=[${s.requiredGates.join(",")}]`,
+      ],
+      Migration: (s) => [
+        `MIGRATION: commit=${s.commitStatus} | GATES[epoch=${s.gateEpoch}]: passed=[${s.passedGates.join(",")}]`,
+      ],
+      Halted: (s) => [`HALT_REASON: ${s.reason}`],
+    })
+  );
 
   const phaseAttempts = Object.values(attempts)
     .filter((a) => currentPhase === undefined || a.phaseKey === currentPhase)

@@ -2,6 +2,27 @@ import { err, ok, type Result } from "./core.ids.js";
 
 const MAX_JSON_DEPTH = 12;
 
+const JSON_BRACKET_HANDLERS: Readonly<Record<string, (frames: (Set<string> | null)[]) => string | null>> = {
+  "{": (frames) => {
+    if (frames.length === MAX_JSON_DEPTH) return "JSON nesting is too deep";
+    frames.push(new Set<string>());
+    return null;
+  },
+  "[": (frames) => {
+    if (frames.length === MAX_JSON_DEPTH) return "JSON nesting is too deep";
+    frames.push(null);
+    return null;
+  },
+  "}": (frames) => {
+    frames.pop();
+    return null;
+  },
+  "]": (frames) => {
+    frames.pop();
+    return null;
+  },
+};
+
 /** Let the native parser validate syntax; scan only structure and object keys
  * because JSON.parse has already discarded earlier values for duplicate keys. */
 export function parseDocumentJson(text: string): Result<unknown, string> {
@@ -12,30 +33,10 @@ export function parseDocumentJson(text: string): Result<unknown, string> {
     return err("invalid JSON");
   }
   const frames: (Set<string> | null)[] = [];
-  const bracketTraits: Readonly<Record<string, () => string | null>> = {
-    "{": () => {
-      if (frames.length === MAX_JSON_DEPTH) return "JSON nesting is too deep";
-      frames.push(new Set<string>());
-      return null;
-    },
-    "[": () => {
-      if (frames.length === MAX_JSON_DEPTH) return "JSON nesting is too deep";
-      frames.push(null);
-      return null;
-    },
-    "}": () => {
-      frames.pop();
-      return null;
-    },
-    "]": () => {
-      frames.pop();
-      return null;
-    },
-  };
   for (const [token, colon] of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"(\s*:)?|[{}[\]]/g)) {
-    const bracketTrait = Object.hasOwn(bracketTraits, token) ? bracketTraits[token] : undefined;
-    if (bracketTrait) {
-      const failure = bracketTrait();
+    const bracketHandler = Object.hasOwn(JSON_BRACKET_HANDLERS, token) ? JSON_BRACKET_HANDLERS[token] : undefined;
+    if (bracketHandler) {
+      const failure = bracketHandler(frames);
       if (failure !== null) return err(failure);
     } else if (colon) {
       const keys = frames.at(-1)!;

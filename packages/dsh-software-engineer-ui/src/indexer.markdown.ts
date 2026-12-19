@@ -96,21 +96,22 @@ function bulletsFromTokens(tokens: readonly Token[], maxItems = 16, maxLen = 160
   return out;
 }
 
+const TOKEN_TEXT_HANDLERS: Readonly<Record<string, (tok: Token, lines: string[]) => void>> = {
+  paragraph: (tok, lines) => lines.push((tok as Tokens.Paragraph).text),
+  text: (tok, lines) => lines.push((tok as Tokens.Paragraph).text),
+  list: (tok, lines) => {
+    for (const item of (tok as Tokens.List).items) lines.push(item.text);
+  },
+  table: (tok, lines) => {
+    for (const row of (tok as Tokens.Table).rows) lines.push(row.map((c) => c.text).join(" | "));
+  },
+};
+
 function plainTextFromTokens(tokens: readonly Token[]): string {
   const lines: string[] = [];
-  const tokenTextTraits: Readonly<Record<string, (tok: Token) => void>> = {
-    paragraph: (tok) => lines.push((tok as Tokens.Paragraph).text),
-    text: (tok) => lines.push((tok as Tokens.Paragraph).text),
-    list: (tok) => {
-      for (const item of (tok as Tokens.List).items) lines.push(item.text);
-    },
-    table: (tok) => {
-      for (const row of (tok as Tokens.Table).rows) lines.push(row.map((c) => c.text).join(" | "));
-    },
-  };
   for (const tok of tokens) {
-    const trait = Object.hasOwn(tokenTextTraits, tok.type) ? tokenTextTraits[tok.type] : undefined;
-    trait?.(tok);
+    const trait = Object.hasOwn(TOKEN_TEXT_HANDLERS, tok.type) ? TOKEN_TEXT_HANDLERS[tok.type] : undefined;
+    trait?.(tok, lines);
   }
   return lines.join("\n").trim();
 }

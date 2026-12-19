@@ -428,6 +428,15 @@ export function parseWorkerRole(raw: unknown): Result<WorkerRole, ParseError> {
   return ok(raw as WorkerRole);
 }
 
+export type TagHandlers<U extends { readonly tag: string }, R> = {
+  readonly [K in U["tag"]]: (value: Extract<U, { tag: K }>) => R;
+};
+
+export function matchTag<U extends { readonly tag: string }, R>(value: U, handlers: TagHandlers<U, R>): R {
+  const handler = handlers[value.tag as U["tag"]] as (v: U) => R;
+  return handler(value);
+}
+
 export function parseGateName(raw: unknown): Result<GateName, ParseError> {
   if (typeof raw !== "string" || !VALID_GATES.has(raw as GateName)) {
     return err(parseError(`Unknown gate name: ${String(raw)}`, "INVALID_INPUT"));

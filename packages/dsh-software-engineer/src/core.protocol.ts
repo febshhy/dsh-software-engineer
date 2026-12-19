@@ -54,6 +54,13 @@ const PROTOCOL_HEAD = /^(State|In|Query|View|Sub|Err|Fx)(?:\(([^()]*)\))?\s*:/;
 const PROTOCOL_PORT = /^[a-z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$/;
 
 /** Strip trailing annotations, separating known protocol flags from freeform annotations. */
+const PROTOCOL_FLAG_TRAITS: Readonly<Record<string, ProtocolFlag>> = {
+  Fact: "fact",
+  duplicate: "duplicate",
+  "S unchanged": "unchanged",
+  "Fx = []": "noFx",
+};
+
 function protocolAnnotations(label: string): { text: string; flags: ProtocolFlag[]; annotations: string[] } {
   const flags = new Set<ProtocolFlag>();
   const annotations: string[] = [];
@@ -64,16 +71,10 @@ function protocolAnnotations(label: string): { text: string; flags: ProtocolFlag
     const annotation = text.slice(start + 1, -1);
     if (/\)|->|→/.test(annotation)) break;
     const groupNotes: string[] = [];
-    const FLAG_TRAITS: Readonly<Record<string, ProtocolFlag>> = {
-      Fact: "fact",
-      duplicate: "duplicate",
-      "S unchanged": "unchanged",
-      "Fx = []": "noFx",
-    };
     for (const part of annotation.split(",")) {
       const token = part.trim().replace(/\s+/g, " ");
       if (!token) continue;
-      const flag = Object.hasOwn(FLAG_TRAITS, token) ? FLAG_TRAITS[token] : undefined;
+      const flag = Object.hasOwn(PROTOCOL_FLAG_TRAITS, token) ? PROTOCOL_FLAG_TRAITS[token] : undefined;
       if (flag) flags.add(flag);
       else groupNotes.push(token);
     }

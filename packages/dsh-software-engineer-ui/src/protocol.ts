@@ -1,3 +1,4 @@
+import type { ProtocolFlag } from "./protocol.syntax.js";
 import {
   computeProtocolCoverage,
   lintParsedProtocol,
@@ -509,6 +510,12 @@ function renderMachineCard(
   return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="machine:${key}:${escapeHtml(machine.name)}">${escapeHtml(machine.name)}</summary>${renderStateDiagramSvg(machine, `${machine.name} state diagram`, observedMeta, precomputed)}${footerHtml}</details>`;
 }
 
+const PROTOCOL_FLAG_PILLS: Readonly<Partial<Record<ProtocolFlag, string>>> = {
+  fact: "FACT",
+  duplicate: "DUP",
+  noFx: "NO-FX",
+};
+
 function renderProtocolStep(step: ProtocolStep): string {
   const indentPx = Math.min(6, step.depth) * 14;
   const pills: string[] = [];
@@ -516,13 +523,8 @@ function renderProtocolStep(step: ProtocolStep): string {
     if (/\.\blive\b/.test(step.label)) pills.push(`<span class="stagePill">LIVE</span>`);
     else if (/\.\bfake\b/.test(step.label)) pills.push(`<span class="stagePill">FAKE</span>`);
   }
-  const FLAG_PILLS: Readonly<Record<string, string>> = {
-    fact: "FACT",
-    duplicate: "DUP",
-    noFx: "NO-FX",
-  };
   for (const f of step.flags ?? []) {
-    const label = Object.hasOwn(FLAG_PILLS, f) ? FLAG_PILLS[f] : undefined;
+    const label = PROTOCOL_FLAG_PILLS[f];
     if (label) pills.push(`<span class="stagePill">${label}</span>`);
   }
   const sym = step.subsystem ? ` data-protocol-symbol="${escapeHtml(step.subsystem)}"` : "";

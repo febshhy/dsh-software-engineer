@@ -70,22 +70,27 @@ function renderIdle({ preamble, sections }: PromptSections, stage: WorktreeStage
 }
 
 // Keep the wire contract, not the worker's procedure or worked examples.
+type ContractSection = "inputs" | "task" | "outputs";
+
+const CONTRACT_SECTION_HANDLERS: Readonly<
+  Record<
+    ContractSection,
+    (acc: { inputs: string[]; outputs: string[] }, line: string, field: { key: string; value: string }) => void
+  >
+> = {
+  inputs: (acc, line, field) => {
+    if (field.key !== "ROLE" && !/^\s/.test(line)) acc.inputs.push(line);
+  },
+  task: () => {},
+  outputs: (acc, _line, field) => {
+    if (field.key !== "TASK_INPUTS") acc.outputs.push(field.key);
+  },
+};
+
 function dispatchContract(role: string, lines: readonly string[]): string {
-  const inputs: string[] = [];
-  const outputs: string[] = [];
+  const acc = { inputs: [] as string[], outputs: [] as string[] };
   let observe: string | undefined;
-  let section: "inputs" | "task" | "outputs" = "inputs";
-  const sectionHandlers: Readonly<
-    Record<"inputs" | "task" | "outputs", (line: string, field: { key: string; value: string }) => void>
-  > = {
-    inputs: (line, field) => {
-      if (field.key !== "ROLE" && !/^\s/.test(line)) inputs.push(line);
-    },
-    task: () => {},
-    outputs: (_line, field) => {
-      if (field.key !== "TASK_INPUTS") outputs.push(field.key);
-    },
-  };
+  let section: ContractSection = "inputs";
   for (const line of lines) {
     if (line.startsWith("EMIT OBSERVE:")) observe ??= line;
     if (/^TASK\b/.test(line)) {
@@ -97,9 +102,9 @@ function dispatchContract(role: string, lines: readonly string[]): string {
       continue;
     }
     const field = readContractField(line);
-    if (field) sectionHandlers[section](line, field);
+    if (field) CONTRACT_SECTION_HANDLERS[section](acc, line, field);
   }
-  return ["```text", `Dispatch: ${role}`, ...inputs, `Result fields: ${outputs.join(", ")}`, observe, "```"]
+  return ["```text", `Dispatch: ${role}`, ...acc.inputs, `Result fields: ${acc.outputs.join(", ")}`, observe, "```"]
     .filter(Boolean)
     .join("\n");
 }

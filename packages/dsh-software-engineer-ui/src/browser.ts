@@ -497,6 +497,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       return true;
     }
 
+    type DiagramToolbarAction = "zoom-in" | "zoom-out" | "zoom-fit" | "expand" | "copy-svg";
     type DiagramToolbarCtx = {
       readonly btn: HTMLElement;
       readonly frame: HTMLElement;
@@ -505,7 +506,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       readonly current: number;
       readonly applyZoom: (z: number) => void;
     };
-    const diagramToolbarTraits: Readonly<Record<string, (ctx: DiagramToolbarCtx) => void>> = {
+    const diagramToolbarTraits: Readonly<Record<DiagramToolbarAction, (ctx: DiagramToolbarCtx) => void>> = {
       "zoom-in": ({ current, applyZoom }) => applyZoom(current * 1.2),
       "zoom-out": ({ current, applyZoom }) => applyZoom(current / 1.2),
       "zoom-fit": ({ svg, wrap, current, applyZoom }) => {
@@ -534,7 +535,10 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
 
     function handleDiagramToolbarAction(btn: HTMLElement): boolean {
       const action = btn.dataset.diagramAction;
-      const trait = action ? diagramToolbarTraits[action] : undefined;
+      const trait =
+        action && Object.hasOwn(diagramToolbarTraits, action)
+          ? diagramToolbarTraits[action as DiagramToolbarAction]
+          : undefined;
       if (!trait) return false;
       const frame = btn.closest<HTMLElement>("[data-diagram-frame]");
       const wrap = frame?.querySelector<HTMLElement>(".protocolSvgWrap");
