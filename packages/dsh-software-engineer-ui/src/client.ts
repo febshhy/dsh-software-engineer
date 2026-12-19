@@ -35,6 +35,18 @@ export const name = "dsh-software-engineer-ui-client";
 
 // ── Thin Shell Runtime (FIFO Dispatch, Fx, Sub(S), Focus Ownership) ─────────
 
+export interface UiController {
+  readonly getState: () => UiState;
+  readonly getViewModel: () => UiViewModel;
+  readonly renderHtml: () => string;
+  readonly dispatch: (input: UiInput) => void;
+  readonly handleKeyDown: (key: string) => boolean;
+  readonly handleAction: (action: string, dataset?: Readonly<Record<string, string | undefined>>) => void;
+  readonly subscribeViewModel: (listener: (vm: UiViewModel) => void) => () => void;
+  readonly subscribe: (listener: (vm: UiViewModel, html: string) => void) => () => void;
+  readonly dispose: () => void;
+}
+
 export function createUiController(
   sessionId: string,
   ports: {
@@ -45,7 +57,7 @@ export function createUiController(
     setTimer?: (ms: number, fn: () => void) => () => void;
   },
   config?: ClientUiConfig
-) {
+): UiController {
   let disposed = false;
   let reqCounter = 0;
   const nextId = (prefix: string) => `${prefix}-${++reqCounter}`;
@@ -108,7 +120,9 @@ export function createUiController(
             if (parsed.ok) dispatch({ tag: "StreamPush", snapshot: parsed.value });
             else dispatch({ tag: "StreamDropped" });
           },
-          () => { if (isCurrent()) dispatch({ tag: "StreamDropped" }); },
+          () => {
+            if (isCurrent()) dispatch({ tag: "StreamDropped" });
+          },
           state.remote.tag === "Loading"
         );
         entry.dispose = dispose;
@@ -120,10 +134,15 @@ export function createUiController(
   const runEffect = (fx: UiEffect) => {
     switch (fx.tag) {
       case "FetchSnapshot": {
-        if (state.panelVisibility !== "Foreground" || state.remote.tag !== "Loading" || state.remote.reqId !== fx.reqId) return;
+        if (state.panelVisibility !== "Foreground" || state.remote.tag !== "Loading" || state.remote.reqId !== fx.reqId)
+          return;
         cancelFetch();
         if (!ports.rpc) {
-          dispatch({ tag: "SnapshotErr", reqId: fx.reqId, reason: "Workflow connection is unavailable. Enable the Software Engineer UI host plugin, then refresh." });
+          dispatch({
+            tag: "SnapshotErr",
+            reqId: fx.reqId,
+            reason: "Workflow connection is unavailable. Enable the Software Engineer UI host plugin, then refresh.",
+          });
           return;
         }
         const request = { reqId: fx.reqId, controller: new AbortController() };
@@ -132,17 +151,20 @@ export function createUiController(
         const fail = (error: unknown) => {
           if (!isCurrent()) return;
           activeFetch = undefined;
-          dispatch({ tag: "SnapshotErr", reqId: fx.reqId, reason: error instanceof Error ? error.message : String(error) });
+          dispatch({
+            tag: "SnapshotErr",
+            reqId: fx.reqId,
+            reason: error instanceof Error ? error.message : String(error),
+          });
         };
         try {
-          ports.rpc.fetchSnapshot(fx.sessionId, request.controller.signal)
-            .then((raw) => {
-              if (!isCurrent()) return;
-              activeFetch = undefined;
-              const parsed = parseSnapshot(raw);
-              if (parsed.ok) dispatch({ tag: "SnapshotOk", reqId: fx.reqId, snapshot: parsed.value });
-              else dispatch({ tag: "SnapshotErr", reqId: fx.reqId, reason: parsed.error });
-            }, fail);
+          ports.rpc.fetchSnapshot(fx.sessionId, request.controller.signal).then((raw) => {
+            if (!isCurrent()) return;
+            activeFetch = undefined;
+            const parsed = parseSnapshot(raw);
+            if (parsed.ok) dispatch({ tag: "SnapshotOk", reqId: fx.reqId, snapshot: parsed.value });
+            else dispatch({ tag: "SnapshotErr", reqId: fx.reqId, reason: parsed.error });
+          }, fail);
         } catch (error) {
           fail(error);
         }
@@ -152,10 +174,14 @@ export function createUiController(
         const fail = () => dispatch({ tag: "CopyFailed", noticeId: fx.noticeId });
         try {
           if (!ports.copyText) fail();
-          else Promise.resolve(ports.copyText(fx.text)).then(
-            () => dispatch({ tag: "CopySucceeded", noticeId: fx.noticeId }), fail
-          );
-        } catch { fail(); }
+          else
+            Promise.resolve(ports.copyText(fx.text)).then(
+              () => dispatch({ tag: "CopySucceeded", noticeId: fx.noticeId }),
+              fail
+            );
+        } catch {
+          fail();
+        }
         break;
       }
       case "ScheduleCopyNoticeExpiry": {
@@ -187,7 +213,13 @@ export function createUiController(
       if (!stateChanged && outcome.effects.length === 0) continue;
       if (stateChanged) {
         state = outcome.state;
-        if (activeFetch && (state.panelVisibility !== "Foreground" || state.remote.tag !== "Loading" || state.remote.reqId !== activeFetch.reqId)) cancelFetch();
+        if (
+          activeFetch &&
+          (state.panelVisibility !== "Foreground" ||
+            state.remote.tag !== "Loading" ||
+            state.remote.reqId !== activeFetch.reqId)
+        )
+          cancelFetch();
         cachedVm = deriveViewModel(state);
         cachedHtml = null;
         dirty = true;
@@ -253,7 +285,9 @@ export function createUiController(
     handleAction,
     subscribeViewModel(listener: (vm: UiViewModel) => void): () => void {
       viewListeners.add(listener);
-      return () => { viewListeners.delete(listener); };
+      return () => {
+        viewListeners.delete(listener);
+      };
     },
     subscribe(listener: (vm: UiViewModel, html: string) => void): () => void {
       listeners.add(listener);

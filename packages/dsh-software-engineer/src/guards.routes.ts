@@ -39,12 +39,7 @@ const FORBIDDEN_SPEED_KEYS: ReadonlySet<string> = new Set([
   "ultrafastmode",
   "priority",
 ]);
-const TIER_KEYS: ReadonlySet<string> = new Set([
-  "servicetier",
-  "speed",
-  "speedmode",
-  "executionmode",
-]);
+const TIER_KEYS: ReadonlySet<string> = new Set(["servicetier", "speed", "speedmode", "executionmode"]);
 
 function inspectPolicyRecord(
   record: Readonly<Record<string, unknown>>,
@@ -103,9 +98,7 @@ export interface PathOraclePort {
   readonly workspaceRoot?: string;
   resolvePhysical(relativeTarget: string): string | null;
   hasSymlinkSegment(relativeTarget: string): boolean;
-  statTarget(
-    relativeTarget: string
-  ): { readonly isDirectory: boolean; readonly nlink: number } | "missing" | "error";
+  statTarget(relativeTarget: string): { readonly isDirectory: boolean; readonly nlink: number } | "missing" | "error";
 }
 
 export const NOOP_PATH_ORACLE: PathOraclePort = Object.freeze({
@@ -204,7 +197,7 @@ export function validateContextTemplate(content: string): string | null {
           !Array.isArray(rec.acceptance) ||
           !rec.acceptance.every((a) => typeof a === "string")
         ) {
-          return "Invalid .context format: each REQUIREMENTS entry must be {\"id\":\"FR-001\",\"domain\":string|null,\"object\":string|null,\"statement\":\"...\",\"source\":\"...\",\"acceptance\":[\"[Domain.Object] ...\"]}.";
+          return 'Invalid .context format: each REQUIREMENTS entry must be {"id":"FR-001","domain":string|null,"object":string|null,"statement":"...","source":"...","acceptance":["[Domain.Object] ..."]}.';
         }
       }
     }
@@ -234,7 +227,7 @@ export function validateContextTemplate(content: string): string | null {
         !isStringArray(rec.behaviour) ||
         !isStringArray(rec.sideEffects)
       ) {
-        return "Invalid .context format: each DOMAIN_OBJECTS entry must be {\"domain\":\"...\",\"object\":\"...\",\"states\":[...],\"behaviour\":[...],\"sideEffects\":[...]}.";
+        return 'Invalid .context format: each DOMAIN_OBJECTS entry must be {"domain":"...","object":"...","states":[...],"behaviour":[...],"sideEffects":[...]}.';
       }
     }
   }
@@ -270,12 +263,7 @@ export const ALLOWED_VERIFICATION_BINARIES: ReadonlySet<string> = new Set([
   "oha",
   "samply",
 ]);
-export const INLINE_EVAL_RUNTIMES: ReadonlySet<string> = new Set([
-  "node",
-  "bun",
-  "python",
-  "python3",
-]);
+export const INLINE_EVAL_RUNTIMES: ReadonlySet<string> = new Set(["node", "bun", "python", "python3"]);
 export const VERIFICATION_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "run",
   "verify",
@@ -622,12 +610,7 @@ export function evaluatePoll(poll: PollCheckDetails, config?: GuardConfig): Guar
   }
 
   if (poll.toolName === "job_output") {
-    if (
-      minWaitMs > 0 &&
-      poll.wait === true &&
-      poll.timeoutMs !== undefined &&
-      poll.timeoutMs < minWaitMs
-    ) {
+    if (minWaitMs > 0 && poll.wait === true && poll.timeoutMs !== undefined && poll.timeoutMs < minWaitMs) {
       return {
         kind: "deny",
         reason: `Quick-poll guard: job_output(wait=true) timeout_ms (${poll.timeoutMs}ms) is below minimum ${minWaitMs}ms; wait for the completion notification instead of tight polling.`,
@@ -635,11 +618,7 @@ export function evaluatePoll(poll: PollCheckDetails, config?: GuardConfig): Guar
     }
   }
 
-  if (
-    cooldownMs > 0 &&
-    poll.elapsedSinceLastMs !== undefined &&
-    poll.elapsedSinceLastMs < cooldownMs
-  ) {
+  if (cooldownMs > 0 && poll.elapsedSinceLastMs !== undefined && poll.elapsedSinceLastMs < cooldownMs) {
     return {
       kind: "deny",
       reason: `Quick-poll guard: repeated '${poll.toolName}' within ${cooldownMs}ms cooldown (${poll.elapsedSinceLastMs}ms elapsed); stop polling and end your turn to receive DSH completion notifications automatically.`,
@@ -652,13 +631,12 @@ export function evaluatePoll(poll: PollCheckDetails, config?: GuardConfig): Guar
 const CONFORMANCE_SUBDIR_PATTERN = /(?:^|\/)tests\/conformance(?:\/|$)/i;
 const CONTRACT_TEST_PATTERN = /(?:^|\/)tests\/contract(?:\/|$)|(?:^|\/)tests\/[^/]+\.contract(?:\.[^/]+)+$/i;
 const CONFORMANCE_FILE_PATTERN = /(?:^|\/)tests\/[^/]+\.conformance(?:\.[^/]+)+$/i;
-const CONFORMANCE_MISCLASSIFIED_NAME = /(?:^|\/)tests\/[^/]*?(?:pbt|fuzz|proptest|hypothesis|kani|lean|fv)[^/]*\.conformance(?:\.[^/]+)+$/i;
-const CONFORMANCE_NON_SPEC_ENGINE = /\b(?:fast-check|fc\.(?:property|assert|sample)|assertProperty|checkProperty|assertStateMachine|proptest!|hypothesis\.given|libfuzzer|kani::)\b/;
+const CONFORMANCE_MISCLASSIFIED_NAME =
+  /(?:^|\/)tests\/[^/]*?(?:pbt|fuzz|proptest|hypothesis|kani|lean|fv)[^/]*\.conformance(?:\.[^/]+)+$/i;
+const CONFORMANCE_NON_SPEC_ENGINE =
+  /\b(?:fast-check|fc\.(?:property|assert|sample)|assertProperty|checkProperty|assertStateMachine|proptest!|hypothesis\.given|libfuzzer|kani::)\b/;
 
-export function evaluateConformanceWritePolicy(
-  targetPath: string,
-  content?: string
-): GuardDecision {
+export function evaluateConformanceWritePolicy(targetPath: string, content?: string): GuardDecision {
   const canonical = canonicalizeWorkspacePath(targetPath);
   if (!canonical) return { kind: "allow" };
   if (CONTRACT_TEST_PATTERN.test(canonical)) {

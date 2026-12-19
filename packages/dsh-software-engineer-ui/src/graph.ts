@@ -1,10 +1,4 @@
-import type {
-  Selection,
-  UiAttemptView,
-  UiBandSummary,
-  UiHandoffUnit,
-  WorkflowUiSnapshot,
-} from "./core.js";
+import type { Selection, UiAttemptView, UiBandSummary, UiHandoffUnit, WorkflowUiSnapshot } from "./core.js";
 import { roundedOrthogonalPath, round1 } from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 
@@ -19,7 +13,10 @@ function glyphNode(glyph: string): string {
 
 export type BandVisualStatus = "done" | "running" | "failed" | "skipped" | "pending";
 
-function resolveBandStatus(band: UiBandSummary, attempts: readonly UiAttemptView[]): {
+function resolveBandStatus(
+  band: UiBandSummary,
+  attempts: readonly UiAttemptView[]
+): {
   readonly status: BandVisualStatus;
   readonly activeCount: number;
   readonly bandAttempts: readonly UiAttemptView[];
@@ -55,11 +52,16 @@ const BAND_SUBTITLES: Readonly<Record<string, string>> = {
 
 function statusGlyphFor(status: BandVisualStatus): string {
   switch (status) {
-    case "done": return "✓";
-    case "running": return "◐";
-    case "failed": return "✕";
-    case "skipped": return "⊘";
-    case "pending": return "○";
+    case "done":
+      return "✓";
+    case "running":
+      return "◐";
+    case "failed":
+      return "✕";
+    case "skipped":
+      return "⊘";
+    case "pending":
+      return "○";
   }
 }
 
@@ -87,13 +89,14 @@ export function renderPipelineGraph(
           const isSelected = selectedBand === band.band;
           const connector = rowIdx > 0 ? `<span class="bandEdge" aria-hidden="true"></span>` : "";
           const subtitle = BAND_SUBTITLES[band.band];
-          const meta = info.activeCount > 0
-            ? `${info.activeCount}↻`
-            : band.skipReason
-              ? msg("statusSkipped")
-              : subtitle
-                ? `${subtitle} · ${band.nodeIds.length}`
-                : `${band.nodeIds.length}`;
+          const meta =
+            info.activeCount > 0
+              ? `${info.activeCount}↻`
+              : band.skipReason
+                ? msg("statusSkipped")
+                : subtitle
+                  ? `${subtitle} · ${band.nodeIds.length}`
+                  : `${band.nodeIds.length}`;
           return `${connector}<button type="button" class="graphNode graphNode-${info.status}${isSelected ? " graphNodeSelected" : ""}" data-action="select-band" data-band="${escapeHtml(band.band)}" aria-pressed="${isSelected ? "true" : "false"}" title="${escapeHtml(`${band.band} · ${msg("nodeCount", { count: band.nodeIds.length })}`)}"><span class="graphNodeTop">${glyphNode(statusGlyphFor(info.status))}<span class="graphNodeName">${escapeHtml(band.band)}</span></span><span class="graphNodeMeta">${escapeHtml(meta)}</span></button>`;
         })
         .join("");
@@ -102,9 +105,10 @@ export function renderPipelineGraph(
         ? `<div class="signOffMarker" role="status">${glyphNode("⏸")}<span>${escapeHtml(msg("signOffGate"))}</span></div>`
         : "";
 
-      const waveConnector = colIdx > 0
-        ? `<div class="waveBridge" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" focusable="false"><path d="M2 12h18m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`
-        : "";
+      const waveConnector =
+        colIdx > 0
+          ? `<div class="waveBridge" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" focusable="false"><path d="M2 12h18m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`
+          : "";
 
       return `${waveConnector}<div class="waveCol${isCurrentWave ? " waveColActive" : ""}" data-wave="${wave}"><div class="waveColHeader"><span class="waveTag">W${wave}</span><span class="waveRatio">${waveDone}/${waveBands.length}</span></div><div class="waveColNodes" role="group" aria-label="${escapeHtml(msg("bandWave", { wave }))}">${bandNodes}</div>${signOffMarker}</div>`;
     })
@@ -137,20 +141,30 @@ export function renderPipelineGraph(
       const skipLine = band.skipReason
         ? `<p class="alertDetail">${escapeHtml(msg("bandSkipped", { reason: band.skipReason }))}</p>`
         : "";
-      const nodesLine = band.nodeIds.length > 0
-        ? `<div class="inspectorRow"><span class="inspectorLabel">${escapeHtml(msg("bandNodes"))}</span><div class="nodePillList">${band.nodeIds.map((id) => `<code class="routePill">${escapeHtml(id)}</code>`).join("")}</div></div>`
-        : "";
+      const nodesLine =
+        band.nodeIds.length > 0
+          ? `<div class="inspectorRow"><span class="inspectorLabel">${escapeHtml(msg("bandNodes"))}</span><div class="nodePillList">${band.nodeIds.map((id) => `<code class="routePill">${escapeHtml(id)}</code>`).join("")}</div></div>`
+          : "";
       const waveArtifacts = snap.artifacts.filter((a) => a.wave === band.wave);
-      const artifactsLine = waveArtifacts.length > 0
-        ? `<div class="inspectorRow"><span class="inspectorLabel">${escapeHtml(msg("bandArtifacts"))} (${waveArtifacts.length})</span><div class="inspectorArtifacts">${waveArtifacts.map((a) => {
-            const updated = snap.lastSignOffRewindAtMs !== undefined && a.mtimeMs !== undefined && a.mtimeMs > snap.lastSignOffRewindAtMs;
-            const updatedTag = updated ? `<span class="badge badgeActive" data-updated-since-signoff="true">${escapeHtml(msg("updatedSinceSignOff"))}</span>` : "";
-            return `<button type="button" class="artifactButton" data-action="open-artifact" data-path="${escapeHtml(a.path)}"${a.exists ? "" : " disabled"}><div class="artifactTop"><span class="artifactLabel">${escapeHtml(a.label)}</span>${a.exists ? "" : `<span class="sectionMeta">${escapeHtml(msg("unavailable"))}</span>`}<span class="artifactTags">${updatedTag}<span class="kindTag">${escapeHtml(a.kind)}</span></span></div><code class="artifactPath" title="${escapeHtml(a.path)}">${escapeHtml(a.path)}</code></button>`;
-          }).join("")}</div></div>`
-        : "";
-      const attemptsBlock = info.bandAttempts.length > 0
-        ? `<ul class="accordionList inspectorAttempts">${info.bandAttempts.slice(-6).map(renderWorkerRow).join("")}</ul>`
-        : `<p class="alertDetail">${escapeHtml(msg("noBandAttempts"))}</p>`;
+      const artifactsLine =
+        waveArtifacts.length > 0
+          ? `<div class="inspectorRow"><span class="inspectorLabel">${escapeHtml(msg("bandArtifacts"))} (${waveArtifacts.length})</span><div class="inspectorArtifacts">${waveArtifacts
+              .map((a) => {
+                const updated =
+                  snap.lastSignOffRewindAtMs !== undefined &&
+                  a.mtimeMs !== undefined &&
+                  a.mtimeMs > snap.lastSignOffRewindAtMs;
+                const updatedTag = updated
+                  ? `<span class="badge badgeActive" data-updated-since-signoff="true">${escapeHtml(msg("updatedSinceSignOff"))}</span>`
+                  : "";
+                return `<button type="button" class="artifactButton" data-action="open-artifact" data-path="${escapeHtml(a.path)}"${a.exists ? "" : " disabled"}><div class="artifactTop"><span class="artifactLabel">${escapeHtml(a.label)}</span>${a.exists ? "" : `<span class="sectionMeta">${escapeHtml(msg("unavailable"))}</span>`}<span class="artifactTags">${updatedTag}<span class="kindTag">${escapeHtml(a.kind)}</span></span></div><code class="artifactPath" title="${escapeHtml(a.path)}">${escapeHtml(a.path)}</code></button>`;
+              })
+              .join("")}</div></div>`
+          : "";
+      const attemptsBlock =
+        info.bandAttempts.length > 0
+          ? `<ul class="accordionList inspectorAttempts">${info.bandAttempts.slice(-6).map(renderWorkerRow).join("")}</ul>`
+          : `<p class="alertDetail">${escapeHtml(msg("noBandAttempts"))}</p>`;
 
       inspector = `<section class="inspectorCard" aria-labelledby="${prefix}-band-inspector-title"><div class="inspectorHeader"><div class="inspectorTitleGroup"><h4 id="${prefix}-band-inspector-title" class="inspectorTitle">${escapeHtml(msg("bandInspector", { band: band.band }))}</h4><span class="${badgeCls}">${glyphNode(statusGlyphFor(info.status))} ${escapeHtml(statusText)}</span><span class="sectionMeta">${escapeHtml(msg("bandWave", { wave: band.wave }))}</span></div><button type="button" class="iconButton compactIcon" data-action="clear-selection" aria-label="${escapeHtml(msg("clearSelection"))}">${glyphNode("✕")}</button></div>${skipLine}${nodesLine}${artifactsLine}${attemptsBlock}</section>`;
     }
@@ -238,7 +252,10 @@ function computeUnitDagLayout(units: readonly UiHandoffUnit[]): {
   return { positions, width, height, nodeW, nodeH };
 }
 
-function computeCriticalPath(units: readonly UiHandoffUnit[]): { readonly nodes: ReadonlySet<string>; readonly edges: ReadonlySet<string> } {
+function computeCriticalPath(units: readonly UiHandoffUnit[]): {
+  readonly nodes: ReadonlySet<string>;
+  readonly edges: ReadonlySet<string>;
+} {
   const byId = new Map(units.map((u) => [u.id, u]));
   const memo = new Map<string, { readonly len: number; readonly prev?: string }>();
   const visiting = new Set<string>();
@@ -319,7 +336,8 @@ export function renderUnitDependencyGraph(
       const y1 = source.y + layout.nodeH / 2;
       const x2 = target.x;
       const y2 = target.y + layout.nodeH / 2;
-      const isActiveEdge = selectedUnitId !== undefined && (target.unit.id === selectedUnitId || source.unit.id === selectedUnitId);
+      const isActiveEdge =
+        selectedUnitId !== undefined && (target.unit.id === selectedUnitId || source.unit.id === selectedUnitId);
       const isCritical = critical.edges.has(`${source.unit.id}->${target.unit.id}`);
       const cls = isActiveEdge
         ? "dagEdge dagEdgeActive"
@@ -332,14 +350,17 @@ export function renderUnitDependencyGraph(
       let d: string;
       if (target.col - source.col > 1) {
         const laneY = Math.max(4, Math.min(source.y, target.y) - 8 - (skipGutter++ % 3) * 6);
-        d = roundedOrthogonalPath([
-          { x: x1, y: y1 },
-          { x: x1 + 14, y: y1 },
-          { x: x1 + 14, y: laneY },
-          { x: x2 - 14, y: laneY },
-          { x: x2 - 14, y: y2 },
-          { x: x2 - 4, y: y2 },
-        ], 6);
+        d = roundedOrthogonalPath(
+          [
+            { x: x1, y: y1 },
+            { x: x1 + 14, y: y1 },
+            { x: x1 + 14, y: laneY },
+            { x: x2 - 14, y: laneY },
+            { x: x2 - 14, y: y2 },
+            { x: x2 - 4, y: y2 },
+          ],
+          6
+        );
       } else {
         const cpx = Math.round((x1 + x2) / 2);
         d = `M ${round1(x1)} ${round1(y1)} C ${cpx} ${round1(y1)}, ${cpx} ${round1(y2)}, ${round1(x2 - 4)} ${round1(y2)}`;
@@ -364,7 +385,9 @@ export function renderUnitDependencyGraph(
       const gy1 = Math.min(...members.map((m) => m.y)) - 6;
       const gx2 = Math.max(...members.map((m) => m.x + layout.nodeW)) + 6;
       const gy2 = Math.max(...members.map((m) => m.y + layout.nodeH)) + 6;
-      groupBoxes.push(`<rect class="dagGroupBox" x="${gx1}" y="${gy1}" width="${gx2 - gx1}" height="${gy2 - gy1}" rx="8" /><text class="dagGroupLabel" x="${gx1 + 6}" y="${gy1 + 10}">G${grp}</text>`);
+      groupBoxes.push(
+        `<rect class="dagGroupBox" x="${gx1}" y="${gy1}" width="${gx2 - gx1}" height="${gy2 - gy1}" rx="8" /><text class="dagGroupLabel" x="${gx1 + 6}" y="${gy1 + 10}">G${grp}</text>`
+      );
     }
   }
 
@@ -379,9 +402,13 @@ export function renderUnitDependencyGraph(
       const isCritical = !selectedUnitId && critical.nodes.has(u.id);
       const explicitOutcome = snap.unitStatuses?.[u.id] ?? (isActiveUnit ? snap.unitOutcome : undefined);
       const status =
-        explicitOutcome === "Committed" ? "done"
-        : explicitOutcome === "Skipped" ? "skipped"
-        : explicitOutcome === "Active" ? "running" : null;
+        explicitOutcome === "Committed"
+          ? "done"
+          : explicitOutcome === "Skipped"
+            ? "skipped"
+            : explicitOutcome === "Active"
+              ? "running"
+              : null;
       const cls = [
         "dagNode",
         status ? `graphNode-${status}` : "",
@@ -391,22 +418,26 @@ export function renderUnitDependencyGraph(
       ]
         .filter(Boolean)
         .join(" ");
-      const meta = isActiveUnit && snap.requiredGates.length > 0
-        ? `${snap.passedGates.length}/${snap.requiredGates.length}`
-        : status === "done"
-          ? msg("statusDone")
-          : status === "skipped"
-            ? msg("statusSkipped")
-            : u.requiredGates.length > 0
-              ? msg("gateCount", { count: u.requiredGates.length })
-              : u.waveGroup !== undefined
-                ? `G${u.waveGroup}`
-                : "";
+      const meta =
+        isActiveUnit && snap.requiredGates.length > 0
+          ? `${snap.passedGates.length}/${snap.requiredGates.length}`
+          : status === "done"
+            ? msg("statusDone")
+            : status === "skipped"
+              ? msg("statusSkipped")
+              : u.requiredGates.length > 0
+                ? msg("gateCount", { count: u.requiredGates.length })
+                : u.waveGroup !== undefined
+                  ? `G${u.waveGroup}`
+                  : "";
       return `<button type="button" class="${cls}" style="left:${pos.x}px;top:${pos.y}px;width:${layout.nodeW}px;height:${layout.nodeH}px" data-action="select-unit" data-unit="${escapeHtml(u.id)}" aria-pressed="${isSelected ? "true" : "false"}"><span class="graphNodeTop">${status ? glyphNode(statusGlyphFor(status)) : ""}<span class="graphNodeName">${escapeHtml(u.id)}</span></span>${meta ? `<span class="graphNodeMeta">${escapeHtml(meta)}</span>` : ""}</button>`;
     })
     .join("");
 
-  const criticalBadge = critical.nodes.size > 1 ? `<span class="sectionMeta">${escapeHtml(msg("criticalPathCount", { count: critical.nodes.size }))}</span>` : "";
+  const criticalBadge =
+    critical.nodes.size > 1
+      ? `<span class="sectionMeta">${escapeHtml(msg("criticalPathCount", { count: critical.nodes.size }))}</span>`
+      : "";
   const html = `<section class="graphCard graphSpanFull" aria-labelledby="${prefix}-unit-graph-title"><div class="graphHeader"><h3 id="${prefix}-unit-graph-title" class="graphTitle">${escapeHtml(msg("unitGraph"))}</h3><span class="sectionMeta">${escapeHtml(`${snap.handoffUnits.length}`)}${criticalBadge ? ` · ${criticalBadge}` : ""}</span></div><p class="graphHint">${escapeHtml(msg("graphHint"))}</p><div class="graphScroll" data-scroll-key="unit-graph"><div class="dagCanvas" role="group" aria-label="${escapeHtml(msg("implementationUnits"))}" style="width:${layout.width}px;height:${layout.height}px">${svgOverlay}${nodeButtons}</div></div></section>`;
   return { html, downstreamIds };
 }

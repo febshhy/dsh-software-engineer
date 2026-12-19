@@ -60,7 +60,7 @@ interface BrowserContext {
         locale: string;
         label: () => string;
       },
-      component: (props: { sessionId: string }) => unknown,
+      component: (props: { sessionId: string }) => unknown
     ): () => void;
   };
 }
@@ -83,12 +83,15 @@ function createBrowserRpc(): ClientRpcLike & { dispose: () => void } {
   const load = async (sessionId: string, signal: AbortSignal = lifetime.signal): Promise<unknown> => {
     const signals = [signal, lifetime.signal, AbortSignal.timeout(10000)];
     const response = await fetch(`/api/software-engineer/snapshot?sessionId=${encodeURIComponent(sessionId)}`, {
-      credentials: "same-origin", signal: AbortSignal.any(signals),
+      credentials: "same-origin",
+      signal: AbortSignal.any(signals),
     });
     if (!response.ok) {
-      const error: HttpStatusError = new Error(response.status === 404
-        ? "The workflow endpoint is not available. Enable the Software Engineer host plugin in Plugins, then use Retry."
-        : `Workflow connection failed (${response.status}). Use Retry to reconnect.`);
+      const error: HttpStatusError = new Error(
+        response.status === 404
+          ? "The workflow endpoint is not available. Enable the Software Engineer host plugin in Plugins, then use Retry."
+          : `Workflow connection failed (${response.status}). Use Retry to reconnect.`
+      );
       error.status = response.status;
       throw error;
     }
@@ -131,7 +134,9 @@ function createBrowserRpc(): ClientRpcLike & { dispose: () => void } {
       const schedule = (raw: unknown): void => {
         if (abort.signal.aborted || lifetime.signal.aborted) return;
         clearTimeout(timer);
-        timer = setTimeout(() => { void tick(); }, nextDelay(raw));
+        timer = setTimeout(() => {
+          void tick();
+        }, nextDelay(raw));
       };
       afterSnapshot = schedule;
       if (!fetching) void tick();
@@ -145,7 +150,10 @@ function createBrowserRpc(): ClientRpcLike & { dispose: () => void } {
 }
 
 function datasetKey(el: HTMLElement): string {
-  return Object.keys(el.dataset).sort().map((k) => `${k}=${el.dataset[k] ?? ""}`).join("&");
+  return Object.keys(el.dataset)
+    .sort()
+    .map((k) => `${k}=${el.dataset[k] ?? ""}`)
+    .join("&");
 }
 
 // Files is local to this session. Only capture user folds outside search;
@@ -193,7 +201,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
     copyFailed: "复制失败。请选中示例文本并手动复制。",
     openFailed: "无法在侧栏查看器中打开此文件。",
   } as const;
-  ctx.effect(() => ctx.locale.register("softwareEngineer", { en: { ...en, ...VIEW_MESSAGES.en }, zh: { ...zh, ...VIEW_MESSAGES.zh } }));
+  ctx.effect(() =>
+    ctx.locale.register("softwareEngineer", { en: { ...en, ...VIEW_MESSAGES.en }, zh: { ...zh, ...VIEW_MESSAGES.zh } })
+  );
   const translate = ctx.locale.bind("softwareEngineer");
   const t = (key: string, fallback: string): string => translate(key) || fallback;
   function WorkflowView({ sessionId }: { sessionId: string }): unknown {
@@ -220,24 +230,35 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       let focusFrame: number | undefined;
       lastHtmlRef.current = "";
       const rpc = createBrowserRpc();
-      const c = createUiController(sessionId, {
-        rpc,
-        sidebarRight: {
-          openResource: (address: string) => {
-            try { ctx.sidebarRight.openResource(address); }
-            catch { if (alive) c.dispatch({ tag: "OpenResourceFailed", noticeId: `open-err-${performance.now()}` }); }
+      const c = createUiController(
+        sessionId,
+        {
+          rpc,
+          sidebarRight: {
+            openResource: (address: string) => {
+              try {
+                ctx.sidebarRight.openResource(address);
+              } catch {
+                if (alive) c.dispatch({ tag: "OpenResourceFailed", noticeId: `open-err-${performance.now()}` });
+              }
+            },
+          },
+          copyText: (text: string) => navigator.clipboard.writeText(text),
+          focusTarget: (target) => {
+            if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+            focusFrame = requestAnimationFrame(() => {
+              if (alive && root.current?.getClientRects().length) {
+                root.current.querySelector<HTMLElement>(`[data-focus-target="${target}"]`)?.focus();
+              }
+            });
           },
         },
-        copyText: (text: string) => navigator.clipboard.writeText(text),
-        focusTarget: (target) => {
-          if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
-          focusFrame = requestAnimationFrame(() => {
-            if (alive && root.current?.getClientRects().length) {
-              root.current.querySelector<HTMLElement>(`[data-focus-target="${target}"]`)?.focus();
-            }
-          });
-        },
-      }, { copyNoticeDurationMs: 5000, ...config, initialVisibility: document.hidden ? "Hidden-Preserved" : "Foreground" });
+        {
+          copyNoticeDurationMs: 5000,
+          ...config,
+          initialVisibility: document.hidden ? "Hidden-Preserved" : "Foreground",
+        }
+      );
       setController(c);
       const initialHtml = renderOperatorPanelHtml({ ...c.getViewModel(), copyAnnouncement: null }, t, instanceId);
       lastHtmlRef.current = initialHtml;
@@ -268,27 +289,43 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
             }
           }
           const expanded = new Map<string, boolean>();
-          for (const summary of container.querySelectorAll<HTMLElement>("details:not([data-wave-group]) > summary[data-focus-key]")) {
+          for (const summary of container.querySelectorAll<HTMLElement>(
+            "details:not([data-wave-group]) > summary[data-focus-key]"
+          )) {
             expanded.set(datasetKey(summary), summary.parentElement!.hasAttribute("open"));
           }
-          tabPositions.current.set(visibleTab, { expanded, top: container.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.scrollTop ?? 0, graphs, zooms });
+          tabPositions.current.set(visibleTab, {
+            expanded,
+            top: container.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.scrollTop ?? 0,
+            graphs,
+            zooms,
+          });
         }
         const active = document.activeElement;
         const input = container?.querySelector<HTMLInputElement>("input[data-file-filter]");
         if (input && container) captureFiles(container, files.current, input);
-        focusIdentity.current = container && active instanceof HTMLElement && container.contains(active)
-          ? active.matches("[role=tabpanel]") ? "main" : datasetKey(active) : null;
+        focusIdentity.current =
+          container && active instanceof HTMLElement && container.contains(active)
+            ? active.matches("[role=tabpanel]")
+              ? "main"
+              : datasetKey(active)
+            : null;
         setHtml(nextHtml);
       };
       const off = c.subscribeViewModel(render);
       const offLocale = ctx.locale.subscribe(() => render(c.getViewModel()));
-      const syncVisibility = (): void => { c.dispatch({ tag: "PanelVisibilityChanged", visibility: document.hidden ? "Hidden-Preserved" : "Foreground" }); };
+      const syncVisibility = (): void => {
+        c.dispatch({ tag: "PanelVisibilityChanged", visibility: document.hidden ? "Hidden-Preserved" : "Foreground" });
+      };
       document.addEventListener("visibilitychange", syncVisibility);
       return () => {
         alive = false;
         document.removeEventListener("visibilitychange", syncVisibility);
         if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
-        offLocale(); off(); c.dispose(); rpc.dispose();
+        offLocale();
+        off();
+        c.dispose();
+        rpc.dispose();
       };
     }, [sessionId]);
     React.useEffect(() => {
@@ -303,7 +340,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
     React.useEffect(() => {
       if (!controller || typeof window === "undefined" || typeof window.matchMedia !== "function") return;
       const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-      const sync = (): void => { controller.dispatch({ tag: "ReducedMotionChanged", reducedMotion: mq.matches }); };
+      const sync = (): void => {
+        controller.dispatch({ tag: "ReducedMotionChanged", reducedMotion: mq.matches });
+      };
       sync();
       const lifetime = new AbortController();
       mq.addEventListener?.("change", sync, { signal: lifetime.signal });
@@ -315,15 +354,21 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       const lifetime = new AbortController();
       if (dialog) {
         dialog.showModal();
-        dialog.addEventListener("cancel", (event) => {
-          event.preventDefault();
-          controller?.handleAction("close-guide");
-        }, { signal: lifetime.signal });
+        dialog.addEventListener(
+          "cancel",
+          (event) => {
+            event.preventDefault();
+            controller?.handleAction("close-guide");
+          },
+          { signal: lifetime.signal }
+        );
       }
       const selectedTab = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.dataset.phase;
       const position = selectedTab !== undefined ? tabPositions.current.get(selectedTab) : undefined;
       if (container && position) {
-        for (const summary of container.querySelectorAll<HTMLElement>("details:not([data-wave-group]) > summary[data-focus-key]")) {
+        for (const summary of container.querySelectorAll<HTMLElement>(
+          "details:not([data-wave-group]) > summary[data-focus-key]"
+        )) {
           const open = position.expanded.get(datasetKey(summary));
           if (open !== undefined) summary.parentElement!.toggleAttribute("open", open);
         }
@@ -345,8 +390,13 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       } else if (focusIdentity.current === "main") {
         container?.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.focus({ preventScroll: true });
       } else if (focusIdentity.current && container) {
-        [...container.querySelectorAll<HTMLElement>("[data-action],[data-focus-key],[data-focus-target],input[data-file-filter]")]
-          .find((item) => datasetKey(item) === focusIdentity.current)?.focus({ preventScroll: true });
+        [
+          ...container.querySelectorAll<HTMLElement>(
+            "[data-action],[data-focus-key],[data-focus-target],input[data-file-filter]"
+          ),
+        ]
+          .find((item) => datasetKey(item) === focusIdentity.current)
+          ?.focus({ preventScroll: true });
       }
       focusIdentity.current = null;
       const body = container?.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])");
@@ -370,7 +420,10 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
           }
         }
       }
-      return () => { lifetime.abort(); if (dialog?.open) dialog.close(); };
+      return () => {
+        lifetime.abort();
+        if (dialog?.open) dialog.close();
+      };
     }, [html, controller]);
     React.useLayoutEffect(() => {
       const status = root.current?.querySelector<HTMLElement>("[data-copy-feedback]");
@@ -381,102 +434,127 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       captureFiles(event.currentTarget, files.current, event.target);
       filterFiles(event.currentTarget, files.current);
     };
-function clearSvgFocus(svg: Element): void {
-  svg.classList.remove("graphHasFocus");
-  delete (svg as HTMLElement).dataset.focusedTarget;
-  for (const el of svg.querySelectorAll(".graphFocused")) el.classList.remove("graphFocused");
-  const block = svg.closest(".protocolBlock");
-  if (block) for (const el of block.querySelectorAll(".protocolCrossFocused")) el.classList.remove("protocolCrossFocused");
-}
+    function clearSvgFocus(svg: Element): void {
+      svg.classList.remove("graphHasFocus");
+      delete (svg as HTMLElement).dataset.focusedTarget;
+      for (const el of svg.querySelectorAll(".graphFocused")) el.classList.remove("graphFocused");
+      const block = svg.closest(".protocolBlock");
+      if (block)
+        for (const el of block.querySelectorAll(".protocolCrossFocused")) el.classList.remove("protocolCrossFocused");
+    }
 
-function handleSvgGraphInteraction(target: Element): boolean {
-  const svg = target.closest<SVGSVGElement>("svg[data-interactive-graph]");
-  if (!svg) return false;
-  const node = target.closest<SVGGElement>("[data-graph-node]");
-  const edge = target.closest<SVGElement>("[data-graph-edge]");
-  if (!node && !edge) {
-    clearSvgFocus(svg);
-    return true;
-  }
-  const key = node ? `n:${node.dataset.graphNode}` : `e:${edge!.dataset.edgeFrom}->${edge!.dataset.edgeTo}`;
-  if (svg.dataset.focusedTarget === key) {
-    clearSvgFocus(svg);
-    return true;
-  }
-  clearSvgFocus(svg);
-  svg.classList.add("graphHasFocus");
-  svg.dataset.focusedTarget = key;
-  const activeNodes = new Set<string>();
-  const markEdge = (e: Element): void => {
-    e.classList.add("graphFocused");
-    if (e.tagName.toLowerCase() === "path" && e.parentElement) e.parentElement.classList.add("graphFocused");
-  };
-  if (node && node.dataset.graphNode !== undefined) {
-    const id = node.dataset.graphNode;
-    activeNodes.add(id);
-    for (const e of svg.querySelectorAll<SVGElement>("[data-graph-edge],[data-graph-edge-label]")) {
-      if (e.dataset.edgeFrom === id || e.dataset.edgeTo === id) {
-        markEdge(e);
-        if (e.dataset.edgeFrom) activeNodes.add(e.dataset.edgeFrom);
-        if (e.dataset.edgeTo) activeNodes.add(e.dataset.edgeTo);
+    function handleSvgGraphInteraction(target: Element): boolean {
+      const svg = target.closest<SVGSVGElement>("svg[data-interactive-graph]");
+      if (!svg) return false;
+      const node = target.closest<SVGGElement>("[data-graph-node]");
+      const edge = target.closest<SVGElement>("[data-graph-edge]");
+      if (!node && !edge) {
+        clearSvgFocus(svg);
+        return true;
       }
-    }
-    const sym = node.dataset.protocolSymbol;
-    const block = sym ? svg.closest(".protocolBlock") : null;
-    if (sym && block) {
-      for (const peer of block.querySelectorAll<Element>("[data-protocol-symbol]")) {
-        if ((peer as HTMLElement).dataset.protocolSymbol === sym) peer.classList.add("protocolCrossFocused");
+      const key = node ? `n:${node.dataset.graphNode}` : `e:${edge!.dataset.edgeFrom}->${edge!.dataset.edgeTo}`;
+      if (svg.dataset.focusedTarget === key) {
+        clearSvgFocus(svg);
+        return true;
       }
+      clearSvgFocus(svg);
+      svg.classList.add("graphHasFocus");
+      svg.dataset.focusedTarget = key;
+      const activeNodes = new Set<string>();
+      const markEdge = (e: Element): void => {
+        e.classList.add("graphFocused");
+        if (e.tagName.toLowerCase() === "path" && e.parentElement) e.parentElement.classList.add("graphFocused");
+      };
+      if (node && node.dataset.graphNode !== undefined) {
+        const id = node.dataset.graphNode;
+        activeNodes.add(id);
+        for (const e of svg.querySelectorAll<SVGElement>("[data-graph-edge],[data-graph-edge-label]")) {
+          if (e.dataset.edgeFrom === id || e.dataset.edgeTo === id) {
+            markEdge(e);
+            if (e.dataset.edgeFrom) activeNodes.add(e.dataset.edgeFrom);
+            if (e.dataset.edgeTo) activeNodes.add(e.dataset.edgeTo);
+          }
+        }
+        const sym = node.dataset.protocolSymbol;
+        const block = sym ? svg.closest(".protocolBlock") : null;
+        if (sym && block) {
+          for (const peer of block.querySelectorAll<Element>("[data-protocol-symbol]")) {
+            if ((peer as HTMLElement).dataset.protocolSymbol === sym) peer.classList.add("protocolCrossFocused");
+          }
+        }
+      } else if (edge) {
+        const from = edge.dataset.edgeFrom ?? "";
+        const to = edge.dataset.edgeTo ?? "";
+        if (from) activeNodes.add(from);
+        if (to) activeNodes.add(to);
+        for (const e of svg.querySelectorAll<SVGElement>("[data-graph-edge],[data-graph-edge-label]")) {
+          if (e.dataset.edgeFrom === from && e.dataset.edgeTo === to) markEdge(e);
+        }
+      }
+      for (const n of svg.querySelectorAll<SVGGElement>("[data-graph-node]")) {
+        if (n.dataset.graphNode && activeNodes.has(n.dataset.graphNode)) n.classList.add("graphFocused");
+      }
+      return true;
     }
-  } else if (edge) {
-    const from = edge.dataset.edgeFrom ?? "";
-    const to = edge.dataset.edgeTo ?? "";
-    if (from) activeNodes.add(from);
-    if (to) activeNodes.add(to);
-    for (const e of svg.querySelectorAll<SVGElement>("[data-graph-edge],[data-graph-edge-label]")) {
-      if (e.dataset.edgeFrom === from && e.dataset.edgeTo === to) markEdge(e);
-    }
-  }
-  for (const n of svg.querySelectorAll<SVGGElement>("[data-graph-node]")) {
-    if (n.dataset.graphNode && activeNodes.has(n.dataset.graphNode)) n.classList.add("graphFocused");
-  }
-  return true;
-}
 
-function handleDiagramToolbarAction(btn: HTMLElement): boolean {
-  const action = btn.dataset.diagramAction;
-  if (!action) return false;
-  const frame = btn.closest<HTMLElement>("[data-diagram-frame]");
-  const wrap = frame?.querySelector<HTMLElement>(".protocolSvgWrap");
-  const svg = wrap?.querySelector<SVGSVGElement>("svg");
-  if (!frame || !wrap || !svg) return false;
-  const applyZoom = (z: number) => {
-    const clamped = Math.max(0.4, Math.min(2.5, Math.round(z * 100) / 100));
-    frame.dataset.zoom = String(clamped);
-    const baseW = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
-    const baseH = Number(svg.getAttribute("height")) || svg.viewBox.baseVal.height || 200;
-    svg.style.width = `${Math.round(baseW * clamped)}px`;
-    svg.style.height = `${Math.round(baseH * clamped)}px`;
-  };
-  const current = Number(frame.dataset.zoom) || 1;
-  if (action === "zoom-in") applyZoom(current * 1.2);
-  else if (action === "zoom-out") applyZoom(current / 1.2);
-  else if (action === "zoom-fit") {
-    const baseW = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
-    const availW = Math.max(180, wrap.clientWidth - 20);
-    const fit = Math.min(1, availW / baseW);
-    applyZoom(Math.abs(current - fit) < 0.04 ? 1 : fit);
-  } else if (action === "expand") {
-    frame.classList.toggle("diagramFrameExpanded");
-  } else if (action === "copy-svg") {
-    void navigator.clipboard?.writeText(svg.outerHTML).then(() => {
-      const prev = btn.textContent;
-      btn.textContent = "✓";
-      setTimeout(() => { btn.textContent = prev; }, 1200);
-    }).catch(() => undefined);
-  }
-  return true;
-}
+    type DiagramToolbarAction = "zoom-in" | "zoom-out" | "zoom-fit" | "expand" | "copy-svg";
+    type DiagramToolbarCtx = {
+      readonly btn: HTMLElement;
+      readonly frame: HTMLElement;
+      readonly wrap: HTMLElement;
+      readonly svg: SVGSVGElement;
+      readonly current: number;
+      readonly applyZoom: (z: number) => void;
+    };
+    const diagramToolbarTraits: Readonly<Record<DiagramToolbarAction, (ctx: DiagramToolbarCtx) => void>> = {
+      "zoom-in": ({ current, applyZoom }) => applyZoom(current * 1.2),
+      "zoom-out": ({ current, applyZoom }) => applyZoom(current / 1.2),
+      "zoom-fit": ({ svg, wrap, current, applyZoom }) => {
+        const baseW = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
+        const availW = Math.max(180, wrap.clientWidth - 20);
+        const fit = Math.min(1, availW / baseW);
+        applyZoom(Math.abs(current - fit) < 0.04 ? 1 : fit);
+      },
+      expand: ({ frame }) => {
+        frame.classList.toggle("diagramFrameExpanded");
+      },
+      "copy-svg": ({ btn, svg }) => {
+        void navigator.clipboard
+          ?.writeText(svg.outerHTML)
+          .then(() => {
+            const prev = btn.textContent;
+            btn.textContent = "✓";
+            const timer = setTimeout(() => {
+              btn.textContent = prev;
+            }, 1200);
+            btn.dataset.copyTimer = String(timer);
+          })
+          .catch(() => undefined);
+      },
+    };
+
+    function handleDiagramToolbarAction(btn: HTMLElement): boolean {
+      const action = btn.dataset.diagramAction;
+      const trait =
+        action && Object.hasOwn(diagramToolbarTraits, action)
+          ? diagramToolbarTraits[action as DiagramToolbarAction]
+          : undefined;
+      if (!trait) return false;
+      const frame = btn.closest<HTMLElement>("[data-diagram-frame]");
+      const wrap = frame?.querySelector<HTMLElement>(".protocolSvgWrap");
+      const svg = wrap?.querySelector<SVGSVGElement>("svg");
+      if (!frame || !wrap || !svg) return false;
+      const applyZoom = (z: number) => {
+        const clamped = Math.max(0.4, Math.min(2.5, Math.round(z * 100) / 100));
+        frame.dataset.zoom = String(clamped);
+        const baseW = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
+        const baseH = Number(svg.getAttribute("height")) || svg.viewBox.baseVal.height || 200;
+        svg.style.width = `${Math.round(baseW * clamped)}px`;
+        svg.style.height = `${Math.round(baseH * clamped)}px`;
+      };
+      trait({ btn, frame, wrap, svg, current: Number(frame.dataset.zoom) || 1, applyZoom });
+      return true;
+    }
 
     const click = (event: { target: EventTarget | null }): void => {
       if (!(event.target instanceof Element)) return;
@@ -522,8 +600,14 @@ function handleDiagramToolbarAction(btn: HTMLElement): boolean {
         const currentTab = event.target.closest<HTMLElement>('[role="tab"]');
         const start = currentTab ? tabs.indexOf(currentTab) : -1;
         const ordered = [...tabs.slice(start + 1), ...tabs.slice(0, start + 1)];
-        const match = ordered.find((item) => (item.textContent ?? "").toLowerCase().startsWith(event.key.toLowerCase()));
-        if (match) { event.preventDefault(); controller.handleAction("select-tab", match.dataset); return; }
+        const match = ordered.find((item) =>
+          (item.textContent ?? "").toLowerCase().startsWith(event.key.toLowerCase())
+        );
+        if (match) {
+          event.preventDefault();
+          controller.handleAction("select-phase", match.dataset);
+          return;
+        }
       }
       if ((event.key === "Enter" || event.key === " ") && event.target.closest("[data-graph-node]")) {
         event.preventDefault();
@@ -532,34 +616,88 @@ function handleDiagramToolbarAction(btn: HTMLElement): boolean {
       }
       if (event.key === "Escape" && root.current) {
         const expanded = root.current.querySelector<HTMLElement>(".diagramFrameExpanded");
-        if (expanded) { event.preventDefault(); expanded.classList.remove("diagramFrameExpanded"); return; }
+        if (expanded) {
+          event.preventDefault();
+          expanded.classList.remove("diagramFrameExpanded");
+          return;
+        }
         const focusedSvg = root.current.querySelector<SVGSVGElement>("svg.graphHasFocus");
-        if (focusedSvg) { event.preventDefault(); clearSvgFocus(focusedSvg); return; }
+        if (focusedSvg) {
+          event.preventDefault();
+          clearSvgFocus(focusedSvg);
+          return;
+        }
       }
       const rovingGroup = event.target.closest<HTMLElement>(".gateMatrix, .diagramControls");
-      if (rovingGroup && (event.key === "ArrowRight" || event.key === "ArrowLeft" || event.key === "Home" || event.key === "End")) {
+      if (
+        rovingGroup &&
+        (event.key === "ArrowRight" || event.key === "ArrowLeft" || event.key === "Home" || event.key === "End")
+      ) {
         const items = [...rovingGroup.querySelectorAll<HTMLElement>("button:not([disabled])")];
         const idx = items.indexOf(event.target as HTMLElement);
         if (idx >= 0 && items.length > 1) {
           event.preventDefault();
-          const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
-            : (idx + (event.key === "ArrowRight" ? 1 : items.length - 1)) % items.length;
+          const next =
+            event.key === "Home"
+              ? 0
+              : event.key === "End"
+                ? items.length - 1
+                : (idx + (event.key === "ArrowRight" ? 1 : items.length - 1)) % items.length;
           items[next]?.focus();
           return;
         }
       }
-      const isGlobalShortcut = event.key === "Escape" || event.key === "?" || event.key === "1" || event.key === "2" || event.key === "3" || event.key === "f" || event.key === "F";
+      const isGlobalShortcut =
+        event.key === "Escape" ||
+        event.key === "?" ||
+        event.key === "1" ||
+        event.key === "2" ||
+        event.key === "3" ||
+        event.key === "f" ||
+        event.key === "F";
       if (!isGlobalShortcut && !event.target.closest('[role="tablist"]')) return;
       if (controller.handleKeyDown(event.key)) event.preventDefault();
     };
-    return h("div", { "data-se-workflow": true, style: { height: "100%", minHeight: 0, position: "relative", display: "flex", flexDirection: "column" } },
+    return h(
+      "div",
+      {
+        "data-se-workflow": true,
+        style: { height: "100%", minHeight: 0, position: "relative", display: "flex", flexDirection: "column" },
+      },
       h("style", null, PANEL_CSS),
-      h("div", { ref: root, style: { flex: "1 1 auto", minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column" }, onClick: click, onKeyDown: keyDown, onInput,
-        dangerouslySetInnerHTML: markup }),
-      h("div", { className: "se-feedback", "data-visible": feedback ? "true" : "false", role: "status", "aria-live": "polite", "aria-atomic": true }, feedback ? h("span", { key: feedback.id }, feedback.text) : null));
+      h("div", {
+        ref: root,
+        style: { flex: "1 1 auto", minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column" },
+        onClick: click,
+        onKeyDown: keyDown,
+        onInput,
+        dangerouslySetInnerHTML: markup,
+      }),
+      h(
+        "div",
+        {
+          className: "se-feedback",
+          "data-visible": feedback ? "true" : "false",
+          role: "status",
+          "aria-live": "polite",
+          "aria-atomic": true,
+        },
+        feedback ? h("span", { key: feedback.id }, feedback.text) : null
+      )
+    );
   }
-  ctx.effect(() => ctx.slots.inject("conversation.view", () => ctx.slots.register({
-    name: "conversation.view", id: "software-engineer-workflow", order: 20, locale: "softwareEngineer",
-    label: () => t("workflow", "Workflow"),
-  }, WorkflowView)));
+  ctx.effect(() =>
+    ctx.slots.inject("conversation.view", () =>
+      ctx.slots.register(
+        {
+          name: "conversation.view",
+          id: "software-engineer-workflow",
+          order: 20,
+          locale: "softwareEngineer",
+          label: () => t("workflow", "Workflow"),
+        },
+        WorkflowView
+      )
+    )
+  );
 }

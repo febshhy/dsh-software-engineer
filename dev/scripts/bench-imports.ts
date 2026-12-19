@@ -6,8 +6,11 @@ import path from "node:path";
 import { verifyCoreImportBoundary } from "../../packages/dsh-software-engineer/src/host.trace.js";
 
 const source = "packages/dsh-software-engineer/src";
-const files = fs.readdirSync(source).filter(name => /^core\..*\.ts$/.test(name)).sort()
-  .map(name => ({ name, text: fs.readFileSync(path.join(source, name), "utf8") }));
+const files = fs
+  .readdirSync(source)
+  .filter((name) => /^core\..*\.ts$/.test(name))
+  .sort()
+  .map((name) => ({ name, text: fs.readFileSync(path.join(source, name), "utf8") }));
 assert.ok(files.length > 0);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bench-imports-"));
 const results = { changed: [] as number[], unchanged: [] as number[], oneEdit: [] as number[] };

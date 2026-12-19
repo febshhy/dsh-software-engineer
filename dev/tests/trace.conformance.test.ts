@@ -3,9 +3,25 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { diffTrace, parseTrace, renderTrace, type Trace, type TraceFlag, type TraceNode, type TraceStep } from "../../packages/dsh-software-engineer/src/core.trace.js";
-import { lexProtocolSourceLine, parseProtocolAst, parseProtocolLine } from "../../packages/dsh-software-engineer/src/core.protocol.js";
-import { resetObservedTraces, verifyCoreImportBoundary, verifyObservedTraces } from "../../packages/dsh-software-engineer/src/host.trace.js";
+import {
+  diffTrace,
+  parseTrace,
+  renderTrace,
+  type Trace,
+  type TraceFlag,
+  type TraceNode,
+  type TraceStep,
+} from "../../packages/dsh-software-engineer/src/core.trace.js";
+import {
+  lexProtocolSourceLine,
+  parseProtocolAst,
+  parseProtocolLine,
+} from "../../packages/dsh-software-engineer/src/core.protocol.js";
+import {
+  resetObservedTraces,
+  verifyCoreImportBoundary,
+  verifyObservedTraces,
+} from "../../packages/dsh-software-engineer/src/host.trace.js";
 import { parseHandoffBytes } from "../../packages/dsh-software-engineer/src/store.handoff.js";
 import { makeHandoffBytes } from "./workflow.fixtures.js";
 
@@ -120,11 +136,16 @@ test("Conformance TRACE-6: malformed traces are rejected with a line number", ()
 test("Conformance TRACE-7: size and depth bounds", () => {
   assert.equal(parseTrace(`[A.B] In: ${"x".repeat(17 * 1024)}`).ok, false);
   assert.equal(parseTrace(Array.from({ length: 300 }, () => "[A.B] In: X").join("\n")).ok, false);
-  const deep = Array.from({ length: 40 }, (_, i) => (i === 0 ? "[A.B] In: X" : `${" ".repeat(i * 2)}→ S${i} -> S${i + 1}`)).join("\n");
+  const deep = Array.from({ length: 40 }, (_, i) =>
+    i === 0 ? "[A.B] In: X" : `${" ".repeat(i * 2)}→ S${i} -> S${i + 1}`
+  ).join("\n");
   assert.equal(parseTrace(deep).ok, false);
   const atLimit = "[A.B] In: X" + " -> Fx: Y".repeat(30) + " -> S -> T";
   assert.ok(parseTrace(atLimit).ok, "one transition is one AST node");
-  for (const [suffix, line] of [[" -> Fx: Z", 1], ["\n  → Fx: Z", 2]] as const) {
+  for (const [suffix, line] of [
+    [" -> Fx: Z", 1],
+    ["\n  → Fx: Z", 2],
+  ] as const) {
     const overflow = parseTrace(atLimit + suffix);
     assert.ok(!overflow.ok);
     assert.equal(overflow.error.line, line);
@@ -154,25 +175,38 @@ function makePlan(protocolTraces: unknown): Uint8Array {
 }
 
 test("Conformance TRACE-8: handoff decodes protocolTraces (Traces | None) and rejects invalid", () => {
-  const validTraces = parseHandoffBytes(makePlan({
-    tag: "Traces",
-    flows: [{ id: "checkout-ok", trace: CHECKOUT_TESTS }],
-  }), 1);
+  const validTraces = parseHandoffBytes(
+    makePlan({
+      tag: "Traces",
+      flows: [{ id: "checkout-ok", trace: CHECKOUT_TESTS }],
+    }),
+    1
+  );
   assert.equal(validTraces.ok, true);
 
   const validNone = parseHandoffBytes(makePlan({ tag: "None", reason: "pure math helper" }), 1);
   assert.equal(validNone.ok, true);
 
   assert.equal(parseHandoffBytes(makePlan(undefined), 1).ok, false);
-  assert.equal(parseHandoffBytes(makePlan({
-    tag: "Traces",
-    flows: [{ id: "bad-live", trace: "[A.B] In: X -> paymentPort.live" }],
-  }), 1).ok, false);
+  assert.equal(
+    parseHandoffBytes(
+      makePlan({
+        tag: "Traces",
+        flows: [{ id: "bad-live", trace: "[A.B] In: X -> paymentPort.live" }],
+      }),
+      1
+    ).ok,
+    false
+  );
 
-  const missingConformanceObj = JSON.parse(Buffer.from(makePlan({
-    tag: "Traces",
-    flows: [{ id: "checkout-ok", trace: CHECKOUT_TESTS }],
-  })).toString("utf8")) as { units: Array<{ roleInputs: { tests: { writePaths: string[] } } }> };
+  const missingConformanceObj = JSON.parse(
+    Buffer.from(
+      makePlan({
+        tag: "Traces",
+        flows: [{ id: "checkout-ok", trace: CHECKOUT_TESTS }],
+      })
+    ).toString("utf8")
+  ) as { units: Array<{ roleInputs: { tests: { writePaths: string[] } } }> };
   missingConformanceObj.units[0]!.roleInputs.tests.writePaths = ["tests/checkout.smoke.test.ts"];
   const rejected = parseHandoffBytes(Buffer.from(JSON.stringify(missingConformanceObj), "utf8"), 1);
   assert.equal(rejected.ok, false);
@@ -197,7 +231,11 @@ test("Conformance TRACE-9: host verifyObservedTraces and resetObservedTraces are
     const matched = verifyObservedTraces(ws, traces);
     assert.equal(matched.ok, true);
 
-    fs.writeFileSync(path.join(dir, "checkout-ok.trace"), CHECKOUT_TESTS.replace("Draft -> AwaitingPayment", "Draft -> Paid"), "utf8");
+    fs.writeFileSync(
+      path.join(dir, "checkout-ok.trace"),
+      CHECKOUT_TESTS.replace("Draft -> AwaitingPayment", "Draft -> Paid"),
+      "utf8"
+    );
     const mismatched = verifyObservedTraces(ws, traces);
     assert.equal(mismatched.ok, false);
     if (!mismatched.ok) assert.match(mismatched.error, /^TRACE_MISMATCH:checkout-ok@0\/1\/0\/0/);
@@ -216,7 +254,7 @@ test("Conformance TRACE-10 (Property): generated valid Trace trees round-trip th
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed;
   };
-  const pick = <T,>(items: readonly T[]): T => items[next() % items.length]!;
+  const pick = <T>(items: readonly T[]): T => items[next() % items.length]!;
   const SUBSYSTEMS = ["Web", "Orders", "Inventory", "Billing", "Auth"] as const;
   const NODES = ["Checkout", "Order", "Stock", "Ledger", "Session"] as const;
   const STATES = ["Draft", "Ready", "Submitting", "Paid", "Done", "Failed"] as const;
@@ -237,15 +275,24 @@ test("Conformance TRACE-10 (Property): generated valid Trace trees round-trip th
       return { kind: "Query", node: addr, query: `Get${next() % 50}` };
     }
     switch (next() % 9) {
-      case 0: return { kind: "State", node: addr, state: pick(STATES) };
-      case 1: return { kind: "In", node: next() % 2 === 0 ? addr : null, input: `Evt${next() % 50}` };
-      case 2: return { kind: "Query", node: next() % 2 === 0 ? addr : null, query: `Q${next() % 50}` };
-      case 3: return { kind: "Transition", from: pick(STATES), to: pick(STATES) };
-      case 4: return { kind: "Err", reason: `Err${next() % 20}` };
-      case 5: return { kind: "Fx", key: next() % 2 === 0 ? `k${next() % 9}` : null, intent: `Do${next() % 50}` };
-      case 6: return { kind: "Port", port: `port${next() % 5}.fake` };
-      case 7: return { kind: "View", text: `Foreground(Panel${next() % 5})` };
-      default: return { kind: "Sub", text: `Sub${next() % 5}` };
+      case 0:
+        return { kind: "State", node: addr, state: pick(STATES) };
+      case 1:
+        return { kind: "In", node: next() % 2 === 0 ? addr : null, input: `Evt${next() % 50}` };
+      case 2:
+        return { kind: "Query", node: next() % 2 === 0 ? addr : null, query: `Q${next() % 50}` };
+      case 3:
+        return { kind: "Transition", from: pick(STATES), to: pick(STATES) };
+      case 4:
+        return { kind: "Err", reason: `Err${next() % 20}` };
+      case 5:
+        return { kind: "Fx", key: next() % 2 === 0 ? `k${next() % 9}` : null, intent: `Do${next() % 50}` };
+      case 6:
+        return { kind: "Port", port: `port${next() % 5}.fake` };
+      case 7:
+        return { kind: "View", text: `Foreground(Panel${next() % 5})` };
+      default:
+        return { kind: "Sub", text: `Sub${next() % 5}` };
     }
   };
 
@@ -274,7 +321,11 @@ test("Conformance TRACE-11: host verifyCoreImportBoundary enforces pure Core acr
   try {
     fs.mkdirSync(path.join(ws, "src"), { recursive: true });
     fs.writeFileSync(path.join(ws, "src/core.order.ts"), `export const x = 1;\n`, "utf8");
-    fs.writeFileSync(path.join(ws, "src/shell.order.ts"), `import fs from "node:fs";\nexport const read = fs.readFileSync;\n`, "utf8");
+    fs.writeFileSync(
+      path.join(ws, "src/shell.order.ts"),
+      `import fs from "node:fs";\nexport const read = fs.readFileSync;\n`,
+      "utf8"
+    );
     assert.equal(verifyCoreImportBoundary(ws, ["src/core.order.ts", "src/shell.order.ts"]).ok, true);
 
     fs.writeFileSync(path.join(ws, "src/core.order.ts"), `import fs from "node:fs";\nexport const f = fs;\n`, "utf8");
@@ -282,10 +333,15 @@ test("Conformance TRACE-11: host verifyCoreImportBoundary enforces pure Core acr
     assert.equal(tsBad.ok, false);
     if (!tsBad.ok) assert.match(tsBad.error, /^CORE_BOUNDARY_VIOLATION:src\/core\.order\.ts:node:fs$/);
 
-    fs.writeFileSync(path.join(ws, "src/core.order.ts"), `import { run } from "./shell.order.js";\nexport const r = run;\n`, "utf8");
+    fs.writeFileSync(
+      path.join(ws, "src/core.order.ts"),
+      `import { run } from "./shell.order.js";\nexport const r = run;\n`,
+      "utf8"
+    );
     const layerBad = verifyCoreImportBoundary(ws, ["src/core.order.ts"]);
     assert.equal(layerBad.ok, false);
-    if (!layerBad.ok) assert.match(layerBad.error, /^CORE_BOUNDARY_VIOLATION:src\/core\.order\.ts:\.\/shell\.order\.js$/);
+    if (!layerBad.ok)
+      assert.match(layerBad.error, /^CORE_BOUNDARY_VIOLATION:src\/core\.order\.ts:\.\/shell\.order\.js$/);
 
     fs.writeFileSync(path.join(ws, "src/core_order.rs"), `use std::fs::read_to_string;\n`, "utf8");
     assert.equal(verifyCoreImportBoundary(ws, ["src/core_order.rs"]).ok, false);
@@ -302,7 +358,10 @@ test("Conformance TRACE-12: shared protocol lexer, quote-aware line parser, and 
   assert.equal(toks[0]?.kind, "indent");
   assert.equal(toks[1]?.kind, "causal");
   const segs = toks.filter((t) => t.kind === "segment");
-  assert.deepEqual(segs.map((s) => s.value), ['In: Parse("a -> b")', "Ready", "Done"]);
+  assert.deepEqual(
+    segs.map((s) => s.value),
+    ['In: Parse("a -> b")', "Ready", "Done"]
+  );
   assert.equal(segs[0]?.span.line, 4);
 
   const strictLine = parseProtocolLine('[Orders.Core] In: Parse("a -> b") -> Ready -> Done', "strict", 1);
@@ -314,7 +373,10 @@ test("Conformance TRACE-12: shared protocol lexer, quote-aware line parser, and 
   const unterminated = parseProtocolLine('[Orders.Core] In: Parse("unterminated) -> Done', "strict", 1);
   assert.equal(unterminated.ok, false);
 
-  const ast = parseProtocolAst('[Orders.Order] In: Submit (Fact)\n  → Draft -> Paid\n  → Fx(charge): ChargeCard', "preview");
+  const ast = parseProtocolAst(
+    "[Orders.Order] In: Submit (Fact)\n  → Draft -> Paid\n  → Fx(charge): ChargeCard",
+    "preview"
+  );
   assert.equal(ast.roots.length, 1);
   const root = ast.roots[0]!;
   assert.equal(root.node, "Orders.Order");

@@ -54,6 +54,13 @@ const PROTOCOL_HEAD = /^(State|In|Query|View|Sub|Err|Fx)(?:\(([^()]*)\))?\s*:/;
 const PROTOCOL_PORT = /^[a-z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$/;
 
 /** Strip trailing annotations, separating known protocol flags from freeform annotations. */
+const PROTOCOL_FLAG_TRAITS: Readonly<Record<string, ProtocolFlag>> = {
+  Fact: "fact",
+  duplicate: "duplicate",
+  "S unchanged": "unchanged",
+  "Fx = []": "noFx",
+};
+
 function protocolAnnotations(label: string): { text: string; flags: ProtocolFlag[]; annotations: string[] } {
   const flags = new Set<ProtocolFlag>();
   const annotations: string[] = [];
@@ -67,10 +74,8 @@ function protocolAnnotations(label: string): { text: string; flags: ProtocolFlag
     for (const part of annotation.split(",")) {
       const token = part.trim().replace(/\s+/g, " ");
       if (!token) continue;
-      if (token === "Fact") flags.add("fact");
-      else if (token === "duplicate") flags.add("duplicate");
-      else if (token === "S unchanged") flags.add("unchanged");
-      else if (token === "Fx = []") flags.add("noFx");
+      const flag = Object.hasOwn(PROTOCOL_FLAG_TRAITS, token) ? PROTOCOL_FLAG_TRAITS[token] : undefined;
+      if (flag) flags.add(flag);
       else groupNotes.push(token);
     }
     if (groupNotes.length > 0) annotations.unshift(...groupNotes);
@@ -88,9 +93,27 @@ function protocolSegment(segment: string, mode: ProtocolSyntaxMode, span?: Proto
   const sp = span ? { span } : {};
   if (head && (head[1] === "Fx" || head[2] === undefined)) {
     const kind = head[1] as ProtocolKind;
-    return { kind, node, raw, flags, annotations, key: head[2]?.trim() ?? null, body: text.slice(head[0].length).trim(), ...sp };
+    return {
+      kind,
+      node,
+      raw,
+      flags,
+      annotations,
+      key: head[2]?.trim() ?? null,
+      body: text.slice(head[0].length).trim(),
+      ...sp,
+    };
   }
-  return { kind: PROTOCOL_PORT.test(text) ? "Port" : "Plain", node, raw, flags, annotations, key: null, body: text, ...sp };
+  return {
+    kind: PROTOCOL_PORT.test(text) ? "Port" : "Plain",
+    node,
+    raw,
+    flags,
+    annotations,
+    key: null,
+    body: text,
+    ...sp,
+  };
 }
 
 /** Lex a single protocol line into positioned tokens, respecting quotes and nested delimiters. */
@@ -99,7 +122,11 @@ export function lexProtocolSourceLine(line: string, lineNo = 1): readonly Protoc
   const indentLen = line.length - line.trimStart().length;
   let pos = indentLen;
   if (indentLen > 0) {
-    tokens.push({ kind: "indent", value: line.slice(0, indentLen), span: { line: lineNo, col: 1, endCol: indentLen + 1 } });
+    tokens.push({
+      kind: "indent",
+      value: line.slice(0, indentLen),
+      span: { line: lineNo, col: 1, endCol: indentLen + 1 },
+    });
   }
   if (line[pos] === "→") {
     tokens.push({ kind: "causal", value: "→", span: { line: lineNo, col: pos + 1, endCol: pos + 2 } });
@@ -113,11 +140,17 @@ export function lexProtocolSourceLine(line: string, lineNo = 1): readonly Protoc
     const ch = line[i];
     const end = i === line.length;
     if (!end && quote) {
-      if (ch === "\\" && i + 1 < line.length) { i += 1; continue; }
+      if (ch === "\\" && i + 1 < line.length) {
+        i += 1;
+        continue;
+      }
       if (ch === quote) quote = null;
       continue;
     }
-    if (!end && (ch === '"' || ch === "'")) { quote = ch; continue; }
+    if (!end && (ch === '"' || ch === "'")) {
+      quote = ch;
+      continue;
+    }
     if (!end && (ch === "(" || ch === "[")) delimiters.push(ch === "(" ? ")" : "]");
     else if (!end && (ch === ")" || ch === "]") && delimiters.at(-1) === ch) delimiters.pop();
     const isArrow = !end && delimiters.length === 0 && (ch === "→" || (ch === "-" && line[i + 1] === ">"));
@@ -131,7 +164,11 @@ export function lexProtocolSourceLine(line: string, lineNo = 1): readonly Protoc
     }
     if (isArrow) {
       const len = ch === "-" ? 2 : 1;
-      tokens.push({ kind: "arrow", value: line.slice(i, i + len), span: { line: lineNo, col: i + 1, endCol: i + 1 + len } });
+      tokens.push({
+        kind: "arrow",
+        value: line.slice(i, i + len),
+        span: { line: lineNo, col: i + 1, endCol: i + 1 + len },
+      });
       if (len === 2) i += 1;
       start = i + 1;
     }
@@ -149,11 +186,17 @@ export function parseProtocolLine(line: string, mode: ProtocolSyntaxMode, lineNo
     const ch = line[i];
     const end = i === line.length;
     if (!end && quote) {
-      if (ch === "\\" && i + 1 < line.length) { i += 1; continue; }
+      if (ch === "\\" && i + 1 < line.length) {
+        i += 1;
+        continue;
+      }
       if (ch === quote) quote = null;
       continue;
     }
-    if (!end && (ch === '"' || ch === "'")) { quote = ch; continue; }
+    if (!end && (ch === '"' || ch === "'")) {
+      quote = ch;
+      continue;
+    }
     if (!end && (ch === "(" || ch === "[")) delimiters.push(ch === "(" ? ")" : "]");
     else if (!end && (ch === ")" || ch === "]")) {
       if (delimiters.at(-1) === ch) delimiters.pop();

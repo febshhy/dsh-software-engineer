@@ -23,8 +23,15 @@ export function contextExamples(raw: unknown): readonly ContextExample[] {
   const examples: ContextExample[] = [];
   let budget = 8192;
   for (const entry of raw) {
-    if (!isContextRecord(entry) || typeof entry.id !== "string" || !entry.id || entry.id.length > 80 ||
-        !Array.isArray(entry.acceptance) || entry.acceptance.length > 64) continue;
+    if (
+      !isContextRecord(entry) ||
+      typeof entry.id !== "string" ||
+      !entry.id ||
+      entry.id.length > 80 ||
+      !Array.isArray(entry.acceptance) ||
+      entry.acceptance.length > 64
+    )
+      continue;
     const acceptance: string[] = [];
     for (const text of entry.acceptance) {
       if (typeof text !== "string" || text.length > 4000 || !/^\s*\[[\w.-]+\.[\w.-]+\]/.test(text)) continue;
@@ -102,7 +109,5 @@ export function contextStrings(raw: unknown, maxItems = 16, maxBytes = 2048): re
 
 export function normalizeDomainSideEffectTrace(scopeName: string, fx: string): string | null {
   if (!fx.includes("->")) return null;
-  return /^\[[\w.-]+\.[\w.-]+\]/.test(fx)
-    ? fx
-    : `[${scopeName}]\n  ${/^Fx:/i.test(fx) ? fx : `Fx: ${fx}`}`;
+  return /^\[[\w.-]+\.[\w.-]+\]/.test(fx) ? fx : `[${scopeName}]\n  ${/^Fx:/i.test(fx) ? fx : `Fx: ${fx}`}`;
 }

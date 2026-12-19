@@ -41,18 +41,14 @@ export interface RoleRoute {
 }
 
 export type WriteScope =
-  | { readonly tag: "ReadOnly" }
-  | { readonly tag: "Prefixes"; readonly prefixes: readonly string[] };
+  { readonly tag: "ReadOnly" } | { readonly tag: "Prefixes"; readonly prefixes: readonly string[] };
 
 export interface WorkerScopeEntry {
   readonly role: WorkerRole;
   readonly writeScope: WriteScope;
 }
 
-export type UnitOutcome =
-  | { readonly tag: "Active" }
-  | { readonly tag: "Committed" }
-  | { readonly tag: "Skipped" };
+export type UnitOutcome = { readonly tag: "Active" } | { readonly tag: "Committed" } | { readonly tag: "Skipped" };
 
 export type ImplContinuation = "NextUnit" | "NextImplFile" | "Final";
 
@@ -228,13 +224,9 @@ export interface GuardConfig {
   readonly preserveDesignCache?: boolean;
 }
 
-export type GuardDecision =
-  | { readonly kind: "allow" }
-  | { readonly kind: "deny"; readonly reason: string };
+export type GuardDecision = { readonly kind: "allow" } | { readonly kind: "deny"; readonly reason: string };
 
-export type StopDecision =
-  | { readonly kind: "allow" }
-  | { readonly kind: "block"; readonly reason: string };
+export type StopDecision = { readonly kind: "allow" } | { readonly kind: "block"; readonly reason: string };
 
 export interface CordisGuardAttemptView {
   readonly name: string;
@@ -262,13 +254,7 @@ export interface CordisGuardSnapshot {
 
 // ── Cordis & DSH Structural Contracts ───────────────────────────────────────
 
-export type JsonValue =
-  | null
-  | boolean
-  | number
-  | string
-  | JsonValue[]
-  | { [key: string]: JsonValue };
+export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 export interface JsonSchemaNode {
   type?: "object" | "array" | "string" | "number" | "integer" | "boolean" | "null";
@@ -330,10 +316,7 @@ export interface SubagentMemberNamesLike {
 export interface SubagentsServiceLike {
   namesOf(agent: AgentLike): SubagentMemberNamesLike;
   rootOf?(agent: AgentLike): AgentLike;
-  listDescendants?(
-    rootId: string,
-    signal?: AbortSignal
-  ): Promise<readonly SubagentDescendantLike[]>;
+  listDescendants?(rootId: string, signal?: AbortSignal): Promise<readonly SubagentDescendantLike[]>;
 }
 
 export interface SubagentDescendantLike {
@@ -404,9 +387,7 @@ export interface ToolDefinitionLike {
 
 export interface ToolsServiceLike {
   register(definition: ToolDefinitionLike): () => void;
-  guard(
-    guard: (execution: Readonly<ToolExecutionLike>) => string | ToolGuardDenialLike | undefined
-  ): () => void;
+  guard(guard: (execution: Readonly<ToolExecutionLike>) => string | ToolGuardDenialLike | undefined): () => void;
 }
 
 export interface SystemPromptServiceLike {
@@ -489,24 +470,18 @@ export interface CordisContext {
   get<K extends "systemPrompt" | "skills" | "workingDirectory" | "subagents" | "agents">(
     name: K
   ): CordisContext[K] | undefined;
-  inject(
-    deps: readonly string[],
-    callback: (ctx: CordisContext) => void
-  ): unknown;
+  inject(deps: readonly string[], callback: (ctx: CordisContext) => void): unknown;
   on(
     event: "agent/pre-step",
-    listener: (
-      payload: PreStepPayloadLike,
-      next: () => Promise<PreStepDecisionLike>
-    ) => Promise<PreStepDecisionLike>
+    listener: (payload: PreStepPayloadLike, next: () => Promise<PreStepDecisionLike>) => Promise<PreStepDecisionLike>
   ): () => void;
-  on(
-    event: "agent/turn-stopping",
-    listener: (payload: TurnStoppingPayloadLike) => Promise<void> | void
-  ): () => void;
+  on(event: "agent/turn-stopping", listener: (payload: TurnStoppingPayloadLike) => Promise<void> | void): () => void;
   on(
     event: "llm/stream",
-    listener: (options: GenerateOptionsLike, next: () => AsyncIterable<StreamChunkLike>) => AsyncIterable<StreamChunkLike>
+    listener: (
+      options: GenerateOptionsLike,
+      next: () => AsyncIterable<StreamChunkLike>
+    ) => AsyncIterable<StreamChunkLike>
   ): () => void;
   on(event: "subagent/start", listener: (info: SubagentRunInfoLike) => void): () => void;
   on(event: "subagent/end", listener: (info: SubagentRunEndInfoLike) => void): () => void;

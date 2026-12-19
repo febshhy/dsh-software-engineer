@@ -2,6 +2,27 @@ import { err, ok, type Result } from "./core.ids.js";
 
 const MAX_JSON_DEPTH = 12;
 
+const JSON_BRACKET_HANDLERS: Readonly<Record<string, (frames: (Set<string> | null)[]) => string | null>> = {
+  "{": (frames) => {
+    if (frames.length === MAX_JSON_DEPTH) return "JSON nesting is too deep";
+    frames.push(new Set<string>());
+    return null;
+  },
+  "[": (frames) => {
+    if (frames.length === MAX_JSON_DEPTH) return "JSON nesting is too deep";
+    frames.push(null);
+    return null;
+  },
+  "}": (frames) => {
+    frames.pop();
+    return null;
+  },
+  "]": (frames) => {
+    frames.pop();
+    return null;
+  },
+};
+
 /** Let the native parser validate syntax; scan only structure and object keys
  * because JSON.parse has already discarded earlier values for duplicate keys. */
 export function parseDocumentJson(text: string): Result<unknown, string> {
@@ -13,11 +34,10 @@ export function parseDocumentJson(text: string): Result<unknown, string> {
   }
   const frames: (Set<string> | null)[] = [];
   for (const [token, colon] of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"(\s*:)?|[{}[\]]/g)) {
-    if (token === "{" || token === "[") {
-      if (frames.length === MAX_JSON_DEPTH) return err("JSON nesting is too deep");
-      frames.push(token === "{" ? new Set<string>() : null);
-    } else if (token === "}" || token === "]") {
-      frames.pop();
+    const bracketHandler = Object.hasOwn(JSON_BRACKET_HANDLERS, token) ? JSON_BRACKET_HANDLERS[token] : undefined;
+    if (bracketHandler) {
+      const failure = bracketHandler(frames);
+      if (failure !== null) return err(failure);
     } else if (colon) {
       const keys = frames.at(-1)!;
       const key = JSON.parse(token.slice(0, -colon.length)) as string;
@@ -46,9 +66,14 @@ export interface ResultBlock {
 
 export function parseResultBlock(text: string): ResultBlock | null {
   const block = text.trim();
-  if (Buffer.byteLength(block) > MAX_RESULT_BYTES ||
-      !block.startsWith(`${OPEN}\n`) || !block.endsWith(`\n${CLOSE}`) ||
-      block.lastIndexOf(OPEN) !== 0 || block.indexOf(CLOSE) !== block.length - CLOSE.length) return null;
+  if (
+    Buffer.byteLength(block) > MAX_RESULT_BYTES ||
+    !block.startsWith(`${OPEN}\n`) ||
+    !block.endsWith(`\n${CLOSE}`) ||
+    block.lastIndexOf(OPEN) !== 0 ||
+    block.indexOf(CLOSE) !== block.length - CLOSE.length
+  )
+    return null;
 
   const fields: Record<string, string> = {};
   const body = block.slice(OPEN.length + 1, -CLOSE.length - 1).trim();

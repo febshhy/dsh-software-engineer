@@ -83,18 +83,35 @@ export function domainToneClass(label: string): string {
 }
 
 export function arrowHeadPoints(tipX: number, tipY: number, fromX: number, fromY: number, size = 7.5): string {
-  const dx = tipX - fromX, dy = tipY - fromY, len = Math.hypot(dx, dy);
-  const ux = len > 0.001 ? dx / len : 1, uy = len > 0.001 ? dy / len : 0;
-  const bx = tipX - ux * size, by = tipY - uy * size, halfW = size * 0.52;
-  const px = -uy * halfW, py = ux * halfW;
+  const dx = tipX - fromX,
+    dy = tipY - fromY,
+    len = Math.hypot(dx, dy);
+  const ux = len > 0.001 ? dx / len : 1,
+    uy = len > 0.001 ? dy / len : 0;
+  const bx = tipX - ux * size,
+    by = tipY - uy * size,
+    halfW = size * 0.52;
+  const px = -uy * halfW,
+    py = ux * halfW;
   return `${round1(tipX)},${round1(tipY)} ${round1(bx + px)},${round1(by + py)} ${round1(bx - px)},${round1(by - py)}`;
 }
 
 export function cubicPoint(
-  x0: number, y0: number, x1: number, y1: number, x2: number, y2: number, x3: number, y3: number, t = 0.5
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  x3: number,
+  y3: number,
+  t = 0.5
 ): { readonly x: number; readonly y: number } {
   const u = 1 - t;
-  const tt = t * t, uu = u * u, uuu = uu * u, ttt = tt * t;
+  const tt = t * t,
+    uu = u * u,
+    uuu = uu * u,
+    ttt = tt * t;
   return {
     x: uuu * x0 + 3 * uu * t * x1 + 3 * u * tt * x2 + ttt * x3,
     y: uuu * y0 + 3 * uu * t * y1 + 3 * u * tt * y2 + ttt * y3,
@@ -105,7 +122,8 @@ export function smoothPolylinePath(pts: readonly { readonly x: number; readonly 
   if (pts.length === 0) return "";
   if (pts.length === 1) return `M ${round1(pts[0]!.x)} ${round1(pts[0]!.y)}`;
   if (pts.length === 2) {
-    const a = pts[0]!, b = pts[1]!;
+    const a = pts[0]!,
+      b = pts[1]!;
     if (Math.abs(a.y - b.y) < 1) return `M ${round1(a.x)} ${round1(a.y)} L ${round1(b.x)} ${round1(b.y)}`;
     const cx = (a.x + b.x) / 2;
     return `M ${round1(a.x)} ${round1(a.y)} C ${round1(cx)} ${round1(a.y)}, ${round1(cx)} ${round1(b.y)}, ${round1(b.x)} ${round1(b.y)}`;
@@ -129,7 +147,9 @@ export function roundedOrthogonalPath(pts: readonly { readonly x: number; readon
   if (pts.length < 2) return smoothPolylinePath(pts);
   const parts = [`M ${round1(pts[0]!.x)} ${round1(pts[0]!.y)}`];
   for (let i = 1; i < pts.length - 1; i++) {
-    const prev = pts[i - 1]!, cur = pts[i]!, next = pts[i + 1]!;
+    const prev = pts[i - 1]!,
+      cur = pts[i]!,
+      next = pts[i + 1]!;
     const d1 = Math.hypot(cur.x - prev.x, cur.y - prev.y);
     const d2 = Math.hypot(next.x - cur.x, next.y - cur.y);
     const r = Math.min(radius, d1 / 2, d2 / 2);
@@ -159,7 +179,7 @@ export function placeEdgeLabel(
   w: number,
   h: number,
   nodeBoxes: readonly RectBox[],
-  placedLabels: RectBox[],
+  placedLabels: RectBox[]
 ): { readonly x: number; readonly y: number } {
   let best = candidates[0] ?? { x: 0, y: 0 };
   let bestScore = Number.POSITIVE_INFINITY;
@@ -184,13 +204,7 @@ export function placeEdgeLabel(
   return best;
 }
 
-export function renderEdgeLabelPill(
-  cx: number,
-  cy: number,
-  line1: string,
-  line2?: string,
-  columns = 26,
-): string {
+export function renderEdgeLabelPill(cx: number, cy: number, line1: string, line2?: string, columns = 26): string {
   const w1 = Math.min(columns, textColumns(line1)) * 7.6 + 20;
   const w2 = line2 ? Math.min(columns, textColumns(line2)) * 7.0 + 20 : 0;
   const w = Math.max(48, Math.min(236, Math.max(w1, w2)));
@@ -201,12 +215,7 @@ export function renderEdgeLabelPill(
   return `<g class="protocolEdgeLabelGroup"><rect class="protocolEdgeLabelBg" x="${round1(cx - w / 2)}" y="${round1(cy - 11)}" width="${round1(w)}" height="22" rx="11" /><text class="protocolEdgeLabel" x="${round1(cx)}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(line1, columns)}</text></g>`;
 }
 
-export function wrapDiagramFrame(
-  title: string,
-  scrollKey: string,
-  svgMarkup: string,
-  extraMeta?: string,
-): string {
+export function wrapDiagramFrame(title: string, scrollKey: string, svgMarkup: string, extraMeta?: string): string {
   const metaHtml = extraMeta ? `<span class="diagramMeta">${extraMeta}</span>` : "";
   return `<div class="diagramFrame" data-diagram-frame data-zoom="1"><div class="diagramToolbar"><span class="diagramToolbarMeta">${metaHtml}</span><div class="diagramControls" role="toolbar" aria-label="${escapeHtml(title)}"><button type="button" class="diagramBtn" data-diagram-action="zoom-out" title="Zoom out" aria-label="Zoom out">−</button><button type="button" class="diagramBtn" data-diagram-action="zoom-fit" title="Fit to width" aria-label="Fit to width">Fit</button><button type="button" class="diagramBtn" data-diagram-action="zoom-in" title="Zoom in" aria-label="Zoom in">+</button><button type="button" class="diagramBtn" data-diagram-action="expand" title="Toggle fullscreen" aria-label="Toggle fullscreen">⤢</button><button type="button" class="diagramBtn" data-diagram-action="copy-svg" title="Copy SVG" aria-label="Copy SVG">SVG</button></div></div><div class="protocolSvgWrap" tabindex="0" data-scroll-key="${escapeHtml(scrollKey)}" role="group" aria-label="${escapeHtml(title)}">${svgMarkup}</div></div>`;
 }
@@ -223,7 +232,11 @@ interface InternalNode {
   y: number;
 }
 
-function countPairCrossings(leftLayer: readonly number[], rightLayer: readonly number[], succs: readonly (readonly number[])[]): number {
+function countPairCrossings(
+  leftLayer: readonly number[],
+  rightLayer: readonly number[],
+  succs: readonly (readonly number[])[]
+): number {
   const posR = new Map<number, number>();
   rightLayer.forEach((id, i) => posR.set(id, i));
   const pairs: [number, number][] = [];
@@ -247,7 +260,7 @@ function countPairCrossings(leftLayer: readonly number[], rightLayer: readonly n
 export function computeSugiyamaLayout(
   labels: readonly string[],
   transitions: readonly LayoutTransition[],
-  mode: "state" | "relation",
+  mode: "state" | "relation"
 ): {
   readonly nodes: readonly LayoutNode[];
   readonly edges: readonly LayoutEdge[];
@@ -258,7 +271,14 @@ export function computeSugiyamaLayout(
   const n = labels.length;
   const indices = new Map(labels.map((label, i) => [label, i]));
   const seen = new Set<string>();
-  const rawEdges: { from: number; to: number; trigger: string; line1: string; line2?: string; status?: "observed" | "expected" | "mismatch" }[] = [];
+  const rawEdges: {
+    from: number;
+    to: number;
+    trigger: string;
+    line1: string;
+    line2?: string;
+    status?: "observed" | "expected" | "mismatch";
+  }[] = [];
   const adj: number[][] = Array.from({ length: n }, () => []);
   const inDegree = new Array<number>(n).fill(0);
   const outNonSelf = new Array<number>(n).fill(0);
@@ -328,7 +348,13 @@ export function computeSugiyamaLayout(
   });
 
   const allNodes: InternalNode[] = labels.map((_, i) => ({
-    id: i, isDummy: false, rank: rank[i]!, w: realWidths[i]!, h: nodeH, row: 0, y: 0,
+    id: i,
+    isDummy: false,
+    rank: rank[i]!,
+    w: realWidths[i]!,
+    h: nodeH,
+    row: 0,
+    y: 0,
   }));
   const extPreds: number[][] = Array.from({ length: n }, () => []);
   const extSuccs: number[][] = Array.from({ length: n }, () => []);
@@ -360,18 +386,25 @@ export function computeSugiyamaLayout(
 
   const layers: number[][] = Array.from({ length: maxRank + 1 }, () => []);
   for (const nd of allNodes) layers[nd.rank]!.push(nd.id);
-  layers.forEach((layer) => layer.forEach((id, row) => { allNodes[id]!.row = row; }));
+  layers.forEach((layer) =>
+    layer.forEach((id, row) => {
+      allNodes[id]!.row = row;
+    })
+  );
 
   // 4. Crossing minimization: barycenter + adjacent-swap transpose
   const sortLayer = (layer: number[], nbrs: readonly (readonly number[])[]) => {
     if (layer.length <= 1) return;
     layer.sort((a, b) => {
-      const na = nbrs[a]!, nb = nbrs[b]!;
+      const na = nbrs[a]!,
+        nb = nbrs[b]!;
       const avgA = na.length ? na.reduce((s, p) => s + allNodes[p]!.row, 0) / na.length : allNodes[a]!.row;
       const avgB = nb.length ? nb.reduce((s, p) => s + allNodes[p]!.row, 0) / nb.length : allNodes[b]!.row;
       return avgA !== avgB ? avgA - avgB : a - b;
     });
-    layer.forEach((id, row) => { allNodes[id]!.row = row; });
+    layer.forEach((id, row) => {
+      allNodes[id]!.row = row;
+    });
   };
 
   for (let pass = 0; pass < 4; pass++) {
@@ -420,7 +453,9 @@ export function computeSugiyamaLayout(
     nodeH,
     ...layers.map((layer) => {
       let h = 0;
-      layer.forEach((id, i) => { h += allNodes[id]!.h + (i > 0 ? rowGap : 0); });
+      layer.forEach((id, i) => {
+        h += allNodes[id]!.h + (i > 0 ? rowGap : 0);
+      });
       return h;
     })
   );
@@ -429,7 +464,9 @@ export function computeSugiyamaLayout(
   for (let r = 0; r <= maxRank; r++) {
     const layer = layers[r]!;
     let layerH = 0;
-    layer.forEach((id, i) => { layerH += allNodes[id]!.h + (i > 0 ? rowGap : 0); });
+    layer.forEach((id, i) => {
+      layerH += allNodes[id]!.h + (i > 0 ? rowGap : 0);
+    });
     let y = (maxLayerH - layerH) / 2;
     for (const id of layer) {
       allNodes[id]!.y = y + allNodes[id]!.h / 2;

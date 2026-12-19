@@ -36,11 +36,7 @@ function shellLiteralText(text: string): string {
   return text.replace(/\\\r?\n/g, "").replace(/["'\\]/g, "");
 }
 
-function referencesReservedShellPath(
-  command: string,
-  workdir: string,
-  oracle: PathOraclePort
-): boolean {
+function referencesReservedShellPath(command: string, workdir: string, oracle: PathOraclePort): boolean {
   const normalizedWorkdir = canonicalizeWorkspacePath(workdir || ".", oracle.workspaceRoot);
   const text = shellLiteralText(command);
   const realWorkdir = normalizedWorkdir === null ? null : oracle.resolvePhysical(normalizedWorkdir);
@@ -59,20 +55,19 @@ function referencesReservedShellPath(
     return true;
   }
 
-  const mutates = /(?:^|[^\w.-])(?:rm|mv|cp|unlink|rmdir|truncate|tee|ln|chmod|chown)\b|(?:^|[\s\d&])>{1,2}(?!=)/.test(text);
+  const mutates = /(?:^|[^\w.-])(?:rm|mv|cp|unlink|rmdir|truncate|tee|ln|chmod|chown)\b|(?:^|[\s\d&])>{1,2}(?!=)/.test(
+    text
+  );
   if (!mutates) return false;
   if (/(?:^|[^\w.-])\.wave\/?(?=$|[\s|;&<>])|(?:^|[^\w.-])\.wave\/[^\s|;&<>]*[?*\[{]/.test(text)) {
     return true;
   }
   return text.split(/[ \t\r\n|;&<>]+/).some((operand) => {
     if (!operand || operand.startsWith("-")) return false;
-    const candidate =
-      operand.startsWith("/") || !normalizedWorkdir ? operand : `${normalizedWorkdir}/${operand}`;
+    const candidate = operand.startsWith("/") || !normalizedWorkdir ? operand : `${normalizedWorkdir}/${operand}`;
     const target = canonicalizeWorkspacePath(candidate, oracle.workspaceRoot);
     const real = target === null ? null : oracle.resolvePhysical(target);
-    return [target, real].some(
-      (c) => c !== null && (c === ".wave" || isReservedWorkflowPath(c))
-    );
+    return [target, real].some((c) => c !== null && (c === ".wave" || isReservedWorkflowPath(c)));
   });
 }
 
@@ -168,9 +163,7 @@ function allowMigrationCommand(
   }
   if (program === "rm" || program === "mkdir") {
     const argsWithoutFlag =
-      (program === "rm" && args[0] === "-f") || (program === "mkdir" && args[0] === "-p")
-        ? args.slice(1)
-        : args;
+      (program === "rm" && args[0] === "-f") || (program === "mkdir" && args[0] === "-p") ? args.slice(1) : args;
     const operands = withoutOptionSeparator(argsWithoutFlag);
     return (
       operands.length > 0 &&
@@ -266,9 +259,7 @@ export function evaluatePipelineReadFirewall(
           ? { kind: "allow" }
           : deny("W4.IMPL_PROMPT may only read adr/, provness/, benchmarks/, and fitness/ outside the workflow slot");
       case "W2.HARNESS":
-        return underPath(target, "ref")
-          ? deny("global ref/ is restricted to W0 nodes")
-          : { kind: "allow" };
+        return underPath(target, "ref") ? deny("global ref/ is restricted to W0 nodes") : { kind: "allow" };
       default:
         return { kind: "allow" };
     }
@@ -345,11 +336,11 @@ export function evaluatePipelineReadFirewall(
     case "W4.IMPL_PROMPT":
       return isDesign || HANDOFF_FILE_PATTERN.test(rel)
         ? { kind: "allow" }
-        : deny("W4.IMPL_PROMPT reads designs/*, adr/, and provness/ only, never scratchs/, researchs/, ref/, or REVIEW.md");
+        : deny(
+            "W4.IMPL_PROMPT reads designs/*, adr/, and provness/ only, never scratchs/, researchs/, ref/, or REVIEW.md"
+          );
     default:
-      return isRef
-        ? deny("ref/ is global at repo root, not inside .wave/<slot>/")
-        : { kind: "allow" };
+      return isRef ? deny("ref/ is global at repo root, not inside .wave/<slot>/") : { kind: "allow" };
   }
 }
 
@@ -357,36 +348,48 @@ function isSafeBinaryProbe(probe: readonly string[]): boolean {
   return probe.length === 3 && probe[0] === "command" && probe[1] === "-v" && /^[A-Za-z0-9_.-]+$/.test(probe[2]!);
 }
 
+const TIMEOUT_FLAG_ARITY: Readonly<Record<string, number>> = {
+  "--preserve-status": 1,
+  "--foreground": 1,
+  "-k": 2,
+  "-s": 2,
+};
+
+const WRAPPER_UNWRAPPERS: Readonly<Record<string, (words: readonly string[]) => string[] | null>> = {
+  timeout: (words) => {
+    let i = 1;
+    while (i < words.length && words[i]!.startsWith("-")) {
+      const flag = words[i]!;
+      const arity = Object.hasOwn(TIMEOUT_FLAG_ARITY, flag) ? TIMEOUT_FLAG_ARITY[flag] : undefined;
+      if (arity !== undefined) {
+        i += arity;
+      } else if (/^--(?:kill-after|signal)=[A-Za-z0-9._-]+$/.test(flag)) {
+        i++;
+      } else {
+        return null;
+      }
+    }
+    if (i >= words.length || !/^\d+(?:\.\d+)?(?:ms|s|m|h)?$/.test(words[i]!)) return null;
+    const rest = words.slice(i + 1);
+    return rest.length > 0 ? rest : null;
+  },
+  "/usr/bin/time": (words) => {
+    let i = 1;
+    while (i < words.length && (words[i] === "-v" || words[i] === "-p")) i++;
+    const rest = words.slice(i);
+    return rest.length > 0 ? rest : null;
+  },
+};
+
 function unwrapVerificationWrapper(probe: readonly string[]): string[] | null {
   let words = [...probe];
   for (let depth = 0; depth < 2 && words.length > 0; depth++) {
-    if (words[0] === "timeout") {
-      let i = 1;
-      while (i < words.length && words[i]!.startsWith("-")) {
-        const flag = words[i]!;
-        if (flag === "--preserve-status" || flag === "--foreground") {
-          i++;
-        } else if (flag === "-k" || flag === "-s") {
-          i += 2;
-        } else if (/^--(?:kill-after|signal)=[A-Za-z0-9._-]+$/.test(flag)) {
-          i++;
-        } else {
-          return null;
-        }
-      }
-      if (i >= words.length || !/^\d+(?:\.\d+)?(?:ms|s|m|h)?$/.test(words[i]!)) return null;
-      words = words.slice(i + 1);
-      if (words.length === 0) return null;
-      continue;
-    }
-    if (words[0] === "/usr/bin/time") {
-      let i = 1;
-      while (i < words.length && (words[i] === "-v" || words[i] === "-p")) i++;
-      words = words.slice(i);
-      if (words.length === 0) return null;
-      continue;
-    }
-    break;
+    const bin = words[0]!;
+    const unwrap = Object.hasOwn(WRAPPER_UNWRAPPERS, bin) ? WRAPPER_UNWRAPPERS[bin] : undefined;
+    if (!unwrap) break;
+    const next = unwrap(words);
+    if (!next) return null;
+    words = next;
   }
   return words.length > 0 ? words : null;
 }
@@ -405,7 +408,8 @@ export function evaluateExecCommand(
   ) {
     return {
       kind: "deny",
-      reason: "Quick-poll guard: bash sleep/watch polling loops are forbidden; end your turn and wait for completion notifications.",
+      reason:
+        "Quick-poll guard: bash sleep/watch polling loops are forbidden; end your turn and wait for completion notifications.",
     };
   }
 
@@ -637,17 +641,20 @@ export function evaluateExecCommand(
       atRoot &&
       (effectiveProbe[0] === "ast-grep" || effectiveProbe[0] === "sg") &&
       !["new", "lsp", "completions"].includes(effectiveProbe[1] ?? "") &&
-      !effectiveProbe.slice(1).some((arg, idx, rest) =>
-        arg === "-U" ||
-        arg === "--update-all" ||
-        arg === "-i" ||
-        arg === "--interactive" ||
-        arg === "--update-snapshots" ||
-        arg === "--follow" ||
-        arg === "--custom-languages=trust" ||
-        arg === "--custom-languages=revoke" ||
-        (arg === "--custom-languages" && (rest[idx + 1] === "trust" || rest[idx + 1] === "revoke"))
-      );
+      !effectiveProbe
+        .slice(1)
+        .some(
+          (arg, idx, rest) =>
+            arg === "-U" ||
+            arg === "--update-all" ||
+            arg === "-i" ||
+            arg === "--interactive" ||
+            arg === "--update-snapshots" ||
+            arg === "--follow" ||
+            arg === "--custom-languages=trust" ||
+            arg === "--custom-languages=revoke" ||
+            (arg === "--custom-languages" && (rest[idx + 1] === "trust" || rest[idx + 1] === "revoke"))
+        );
     if (
       !isReadOnlyAstGrep &&
       (!PIPELINE_VERIFICATION_ROLES.has(worker.role) ||
@@ -677,9 +684,18 @@ export function evaluateExecCommand(
       const target = canonicalizeWorkspacePath(pathCandidate, oracle.workspaceRoot);
       if (
         target !== null &&
-        evaluatePipelineReadFirewall(state.slotDir, worker.role, target, state.lastRewind?.wave === 2, worker.writeScope).kind === "deny"
+        evaluatePipelineReadFirewall(
+          state.slotDir,
+          worker.role,
+          target,
+          state.lastRewind?.wave === 2,
+          worker.writeScope
+        ).kind === "deny"
       ) {
-        return { kind: "deny", reason: "Context firewall: verification command references forbidden pipeline evidence." };
+        return {
+          kind: "deny",
+          reason: "Context firewall: verification command references forbidden pipeline evidence.",
+        };
       }
     }
   }

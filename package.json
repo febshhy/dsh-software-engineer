@@ -1,6 +1,6 @@
 {
   "name": "dsh-software-engineer",
-  "version": "0.0.357",
+  "version": "0.0.358",
   "type": "module",
   "main": "./packages/dsh-software-engineer/dist/src/index.js",
   "exports": {
@@ -54,7 +54,10 @@
     "test": "npm run build:all && npm run build:test && node dev/scripts/run-tests.ts --suite=all && node --test dist-test/packages/dsh-software-engineer-ui/tests/controller.test.js",
     "version:sync": "node dev/scripts/sync-version.ts",
     "version": "node dev/scripts/sync-version.ts --stage",
-    "lint": "node dev/scripts/lint.ts",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "lint:biome": "biome lint .",
+    "lint": "biome format . && biome lint . && node dev/scripts/lint.ts",
     "prepublishOnly": "npm run lint && npm run typecheck && npm test"
   },
   "engines": {
@@ -65,6 +68,7 @@
     "@deepseek-ai/cordis": "~4.1.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"
   },

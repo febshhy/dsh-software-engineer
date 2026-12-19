@@ -85,7 +85,11 @@ test("Fitness 2 (Flat Cordis Ratchet): src/ is flat (zero subfolders, <= 800 LOC
   for (const root of ALL_SRC_ROOTS) {
     const entries = fs.readdirSync(root, { withFileTypes: true });
     const subdirs = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
-    assert.deepEqual(subdirs, [], `${toPosixRel(root)} must remain flat with zero subdirectories, found: ${subdirs.join(", ")}`);
+    assert.deepEqual(
+      subdirs,
+      [],
+      `${toPosixRel(root)} must remain flat with zero subdirectories, found: ${subdirs.join(", ")}`
+    );
   }
 
   const files = ALL_SRC_ROOTS.flatMap((root) => collectTsFiles(root));
@@ -107,7 +111,11 @@ test("Fitness 2 (Flat Cordis Ratchet): src/ is flat (zero subfolders, <= 800 LOC
     .filter((rel) => rel.startsWith("packages/dsh-software-engineer/src/guards."));
   const pureUiFiles = files
     .map(toPosixRel)
-    .filter((rel) => /^packages\/dsh-software-engineer-ui\/src\/(?:context|context\.render|extract|core|viewmodel|messages|layout|graph|diagrams|protocol|protocol\.fsm|protocol\.syntax|view|view\.phases)\.ts$/.test(rel));
+    .filter((rel) =>
+      /^packages\/dsh-software-engineer-ui\/src\/(?:context|context\.render|extract|core|core\.types|viewmodel|messages|layout|graph|diagrams|protocol|protocol\.fsm|protocol\.syntax|view|view\.phases)\.ts$/.test(
+        rel
+      )
+    );
   const pureFiles = [...pureCoreFiles, ...pureGuardFiles, ...pureUiFiles];
   const forbiddenNodeModules = new Set([
     "node:fs",
@@ -133,11 +141,7 @@ test("Fitness 2 (Flat Cordis Ratchet): src/ is flat (zero subfolders, <= 800 LOC
     const source = fs.readFileSync(abs, "utf8");
     const imports = extractImports(source);
     for (const spec of imports) {
-      assert.equal(
-        forbiddenNodeModules.has(spec),
-        false,
-        `Purity violation in ${rel}: forbidden I/O import '${spec}'`
-      );
+      assert.equal(forbiddenNodeModules.has(spec), false, `Purity violation in ${rel}: forbidden I/O import '${spec}'`);
       if (isCore || isUiPure) {
         assert.equal(
           spec.startsWith("node:") || spec === "path",

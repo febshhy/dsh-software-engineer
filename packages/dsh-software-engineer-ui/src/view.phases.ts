@@ -2,8 +2,21 @@ import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 import { renderPipelineGraph, renderUnitDependencyGraph } from "./graph.js";
 import { renderContextMachines } from "./context.render.js";
 import { renderProtocolVisualizer } from "./protocol.js";
-import { renderArchitectureDiagram, renderTimelineAndTelemetry, renderTraceabilityDiagram, renderWaveInsightsSection } from "./diagrams.js";
-import type { GateName, UiAdrDigest, UiArtifactLink, UiAttemptView, UiInvariantView, UiWaveTask, WorkflowUiSnapshot } from "./core.js";
+import {
+  renderArchitectureDiagram,
+  renderTimelineAndTelemetry,
+  renderTraceabilityDiagram,
+  renderWaveInsightsSection,
+} from "./diagrams.js";
+import type {
+  GateName,
+  UiAdrDigest,
+  UiArtifactLink,
+  UiAttemptView,
+  UiInvariantView,
+  UiWaveTask,
+  WorkflowUiSnapshot,
+} from "./core.js";
 import type { UiViewModel } from "./viewmodel.js";
 
 // Pure 3-phase workspace renderers (Zero DOM, Zero I/O). Each phase slices cleanly into
@@ -61,13 +74,25 @@ export function renderWorkerRow(a: UiAttemptView, ctx: PhaseRenderContext): stri
   const isFail = a.verdict ? a.verdict === "FAIL" : a.result === "failed";
   const glyph = a.status === "running" ? "◐" : a.status === "reserved" ? "○" : isPass ? "✓" : isFail ? "✕" : "•";
   const statusLabel = a.verdict ?? a.result ?? a.status;
-  const statusCls = isPass ? "badge badgeSuccess" : a.status === "running" ? "badge badgeActive" : isFail ? "badge badgeDanger" : "badge";
+  const statusCls = isPass
+    ? "badge badgeSuccess"
+    : a.status === "running"
+      ? "badge badgeActive"
+      : isFail
+        ? "badge badgeDanger"
+        : "badge";
   const routeText = a.provider && a.model ? `${a.provider}/${a.model}${a.effort ? ` · ${a.effort}` : ""}` : "";
-  const route = routeText ? `<span class="routePill" title="${escapeHtml(routeText)}">${escapeHtml(routeText)}</span>` : "";
-  const scopePill = (a.status === "running" || a.status === "reserved") && a.writeScope
-    ? `<span class="routePill" title="${escapeHtml(a.writeScope)}">${escapeHtml(a.writeScope)}</span>`
+  const route = routeText
+    ? `<span class="routePill" title="${escapeHtml(routeText)}">${escapeHtml(routeText)}</span>`
     : "";
-  const contentBadge = a.contentVerdict && a.contentVerdict !== statusLabel ? `<span class="routePill">${escapeHtml(a.contentVerdict)}</span>` : "";
+  const scopePill =
+    (a.status === "running" || a.status === "reserved") && a.writeScope
+      ? `<span class="routePill" title="${escapeHtml(a.writeScope)}">${escapeHtml(a.writeScope)}</span>`
+      : "";
+  const contentBadge =
+    a.contentVerdict && a.contentVerdict !== statusLabel
+      ? `<span class="routePill">${escapeHtml(a.contentVerdict)}</span>`
+      : "";
   const invalidated = a.invalidated ? `<span class="badge badgeWarning">${ctx.label("invalidated")}</span>` : "";
   const openBtn = a.outputFile
     ? `<button type="button" class="commandChip workerAction" data-action="open-artifact" data-path="${escapeHtml(a.outputFile)}" aria-label="${ctx.label("openOutput", { path: a.outputFile })}">${ctx.label("open")}</button>`
@@ -80,8 +105,14 @@ function renderWorkersSection(attempts: readonly UiAttemptView[], ctx: PhaseRend
   if (attempts.length === 0) return "";
   const inFlight = attempts.filter((a) => a.status === "running" || a.status === "reserved");
   const settled = attempts.filter((a) => a.status !== "running" && a.status !== "reserved");
-  const currentSettled = settled.filter((a) => !a.invalidated).slice(-8).reverse();
-  const priorSettled = settled.filter((a) => a.invalidated).slice(-8).reverse();
+  const currentSettled = settled
+    .filter((a) => !a.invalidated)
+    .slice(-8)
+    .reverse();
+  const priorSettled = settled
+    .filter((a) => a.invalidated)
+    .slice(-8)
+    .reverse();
   const activeRows = inFlight.map((a) => renderWorkerRow(a, ctx)).join("");
   const currentTotal = settled.filter((a) => !a.invalidated).length;
   const priorTotal = settled.filter((a) => a.invalidated).length;
@@ -97,24 +128,37 @@ function renderWorkersSection(attempts: readonly UiAttemptView[], ctx: PhaseRend
 function renderInvariantsMatrix(invariants: readonly UiInvariantView[], ctx: PhaseRenderContext): string {
   if (invariants.length === 0) return "";
   const proved = invariants.filter((i) => i.status === "PROVED").length;
-  const items = invariants.map((inv) => {
-    const cls = inv.status === "PROVED" ? "badge badgeSuccess" : inv.status === "FAILED" ? "badge badgeDanger" : "badge";
-    const glyph = inv.status === "PROVED" ? "✓" : inv.status === "FAILED" ? "✕" : "○";
-    const meta = [inv.appSurface ? "App↔Surface" : "", inv.tool ?? "", inv.versions && inv.versions.length > 1 ? `${inv.versions.length}v` : ""].filter(Boolean).join(" · ");
-    const title = inv.statement ? `${inv.path} — ${inv.statement}` : inv.path;
-    return `<button type="button" class="${cls} gateButton" data-action="open-artifact" data-path="${escapeHtml(inv.path)}" title="${escapeHtml(title)}">${glyphSpan(glyph)} ${escapeHtml(inv.id)} ${escapeHtml(inv.version)} · ${escapeHtml(inv.status)}${meta ? ` (${escapeHtml(meta)})` : ""}</button>`;
-  }).join("");
+  const items = invariants
+    .map((inv) => {
+      const cls =
+        inv.status === "PROVED" ? "badge badgeSuccess" : inv.status === "FAILED" ? "badge badgeDanger" : "badge";
+      const glyph = inv.status === "PROVED" ? "✓" : inv.status === "FAILED" ? "✕" : "○";
+      const meta = [
+        inv.appSurface ? "App↔Surface" : "",
+        inv.tool ?? "",
+        inv.versions && inv.versions.length > 1 ? `${inv.versions.length}v` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const title = inv.statement ? `${inv.path} — ${inv.statement}` : inv.path;
+      return `<button type="button" class="${cls} gateButton" data-action="open-artifact" data-path="${escapeHtml(inv.path)}" title="${escapeHtml(title)}">${glyphSpan(glyph)} ${escapeHtml(inv.id)} ${escapeHtml(inv.version)} · ${escapeHtml(inv.status)}${meta ? ` (${escapeHtml(meta)})` : ""}</button>`;
+    })
+    .join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${ctx.prefix}-invariants-title"><div class="sectionHeader"><h3 id="${ctx.prefix}-invariants-title" class="sectionTitle">${ctx.label("invariantMatrix")}</h3><span class="sectionMeta">${proved}/${invariants.length}</span></div><div class="gateMatrix">${items}</div></section>`;
 }
 
 function renderAdrDigest(adrs: readonly UiAdrDigest[], ctx: PhaseRenderContext): string {
   if (adrs.length === 0) return "";
-  const items = adrs.map((adr) => {
-    const statusPill = adr.status ? `<span class="stagePill">${escapeHtml(adr.status)}</span>` : "";
-    const metaParts = [adr.date, adr.scope, adr.refs?.length ? `Refs: ${adr.refs.join(", ")}` : undefined].filter(Boolean).join(" · ");
-    const metaLine = metaParts ? `<code class="artifactPath">${escapeHtml(metaParts)}</code>` : "";
-    return `<button type="button" class="artifactButton" data-action="open-artifact" data-path="${escapeHtml(adr.path)}"><div class="artifactTop"><span class="artifactLabel">${escapeHtml(adr.id)} · ${escapeHtml(adr.title)}</span>${statusPill}</div>${metaLine}</button>`;
-  }).join("");
+  const items = adrs
+    .map((adr) => {
+      const statusPill = adr.status ? `<span class="stagePill">${escapeHtml(adr.status)}</span>` : "";
+      const metaParts = [adr.date, adr.scope, adr.refs?.length ? `Refs: ${adr.refs.join(", ")}` : undefined]
+        .filter(Boolean)
+        .join(" · ");
+      const metaLine = metaParts ? `<code class="artifactPath">${escapeHtml(metaParts)}</code>` : "";
+      return `<button type="button" class="artifactButton" data-action="open-artifact" data-path="${escapeHtml(adr.path)}"><div class="artifactTop"><span class="artifactLabel">${escapeHtml(adr.id)} · ${escapeHtml(adr.title)}</span>${statusPill}</div>${metaLine}</button>`;
+    })
+    .join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${ctx.prefix}-adrs-title"><div class="sectionHeader"><h3 id="${ctx.prefix}-adrs-title" class="sectionTitle">${ctx.label("adrDigest")}</h3><span class="sectionMeta">${adrs.length}</span></div><div class="adrList">${items}</div></section>`;
 }
 
@@ -122,18 +166,23 @@ function renderWriteScopeMap(snap: WorkflowUiSnapshot, ctx: PhaseRenderContext):
   const unitsWithPaths = snap.handoffUnits.filter((u) => u.writePaths.length > 0);
   if (unitsWithPaths.length === 0 && snap.activeScopes.length === 0) return "";
   const lockedScopes = new Set(snap.activeScopes.map((s) => s.scope));
-  const rows = unitsWithPaths.map((u) => {
-    const paths = u.writePaths.map((p) => {
-      const isLocked = lockedScopes.has(p) || snap.activeScopes.some((s) => p.startsWith(s.scope) || s.scope.startsWith(p));
-      const lockTag = isLocked ? ` <span class="badge badgeWarning">${ctx.label("locked")}</span>` : "";
-      const isFile = !p.endsWith("/") && !/[*?[\]{}]/.test(p);
-      const pill = isFile
-        ? `<button type="button" class="routePill scopeFileButton" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">${escapeHtml(p)}</button>`
-        : `<code class="routePill">${escapeHtml(p)}</code>`;
-      return `${pill}${lockTag}`;
-    }).join("");
-    return `<div class="scopeRow"><strong class="scopeUnitId">${escapeHtml(u.id)}</strong><div class="scopePaths">${paths}</div></div>`;
-  }).join("");
+  const rows = unitsWithPaths
+    .map((u) => {
+      const paths = u.writePaths
+        .map((p) => {
+          const isLocked =
+            lockedScopes.has(p) || snap.activeScopes.some((s) => p.startsWith(s.scope) || s.scope.startsWith(p));
+          const lockTag = isLocked ? ` <span class="badge badgeWarning">${ctx.label("locked")}</span>` : "";
+          const isFile = !p.endsWith("/") && !/[*?[\]{}]/.test(p);
+          const pill = isFile
+            ? `<button type="button" class="routePill scopeFileButton" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">${escapeHtml(p)}</button>`
+            : `<code class="routePill">${escapeHtml(p)}</code>`;
+          return `${pill}${lockTag}`;
+        })
+        .join("");
+      return `<div class="scopeRow"><strong class="scopeUnitId">${escapeHtml(u.id)}</strong><div class="scopePaths">${paths}</div></div>`;
+    })
+    .join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${ctx.prefix}-scopes-title"><div class="sectionHeader"><h3 id="${ctx.prefix}-scopes-title" class="sectionTitle">${ctx.label("writeScopeMap")}</h3><span class="sectionMeta">${unitsWithPaths.length}</span></div><div class="scopeList">${rows}</div></section>`;
 }
 
@@ -146,59 +195,95 @@ function renderHandoffSummaryCard(snap: WorkflowUiSnapshot, ctx: PhaseRenderCont
     deferredFrs.length && ctx.label("deferredFrCount", { count: deferredFrs.length }),
     fileCount && fileCount > 1 ? `${fileCount} .impl files` : "",
   ].filter(Boolean);
-  const metaTags = [variant, ...(strategies ?? [])].filter((x): x is string => Boolean(x))
-    .map((t) => `<span class="stagePill">${escapeHtml(t)}</span>`).join("");
+  const metaTags = [variant, ...(strategies ?? [])]
+    .filter((x): x is string => Boolean(x))
+    .map((t) => `<span class="stagePill">${escapeHtml(t)}</span>`)
+    .join("");
   const totalFrs = frCoverage.length + deferredFrs.length;
   const pct = totalFrs > 0 ? Math.round((frCoverage.length / totalFrs) * 100) : 0;
-  const barHtml = totalFrs > 0
-    ? `<div class="coverageBar" role="progressbar" aria-label="${ctx.label("frCoverageCount", { count: frCoverage.length })}" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div class="coverageFill" style="width:${pct}%"></div></div>`
-    : "";
-  const pillsHtml = frCoverage.length > 0 || deferredFrs.length > 0
-    ? `<div class="coveragePills">${frCoverage.map((fr) => `<span class="badge badgeSuccess">${escapeHtml(fr)}</span>`).join("")}${deferredFrs.map((fr) => `<span class="badge badgeWarning">${escapeHtml(fr)}</span>`).join("")}</div>`
-    : "";
+  const barHtml =
+    totalFrs > 0
+      ? `<div class="coverageBar" role="progressbar" aria-label="${ctx.label("frCoverageCount", { count: frCoverage.length })}" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div class="coverageFill" style="width:${pct}%"></div></div>`
+      : "";
+  const pillsHtml =
+    frCoverage.length > 0 || deferredFrs.length > 0
+      ? `<div class="coveragePills">${frCoverage.map((fr) => `<span class="badge badgeSuccess">${escapeHtml(fr)}</span>`).join("")}${deferredFrs.map((fr) => `<span class="badge badgeWarning">${escapeHtml(fr)}</span>`).join("")}</div>`
+      : "";
   if (!summary && !counts.length && !metaTags) return "";
   return `<section class="panelCard graphSpanFull">${summary ? `<p class="alertDetail">${escapeHtml(summary)}</p>` : ""}${counts.length || metaTags ? `<p class="sectionMeta">${counts.join(" · ")}${metaTags ? ` ${metaTags}` : ""}</p>` : ""}${barHtml}${pillsHtml}</section>`;
 }
 
 function renderWaveTasksSection(tasks: readonly UiWaveTask[], ctx: PhaseRenderContext): string {
-  const cards = tasks.map((task) => {
-    const counts = [
-      ctx.label("taskFilesCount", { count: task.artifactCount }),
-      task.unitCount !== undefined ? ctx.label("taskUnitsCount", { count: task.unitCount }) : null,
-    ].filter(Boolean).join(" · ");
-    const stageCls = task.stage === "Handoff" || task.stage === "Implementing"
-      ? "badge badgeActive"
-      : task.stage === "Review" ? "badge badgeWarning" : "badge";
-    const actions: string[] = [];
-    if (task.hasContext) {
-      const p = `${task.slotDir}/.context`;
-      actions.push(`<button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">.context</button>`);
-    }
-    if (task.hasReview) {
-      const p = `${task.slotDir}/REVIEW.md`;
-      actions.push(`<button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">REVIEW.md</button>`);
-    }
-    if (task.handoffFiles.length > 0) {
-      const latest = task.handoffFiles[task.handoffFiles.length - 1]!;
-      const p = `${task.slotDir}/${latest}`;
-      actions.push(`<button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">${escapeHtml(latest)}</button>`);
-    }
-    const actionsHtml = actions.length > 0 ? `<div class="taskCardActions">${actions.join("")}</div>` : "";
-    const hasContextDiagram = (task.examples && task.examples.length > 0) || (task.domainObjects && task.domainObjects.length > 0);
-    const hasVerifiedProtocols = Boolean(task.protocols && task.protocols.length > 0);
-    const contextDiagramsHtml = hasContextDiagram
-      ? (hasVerifiedProtocols
+  const cards = tasks
+    .map((task) => {
+      const counts = [
+        ctx.label("taskFilesCount", { count: task.artifactCount }),
+        task.unitCount !== undefined ? ctx.label("taskUnitsCount", { count: task.unitCount }) : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const stageCls =
+        task.stage === "Handoff" || task.stage === "Implementing"
+          ? "badge badgeActive"
+          : task.stage === "Review"
+            ? "badge badgeWarning"
+            : "badge";
+      const actions: string[] = [];
+      if (task.hasContext) {
+        const p = `${task.slotDir}/.context`;
+        actions.push(
+          `<button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">.context</button>`
+        );
+      }
+      if (task.hasReview) {
+        const p = `${task.slotDir}/REVIEW.md`;
+        actions.push(
+          `<button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">REVIEW.md</button>`
+        );
+      }
+      if (task.handoffFiles.length > 0) {
+        const latest = task.handoffFiles[task.handoffFiles.length - 1]!;
+        const p = `${task.slotDir}/${latest}`;
+        actions.push(
+          `<button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">${escapeHtml(latest)}</button>`
+        );
+      }
+      const actionsHtml = actions.length > 0 ? `<div class="taskCardActions">${actions.join("")}</div>` : "";
+      const hasContextDiagram =
+        (task.examples && task.examples.length > 0) || (task.domainObjects && task.domainObjects.length > 0);
+      const hasVerifiedProtocols = Boolean(task.protocols && task.protocols.length > 0);
+      const contextDiagramsHtml = hasContextDiagram
+        ? hasVerifiedProtocols
           ? `<details class="protocolBlock contextUnverifiedBlock"><summary class="protocolSummary">${escapeHtml(ctx.message("contextExamples"))}</summary><div class="protocolBody">${renderContextMachines(task.examples ?? [], ctx.message, task.domainObjects)}</div></details>`
-          : renderContextMachines(task.examples ?? [], ctx.message, task.domainObjects))
-      : "";
-    const openQuestionsHtml = task.openQuestions && task.openQuestions.length > 0
-      ? `<div class="openQuestionsBox"><span class="badge badgeWarning">Open questions (${task.openQuestions.length})</span><ul class="contextTraces">${task.openQuestions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")}</ul></div>`
-      : "";
-    const taskInsightsHtml = renderWaveInsightsSection(task, ctx.message, `${ctx.prefix}-task-${escapeHtml(task.slug)}`);
-    const taskTraceHtml = renderTraceabilityDiagram(task, ctx.message, `${ctx.prefix}-task-${escapeHtml(task.slug)}`, false);
-    const taskArchHtml = task.architecture ? renderArchitectureDiagram(task.architecture, [], ctx.message, `${ctx.prefix}-task-${escapeHtml(task.slug)}`, false) : "";
-    return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}${openQuestionsHtml}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${contextDiagramsHtml}${taskTraceHtml}${taskArchHtml}${hasVerifiedProtocols ? renderProtocolVisualizer(task.protocols!, ctx.message, `${ctx.prefix}-task-${escapeHtml(task.slug)}`, task.observedTraces) : ""}${taskInsightsHtml}${actionsHtml}</article>`;
-  }).join("");
+          : renderContextMachines(task.examples ?? [], ctx.message, task.domainObjects)
+        : "";
+      const openQuestionsHtml =
+        task.openQuestions && task.openQuestions.length > 0
+          ? `<div class="openQuestionsBox"><span class="badge badgeWarning">Open questions (${task.openQuestions.length})</span><ul class="contextTraces">${task.openQuestions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")}</ul></div>`
+          : "";
+      const taskInsightsHtml = renderWaveInsightsSection(
+        task,
+        ctx.message,
+        `${ctx.prefix}-task-${escapeHtml(task.slug)}`
+      );
+      const taskTraceHtml = renderTraceabilityDiagram(
+        task,
+        ctx.message,
+        `${ctx.prefix}-task-${escapeHtml(task.slug)}`,
+        false
+      );
+      const taskArchHtml = task.architecture
+        ? renderArchitectureDiagram(
+            task.architecture,
+            [],
+            ctx.message,
+            `${ctx.prefix}-task-${escapeHtml(task.slug)}`,
+            false
+          )
+        : "";
+      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}${openQuestionsHtml}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${contextDiagramsHtml}${taskTraceHtml}${taskArchHtml}${hasVerifiedProtocols ? renderProtocolVisualizer(task.protocols!, ctx.message, `${ctx.prefix}-task-${escapeHtml(task.slug)}`, task.observedTraces) : ""}${taskInsightsHtml}${actionsHtml}</article>`;
+    })
+    .join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${ctx.prefix}-tasks-title"><div class="sectionHeader"><h3 id="${ctx.prefix}-tasks-title" class="sectionTitle">${ctx.label("projectTasks")}</h3><span class="sectionMeta">${tasks.length}</span></div><p class="graphHint">${ctx.label("projectTasksHint")}</p><div class="taskList">${cards}</div></section>`;
 }
 
@@ -206,7 +291,10 @@ function renderOrderedProtocols(snap: WorkflowUiSnapshot, vm: UiViewModel, ctx: 
   if (!snap.protocols || snap.protocols.length === 0) return "";
   const selectedUnit = vm.selection.tag === "Unit" ? vm.selection.unitId : snap.unitId;
   const ordered = selectedUnit
-    ? [...snap.protocols].sort((a, b) => (a.label.includes(` · ${selectedUnit} · `) ? 0 : 1) - (b.label.includes(` · ${selectedUnit} · `) ? 0 : 1))
+    ? [...snap.protocols].sort(
+        (a, b) =>
+          (a.label.includes(` · ${selectedUnit} · `) ? 0 : 1) - (b.label.includes(` · ${selectedUnit} · `) ? 0 : 1)
+      )
     : snap.protocols;
   return renderProtocolVisualizer(ordered, ctx.message, ctx.prefix, snap.observedTraces, snap.precomputedLayouts);
 }
@@ -214,7 +302,11 @@ function renderOrderedProtocols(snap: WorkflowUiSnapshot, vm: UiViewModel, ctx: 
 /** Phase 1: Context (Scope & Domain) */
 export function renderContextPhase(snap: WorkflowUiSnapshot | null, ctx: PhaseRenderContext): PhaseWorkspaceSlices {
   if (!snap) {
-    return { primary: `<section class="emptyState graphSpanFull"><p class="alertDetail">${ctx.label("empty")}</p></section>`, visual: "", secondary: "" };
+    return {
+      primary: `<section class="emptyState graphSpanFull"><p class="alertDetail">${ctx.label("empty")}</p></section>`,
+      visual: "",
+      secondary: "",
+    };
   }
   if (snap.tasks && snap.tasks.length > 0 && snap.stateTag === "Idle" && !snap.attempts.length && !snap.bands.length) {
     return { primary: renderWaveTasksSection(snap.tasks, ctx), visual: "", secondary: "" };
@@ -223,32 +315,49 @@ export function renderContextPhase(snap: WorkflowUiSnapshot | null, ctx: PhaseRe
   const visualParts: string[] = [];
   const cs = snap.contextSummary;
   if (cs) {
-    const openQs = cs.openQuestions.length > 0
-      ? `<div class="openQuestionsBox"><span class="badge badgeWarning">Open questions (${cs.openQuestions.length})</span><ul class="contextTraces">${cs.openQuestions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")}</ul></div>`
-      : "";
-    primaryParts.push(`<section class="panelCard panelFocal"><div class="sectionHeader"><h3 class="sectionTitle">${ctx.label("contextScope")}</h3></div>${cs.problem ? `<p class="alertDetail">${escapeHtml(cs.problem)}</p>` : ""}${openQs}</section>`);
+    const openQs =
+      cs.openQuestions.length > 0
+        ? `<div class="openQuestionsBox"><span class="badge badgeWarning">Open questions (${cs.openQuestions.length})</span><ul class="contextTraces">${cs.openQuestions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")}</ul></div>`
+        : "";
+    primaryParts.push(
+      `<section class="panelCard panelFocal"><div class="sectionHeader"><h3 class="sectionTitle">${ctx.label("contextScope")}</h3></div>${cs.problem ? `<p class="alertDetail">${escapeHtml(cs.problem)}</p>` : ""}${openQs}</section>`
+    );
     if (cs.examples.length > 0 || cs.domainObjects.length > 0) {
       visualParts.push(renderContextMachines(cs.examples, ctx.message, cs.domainObjects));
     }
   }
   const insightsHtml = renderWaveInsightsSection(snap, ctx.message, ctx.prefix);
   if (!primaryParts.length && !visualParts.length && !insightsHtml) {
-    return { primary: `<section class="emptyState graphSpanFull"><p class="alertDetail">${ctx.label("phaseEmptyContext")}</p></section>`, visual: "", secondary: "" };
+    return {
+      primary: `<section class="emptyState graphSpanFull"><p class="alertDetail">${ctx.label("phaseEmptyContext")}</p></section>`,
+      visual: "",
+      secondary: "",
+    };
   }
   return { primary: primaryParts.join(""), visual: visualParts.join(""), secondary: insightsHtml };
 }
 
 /** Phase 2: Execute (Exploration & Design) */
-export function renderExecutePhase(snap: WorkflowUiSnapshot | null, vm: UiViewModel, ctx: PhaseRenderContext): PhaseWorkspaceSlices {
+export function renderExecutePhase(
+  snap: WorkflowUiSnapshot | null,
+  vm: UiViewModel,
+  ctx: PhaseRenderContext
+): PhaseWorkspaceSlices {
   if (!snap) {
-    return { primary: `<section class="emptyState graphSpanFull"><p class="alertDetail">${ctx.label("phaseEmptyExecute")}</p></section>`, visual: "", secondary: "" };
+    return {
+      primary: `<section class="emptyState graphSpanFull"><p class="alertDetail">${ctx.label("phaseEmptyExecute")}</p></section>`,
+      visual: "",
+      secondary: "",
+    };
   }
   const primaryParts: string[] = [];
   const visualParts: string[] = [];
   const secondaryParts: string[] = [];
 
   if (snap.stateTag === "Pipeline" && snap.lastRewind) {
-    primaryParts.push(`<div class="alert alertWarning graphSpanFull" role="status"><p class="alertDetail">${glyphSpan("↺")} ${ctx.label("rewoundToWave", { wave: snap.lastRewind.wave, reason: snap.lastRewind.reason })}</p></div>`);
+    primaryParts.push(
+      `<div class="alert alertWarning graphSpanFull" role="status"><p class="alertDetail">${glyphSpan("↺")} ${ctx.label("rewoundToWave", { wave: snap.lastRewind.wave, reason: snap.lastRewind.reason })}</p></div>`
+    );
   }
   const handoffCard = renderHandoffSummaryCard(snap, ctx);
   if (handoffCard) primaryParts.push(handoffCard);
@@ -279,15 +388,27 @@ export function renderExecutePhase(snap: WorkflowUiSnapshot | null, vm: UiViewMo
 
   if (!primaryParts.length && !visualParts.length && !secondaryParts.length) {
     const emptyKey = snap.stateTag === "Pipeline" ? "preparing" : "phaseEmptyExecute";
-    return { primary: `<section class="emptyState graphSpanFull" role="status"><p class="alertDetail">${ctx.label(emptyKey)}</p></section>`, visual: "", secondary: "" };
+    return {
+      primary: `<section class="emptyState graphSpanFull" role="status"><p class="alertDetail">${ctx.label(emptyKey)}</p></section>`,
+      visual: "",
+      secondary: "",
+    };
   }
   return { primary: primaryParts.join(""), visual: visualParts.join(""), secondary: secondaryParts.join("") };
 }
 
 /** Phase 3: Impl (Real Coding & Gates) */
-export function renderImplPhase(snap: WorkflowUiSnapshot | null, vm: UiViewModel, ctx: PhaseRenderContext): PhaseWorkspaceSlices {
+export function renderImplPhase(
+  snap: WorkflowUiSnapshot | null,
+  vm: UiViewModel,
+  ctx: PhaseRenderContext
+): PhaseWorkspaceSlices {
   if (!snap) {
-    return { primary: `<section class="emptyState graphSpanFull"><p class="alertDetail">${ctx.label("phaseEmptyImpl")}</p></section>`, visual: "", secondary: "" };
+    return {
+      primary: `<section class="emptyState graphSpanFull"><p class="alertDetail">${ctx.label("phaseEmptyImpl")}</p></section>`,
+      visual: "",
+      secondary: "",
+    };
   }
   const primaryParts: string[] = [];
   const visualParts: string[] = [];
@@ -299,15 +420,22 @@ export function renderImplPhase(snap: WorkflowUiSnapshot | null, vm: UiViewModel
   if (snap.handoffFile) {
     const current = snap.handoffUnitIndex !== undefined ? snap.handoffUnitIndex + 1 : undefined;
     const total = snap.handoffUnits.length;
-    const progress = current !== undefined && total > 0
-      ? ctx.label("handoffProgress", { file: snap.handoffFile, current, total })
-      : escapeHtml(snap.handoffFile);
+    const progress =
+      current !== undefined && total > 0
+        ? ctx.label("handoffProgress", { file: snap.handoffFile, current, total })
+        : escapeHtml(snap.handoffFile);
     const contKey =
-      snap.continuation === "NextUnit" ? "continuationNextUnit"
-      : snap.continuation === "NextImplFile" ? "continuationNextImplFile"
-      : snap.continuation === "Final" ? "continuationFinal" : undefined;
+      snap.continuation === "NextUnit"
+        ? "continuationNextUnit"
+        : snap.continuation === "NextImplFile"
+          ? "continuationNextImplFile"
+          : snap.continuation === "Final"
+            ? "continuationFinal"
+            : undefined;
     const contPill = contKey ? `<span class="stagePill">${ctx.label(contKey)}</span>` : "";
-    primaryParts.push(`<div class="bandRow graphSpanFull"><span class="sectionMeta">${progress}</span>${contPill}</div>`);
+    primaryParts.push(
+      `<div class="bandRow graphSpanFull"><span class="sectionMeta">${progress}</span>${contPill}</div>`
+    );
   }
 
   if (snap.handoffUnits.length > 0) {
@@ -316,24 +444,47 @@ export function renderImplPhase(snap: WorkflowUiSnapshot | null, vm: UiViewModel
     visualParts.push(unitGraph.html);
     const unit = snap.handoffUnits.find((u) => u.id === selectedUnit);
     if (unit) {
-      const downstreamLine = unitGraph.downstreamIds.length > 0
-        ? `<p class="alertDetail">${ctx.label("downstreamDeps")}: ${escapeHtml(unitGraph.downstreamIds.join(", "))}</p>`
-        : "";
+      const downstreamLine =
+        unitGraph.downstreamIds.length > 0
+          ? `<p class="alertDetail">${ctx.label("downstreamDeps")}: ${escapeHtml(unitGraph.downstreamIds.join(", "))}</p>`
+          : "";
       const contractLines = [
         unit.frIds?.length ? `<p class="alertDetail">FRs: ${escapeHtml(unit.frIds.join(", "))}</p>` : "",
-        unit.invariantSlugs?.length ? `<p class="alertDetail">Invariants: ${escapeHtml(unit.invariantSlugs.join(", "))}</p>` : "",
-        unit.domainShapes?.length ? `<p class="alertDetail">Domain shapes: ${escapeHtml(unit.domainShapes.join(", "))}</p>` : "",
+        unit.invariantSlugs?.length
+          ? `<p class="alertDetail">Invariants: ${escapeHtml(unit.invariantSlugs.join(", "))}</p>`
+          : "",
+        unit.domainShapes?.length
+          ? `<p class="alertDetail">Domain shapes: ${escapeHtml(unit.domainShapes.join(", "))}</p>`
+          : "",
         unit.errorTypes?.length ? `<p class="alertDetail">Errors: ${escapeHtml(unit.errorTypes.join(", "))}</p>` : "",
         unit.portDeps?.length ? `<p class="alertDetail">Ports: ${escapeHtml(unit.portDeps.join(", "))}</p>` : "",
-        unit.codePaths?.length || unit.testPaths?.length ? `<p class="alertDetail">Code (${unit.codePaths?.length ?? 0}) ∥ Tests (${unit.testPaths?.length ?? 0})</p>` : "",
+        unit.codePaths?.length || unit.testPaths?.length
+          ? `<p class="alertDetail">Code (${unit.codePaths?.length ?? 0}) ∥ Tests (${unit.testPaths?.length ?? 0})</p>`
+          : "",
         unit.protocolReason ? `<p class="alertDetail">Protocol: ${escapeHtml(unit.protocolReason)}</p>` : "",
-        unit.requirements?.length ? `<details class="unitListDetails"><summary>Requirements (${unit.requirements.length})</summary><ul class="contextTraces">${unit.requirements.map((r) => `<li>${escapeHtml(r)}</li>`).join("")}</ul></details>` : "",
-        unit.testCases?.length ? `<details class="unitListDetails"><summary>Test cases (${unit.testCases.length})</summary><ul class="contextTraces">${unit.testCases.map((tc) => `<li>${escapeHtml(tc)}</li>`).join("")}</ul></details>` : "",
-        unit.gateCriteria && Object.keys(unit.gateCriteria).length > 0 ? `<details class="unitListDetails"><summary>Gate criteria (${Object.keys(unit.gateCriteria).length})</summary><ul class="contextTraces">${Object.entries(unit.gateCriteria).map(([g, items]) => `<li><strong>${escapeHtml(g)}</strong>: ${escapeHtml(items.join("; "))}</li>`).join("")}</ul></details>` : "",
-      ].filter(Boolean).join("");
-      const unitTitle = unit.slug ? `${ctx.label("unit", { id: unit.id })} · ${escapeHtml(unit.slug)}` : ctx.label("unit", { id: unit.id });
+        unit.requirements?.length
+          ? `<details class="unitListDetails"><summary>Requirements (${unit.requirements.length})</summary><ul class="contextTraces">${unit.requirements.map((r) => `<li>${escapeHtml(r)}</li>`).join("")}</ul></details>`
+          : "",
+        unit.testCases?.length
+          ? `<details class="unitListDetails"><summary>Test cases (${unit.testCases.length})</summary><ul class="contextTraces">${unit.testCases.map((tc) => `<li>${escapeHtml(tc)}</li>`).join("")}</ul></details>`
+          : "",
+        unit.gateCriteria && Object.keys(unit.gateCriteria).length > 0
+          ? `<details class="unitListDetails"><summary>Gate criteria (${Object.keys(unit.gateCriteria).length})</summary><ul class="contextTraces">${Object.entries(
+              unit.gateCriteria
+            )
+              .map(([g, items]) => `<li><strong>${escapeHtml(g)}</strong>: ${escapeHtml(items.join("; "))}</li>`)
+              .join("")}</ul></details>`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("");
+      const unitTitle = unit.slug
+        ? `${ctx.label("unit", { id: unit.id })} · ${escapeHtml(unit.slug)}`
+        : ctx.label("unit", { id: unit.id });
       const contractBox = contractLines ? `<div class="unitContractGrid">${contractLines}</div>` : "";
-      primaryParts.push(`<section class="inspectorCard panelFocal"><h3 class="inspectorTitle">${unitTitle}</h3>${contractBox}<p class="alertDetail">${ctx.label("dependencies")}: ${escapeHtml(unit.dependsOn.join(", ") || ctx.message("none"))}</p>${downstreamLine}<p class="alertDetail">${ctx.label("requiredGates")}: ${escapeHtml(unit.requiredGates.join(", ") || ctx.message("unspecified"))}</p><p class="alertDetail">${ctx.label("writePaths")}: ${escapeHtml(unit.writePaths.join(", ") || ctx.message("unspecified"))}</p></section>`);
+      primaryParts.push(
+        `<section class="inspectorCard panelFocal"><h3 class="inspectorTitle">${unitTitle}</h3>${contractBox}<p class="alertDetail">${ctx.label("dependencies")}: ${escapeHtml(unit.dependsOn.join(", ") || ctx.message("none"))}</p>${downstreamLine}<p class="alertDetail">${ctx.label("requiredGates")}: ${escapeHtml(unit.requiredGates.join(", ") || ctx.message("unspecified"))}</p><p class="alertDetail">${ctx.label("writePaths")}: ${escapeHtml(unit.writePaths.join(", ") || ctx.message("unspecified"))}</p></section>`
+      );
     }
   }
 
@@ -341,7 +492,9 @@ export function renderImplPhase(snap: WorkflowUiSnapshot | null, vm: UiViewModel
     const gatesHtml = renderGateMatrix(snap, ctx);
     if (gatesHtml) primaryParts.push(gatesHtml);
   } else {
-    primaryParts.push(`<p class="alertDetail">${ctx.label("otherUnit", { unit: snap.unitId ?? ctx.message("activeUnit") })}</p>`);
+    primaryParts.push(
+      `<p class="alertDetail">${ctx.label("otherUnit", { unit: snap.unitId ?? ctx.message("activeUnit") })}</p>`
+    );
   }
 
   const protoHtml = renderOrderedProtocols(snap, vm, ctx);
@@ -366,7 +519,11 @@ export function renderImplPhase(snap: WorkflowUiSnapshot | null, vm: UiViewModel
   if (snap.attempts.length > 0) secondaryParts.push(renderWorkersSection(snap.attempts, ctx));
 
   if (!primaryParts.length && !visualParts.length && !secondaryParts.length) {
-    return { primary: `<section class="emptyState graphSpanFull" role="status"><p class="alertDetail">${ctx.label("phaseEmptyImpl")}</p></section>`, visual: "", secondary: "" };
+    return {
+      primary: `<section class="emptyState graphSpanFull" role="status"><p class="alertDetail">${ctx.label("phaseEmptyImpl")}</p></section>`,
+      visual: "",
+      secondary: "",
+    };
   }
   return { primary: primaryParts.join(""), visual: visualParts.join(""), secondary: secondaryParts.join("") };
 }
@@ -377,20 +534,47 @@ export function renderFilesPhase(snap: WorkflowUiSnapshot | null, ctx: PhaseRend
   if (snap && artifacts.length === 0 && snap.tasks && snap.tasks.length > 0) {
     const taskArtifacts: UiArtifactLink[] = [];
     for (const task of snap.tasks) {
-      if (task.hasContext) taskArtifacts.push({ kind: "context", label: `${task.slug} · .context`, path: `${task.slotDir}/.context`, exists: true, wave: 0 });
-      if (task.hasReview) taskArtifacts.push({ kind: "review", label: `${task.slug} · REVIEW.md`, path: `${task.slotDir}/REVIEW.md`, exists: true, wave: 3 });
+      if (task.hasContext)
+        taskArtifacts.push({
+          kind: "context",
+          label: `${task.slug} · .context`,
+          path: `${task.slotDir}/.context`,
+          exists: true,
+          wave: 0,
+        });
+      if (task.hasReview)
+        taskArtifacts.push({
+          kind: "review",
+          label: `${task.slug} · REVIEW.md`,
+          path: `${task.slotDir}/REVIEW.md`,
+          exists: true,
+          wave: 3,
+        });
       for (const hf of task.handoffFiles) {
-        taskArtifacts.push({ kind: "handoff", label: `${task.slug} · ${hf}`, path: `${task.slotDir}/${hf}`, exists: true, wave: 4 });
+        taskArtifacts.push({
+          kind: "handoff",
+          label: `${task.slug} · ${hf}`,
+          path: `${task.slotDir}/${hf}`,
+          exists: true,
+          wave: 4,
+        });
       }
     }
     artifacts = taskArtifacts;
   }
   if (artifacts.length === 0) {
-    return { primary: `<section class="emptyState graphSpanFull"><p class="alertDetail">${ctx.label("noArtifacts")}</p></section>`, visual: "", secondary: "" };
+    return {
+      primary: `<section class="emptyState graphSpanFull"><p class="alertDetail">${ctx.label("noArtifacts")}</p></section>`,
+      visual: "",
+      secondary: "",
+    };
   }
   const rewindAtMs = snap?.lastSignOffRewindAtMs;
-  const updatedCount = rewindAtMs === undefined ? 0 : artifacts.filter((a) => a.mtimeMs !== undefined && a.mtimeMs > rewindAtMs).length;
-  const updated = updatedCount ? `<span class="sectionMeta" data-updated-count="${updatedCount}">${ctx.label("updatedFilesBanner", { count: updatedCount })}</span>` : "";
+  const updatedCount =
+    rewindAtMs === undefined ? 0 : artifacts.filter((a) => a.mtimeMs !== undefined && a.mtimeMs > rewindAtMs).length;
+  const updated = updatedCount
+    ? `<span class="sectionMeta" data-updated-count="${updatedCount}">${ctx.label("updatedFilesBanner", { count: updatedCount })}</span>`
+    : "";
   const buckets = new Map<number | "other", UiArtifactLink[]>();
   for (const a of artifacts) {
     const key = a.wave !== undefined && a.wave >= 0 && a.wave <= 5 ? a.wave : "other";
@@ -404,12 +588,18 @@ export function renderFilesPhase(snap: WorkflowUiSnapshot | null, ctx: PhaseRend
     const items = buckets.get(key);
     if (!items || items.length === 0) continue;
     const heading = key === "other" ? ctx.label("waveGroupOther") : ctx.label(WAVE_GROUP_KEYS[key]!);
-    const buttons = items.map((a) => {
-      const isUpdated = rewindAtMs !== undefined && a.mtimeMs !== undefined && a.mtimeMs > rewindAtMs;
-      const updatedTag = isUpdated ? `<span class="badge badgeActive" data-updated-since-signoff="true">${ctx.label("updatedSinceSignOff")}</span>` : "";
-      return `<button type="button" class="artifactButton" data-action="open-artifact" data-path="${escapeHtml(a.path)}"${a.exists ? "" : " disabled"}><span class="artifactLabel">${escapeHtml(a.label)}</span>${a.exists ? "" : `<span class="sectionMeta">${ctx.label("unavailable")}</span>`}${updatedTag}<code class="artifactPath" title="${escapeHtml(a.path)}">${escapeHtml(a.path)}</code></button>`;
-    }).join("");
-    sections.push(`<details open class="panelCard graphSpanFull" data-wave-group="${key}"><summary data-focus-key="files-${key}">${heading}</summary>${buttons}</details>`);
+    const buttons = items
+      .map((a) => {
+        const isUpdated = rewindAtMs !== undefined && a.mtimeMs !== undefined && a.mtimeMs > rewindAtMs;
+        const updatedTag = isUpdated
+          ? `<span class="badge badgeActive" data-updated-since-signoff="true">${ctx.label("updatedSinceSignOff")}</span>`
+          : "";
+        return `<button type="button" class="artifactButton" data-action="open-artifact" data-path="${escapeHtml(a.path)}"${a.exists ? "" : " disabled"}><span class="artifactLabel">${escapeHtml(a.label)}</span>${a.exists ? "" : `<span class="sectionMeta">${ctx.label("unavailable")}</span>`}${updatedTag}<code class="artifactPath" title="${escapeHtml(a.path)}">${escapeHtml(a.path)}</code></button>`;
+      })
+      .join("");
+    sections.push(
+      `<details open class="panelCard graphSpanFull" data-wave-group="${key}"><summary data-focus-key="files-${key}">${heading}</summary>${buttons}</details>`
+    );
   }
   return {
     primary: `<input type="search" class="fileFilter graphSpanFull" data-file-filter data-focus-key="file-filter" aria-label="${ctx.label("filterFiles")}" placeholder="${ctx.label("filterFiles")}">${updated}`,

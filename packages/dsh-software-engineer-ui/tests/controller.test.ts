@@ -1,133 +1,172 @@
-import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { test } from 'node:test';
-import { createUiController } from '../src/client.js';
-import type { ClientRpcLike } from '../src/client.js';
-import { renderOperatorPanelHtml } from '../src/view.js';
-import { VIEW_MESSAGES } from '../src/messages.js';
-import { createInitialUiState, stepUi } from '../src/core.js';
-import type { UiArtifactLink, UiStateTag, WorkflowUiSnapshot } from '../src/core.js';
-import type { UiViewModel } from '../src/viewmodel.js';
-import { hydrateSnapshotFromJournalReadOnly, indexSlotArtifactsReadOnly, indexWorkspaceTasksReadOnly } from '../src/index.js';
-import type { WorkflowUiObserverService } from '../src/index.js';
-import { renderContextMachines } from '../src/context.render.js';
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { createUiController } from "../src/client.js";
+import type { ClientRpcLike } from "../src/client.js";
+import { renderOperatorPanelHtml } from "../src/view.js";
+import { VIEW_MESSAGES } from "../src/messages.js";
+import { createInitialUiState, stepUi } from "../src/core.js";
+import type { UiArtifactLink, UiStateTag, WorkflowUiSnapshot } from "../src/core.js";
+import type { UiViewModel } from "../src/viewmodel.js";
+import {
+  hydrateSnapshotFromJournalReadOnly,
+  indexSlotArtifactsReadOnly,
+  indexWorkspaceTasksReadOnly,
+} from "../src/index.js";
+import type { WorkflowUiObserverService } from "../src/index.js";
+import { renderContextMachines } from "../src/context.render.js";
 import {
   computeProtocolCoverage,
   lintParsedProtocol,
   mergeParsedProtocols,
   parseMessageProtocol,
   renderProtocolVisualizer,
-} from '../src/protocol.js';
-import { parseProtocolLine } from '../src/protocol.syntax.js';
-import { computeSugiyamaLayout } from '../src/layout.js';
-import { parseGateObserveMetrics } from '../src/extract.js';
-import { lexMarkedSections } from '../src/indexer.markdown.js';
-import { computeElkGraphLayout, precomputeProtocolLayouts } from '../src/indexer.elk.js';
-import { readFile } from 'node:fs/promises';
-import vm from 'node:vm';
-import { BASE_SNAPSHOT as snapshot, createDeferred as createDeferredVoid, type Deferred as DeferredVoid } from './controller.harness.js';
+} from "../src/protocol.js";
+import { parseProtocolLine } from "../src/protocol.syntax.js";
+import { computeSugiyamaLayout } from "../src/layout.js";
+import { parseGateObserveMetrics } from "../src/extract.js";
+import { lexMarkedSections } from "../src/indexer.markdown.js";
+import { computeElkGraphLayout, precomputeProtocolLayouts } from "../src/indexer.elk.js";
+import { readFile } from "node:fs/promises";
+import vm from "node:vm";
+import {
+  BASE_SNAPSHOT as snapshot,
+  createDeferred as createDeferredVoid,
+  type Deferred as DeferredVoid,
+} from "./controller.harness.js";
 
-test('missing transport reports actionable failure instead of loading forever', () => {
-  const c = createUiController('session-1', {});
-  assert.equal(c.getState().remote.tag, 'Failed');
+test("missing transport reports actionable failure instead of loading forever", () => {
+  const c = createUiController("session-1", {});
+  assert.equal(c.getState().remote.tag, "Failed");
   assert.match(c.renderHtml(), /Enable the Software Engineer UI host plugin/);
   c.dispose();
 });
 
-test('late snapshot and actions cannot recreate disposed subscriptions', async () => {
+test("late snapshot and actions cannot recreate disposed subscriptions", async () => {
   let resolve: ((value: unknown) => void) | undefined;
   let subscribed = 0;
   let unsubscribed = 0;
-  const c = createUiController('session-1', { rpc: {
-    fetchSnapshot: () => new Promise<unknown>(done => { resolve = done; }),
-    subscribe: () => { subscribed++; return () => { unsubscribed++; }; },
-  }});
+  const c = createUiController("session-1", {
+    rpc: {
+      fetchSnapshot: () =>
+        new Promise<unknown>((done) => {
+          resolve = done;
+        }),
+      subscribe: () => {
+        subscribed++;
+        return () => {
+          unsubscribed++;
+        };
+      },
+    },
+  });
   c.dispose();
   assert.ok(resolve);
   resolve(snapshot);
-  await Promise.resolve(); await Promise.resolve();
-  c.dispatch({ tag: 'SessionChanged', sessionId: 'other', reqId: 'late' });
+  await Promise.resolve();
+  await Promise.resolve();
+  c.dispatch({ tag: "SessionChanged", sessionId: "other", reqId: "late" });
   assert.equal(subscribed, 1);
   assert.equal(unsubscribed, 1);
-  assert.equal(c.getState().sessionId, 'session-1');
+  assert.equal(c.getState().sessionId, "session-1");
   c.dispose();
   assert.equal(unsubscribed, 1);
 });
 
-test('artifact navigation is session-scoped and component encoded', () => {
+test("artifact navigation is session-scoped and component encoded", () => {
   const opened: string[] = [];
-  const c = createUiController('session 1', { sidebarRight: { openResource: (x: string) => { opened.push(x); } } });
-  c.handleAction('open-artifact', { path: 'adr/my notes#1.md' });
-  c.handleAction('open-artifact', { path: '/tmp/output.md' });
-  c.handleAction('open-artifact', { path: '../private' });
+  const c = createUiController("session 1", {
+    sidebarRight: {
+      openResource: (x: string) => {
+        opened.push(x);
+      },
+    },
+  });
+  c.handleAction("open-artifact", { path: "adr/my notes#1.md" });
+  c.handleAction("open-artifact", { path: "/tmp/output.md" });
+  c.handleAction("open-artifact", { path: "../private" });
   assert.deepEqual(opened, [
-    'dsh-resource://file/session/session%201/adr/my%20notes%231.md',
-    'dsh-resource://file/session/session%201/tmp/output.md',
+    "dsh-resource://file/session/session%201/adr/my%20notes%231.md",
+    "dsh-resource://file/session/session%201/tmp/output.md",
   ]);
   c.dispose();
 });
 
-test('only the latest confirmed clipboard write announces success', async () => {
+test("only the latest confirmed clipboard write announces success", async () => {
   const writes: DeferredVoid[] = [];
-  const c = createUiController('s', { copyText: () => {
-    const write = createDeferredVoid();
-    writes.push(write);
-    return write.promise;
-  }});
-  c.handleAction('open-guide');
-  const copy = (label: string) => c.handleAction('copy-command', { label, text: label });
-  copy('GO');
-  copy('REVISE');
+  const c = createUiController("s", {
+    copyText: () => {
+      const write = createDeferredVoid();
+      writes.push(write);
+      return write.promise;
+    },
+  });
+  c.handleAction("open-guide");
+  const copy = (label: string) => c.handleAction("copy-command", { label, text: label });
+  copy("GO");
+  copy("REVISE");
   assert.equal(c.getViewModel().copyAnnouncement, null);
   const w1 = writes[1];
   assert.ok(w1);
   w1.resolve();
   await Promise.resolve();
-  assert.match(c.getViewModel().copyAnnouncement ?? '', /Copied REVISE/);
+  assert.match(c.getViewModel().copyAnnouncement ?? "", /Copied REVISE/);
   const w0 = writes[0];
   assert.ok(w0);
-  w0.reject(new Error('late failure'));
+  w0.reject(new Error("late failure"));
   await Promise.resolve();
-  assert.match(c.getViewModel().copyAnnouncement ?? '', /Copied REVISE/);
-  copy('GO');
+  assert.match(c.getViewModel().copyAnnouncement ?? "", /Copied REVISE/);
+  copy("GO");
   const w2 = writes[2];
   assert.ok(w2);
-  w2.reject(new Error('blocked'));
+  w2.reject(new Error("blocked"));
   await Promise.resolve();
-  assert.match(c.getViewModel().copyAnnouncement ?? '', /Copy failed/);
+  assert.match(c.getViewModel().copyAnnouncement ?? "", /Copy failed/);
   c.dispose();
 });
 
-test('sign-off prioritizes existing wave evidence and omits the restart prompt', () => {
-  const c = createUiController('s', {});
+test("sign-off prioritizes existing wave evidence and omits the restart prompt", () => {
+  const c = createUiController("s", {});
   const artifacts: UiArtifactLink[] = [
-    { kind: 'review' as const, exists: false, path: 'missing.md', wave: 3 },
-    { kind: 'review' as const, exists: true, path: 'older.md', wave: 2 },
-    { kind: 'review' as const, exists: true, path: 'current.md', wave: 3 },
-  ].map(a => ({ ...a, label: a.path }));
-  c.dispatch({ tag: 'StreamPush', snapshot: { ...snapshot, stateTag: 'WaitingSignOff', afterWave: 3, artifacts } });
+    { kind: "review" as const, exists: false, path: "missing.md", wave: 3 },
+    { kind: "review" as const, exists: true, path: "older.md", wave: 2 },
+    { kind: "review" as const, exists: true, path: "current.md", wave: 3 },
+  ].map((a) => ({ ...a, label: a.path }));
+  c.dispatch({ tag: "StreamPush", snapshot: { ...snapshot, stateTag: "WaitingSignOff", afterWave: 3, artifacts } });
   const html = c.renderHtml();
   assert.match(html, /data-action="open-artifact"[^>]*data-path="current\.md"/);
   assert.doesNotMatch(html, /data-path="(?:missing|older)\.md"|\b(?:GO|REVISE|RESET)\b/);
-  c.dispatch({ tag: 'StreamPush', snapshot: { ...snapshot, sequence: 2, stateTag: 'WaitingSignOff', afterWave: 4, artifacts } });
+  c.dispatch({
+    tag: "StreamPush",
+    snapshot: { ...snapshot, sequence: 2, stateTag: "WaitingSignOff", afterWave: 4, artifacts },
+  });
   assert.match(c.renderHtml(), /No evidence available for this wave/);
   assert.doesNotMatch(c.renderHtml(), /Inspect Evidence/);
   c.dispose();
 });
 
-test('only Workflow and Files participate in tab navigation', () => {
+test("only Workflow and Files participate in tab navigation", () => {
   const copied: string[] = [];
-  const c = createUiController('session-1', { copyText: (text: string) => { copied.push(text); } });
-  const phases = [...c.renderHtml().matchAll(/role="tab"[^>]*data-phase="([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(phases, ['context', 'execute', 'impl', 'files']);
-  assert.equal(c.getViewModel().viewPhase, 'context');
-  assert.equal(c.handleAction('select-phase', { phase: 'invalid' }), false);
+  const c = createUiController("session-1", {
+    copyText: (text: string) => {
+      copied.push(text);
+    },
+  });
+  const phases = [...c.renderHtml().matchAll(/role="tab"[^>]*data-phase="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(phases, ["context", "execute", "impl", "files"]);
+  assert.equal(c.getViewModel().viewPhase, "context");
+  assert.equal(c.handleAction("select-phase", { phase: "invalid" }), false);
   const navCases: ReadonlyArray<readonly [string, string]> = [
-    ['ArrowRight', 'execute'], ['ArrowRight', 'impl'], ['ArrowRight', 'files'], ['ArrowRight', 'context'],
-    ['ArrowLeft', 'files'], ['Home', 'context'], ['End', 'files'],
+    ["ArrowRight", "execute"],
+    ["ArrowRight", "impl"],
+    ["ArrowRight", "files"],
+    ["ArrowRight", "context"],
+    ["ArrowLeft", "files"],
+    ["Home", "context"],
+    ["End", "files"],
   ];
   for (const [key, expected] of navCases) {
     assert.equal(c.handleKeyDown(key), true);
@@ -137,43 +176,60 @@ test('only Workflow and Files participate in tab navigation', () => {
   c.dispose();
 });
 
-test('both inspector views omit commands and workflow advice in every run state', () => {
-  const c = createUiController('session-1', {});
-  const stateTags: readonly UiStateTag[] = ['Idle', 'Pipeline', 'WaitingSignOff', 'Impl', 'Migration', 'Halted'];
+test("both inspector views omit commands and workflow advice in every run state", () => {
+  const c = createUiController("session-1", {});
+  const stateTags: readonly UiStateTag[] = ["Idle", "Pipeline", "WaitingSignOff", "Impl", "Migration", "Halted"];
   for (const [sequence, stateTag] of stateTags.entries()) {
-    c.dispatch({ tag: 'StreamPush', snapshot: { ...snapshot, sequence, stateTag } });
+    c.dispatch({ tag: "StreamPush", snapshot: { ...snapshot, sequence, stateTag } });
     const remote = c.getViewModel().remote;
-    assert.equal(remote.tag, 'Ready');
+    assert.equal(remote.tag, "Ready");
     assert.equal(remote.snapshot.stateTag, stateTag);
-    assert.equal('commandStrip' in c.getViewModel(), false);
-    for (const phase of ['context', 'execute', 'impl', 'files']) {
-      c.handleAction('select-phase', { phase });
-      assert.doesNotMatch(c.renderHtml(), /commandStrip|lifecycleFlow|copy-command|commandPreview|\b(?:CONTEXT|EXECUTE|IMPL|RESET|GO|REVISE)\b|reset the run/);
+    assert.equal("commandStrip" in c.getViewModel(), false);
+    for (const phase of ["context", "execute", "impl", "files"]) {
+      c.handleAction("select-phase", { phase });
+      assert.doesNotMatch(
+        c.renderHtml(),
+        /commandStrip|lifecycleFlow|copy-command|commandPreview|\b(?:CONTEXT|EXECUTE|IMPL|RESET|GO|REVISE)\b|reset the run/
+      );
     }
   }
   c.dispose();
 });
 
-test('failed connection remains visible in Files and never claims Idle', () => {
-  const c = createUiController('session-1', {});
-  c.handleAction('select-phase', { phase: 'files' });
+test("failed connection remains visible in Files and never claims Idle", () => {
+  const c = createUiController("session-1", {});
+  c.handleAction("select-phase", { phase: "files" });
   assert.match(c.renderHtml(), /data-action="retry-fetch"/);
   assert.match(c.renderHtml(), /Connection Error/);
   assert.doesNotMatch(c.renderHtml(), /No workflow artifacts|stage:all|>Idle</);
   c.dispose();
 });
 
-test('Files provides a search field and exposes artifacts across all phases', async () => {
-  const c = createUiController('session-1', { rpc: {
-    fetchSnapshot: async () => ({ ...snapshot, slotDir: '.wave/example', artifacts: [
-      { kind: 'context', label: 'Context notes', path: '.wave/example/.context', exists: true, wave: 0 },
-      { kind: 'proof', label: 'Proof INV-1/v1', path: 'provness/example/INV-1/v1/result.md', exists: true, wave: 2 },
-      { kind: 'handoff', label: 'Handoff 03', path: '.wave/example/.03.impl', exists: true, wave: 4 },
-    ] }), subscribe: () => () => {},
-  } });
-  await Promise.resolve(); await Promise.resolve();
+test("Files provides a search field and exposes artifacts across all phases", async () => {
+  const c = createUiController("session-1", {
+    rpc: {
+      fetchSnapshot: async () => ({
+        ...snapshot,
+        slotDir: ".wave/example",
+        artifacts: [
+          { kind: "context", label: "Context notes", path: ".wave/example/.context", exists: true, wave: 0 },
+          {
+            kind: "proof",
+            label: "Proof INV-1/v1",
+            path: "provness/example/INV-1/v1/result.md",
+            exists: true,
+            wave: 2,
+          },
+          { kind: "handoff", label: "Handoff 03", path: ".wave/example/.03.impl", exists: true, wave: 4 },
+        ],
+      }),
+      subscribe: () => () => {},
+    },
+  });
+  await Promise.resolve();
+  await Promise.resolve();
   assert.doesNotMatch(c.renderHtml(), /data-file-filter/);
-  c.handleAction('select-phase', { phase: 'files' });
+  c.handleAction("select-phase", { phase: "files" });
   const html = c.renderHtml();
   assert.match(html, /<input\b(?=[^>]*type="search")(?=[^>]*data-file-filter)[^>]*>/);
   assert.match(html, /data-path="\.wave\/example\/\.context"/);
@@ -182,53 +238,72 @@ test('Files provides a search field and exposes artifacts across all phases', as
   c.dispose();
 });
 
-test('successful unchanged polling clears stale connection feedback', async () => {
-  const c = createUiController('session-1', { rpc: {
-    fetchSnapshot: async () => snapshot, subscribe: () => () => {},
-  } });
-  await Promise.resolve(); await Promise.resolve();
-  c.dispatch({ tag: 'StreamDropped' });
+test("successful unchanged polling clears stale connection feedback", async () => {
+  const c = createUiController("session-1", {
+    rpc: {
+      fetchSnapshot: async () => snapshot,
+      subscribe: () => () => {},
+    },
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  c.dispatch({ tag: "StreamDropped" });
   const staleRemote = c.getViewModel().remote;
-  assert.equal(staleRemote.tag, 'Ready');
-  assert.equal(staleRemote.freshness, 'Stale');
-  c.dispatch({ tag: 'StreamPush', snapshot });
+  assert.equal(staleRemote.tag, "Ready");
+  assert.equal(staleRemote.freshness, "Stale");
+  c.dispatch({ tag: "StreamPush", snapshot });
   const liveRemote = c.getViewModel().remote;
-  assert.equal(liveRemote.tag, 'Ready');
-  assert.equal(liveRemote.freshness, 'Live');
+  assert.equal(liveRemote.tag, "Ready");
+  assert.equal(liveRemote.freshness, "Live");
   assert.equal(c.getViewModel().freshnessBanner, null);
   c.dispose();
 });
 
-test('selected unit shows its scope without claiming another units gate results', async () => {
-  const c = createUiController('session-1', { rpc: {
-    fetchSnapshot: async () => ({ ...snapshot, stateTag: 'Impl', unitId: 'U1',
-      requiredGates: ['GATE_BEH'], passedGates: ['GATE_BEH'], handoffUnits: [
-        { id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], writePaths: ['src/first.ts'] },
-        { id: 'U2', dependsOn: ['U1'], requiredGates: ['GATE_SEC'], writePaths: ['src/second.ts'] },
-      ],
-    }), subscribe: () => () => {},
-  } });
-  await Promise.resolve(); await Promise.resolve();
-  c.handleAction('select-unit', { unit: 'U2' });
+test("selected unit shows its scope without claiming another units gate results", async () => {
+  const c = createUiController("session-1", {
+    rpc: {
+      fetchSnapshot: async () => ({
+        ...snapshot,
+        stateTag: "Impl",
+        unitId: "U1",
+        requiredGates: ["GATE_BEH"],
+        passedGates: ["GATE_BEH"],
+        handoffUnits: [
+          { id: "U1", dependsOn: [], requiredGates: ["GATE_BEH"], writePaths: ["src/first.ts"] },
+          { id: "U2", dependsOn: ["U1"], requiredGates: ["GATE_SEC"], writePaths: ["src/second.ts"] },
+        ],
+      }),
+      subscribe: () => () => {},
+    },
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  c.handleAction("select-unit", { unit: "U2" });
   assert.match(c.renderHtml(), /src\/second.ts/);
   assert.match(c.renderHtml(), /Live gate results belong to U1/);
   assert.doesNotMatch(c.renderHtml(), /data-status="PASS"/);
   const remote = c.getState().remote;
-  assert.equal(remote.tag, 'Ready');
+  assert.equal(remote.tag, "Ready");
   const current = remote.snapshot;
-  c.dispatch({ tag: 'StreamPush', snapshot: { ...current, sequence: 2 } });
+  c.dispatch({ tag: "StreamPush", snapshot: { ...current, sequence: 2 } });
   assert.match(c.renderHtml(), /Live gate results belong to U1/);
-  c.dispatch({ tag: 'StreamPush', snapshot: { ...current, sequence: 3, handoffUnits: current.handoffUnits.slice(0, 1) } });
+  c.dispatch({
+    tag: "StreamPush",
+    snapshot: { ...current, sequence: 3, handoffUnits: current.handoffUnits.slice(0, 1) },
+  });
   assert.match(c.renderHtml(), /data-status="PASS"/);
-  c.handleAction('select-unit', { unit: 'U1' });
-  c.dispatch({ tag: 'StreamPush', snapshot: { ...current, runId: 'run-2' } });
-  assert.deepEqual(c.getState().selection, { tag: 'None' });
+  c.handleAction("select-unit", { unit: "U1" });
+  c.dispatch({ tag: "StreamPush", snapshot: { ...current, runId: "run-2" } });
+  assert.deepEqual(c.getState().selection, { tag: "None" });
   assert.match(c.renderHtml(), /data-status="PASS"/);
   c.dispose();
 });
 
-const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve(); };
-const idleSnapshot: WorkflowUiSnapshot = { ...snapshot, sequence: 0, runId: null, stateTag: 'Idle' };
+const flush = async (): Promise<void> => {
+  await Promise.resolve();
+  await Promise.resolve();
+};
+const idleSnapshot: WorkflowUiSnapshot = { ...snapshot, sequence: 0, runId: null, stateTag: "Idle" };
 
 interface ControlledRequest {
   sessionId: string;
@@ -253,23 +328,26 @@ function controlledRpc(): ControlledRpc {
   const requests: ControlledRequest[] = [];
   const subscriptions: ControlledSubscription[] = [];
   return {
-    requests, subscriptions,
+    requests,
+    subscriptions,
     fetchSnapshot(sessionId: string, signal?: AbortSignal) {
       return new Promise<unknown>((resolve, reject) => requests.push({ sessionId, signal, resolve, reject }));
     },
     subscribe(sessionId: string, push: (raw: unknown) => void, drop: () => void) {
       const sub: ControlledSubscription = { sessionId, push, drop, disposals: 0 };
       subscriptions.push(sub);
-      return () => { sub.disposals++; };
+      return () => {
+        sub.disposals++;
+      };
     },
   };
 }
 
-test('superseded fetches abort and cannot overwrite or stale the latest result', async () => {
-  for (const settleOld of ['resolve', 'reject'] as const) {
+test("superseded fetches abort and cannot overwrite or stale the latest result", async () => {
+  for (const settleOld of ["resolve", "reject"] as const) {
     const rpc = controlledRpc();
-    const c = createUiController('session-1', { rpc });
-    c.dispatch({ tag: 'RetryFetch', reqId: 'latest' });
+    const c = createUiController("session-1", { rpc });
+    c.dispatch({ tag: "RetryFetch", reqId: "latest" });
     const req0 = rpc.requests[0];
     const req1 = rpc.requests[1];
     assert.ok(req0 && req1);
@@ -277,56 +355,56 @@ test('superseded fetches abort and cannot overwrite or stale the latest result',
     req1.resolve({ ...snapshot, sequence: 8 });
     await flush();
     const latest = c.getState();
-    if (settleOld === 'resolve') req0.resolve(snapshot);
-    else req0.reject(new Error('obsolete failure'));
+    if (settleOld === "resolve") req0.resolve(snapshot);
+    else req0.reject(new Error("obsolete failure"));
     await flush();
     assert.equal(c.getState(), latest);
     const remote = c.getViewModel().remote;
-    assert.equal(remote.tag, 'Ready');
-    assert.equal(remote.freshness, 'Live');
+    assert.equal(remote.tag, "Ready");
+    assert.equal(remote.freshness, "Live");
     c.dispose();
   }
 });
 
-test('a stream snapshot wins over a pending fetch, including its late failure', async () => {
+test("a stream snapshot wins over a pending fetch, including its late failure", async () => {
   const rpc = controlledRpc();
-  const c = createUiController('session-1', { rpc });
+  const c = createUiController("session-1", { rpc });
   const sub0 = rpc.subscriptions[0];
   const req0 = rpc.requests[0];
   assert.ok(sub0 && req0);
   sub0.push({ ...snapshot, sequence: 5 });
   const live = c.getState();
   assert.equal(req0.signal?.aborted, true);
-  req0.reject(new Error('late failure'));
+  req0.reject(new Error("late failure"));
   await flush();
   assert.equal(c.getState(), live);
   c.dispose();
 });
 
-test('session changes and disposal cancel pending requests', async () => {
+test("session changes and disposal cancel pending requests", async () => {
   const rpc = controlledRpc();
-  const c = createUiController('session-1', { rpc });
-  c.dispatch({ tag: 'SessionChanged', sessionId: 'session-2', reqId: 'session-2' });
+  const c = createUiController("session-1", { rpc });
+  c.dispatch({ tag: "SessionChanged", sessionId: "session-2", reqId: "session-2" });
   const req0 = rpc.requests[0];
   const req1 = rpc.requests[1];
   assert.ok(req0 && req1);
   assert.equal(req0.signal?.aborted, true);
-  assert.equal(req1.sessionId, 'session-2');
+  assert.equal(req1.sessionId, "session-2");
   c.dispose();
   assert.equal(req1.signal?.aborted, true);
   req0.resolve(snapshot);
-  req1.reject(new Error('aborted'));
+  req1.reject(new Error("aborted"));
   await flush();
-  assert.equal(c.getState().sessionId, 'session-2');
+  assert.equal(c.getState().sessionId, "session-2");
 });
 
-test('callbacks from removed subscriptions stay invalid even after resubscribing to the same key', () => {
+test("callbacks from removed subscriptions stay invalid even after resubscribing to the same key", () => {
   const rpc = controlledRpc();
-  const c = createUiController('session-1', { rpc });
+  const c = createUiController("session-1", { rpc });
   const old = rpc.subscriptions[0];
   assert.ok(old);
-  c.dispatch({ tag: 'PanelVisibilityChanged', visibility: 'Hidden-Preserved' });
-  c.dispatch({ tag: 'PanelVisibilityChanged', visibility: 'Foreground' });
+  c.dispatch({ tag: "PanelVisibilityChanged", visibility: "Hidden-Preserved" });
+  c.dispatch({ tag: "PanelVisibilityChanged", visibility: "Foreground" });
   const current = c.getState();
   old.push({ ...snapshot, sequence: 100 });
   old.drop();
@@ -335,38 +413,45 @@ test('callbacks from removed subscriptions stay invalid even after resubscribing
   const sub1 = rpc.subscriptions[1];
   assert.ok(sub1);
   sub1.push(idleSnapshot);
-  assert.equal(c.getState().remote.tag, 'Empty');
+  assert.equal(c.getState().remote.tag, "Empty");
   c.dispose();
   const disposed = c.getState();
   sub1.drop();
   assert.equal(c.getState(), disposed);
 });
 
-test('synchronous first subscription value settles via FIFO queue without redundant fetch or leak', () => {
+test("synchronous first subscription value settles via FIFO queue without redundant fetch or leak", () => {
   let fetches = 0;
   let disposals = 0;
-  const c = createUiController('session-1', { rpc: {
-    fetchSnapshot: async () => { fetches++; return snapshot; },
-    subscribe(_session: string, push: (raw: unknown) => void) {
-      push(snapshot);
-      return () => { disposals++; };
+  const c = createUiController("session-1", {
+    rpc: {
+      fetchSnapshot: async () => {
+        fetches++;
+        return snapshot;
+      },
+      subscribe(_session: string, push: (raw: unknown) => void) {
+        push(snapshot);
+        return () => {
+          disposals++;
+        };
+      },
     },
-  } });
+  });
   assert.equal(fetches, 0);
-  assert.equal(c.getState().remote.tag, 'Ready');
+  assert.equal(c.getState().remote.tag, "Ready");
   assert.equal(disposals, 0);
   c.dispose();
   assert.equal(disposals, 1);
 });
 
-test('re-entrant synchronous dispatch coalesces into a single settled notification', () => {
+test("re-entrant synchronous dispatch coalesces into a single settled notification", () => {
   let notifications = 0;
-  let lastTag = '';
-  const c = createUiController('session-1', {
+  let lastTag = "";
+  const c = createUiController("session-1", {
     rpc: {
       fetchSnapshot: async () => snapshot,
       subscribe(session: string, push: (raw: unknown) => void) {
-        if (session === 'session-2') push({ ...snapshot, runId: 'run-2', sequence: 3 });
+        if (session === "session-2") push({ ...snapshot, runId: "run-2", sequence: 3 });
         return () => {};
       },
     },
@@ -375,30 +460,34 @@ test('re-entrant synchronous dispatch coalesces into a single settled notificati
     notifications++;
     lastTag = vm.remote.tag;
   });
-  c.dispatch({ tag: 'SessionChanged', sessionId: 'session-2', reqId: 'req-2' });
+  c.dispatch({ tag: "SessionChanged", sessionId: "session-2", reqId: "req-2" });
   assert.equal(notifications, 1);
-  assert.equal(lastTag, 'Ready');
+  assert.equal(lastTag, "Ready");
   const remote = c.getState().remote;
-  assert.equal(remote.tag, 'Ready');
-  assert.equal(remote.snapshot.runId, 'run-2');
+  assert.equal(remote.tag, "Ready");
+  assert.equal(remote.snapshot.runId, "run-2");
   c.dispose();
 });
 
-test('synchronously throwing fetch transport becomes an actionable failure', () => {
-  const c = createUiController('session-1', { rpc: {
-    fetchSnapshot: () => { throw new Error('transport closed'); },
-    subscribe: () => () => {},
-  } });
+test("synchronously throwing fetch transport becomes an actionable failure", () => {
+  const c = createUiController("session-1", {
+    rpc: {
+      fetchSnapshot: () => {
+        throw new Error("transport closed");
+      },
+      subscribe: () => () => {},
+    },
+  });
   const remote = c.getState().remote;
-  assert.equal(remote.tag, 'Failed');
-  assert.equal(remote.reason, 'transport closed');
+  assert.equal(remote.tag, "Failed");
+  assert.equal(remote.reason, "transport closed");
   c.dispose();
 });
 
-test('identical idle polls preserve state/view references and notify no listeners', async () => {
-  for (const first of [idleSnapshot, { ...idleSnapshot, runId: 'idle-run', slotDir: '.wave/idle' }]) {
+test("identical idle polls preserve state/view references and notify no listeners", async () => {
+  for (const first of [idleSnapshot, { ...idleSnapshot, runId: "idle-run", slotDir: ".wave/idle" }]) {
     const rpc = controlledRpc();
-    const c = createUiController('session-1', { rpc });
+    const c = createUiController("session-1", { rpc });
     const req0 = rpc.requests[0];
     assert.ok(req0);
     req0.resolve(first);
@@ -419,38 +508,41 @@ test('identical idle polls preserve state/view references and notify no listener
   }
 });
 
-test('idle snapshot classification is shared by fetch and stream without discarding useful data', async () => {
+test("idle snapshot classification is shared by fetch and stream without discarding useful data", async () => {
   const extras: ReadonlyArray<Partial<WorkflowUiSnapshot>> = [
-    {}, { runId: 'idle-run' }, { slotDir: '.wave/example' }, { worktreeStage: 'context' },
-    { artifacts: [{ kind: 'context', label: 'Notes', path: '.wave/example/.context', exists: true }] },
-    { handoffUnits: [{ id: 'U1', dependsOn: [], requiredGates: [], writePaths: [] }] },
+    {},
+    { runId: "idle-run" },
+    { slotDir: ".wave/example" },
+    { worktreeStage: "context" },
+    { artifacts: [{ kind: "context", label: "Notes", path: ".wave/example/.context", exists: true }] },
+    { handoffUnits: [{ id: "U1", dependsOn: [], requiredGates: [], writePaths: [] }] },
   ];
   for (const extra of extras) {
     const value: WorkflowUiSnapshot = { ...idleSnapshot, ...extra };
     const rpc = controlledRpc();
-    const c = createUiController('session-1', { rpc });
+    const c = createUiController("session-1", { rpc });
     const req0 = rpc.requests[0];
     assert.ok(req0);
     req0.resolve(value);
     await flush();
-    const expected = Object.keys(extra).length ? 'Ready' : 'Empty';
+    const expected = Object.keys(extra).length ? "Ready" : "Empty";
     assert.equal(c.getState().remote.tag, expected);
     const lastSub = rpc.subscriptions.at(-1);
     assert.ok(lastSub);
     lastSub.push({ ...value, sequence: 1 });
     const remote = c.getState().remote;
     assert.equal(remote.tag, expected);
-    if (expected === 'Ready') {
-      assert.equal(remote.tag, 'Ready');
+    if (expected === "Ready") {
+      assert.equal(remote.tag, "Ready");
       assert.deepEqual(remote.snapshot, value.sequence === 1 ? value : { ...value, sequence: 1 });
     }
     c.dispose();
   }
 });
 
-test('equal-sequence indexing updates render but older same-run snapshots do not', async () => {
+test("equal-sequence indexing updates render but older same-run snapshots do not", async () => {
   const rpc = controlledRpc();
-  const c = createUiController('session-1', { rpc });
+  const c = createUiController("session-1", { rpc });
   const req0 = rpc.requests[0];
   assert.ok(req0);
   req0.resolve(snapshot);
@@ -459,15 +551,15 @@ test('equal-sequence indexing updates render but older same-run snapshots do not
   c.subscribe(() => renders++);
   const indexed: WorkflowUiSnapshot = {
     ...snapshot,
-    artifacts: [{ kind: 'proof', label: 'Proof', path: 'proof.md', exists: true, wave: 2 }],
-    handoffUnits: [{ id: 'U1', dependsOn: [], requiredGates: [], writePaths: ['src/a.ts'] }],
+    artifacts: [{ kind: "proof", label: "Proof", path: "proof.md", exists: true, wave: 2 }],
+    handoffUnits: [{ id: "U1", dependsOn: [], requiredGates: [], writePaths: ["src/a.ts"] }],
   };
   const lastSub = rpc.subscriptions.at(-1);
   assert.ok(lastSub);
   lastSub.push(indexed);
   assert.equal(renders, 1);
   const remote = c.getState().remote;
-  assert.equal(remote.tag, 'Ready');
+  assert.equal(remote.tag, "Ready");
   assert.deepEqual(remote.snapshot.artifacts, indexed.artifacts);
   assert.deepEqual(remote.snapshot.handoffUnits, indexed.handoffUnits);
   const updated = c.getState();
@@ -478,114 +570,124 @@ test('equal-sequence indexing updates render but older same-run snapshots do not
   c.dispose();
 });
 
-test('sequence watermarks reset across runs and returning to no active run', async () => {
+test("sequence watermarks reset across runs and returning to no active run", async () => {
   const rpc = controlledRpc();
-  const c = createUiController('session-1', { rpc });
+  const c = createUiController("session-1", { rpc });
   const req0 = rpc.requests[0];
   assert.ok(req0);
   req0.resolve({ ...snapshot, sequence: 50 });
   await flush();
   const lastSub = rpc.subscriptions.at(-1);
   assert.ok(lastSub);
-  lastSub.push({ ...snapshot, runId: 'run-2', sequence: 1 });
+  lastSub.push({ ...snapshot, runId: "run-2", sequence: 1 });
   const r2 = c.getState().remote;
-  assert.equal(r2.tag, 'Ready');
-  assert.equal(r2.snapshot.runId, 'run-2');
+  assert.equal(r2.tag, "Ready");
+  assert.equal(r2.snapshot.runId, "run-2");
   assert.equal(r2.snapshot.sequence, 1);
   lastSub.push(idleSnapshot);
-  assert.equal(c.getState().remote.tag, 'Empty');
-  lastSub.push({ ...snapshot, runId: 'run-3', sequence: 0 });
+  assert.equal(c.getState().remote.tag, "Empty");
+  lastSub.push({ ...snapshot, runId: "run-3", sequence: 0 });
   const r3 = c.getState().remote;
-  assert.equal(r3.tag, 'Ready');
-  assert.equal(r3.snapshot.runId, 'run-3');
+  assert.equal(r3.tag, "Ready");
+  assert.equal(r3.snapshot.runId, "run-3");
   c.dispose();
 });
 
-test('pure reducer ignores completed/superseded fetch results and resets selection on session change', () => {
-  const initial = createInitialUiState('session-1', 'request-1').state;
-  const ready = stepUi(initial, { tag: 'SnapshotOk', reqId: 'request-1', snapshot }).state;
-  const selected = stepUi(ready, { tag: 'SelectTarget', selection: { tag: 'Band', band: 'DESIGN_CORE' } }).state;
-  assert.equal(stepUi(ready, { tag: 'SnapshotOk', reqId: 'request-1', snapshot: idleSnapshot }).state, ready);
-  assert.equal(stepUi(ready, { tag: 'SnapshotErr', reqId: 'obsolete', reason: 'late' }).state, ready);
-  const next = stepUi(selected, { tag: 'SessionChanged', sessionId: 'session-2', reqId: 'request-2' }).state;
-  assert.deepEqual(next.selection, { tag: 'None' });
-  assert.equal(stepUi(next, { tag: 'SnapshotOk', reqId: 'request-1', snapshot }).state, next);
-  assert.equal(stepUi(next, { tag: 'SnapshotErr', reqId: 'request-1', reason: 'old session' }).state, next);
+test("pure reducer ignores completed/superseded fetch results and resets selection on session change", () => {
+  const initial = createInitialUiState("session-1", "request-1").state;
+  const ready = stepUi(initial, { tag: "SnapshotOk", reqId: "request-1", snapshot }).state;
+  const selected = stepUi(ready, { tag: "SelectTarget", selection: { tag: "Band", band: "DESIGN_CORE" } }).state;
+  assert.equal(stepUi(ready, { tag: "SnapshotOk", reqId: "request-1", snapshot: idleSnapshot }).state, ready);
+  assert.equal(stepUi(ready, { tag: "SnapshotErr", reqId: "obsolete", reason: "late" }).state, ready);
+  const next = stepUi(selected, { tag: "SessionChanged", sessionId: "session-2", reqId: "request-2" }).state;
+  assert.deepEqual(next.selection, { tag: "None" });
+  assert.equal(stepUi(next, { tag: "SnapshotOk", reqId: "request-1", snapshot }).state, next);
+  assert.equal(stepUi(next, { tag: "SnapshotErr", reqId: "request-1", reason: "old session" }).state, next);
 });
 
-test('stale evidence warning and refresh remain visible in every operator view', async () => {
-  const c = createUiController('session-1', { rpc: {
-    fetchSnapshot: async () => snapshot, subscribe: () => () => {},
-  } });
+test("stale evidence warning and refresh remain visible in every operator view", async () => {
+  const c = createUiController("session-1", {
+    rpc: {
+      fetchSnapshot: async () => snapshot,
+      subscribe: () => () => {},
+    },
+  });
   await flush();
-  c.dispatch({ tag: 'StreamDropped' });
-  for (const tab of ['Status', 'Artifacts']) {
-    c.handleAction('select-phase', { phase: tab === 'Artifacts' ? 'files' : 'execute' });
+  c.dispatch({ tag: "StreamDropped" });
+  for (const tab of ["Status", "Artifacts"]) {
+    c.handleAction("select-phase", { phase: tab === "Artifacts" ? "files" : "execute" });
     assert.match(c.renderHtml(), /Showing the last received state/);
     assert.equal((c.renderHtml().match(/data-action="retry-fetch"/g) ?? []).length, 1);
   }
   c.dispose();
 });
 
-test('Prompt guide opens with ? and confines copyable literal examples to its native dialog', () => {
+test("Prompt guide opens with ? and confines copyable literal examples to its native dialog", () => {
   const copied: string[] = [];
-  const c = createUiController('session-1', { copyText: (text: string) => { copied.push(text); } });
+  const c = createUiController("session-1", {
+    copyText: (text: string) => {
+      copied.push(text);
+    },
+  });
   assert.match(c.renderHtml(), /<button[^>]*data-action="open-guide"[^>]*>[^<]*Prompt guide/);
-  assert.equal(c.handleKeyDown('?'), true);
+  assert.equal(c.handleKeyDown("?"), true);
   const html = c.renderHtml();
   const dialog = html.match(/<dialog\b[^>]*>[\s\S]*?<\/dialog>/)?.[0];
   assert.ok(dialog);
-  assert.doesNotMatch(html.replace(dialog, ''), /copy-command/);
+  assert.doesNotMatch(html.replace(dialog, ""), /copy-command/);
   const prompts = [...dialog.matchAll(/<button\b(?=[^>]*data-action="copy-command")[^>]*data-text="([^"]+)"/g)]
-    .map(m => m[1])
-    .filter((p): p is string => typeof p === 'string');
-  for (const command of ['CONTEXT', 'EXECUTE', 'IMPL', 'REVISE']) {
-    const text = prompts.find(p => p.startsWith(`${command} `));
+    .map((m) => m[1])
+    .filter((p): p is string => typeof p === "string");
+  for (const command of ["CONTEXT", "EXECUTE", "IMPL", "REVISE"]) {
+    const text = prompts.find((p) => p.startsWith(`${command} `));
     assert.ok(text, `missing ${command} example`);
     assert.doesNotMatch(text, /&lt;|&gt;/);
-    if (command === 'CONTEXT' || command === 'EXECUTE') assert.match(text, / invoice-currencies \S+/);
-    if (command === 'IMPL') assert.match(text, / invoice-currencies \.\d+\.impl$/);
-    c.handleAction('copy-command', { label: command, text });
+    if (command === "CONTEXT" || command === "EXECUTE") assert.match(text, / invoice-currencies \S+/);
+    if (command === "IMPL") assert.match(text, / invoice-currencies \.\d+\.impl$/);
+    c.handleAction("copy-command", { label: command, text });
     assert.equal(copied.pop(), text);
   }
-  assert.ok(prompts.includes('GO'));
+  assert.ok(prompts.includes("GO"));
   assert.doesNotMatch(dialog, /\bMIGRATE\b/);
   assert.match(c.renderHtml(), /<header class="stickyHeader" inert>/);
   assert.match(c.renderHtml(), /role="tablist"[^>]* inert>/);
   assert.doesNotMatch(c.renderHtml(), /modalBackdrop/);
-  c.handleKeyDown('Escape');
+  c.handleKeyDown("Escape");
   assert.doesNotMatch(c.renderHtml(), /<dialog /);
   c.dispose();
 });
 
-test('localized views keep commands and untrusted evidence escaped and instance IDs separate', async () => {
-  const c = createUiController('session-1', { rpc: {
-    fetchSnapshot: async () => ({ ...snapshot, slotDir: '.wave/<script>alert(1)</script>' }), subscribe: () => () => {},
-  } });
+test("localized views keep commands and untrusted evidence escaped and instance IDs separate", async () => {
+  const c = createUiController("session-1", {
+    rpc: {
+      fetchSnapshot: async () => ({ ...snapshot, slotDir: ".wave/<script>alert(1)</script>" }),
+      subscribe: () => () => {},
+    },
+  });
   await flush();
   const zhTable: Record<string, string> = VIEW_MESSAGES.zh;
   const zh = (key: string, fallback: string): string => zhTable[key] ?? fallback;
-  const first = renderOperatorPanelHtml(c.getViewModel(), zh, 'pane-a');
-  const second = renderOperatorPanelHtml(c.getViewModel(), zh, 'pane-b');
+  const first = renderOperatorPanelHtml(c.getViewModel(), zh, "pane-a");
+  const second = renderOperatorPanelHtml(c.getViewModel(), zh, "pane-b");
   assert.ok(first.includes(VIEW_MESSAGES.zh.files));
   assert.match(first, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.doesNotMatch(first, /<script>/);
   assert.match(first, /id="pane-a-tab-context"/);
   assert.match(second, /aria-labelledby="pane-b-tab-context"/);
   assert.doesNotMatch(second, /pane-a/);
-  c.handleAction('open-guide');
-  const guideModal = renderOperatorPanelHtml(c.getViewModel(), zh, 'pane-b');
+  c.handleAction("open-guide");
+  const guideModal = renderOperatorPanelHtml(c.getViewModel(), zh, "pane-b");
   assert.match(guideModal, /data-action="close-guide"/);
   assert.match(guideModal, /class="commandPreview"/);
   assert.match(guideModal, /data-text="GO"/);
   assert.doesNotMatch(guideModal, /data-text="GO \/ REVISE"/);
-  c.handleAction('close-guide');
+  c.handleAction("close-guide");
   c.dispose();
 });
 
-test('invalid polling data marks the last snapshot stale rather than claiming connected', async () => {
+test("invalid polling data marks the last snapshot stale rather than claiming connected", async () => {
   const rpc = controlledRpc();
-  const c = createUiController('session-1', { rpc });
+  const c = createUiController("session-1", { rpc });
   const req0 = rpc.requests[0];
   assert.ok(req0);
   req0.resolve(snapshot);
@@ -594,14 +696,28 @@ test('invalid polling data marks the last snapshot stale rather than claiming co
   assert.ok(lastSub);
   lastSub.push({ schemaVersion: 999 });
   const remote = c.getState().remote;
-  assert.equal(remote.tag, 'Ready');
-  assert.equal(remote.freshness, 'Stale');
+  assert.equal(remote.tag, "Ready");
+  assert.equal(remote.freshness, "Stale");
   c.dispose();
 });
 
-test('panel colors use the currently inspected host theme tokens', async () => {
-  const css = await readFile(path.join(process.cwd(), 'packages/dsh-software-engineer-ui/src/view.module.css'), 'utf8');
-  const supported = new Set(['bg-base', 'bg-layer-1', 'bg-layer-2', 'bg-overlay', 'border-l1', 'border-l2', 'brand-primary', 'label-primary', 'label-secondary', 'state-error-primary', 'state-idle-primary', 'state-success-primary', 'state-warn-primary']);
+test("panel colors use the currently inspected host theme tokens", async () => {
+  const css = await readFile(path.join(process.cwd(), "packages/dsh-software-engineer-ui/src/view.module.css"), "utf8");
+  const supported = new Set([
+    "bg-base",
+    "bg-layer-1",
+    "bg-layer-2",
+    "bg-overlay",
+    "border-l1",
+    "border-l2",
+    "brand-primary",
+    "label-primary",
+    "label-secondary",
+    "state-error-primary",
+    "state-idle-primary",
+    "state-success-primary",
+    "state-warn-primary",
+  ]);
   for (const [, token] of css.matchAll(/var\(--dsw-alias-([a-z0-9-]+)/g)) {
     assert.ok(token);
     assert.equal(supported.has(token), true, token);
@@ -622,50 +738,79 @@ interface LazyModuleDef {
   };
 }
 
-test('distributed browser entry registers a lazy module, not raw ESM', async () => {
-  const source = await readFile(path.join(process.cwd(), 'packages/dsh-software-engineer-ui/dist/client.js'), 'utf8');
+test("distributed browser entry registers a lazy module, not raw ESM", async () => {
+  const source = await readFile(path.join(process.cwd(), "packages/dsh-software-engineer-ui/dist/client.js"), "utf8");
   let captured: LazyModuleDef | undefined;
-  vm.runInNewContext(source, { window: { __ModuleLoader__: { load: (def: LazyModuleDef) => { captured = def; } } } });
+  vm.runInNewContext(source, {
+    window: {
+      __ModuleLoader__: {
+        load: (def: LazyModuleDef) => {
+          captured = def;
+        },
+      },
+    },
+  });
   assert.ok(captured);
-  assert.equal(captured.id, 'dsh-software-engineer');
-  assert.equal(typeof captured.factory, 'function');
+  assert.equal(captured.id, "dsh-software-engineer");
+  assert.equal(typeof captured.factory, "function");
   assert.doesNotMatch(source, /^import /m);
   const plugin = captured.factory(() => ({}));
   const views: Array<[string, string, string]> = [];
   plugin.apply({
-    effect: fn => fn(),
+    effect: (fn) => fn(),
     locale: { register() {}, bind: () => () => undefined },
     slots: {
-      inject: (name, register) => { assert.equal(name, 'conversation.view'); return register(); },
+      inject: (name, register) => {
+        assert.equal(name, "conversation.view");
+        return register();
+      },
       register: (options, component) => {
-        assert.equal(typeof component, 'function');
+        assert.equal(typeof component, "function");
         views.push([options.name, options.id, options.label()]);
       },
     },
   });
-  assert.deepEqual(views, [['conversation.view', 'software-engineer-workflow', 'Workflow']]);
+  assert.deepEqual(views, [["conversation.view", "software-engineer-workflow", "Workflow"]]);
   assert.match(source, /AbortSignal\.timeout\(10000\)/);
   assert.doesNotMatch(source, /Mod\+Shift\+W|sidebarRightTabs|sidebar\.right\.pane\.tab|useTabInfo/);
 });
 
-test('pipeline graph renders wave topology and band inspector with clear-selection', async () => {
-  const c = createUiController('session-1', { rpc: {
-    fetchSnapshot: async () => ({
-      ...snapshot,
-      stateTag: 'Pipeline',
-      wave: 1,
-      bands: [
-        { band: 'Ci', wave: 0, completed: true, nodeIds: ['c1', 'c2', 'c3'] },
-        { band: 'DESIGN_CORE', wave: 1, completed: false, nodeIds: ['d1'] },
-        { band: 'FVi', wave: 2, completed: true, nodeIds: [], skipReason: 'Not required for docs change' },
-      ],
-      attempts: [
-        { attemptId: 'a1', name: 'd1', nodeId: 'd1', role: 'W1.DESIGN_CORE', status: 'running', provider: 'openai', model: 'gpt-5' },
-        { attemptId: 'a2', name: 'c1', nodeId: 'c1', role: 'W0.Ci', status: 'settled', verdict: 'PASS', contentVerdict: 'CLEAN' },
-      ],
-    }),
-    subscribe: () => () => {},
-  } });
+test("pipeline graph renders wave topology and band inspector with clear-selection", async () => {
+  const c = createUiController("session-1", {
+    rpc: {
+      fetchSnapshot: async () => ({
+        ...snapshot,
+        stateTag: "Pipeline",
+        wave: 1,
+        bands: [
+          { band: "Ci", wave: 0, completed: true, nodeIds: ["c1", "c2", "c3"] },
+          { band: "DESIGN_CORE", wave: 1, completed: false, nodeIds: ["d1"] },
+          { band: "FVi", wave: 2, completed: true, nodeIds: [], skipReason: "Not required for docs change" },
+        ],
+        attempts: [
+          {
+            attemptId: "a1",
+            name: "d1",
+            nodeId: "d1",
+            role: "W1.DESIGN_CORE",
+            status: "running",
+            provider: "openai",
+            model: "gpt-5",
+          },
+          {
+            attemptId: "a2",
+            name: "c1",
+            nodeId: "c1",
+            role: "W0.Ci",
+            status: "settled",
+            verdict: "PASS",
+            contentVerdict: "CLEAN",
+          },
+        ],
+      }),
+      subscribe: () => () => {},
+    },
+  });
   await flush();
   const html = c.renderHtml();
   assert.match(html, /class="pipelineGraph"/);
@@ -675,46 +820,54 @@ test('pipeline graph renders wave topology and band inspector with clear-selecti
   assert.match(html, /graphNode-skipped/);
   assert.match(html, /CLEAN/);
 
-  assert.equal(c.handleAction('select-band', { band: 'DESIGN_CORE' }), true);
+  assert.equal(c.handleAction("select-band", { band: "DESIGN_CORE" }), true);
   const inspected = c.renderHtml();
   assert.match(inspected, /class="inspectorCard"/);
   assert.match(inspected, /Band DESIGN_CORE/);
   assert.match(inspected, /W1\.DESIGN_CORE/);
 
-  assert.equal(c.handleAction('select-band', { band: 'FVi' }), true);
+  assert.equal(c.handleAction("select-band", { band: "FVi" }), true);
   assert.match(c.renderHtml(), /Not required for docs change/);
 
-  assert.equal(c.handleAction('clear-selection'), true);
+  assert.equal(c.handleAction("clear-selection"), true);
   assert.doesNotMatch(c.renderHtml(), /class="inspectorCard"/);
   c.dispose();
 });
 
-test('unit graph shows dependencies without inferring statuses for inactive units', async () => {
-  const c = createUiController('session-1', { rpc: {
-    fetchSnapshot: async () => ({
-      ...snapshot,
-      stateTag: 'Impl',
-      unitId: 'U2',
-      handoffUnitIndex: 1,
-      unitOutcome: 'Active',
-      handoffSummary: { frCoverage: ['FR-1', 'FR-2'], verifiedInvariants: ['INV-1'], deferredFrs: [] },
-      requiredGates: ['GATE_BEH', 'GATE_SEC'],
-      passedGates: ['GATE_BEH'],
-      handoffUnits: [
-        { id: 'U1', waveGroup: 1, dependsOn: [], requiredGates: ['GATE_BEH'], writePaths: ['src/a.ts'] },
-        { id: 'U2', waveGroup: 2, dependsOn: ['U1'], requiredGates: ['GATE_BEH', 'GATE_SEC'], writePaths: ['src/b.ts'] },
-        { id: 'U3', waveGroup: 3, dependsOn: ['U2'], requiredGates: ['GATE_SEC'], writePaths: ['src/c.ts'] },
-      ],
-    }),
-    subscribe: () => () => {},
-  } });
+test("unit graph shows dependencies without inferring statuses for inactive units", async () => {
+  const c = createUiController("session-1", {
+    rpc: {
+      fetchSnapshot: async () => ({
+        ...snapshot,
+        stateTag: "Impl",
+        unitId: "U2",
+        handoffUnitIndex: 1,
+        unitOutcome: "Active",
+        handoffSummary: { frCoverage: ["FR-1", "FR-2"], verifiedInvariants: ["INV-1"], deferredFrs: [] },
+        requiredGates: ["GATE_BEH", "GATE_SEC"],
+        passedGates: ["GATE_BEH"],
+        handoffUnits: [
+          { id: "U1", waveGroup: 1, dependsOn: [], requiredGates: ["GATE_BEH"], writePaths: ["src/a.ts"] },
+          {
+            id: "U2",
+            waveGroup: 2,
+            dependsOn: ["U1"],
+            requiredGates: ["GATE_BEH", "GATE_SEC"],
+            writePaths: ["src/b.ts"],
+          },
+          { id: "U3", waveGroup: 3, dependsOn: ["U2"], requiredGates: ["GATE_SEC"], writePaths: ["src/c.ts"] },
+        ],
+      }),
+      subscribe: () => () => {},
+    },
+  });
   await flush();
   const initial = c.renderHtml();
   assert.match(initial, /<svg class="dagEdges"/);
   assert.match(initial, /class="dagEdge dagEdgeActive"/);
   assert.match(initial, /Unlocks: U3/);
   assert.match(initial, /graphNode-running[^"]*"[^>]*data-unit="U2"/);
-  for (const unit of ['U1', 'U3']) {
+  for (const unit of ["U1", "U3"]) {
     const button = initial.match(new RegExp(`<button[^>]*data-unit="${unit}"[^>]*>`))?.[0];
     assert.ok(button);
     assert.doesNotMatch(button, /graphNode-(?:done|pending|running|failed|skipped)/);
@@ -722,73 +875,86 @@ test('unit graph shows dependencies without inferring statuses for inactive unit
   assert.match(initial, /2 FRs covered/);
   assert.match(initial, /1 invariants verified/);
 
-  c.handleAction('select-unit', { unit: 'U3' });
+  c.handleAction("select-unit", { unit: "U3" });
   const u3Html = c.renderHtml();
   assert.match(u3Html, /Dependencies: U2/);
   assert.match(u3Html, /data-unit="U3" aria-pressed="true"/);
   c.dispose();
 });
 
-test('wave-attributed artifact indexer groups W0-W5 docs and parses handoff summary', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-index-'));
+test("wave-attributed artifact indexer groups W0-W5 docs and parses handoff summary", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-ui-index-"));
   try {
-    const slot = path.join(tmp, '.wave', 'feat');
-    fs.mkdirSync(path.join(slot, 'researchs'), { recursive: true });
-    fs.mkdirSync(path.join(slot, 'scratchs'), { recursive: true });
-    fs.mkdirSync(path.join(slot, 'designs'), { recursive: true });
-    fs.mkdirSync(path.join(tmp, 'provness', 'feat', 'INV-1', 'v1'), { recursive: true });
-    fs.mkdirSync(path.join(tmp, 'benchmarks'), { recursive: true });
-    fs.mkdirSync(path.join(tmp, 'adr'), { recursive: true });
-    fs.mkdirSync(path.join(tmp, 'tests'), { recursive: true });
+    const slot = path.join(tmp, ".wave", "feat");
+    fs.mkdirSync(path.join(slot, "researchs"), { recursive: true });
+    fs.mkdirSync(path.join(slot, "scratchs"), { recursive: true });
+    fs.mkdirSync(path.join(slot, "designs"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "provness", "feat", "INV-1", "v1"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "benchmarks"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "adr"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "tests"), { recursive: true });
 
-    fs.writeFileSync(path.join(slot, '.context'), 'goal');
-    fs.writeFileSync(path.join(slot, 'researchs', '01-prior.md'), 'research');
-    fs.writeFileSync(path.join(slot, 'scratchs', 'c1.md'), 'challenge');
-    fs.writeFileSync(path.join(slot, 'designs', '01-system-overview.md'), 'w1');
-    fs.writeFileSync(path.join(slot, 'designs', '02-state.md'), 'w2');
-    fs.writeFileSync(path.join(tmp, 'provness', 'feat', 'INV-1', 'v1', 'result.md'), 'proved');
-    fs.writeFileSync(path.join(tmp, 'benchmarks', 'core.bench.ts'), 'bench');
-    fs.writeFileSync(path.join(slot, 'REVIEW.md'), 'review');
-    fs.writeFileSync(path.join(tmp, 'adr', 'ADR-001.md'), 'adr');
-    fs.writeFileSync(path.join(tmp, 'tests', 'EXECUTION.md'), 'exec');
-    fs.writeFileSync(path.join(slot, '.01.impl'), JSON.stringify({
-      metadata: {
-        sequence: 1,
-        summary: 'Core implementation',
-        frCoverage: ['FR-1', 'FR-2'],
-        verifiedInvariants: ['INV-1'],
-        deferredFrs: [],
+    fs.writeFileSync(path.join(slot, ".context"), "goal");
+    fs.writeFileSync(path.join(slot, "researchs", "01-prior.md"), "research");
+    fs.writeFileSync(path.join(slot, "scratchs", "c1.md"), "challenge");
+    fs.writeFileSync(path.join(slot, "designs", "01-system-overview.md"), "w1");
+    fs.writeFileSync(path.join(slot, "designs", "02-state.md"), "w2");
+    fs.writeFileSync(path.join(tmp, "provness", "feat", "INV-1", "v1", "result.md"), "proved");
+    fs.writeFileSync(path.join(tmp, "benchmarks", "core.bench.ts"), "bench");
+    fs.writeFileSync(path.join(slot, "REVIEW.md"), "review");
+    fs.writeFileSync(path.join(tmp, "adr", "ADR-001.md"), "adr");
+    fs.writeFileSync(path.join(tmp, "tests", "EXECUTION.md"), "exec");
+    fs.writeFileSync(
+      path.join(slot, ".01.impl"),
+      JSON.stringify({
+        metadata: {
+          sequence: 1,
+          summary: "Core implementation",
+          frCoverage: ["FR-1", "FR-2"],
+          verifiedInvariants: ["INV-1"],
+          deferredFrs: [],
+        },
+        units: [
+          {
+            id: "U1",
+            dependsOn: [],
+            requiredGates: ["GATE_BEH"],
+            roleInputs: { code: { writePaths: ["src/core.ts"] } },
+          },
+        ],
+      })
+    );
+
+    const res = indexSlotArtifactsReadOnly(tmp, ".wave/feat");
+    const byWave = (w: number): string[] =>
+      res.artifacts.filter((a: UiArtifactLink) => a.wave === w).map((a: UiArtifactLink) => a.path);
+    assert.ok(byWave(0).includes(".wave/feat/.context"));
+    assert.ok(byWave(0).includes(".wave/feat/researchs/01-prior.md"));
+    assert.ok(byWave(0).includes(".wave/feat/scratchs/c1.md"));
+    assert.ok(byWave(1).includes(".wave/feat/designs/01-system-overview.md"));
+    assert.ok(byWave(2).includes(".wave/feat/designs/02-state.md"));
+    assert.ok(byWave(2).includes("provness/feat/INV-1/v1/result.md"));
+    assert.ok(byWave(2).includes("benchmarks/core.bench.ts"));
+    assert.ok(byWave(3).includes(".wave/feat/REVIEW.md"));
+    assert.ok(byWave(3).includes("adr/ADR-001.md"));
+    assert.ok(byWave(4).includes(".wave/feat/.01.impl"));
+    assert.ok(byWave(5).includes("tests/EXECUTION.md"));
+    assert.deepEqual(res.handoffSummary?.frCoverage, ["FR-1", "FR-2"]);
+    assert.deepEqual(res.handoffSummary?.verifiedInvariants, ["INV-1"]);
+
+    const c = createUiController("session-1", {
+      rpc: {
+        fetchSnapshot: async () => ({
+          ...snapshot,
+          slotDir: ".wave/feat",
+          artifacts: res.artifacts,
+          ...(res.handoffSummary ? { handoffSummary: res.handoffSummary } : {}),
+        }),
+        subscribe: () => () => {},
       },
-      units: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], roleInputs: { code: { writePaths: ['src/core.ts'] } } }],
-    }));
-
-    const res = indexSlotArtifactsReadOnly(tmp, '.wave/feat');
-    const byWave = (w: number): string[] => res.artifacts.filter((a: UiArtifactLink) => a.wave === w).map((a: UiArtifactLink) => a.path);
-    assert.ok(byWave(0).includes('.wave/feat/.context'));
-    assert.ok(byWave(0).includes('.wave/feat/researchs/01-prior.md'));
-    assert.ok(byWave(0).includes('.wave/feat/scratchs/c1.md'));
-    assert.ok(byWave(1).includes('.wave/feat/designs/01-system-overview.md'));
-    assert.ok(byWave(2).includes('.wave/feat/designs/02-state.md'));
-    assert.ok(byWave(2).includes('provness/feat/INV-1/v1/result.md'));
-    assert.ok(byWave(2).includes('benchmarks/core.bench.ts'));
-    assert.ok(byWave(3).includes('.wave/feat/REVIEW.md'));
-    assert.ok(byWave(3).includes('adr/ADR-001.md'));
-    assert.ok(byWave(4).includes('.wave/feat/.01.impl'));
-    assert.ok(byWave(5).includes('tests/EXECUTION.md'));
-    assert.deepEqual(res.handoffSummary?.frCoverage, ['FR-1', 'FR-2']);
-    assert.deepEqual(res.handoffSummary?.verifiedInvariants, ['INV-1']);
-
-    const c = createUiController('session-1', { rpc: {
-      fetchSnapshot: async () => ({
-        ...snapshot,
-        slotDir: '.wave/feat',
-        artifacts: res.artifacts,
-        ...(res.handoffSummary ? { handoffSummary: res.handoffSummary } : {}),
-      }),
-      subscribe: () => () => {},
-    } });
+    });
     await flush();
-    c.handleAction('select-phase', { phase: 'files' });
+    c.handleAction("select-phase", { phase: "files" });
     const filesHtml = c.renderHtml();
     for (const w of [0, 1, 2, 3, 4, 5]) {
       assert.match(filesHtml, new RegExp(`data-wave-group="${w}"`));
@@ -799,36 +965,38 @@ test('wave-attributed artifact indexer groups W0-W5 docs and parses handoff summ
   }
 });
 
-test('cold-start RunJournal hydration reads verified frames and rejects tampered frames', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-journal-'));
+test("cold-start RunJournal hydration reads verified frames and rejects tampered frames", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-ui-journal-"));
   try {
     const ws = fs.realpathSync.native(tmp);
-    const sessionId = 'root-cold';
-    const scope = createHash('sha256').update(JSON.stringify([ws, sessionId])).digest('hex');
-    const dir = path.join(ws, '.wave', '.dsh-workflows', scope);
+    const sessionId = "root-cold";
+    const scope = createHash("sha256")
+      .update(JSON.stringify([ws, sessionId]))
+      .digest("hex");
+    const dir = path.join(ws, ".wave", ".dsh-workflows", scope);
     fs.mkdirSync(dir, { recursive: true });
 
     const payload = JSON.stringify({
       scope,
       sequence: 7,
       record: {
-        runId: 'run-cold-7',
-        state: { tag: 'Pipeline', slotDir: '.wave/cold', wave: 2, workerScopes: {} },
-        pipelinePlan: { DESIGN_CORE: { completed: true, nodes: [{ nodeId: 'd1' }] } },
+        runId: "run-cold-7",
+        state: { tag: "Pipeline", slotDir: ".wave/cold", wave: 2, workerScopes: {} },
+        pipelinePlan: { DESIGN_CORE: { completed: true, nodes: [{ nodeId: "d1" }] } },
         attempts: {},
       },
-      event: { tag: 'AdvanceWave' },
+      event: { tag: "AdvanceWave" },
     });
-    const digest = createHash('sha256').update(payload, 'utf8').digest('hex');
-    fs.writeFileSync(path.join(dir, '0000000000000007.frame'), `v1 ${digest}\n${payload}`);
+    const digest = createHash("sha256").update(payload, "utf8").digest("hex");
+    fs.writeFileSync(path.join(dir, "0000000000000007.frame"), `v1 ${digest}\n${payload}`);
     // Tampered newer frame must be ignored in favor of last valid frame
-    fs.writeFileSync(path.join(dir, '0000000000000008.frame'), `v1 deadbeef\n${payload}`);
+    fs.writeFileSync(path.join(dir, "0000000000000008.frame"), `v1 deadbeef\n${payload}`);
 
     const hydrated = hydrateSnapshotFromJournalReadOnly(ws, sessionId);
     assert.ok(hydrated);
-    assert.equal(hydrated.runId, 'run-cold-7');
+    assert.equal(hydrated.runId, "run-cold-7");
     assert.equal(hydrated.sequence, 7);
-    assert.equal(hydrated.stateTag, 'Pipeline');
+    assert.equal(hydrated.stateTag, "Pipeline");
     assert.equal(hydrated.wave, 2);
     assert.equal(hydrated.bands.length, 1);
   } finally {
@@ -836,61 +1004,71 @@ test('cold-start RunJournal hydration reads verified frames and rejects tampered
   }
 });
 
-test('empty state omits lifecycle prompts and wide panes activate split-column layout', async () => {
-  const c = createUiController('session-1', { rpc: {
-    fetchSnapshot: async () => idleSnapshot,
-    subscribe: () => () => {},
-  } });
+test("empty state omits lifecycle prompts and wide panes activate split-column layout", async () => {
+  const c = createUiController("session-1", {
+    rpc: {
+      fetchSnapshot: async () => idleSnapshot,
+      subscribe: () => () => {},
+    },
+  });
   await flush();
   assert.doesNotMatch(c.renderHtml(), /lifecycleFlow|copy-command|Choose a phase/);
   assert.doesNotMatch(c.renderHtml(), /class="body bodySplit"/);
-  c.dispatch({ tag: 'PaneResized', width: 600 });
+  c.dispatch({ tag: "PaneResized", width: 600 });
   assert.match(c.renderHtml(), /class="body bodySplit"/);
   c.dispose();
 });
 
-test('browser uses one visible request, slows idle polling, and refreshes once on resume', async () => {
-  const rawSource = await readFile(new URL('../src/browser.js', import.meta.url), 'utf8');
+test("browser uses one visible request, slows idle polling, and refreshes once on resume", async () => {
+  const rawSource = await readFile(new URL("../src/browser.js", import.meta.url), "utf8");
   const source = rawSource
-    .replace(/^import[\s\S]*?from\s+["'][^"']+["'];\s*/gm, '')
-    .replace(/^export\s+\{\s*\};\s*$/gm, '')
-    .replace(/^export /gm, '');
+    .replace(/^import[\s\S]*?from\s+["'][^"']+["'];\s*/gm, "")
+    .replace(/^export\s+\{\s*\};\s*$/gm, "")
+    .replace(/^export /gm, "");
   const timers = new Map<() => void, number>();
   let calls = 0;
   const rpc = vm.runInNewContext(`${source}\ncreateBrowserRpc()`, {
-    AbortController, AbortSignal,
+    AbortController,
+    AbortSignal,
     __DSH_MUT__: (globalThis as Record<string, unknown>).__DSH_MUT__,
-    fetch: async () => ({ ok: true, json: async () => ++calls === 1 ? idleSnapshot : snapshot }),
-    setTimeout(fn: () => void, delay: number) { timers.set(fn, delay); return fn; },
-    clearTimeout(fn: () => void) { timers.delete(fn); },
+    fetch: async () => ({ ok: true, json: async () => (++calls === 1 ? idleSnapshot : snapshot) }),
+    setTimeout(fn: () => void, delay: number) {
+      timers.set(fn, delay);
+      return fn;
+    },
+    clearTimeout(fn: () => void) {
+      timers.delete(fn);
+    },
   }) as ClientRpcLike & { dispose: () => void };
-  const c = createUiController('session-1', { rpc }, { initialVisibility: 'Hidden-Preserved' });
-  const visible = (show: boolean) => c.dispatch({ tag: 'PanelVisibilityChanged', visibility: show ? 'Foreground' : 'Hidden-Preserved' });
+  const c = createUiController("session-1", { rpc }, { initialVisibility: "Hidden-Preserved" });
+  const visible = (show: boolean) =>
+    c.dispatch({ tag: "PanelVisibilityChanged", visibility: show ? "Foreground" : "Hidden-Preserved" });
   const notifications: number[] = [];
   c.subscribeViewModel((...args: unknown[]) => notifications.push(args.length));
   await flush();
   assert.equal(calls, 0);
   visible(true);
-  await new Promise<void>(resolve => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(calls, 1);
   assert.deepEqual([...timers.values()], [15000]);
   visible(false);
   assert.equal(timers.size, 0);
   visible(true);
-  await new Promise<void>(resolve => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(calls, 2);
   assert.deepEqual([...timers.values()], [2000]);
-  assert.ok(notifications.length && notifications.every(n => n === 1));
-  c.dispose(); rpc.dispose();
+  assert.ok(notifications.length && notifications.every((n) => n === 1));
+  c.dispose();
+  rpc.dispose();
   assert.equal(timers.size, 0);
 });
 
-test('distributed browser entry complies with DSH conversation view lifecycle and styling contracts', async () => {
-  const source = await readFile(path.join(process.cwd(), 'packages/dsh-software-engineer-ui/dist/client.js'), 'utf8');
+test("distributed browser entry complies with DSH conversation view lifecycle and styling contracts", async () => {
+  const source = await readFile(path.join(process.cwd(), "packages/dsh-software-engineer-ui/dist/client.js"), "utf8");
   assert.match(source, /ctx\.sidebarRight\.openResource/);
   assert.match(source, /c\.dispose\(\);\s*rpc\.dispose\(\)/);
   assert.doesNotMatch(source, /@scope|@layer se-panel|require\(['"]@deepseek-ai\/dsh-client/);
-  const css = await readFile(path.join(process.cwd(), 'packages/dsh-software-engineer-ui/src/view.module.css'), 'utf8');
+  const css = await readFile(path.join(process.cwd(), "packages/dsh-software-engineer-ui/src/view.module.css"), "utf8");
   assert.ok(source.includes(JSON.stringify(css)));
   assert.match(css, /\[data-se-workflow\]\s*\{\s*--se-space-1:/);
   assert.doesNotMatch(css, /var\(--ds(?!w-alias-)/);
@@ -898,86 +1076,142 @@ test('distributed browser entry complies with DSH conversation view lifecycle an
   assert.doesNotMatch(css, /border:\s*1px solid var\(--se-border-subtle\)/);
 });
 
-test('host observer resets sequence watermark when a new run starts or returns to idle', async () => {
-  const { apply } = await import('../src/index.js');
+test("host observer resets sequence watermark when a new run starts or returns to idle", async () => {
+  const { apply } = await import("../src/index.js");
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   let observer: WorkflowUiObserverService | undefined;
   apply({
-    on: (ev: string, fn: (...args: unknown[]) => unknown) => { handlers.set(ev, fn); return () => { handlers.delete(ev); }; },
-    effect: (fn: () => (() => void) | void) => { const cleanup = fn(); return () => { if (typeof cleanup === 'function') cleanup(); }; },
-    provide: (name: string, svc: unknown) => { if (name === 'workflowUiObserver') observer = svc as WorkflowUiObserverService; },
+    on: (ev: string, fn: (...args: unknown[]) => unknown) => {
+      handlers.set(ev, fn);
+      return () => {
+        handlers.delete(ev);
+      };
+    },
+    effect: (fn: () => (() => void) | void) => {
+      const cleanup = fn();
+      return () => {
+        if (typeof cleanup === "function") cleanup();
+      };
+    },
+    provide: (name: string, svc: unknown) => {
+      if (name === "workflowUiObserver") observer = svc as WorkflowUiObserverService;
+    },
   });
-  const emit = handlers.get('workflow/snapshot-updated');
+  const emit = handlers.get("workflow/snapshot-updated");
   assert.ok(emit && observer);
-  emit({ sessionId: 's1', snapshot: { ...snapshot, runId: 'run-1', sequence: 50 } });
-  assert.equal(observer.getLatestSnapshot('s1')?.sequence, 50);
-  emit({ sessionId: 's1', snapshot: { ...snapshot, runId: 'run-1', sequence: 40 } });
-  assert.equal(observer.getLatestSnapshot('s1')?.sequence, 50);
-  emit({ sessionId: 's1', snapshot: { ...snapshot, runId: 'run-2', sequence: 1 } });
-  assert.equal(observer.getLatestSnapshot('s1')?.runId, 'run-2');
-  assert.equal(observer.getLatestSnapshot('s1')?.sequence, 1);
-  emit({ sessionId: 's1', snapshot: { ...idleSnapshot, runId: null, sequence: 0 } });
-  assert.equal(observer.getLatestSnapshot('s1')?.runId, null);
-  assert.equal(observer.getLatestSnapshot('s1')?.stateTag, 'Idle');
+  emit({ sessionId: "s1", snapshot: { ...snapshot, runId: "run-1", sequence: 50 } });
+  assert.equal(observer.getLatestSnapshot("s1")?.sequence, 50);
+  emit({ sessionId: "s1", snapshot: { ...snapshot, runId: "run-1", sequence: 40 } });
+  assert.equal(observer.getLatestSnapshot("s1")?.sequence, 50);
+  emit({ sessionId: "s1", snapshot: { ...snapshot, runId: "run-2", sequence: 1 } });
+  assert.equal(observer.getLatestSnapshot("s1")?.runId, "run-2");
+  assert.equal(observer.getLatestSnapshot("s1")?.sequence, 1);
+  emit({ sessionId: "s1", snapshot: { ...idleSnapshot, runId: null, sequence: 0 } });
+  assert.equal(observer.getLatestSnapshot("s1")?.runId, null);
+  assert.equal(observer.getLatestSnapshot("s1")?.stateTag, "Idle");
 });
 
-test('band inspector preserves host order for wave artifacts and shows updated markers', async () => {
+test("band inspector preserves host order for wave artifacts and shows updated markers", async () => {
   const opened: string[] = [];
-  const c = createUiController('session-1', {
-    sidebarRight: { openResource: (addr: string) => { opened.push(addr); } },
+  const c = createUiController("session-1", {
+    sidebarRight: {
+      openResource: (addr: string) => {
+        opened.push(addr);
+      },
+    },
     rpc: {
       fetchSnapshot: async () => ({
         ...snapshot,
-        stateTag: 'Pipeline',
+        stateTag: "Pipeline",
         wave: 2,
         lastSignOffRewindAtMs: 1000,
-        bands: [
-          { band: 'W2_VERIFY', wave: 2, completed: true, nodeIds: ['fv1'] },
-        ],
+        bands: [{ band: "W2_VERIFY", wave: 2, completed: true, nodeIds: ["fv1"] }],
         artifacts: [
-          { kind: 'context', label: 'Context', path: '.wave/s/.context', exists: true, wave: 0, mtimeMs: 500 },
-          { kind: 'design', label: '02-state', path: '.wave/s/designs/02-state.md', exists: true, wave: 2, mtimeMs: 900 },
-          { kind: 'proof', label: 'Proof INV-1/v2', path: 'provness/s/INV-1/v2/result.md', exists: true, wave: 2, mtimeMs: 2000 },
+          { kind: "context", label: "Context", path: ".wave/s/.context", exists: true, wave: 0, mtimeMs: 500 },
+          {
+            kind: "design",
+            label: "02-state",
+            path: ".wave/s/designs/02-state.md",
+            exists: true,
+            wave: 2,
+            mtimeMs: 900,
+          },
+          {
+            kind: "proof",
+            label: "Proof INV-1/v2",
+            path: "provness/s/INV-1/v2/result.md",
+            exists: true,
+            wave: 2,
+            mtimeMs: 2000,
+          },
         ],
       }),
       subscribe: () => () => {},
     },
   });
   await flush();
-  assert.equal(c.handleAction('select-band', { band: 'W2_VERIFY' }), true);
+  assert.equal(c.handleAction("select-band", { band: "W2_VERIFY" }), true);
   const html = c.renderHtml();
   assert.match(html, /Wave artifacts \(2\)/);
   assert.doesNotMatch(html, /\.wave\/s\/\.context/);
-  const proofPos = html.indexOf('provness/s/INV-1/v2/result.md');
-  const designPos = html.indexOf('.wave/s/designs/02-state.md');
-  assert.ok(designPos > 0 && proofPos > designPos, 'The inspector should preserve the snapshot order');
+  const proofPos = html.indexOf("provness/s/INV-1/v2/result.md");
+  const designPos = html.indexOf(".wave/s/designs/02-state.md");
+  assert.ok(designPos > 0 && proofPos > designPos, "The inspector should preserve the snapshot order");
   assert.match(html, /data-updated-since-signoff="true"/);
   assert.doesNotMatch(html, /data-updated-count/);
-  c.handleAction('select-phase', { phase: 'files' });
+  c.handleAction("select-phase", { phase: "files" });
   assert.match(c.renderHtml(), /data-updated-count="1"/);
-  c.handleAction('open-artifact', { path: 'provness/s/INV-1/v2/result.md' });
-  assert.equal(opened[0], 'dsh-resource://file/session/session-1/provness/s/INV-1/v2/result.md');
+  c.handleAction("open-artifact", { path: "provness/s/INV-1/v2/result.md" });
+  assert.equal(opened[0], "dsh-resource://file/session/session-1/provness/s/INV-1/v2/result.md");
   c.dispose();
 });
 
-test('gate matrix pills open gate worker outputFile or EXECUTION.md fallback and keep pending gates non-interactive', async () => {
+test("gate matrix pills open gate worker outputFile or EXECUTION.md fallback and keep pending gates non-interactive", async () => {
   const opened: string[] = [];
-  const c = createUiController('session-1', {
-    sidebarRight: { openResource: (addr: string) => { opened.push(addr); } },
+  const c = createUiController("session-1", {
+    sidebarRight: {
+      openResource: (addr: string) => {
+        opened.push(addr);
+      },
+    },
     rpc: {
       fetchSnapshot: async () => ({
         ...snapshot,
-        stateTag: 'Impl',
-        unitId: 'U1',
-        requiredGates: ['GATE_BEH', 'GATE_SEC', 'GATE_DOCS'],
-        passedGates: ['GATE_BEH'],
-        failureSummary: { consecutiveFailureCount: 1, lastErrorSig: 'sec-err', lastFailedGate: 'GATE_SEC' },
+        stateTag: "Impl",
+        unitId: "U1",
+        requiredGates: ["GATE_BEH", "GATE_SEC", "GATE_DOCS"],
+        passedGates: ["GATE_BEH"],
+        failureSummary: { consecutiveFailureCount: 1, lastErrorSig: "sec-err", lastFailedGate: "GATE_SEC" },
         attempts: [
-          { attemptId: 'a-old', name: 'g1', nodeId: 'U1', role: 'GATE_BEH', status: 'settled', verdict: 'FAIL', outputFile: '.wave/s/scratchs/old.md', invalidated: true },
-          { attemptId: 'a-new', name: 'g2', nodeId: 'U1', role: 'GATE_BEH', status: 'settled', verdict: 'PASS', outputFile: '.wave/s/scratchs/beh-pass.md' },
+          {
+            attemptId: "a-old",
+            name: "g1",
+            nodeId: "U1",
+            role: "GATE_BEH",
+            status: "settled",
+            verdict: "FAIL",
+            outputFile: ".wave/s/scratchs/old.md",
+            invalidated: true,
+          },
+          {
+            attemptId: "a-new",
+            name: "g2",
+            nodeId: "U1",
+            role: "GATE_BEH",
+            status: "settled",
+            verdict: "PASS",
+            outputFile: ".wave/s/scratchs/beh-pass.md",
+          },
         ],
         artifacts: [
-          { kind: 'review', label: 'Test Execution Report', path: 'tests/EXECUTION.md', exists: true, wave: 5, mtimeMs: 3000 },
+          {
+            kind: "review",
+            label: "Test Execution Report",
+            path: "tests/EXECUTION.md",
+            exists: true,
+            wave: 5,
+            mtimeMs: 3000,
+          },
         ],
       }),
       subscribe: () => () => {},
@@ -985,82 +1219,115 @@ test('gate matrix pills open gate worker outputFile or EXECUTION.md fallback and
   });
   await flush();
   const html = c.renderHtml();
-  assert.match(html, /<button[^>]*data-gate="GATE_BEH"[^>]*data-action="open-artifact" data-path="\.wave\/s\/scratchs\/beh-pass\.md"/);
-  assert.match(html, /<button[^>]*data-gate="GATE_SEC"[^>]*data-action="open-artifact" data-path="tests\/EXECUTION\.md"/);
+  assert.match(
+    html,
+    /<button[^>]*data-gate="GATE_BEH"[^>]*data-action="open-artifact" data-path="\.wave\/s\/scratchs\/beh-pass\.md"/
+  );
+  assert.match(
+    html,
+    /<button[^>]*data-gate="GATE_SEC"[^>]*data-action="open-artifact" data-path="tests\/EXECUTION\.md"/
+  );
   assert.match(html, /<span[^>]*data-gate="GATE_DOCS" data-status="PENDING"/);
   assert.doesNotMatch(html, /<button[^>]*data-gate="GATE_DOCS"/);
   assert.match(html, /sec-err/);
   assert.doesNotMatch(html, /repair|effort unlocked|triggers halt/i);
-  c.handleAction('open-artifact', { path: '.wave/s/scratchs/beh-pass.md' });
-  assert.equal(opened[0], 'dsh-resource://file/session/session-1/.wave/s/scratchs/beh-pass.md');
+  c.handleAction("open-artifact", { path: ".wave/s/scratchs/beh-pass.md" });
+  assert.equal(opened[0], "dsh-resource://file/session/session-1/.wave/s/scratchs/beh-pass.md");
   c.dispose();
 });
 
-test('host observer and cold-start RunJournal track lastSignOffRewindAtMs across REVISE rewinds', async () => {
-  const { apply } = await import('../src/index.js');
+test("host observer and cold-start RunJournal track lastSignOffRewindAtMs across REVISE rewinds", async () => {
+  const { apply } = await import("../src/index.js");
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   let observer: WorkflowUiObserverService | undefined;
   apply({
-    on: (ev: string, fn: (...args: unknown[]) => unknown) => { handlers.set(ev, fn); return () => { handlers.delete(ev); }; },
-    effect: (fn: () => (() => void) | void) => { const cleanup = fn(); return () => { if (typeof cleanup === 'function') cleanup(); }; },
-    provide: (name: string, svc: unknown) => { if (name === 'workflowUiObserver') observer = svc as WorkflowUiObserverService; },
+    on: (ev: string, fn: (...args: unknown[]) => unknown) => {
+      handlers.set(ev, fn);
+      return () => {
+        handlers.delete(ev);
+      };
+    },
+    effect: (fn: () => (() => void) | void) => {
+      const cleanup = fn();
+      return () => {
+        if (typeof cleanup === "function") cleanup();
+      };
+    },
+    provide: (name: string, svc: unknown) => {
+      if (name === "workflowUiObserver") observer = svc as WorkflowUiObserverService;
+    },
   });
-  const emit = handlers.get('workflow/snapshot-updated');
+  const emit = handlers.get("workflow/snapshot-updated");
   assert.ok(emit && observer);
-  emit({ sessionId: 's-rev', snapshot: { ...snapshot, runId: 'run-r', sequence: 10, stateTag: 'WaitingSignOff', afterWave: 3 } });
-  assert.equal(observer.getLatestSnapshot('s-rev')?.lastSignOffRewindAtMs, undefined);
-  emit({ sessionId: 's-rev', snapshot: { ...snapshot, runId: 'run-r', sequence: 11, stateTag: 'Pipeline', wave: 2 } });
-  const rewindTs = observer.getLatestSnapshot('s-rev')?.lastSignOffRewindAtMs;
-  assert.equal(typeof rewindTs, 'number');
-  emit({ sessionId: 's-rev', snapshot: { ...snapshot, runId: 'run-r', sequence: 12, stateTag: 'WaitingSignOff', afterWave: 3 } });
-  assert.equal(observer.getLatestSnapshot('s-rev')?.lastSignOffRewindAtMs, rewindTs);
-  emit({ sessionId: 's-rev', snapshot: { ...snapshot, runId: 'run-next', sequence: 1, stateTag: 'Pipeline', wave: 0 } });
-  assert.equal(observer.getLatestSnapshot('s-rev')?.lastSignOffRewindAtMs, undefined);
+  emit({
+    sessionId: "s-rev",
+    snapshot: { ...snapshot, runId: "run-r", sequence: 10, stateTag: "WaitingSignOff", afterWave: 3 },
+  });
+  assert.equal(observer.getLatestSnapshot("s-rev")?.lastSignOffRewindAtMs, undefined);
+  emit({ sessionId: "s-rev", snapshot: { ...snapshot, runId: "run-r", sequence: 11, stateTag: "Pipeline", wave: 2 } });
+  const rewindTs = observer.getLatestSnapshot("s-rev")?.lastSignOffRewindAtMs;
+  assert.equal(typeof rewindTs, "number");
+  emit({
+    sessionId: "s-rev",
+    snapshot: { ...snapshot, runId: "run-r", sequence: 12, stateTag: "WaitingSignOff", afterWave: 3 },
+  });
+  assert.equal(observer.getLatestSnapshot("s-rev")?.lastSignOffRewindAtMs, rewindTs);
+  emit({
+    sessionId: "s-rev",
+    snapshot: { ...snapshot, runId: "run-next", sequence: 1, stateTag: "Pipeline", wave: 0 },
+  });
+  assert.equal(observer.getLatestSnapshot("s-rev")?.lastSignOffRewindAtMs, undefined);
 
   // Cold-start journal hydration also recovers RewindToWave mtime
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-rewind-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-ui-rewind-"));
   try {
     const ws = fs.realpathSync.native(tmp);
-    const sessionId = 'root-rewind';
-    const scope = createHash('sha256').update(JSON.stringify([ws, sessionId])).digest('hex');
-    const dir = path.join(ws, '.wave', '.dsh-workflows', scope);
+    const sessionId = "root-rewind";
+    const scope = createHash("sha256")
+      .update(JSON.stringify([ws, sessionId]))
+      .digest("hex");
+    const dir = path.join(ws, ".wave", ".dsh-workflows", scope);
     fs.mkdirSync(dir, { recursive: true });
     const writeFrame = (seq: number, state: Record<string, unknown>, event: Record<string, unknown>): void => {
-      const data = JSON.stringify({ scope, sequence: seq, record: { runId: 'run-j', state, attempts: {} }, event });
-      const digest = createHash('sha256').update(data, 'utf8').digest('hex');
-      fs.writeFileSync(path.join(dir, `${String(seq).padStart(16, '0')}.frame`), `v1 ${digest}\n${data}`);
+      const data = JSON.stringify({ scope, sequence: seq, record: { runId: "run-j", state, attempts: {} }, event });
+      const digest = createHash("sha256").update(data, "utf8").digest("hex");
+      fs.writeFileSync(path.join(dir, `${String(seq).padStart(16, "0")}.frame`), `v1 ${digest}\n${data}`);
     };
-    writeFrame(1, { tag: 'Pipeline', slotDir: '.wave/r', wave: 2, workerScopes: {} }, { tag: 'RewindToWave' });
-    writeFrame(2, { tag: 'WaitingSignOff', slotDir: '.wave/r', afterWave: 3, workerScopes: {} }, { tag: 'EnterSignOff' });
+    writeFrame(1, { tag: "Pipeline", slotDir: ".wave/r", wave: 2, workerScopes: {} }, { tag: "RewindToWave" });
+    writeFrame(
+      2,
+      { tag: "WaitingSignOff", slotDir: ".wave/r", afterWave: 3, workerScopes: {} },
+      { tag: "EnterSignOff" }
+    );
     const hydrated = hydrateSnapshotFromJournalReadOnly(ws, sessionId);
     assert.ok(hydrated);
-    assert.equal(typeof hydrated.lastSignOffRewindAtMs, 'number');
+    assert.equal(typeof hydrated.lastSignOffRewindAtMs, "number");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test('idle disconnection exposes Refresh and an unconfigured pipeline is not blank', async () => {
+test("idle disconnection exposes Refresh and an unconfigured pipeline is not blank", async () => {
   const rpc = controlledRpc();
-  const c = createUiController('session-1', { rpc });
+  const c = createUiController("session-1", { rpc });
   const req0 = rpc.requests[0];
   assert.ok(req0);
   req0.resolve(idleSnapshot);
   await flush();
-  c.dispatch({ tag: 'StreamDropped' });
+  c.dispatch({ tag: "StreamDropped" });
   assert.match(c.renderHtml(), /data-action="retry-fetch"/);
-  c.dispatch({ tag: 'StreamPush', snapshot });
+  c.dispatch({ tag: "StreamPush", snapshot });
   assert.doesNotMatch(c.renderHtml(), /data-action="retry-fetch"/);
   assert.ok(c.renderHtml().includes(VIEW_MESSAGES.en.preparing));
   c.dispose();
 });
 
-test('all 3 phase tabs and Files have panel targets, roving tabindex, and DSH WCAG invariants', () => {
-  const c = createUiController('session-1', {});
-  for (const phase of ['context', 'execute', 'impl', 'files']) {
-    c.handleAction('select-phase', { phase });
+test("all 3 phase tabs and Files have panel targets, roving tabindex, and DSH WCAG invariants", () => {
+  const c = createUiController("session-1", {});
+  for (const phase of ["context", "execute", "impl", "files"]) {
+    c.handleAction("select-phase", { phase });
     const html = c.renderHtml();
-    assert.doesNotMatch(html, /<main\b|<h1\b/i, 'DSH panel must not emit <main> or <h1>');
+    assert.doesNotMatch(html, /<main\b|<h1\b/i, "DSH panel must not emit <main> or <h1>");
     const buttonsWithoutType = [...html.matchAll(/<button\b(?![^>]*type="button")[^>]*>/g)];
     assert.equal(buttonsWithoutType.length, 0, 'every button must have explicit type="button"');
     const targets = [...html.matchAll(/role="tab" id="([^"]+)" aria-controls="([^"]+)" aria-selected="(true|false)"/g)];
@@ -1071,32 +1338,38 @@ test('all 3 phase tabs and Files have panel targets, roving tabindex, and DSH WC
       assert.ok(id && panel && selected);
       const tag = html.match(new RegExp(`<div id="${panel}" role="tabpanel" aria-labelledby="${id}"[^>]*>`));
       assert.ok(tag);
-      assert.equal(tag[0].includes(' hidden'), selected === 'false');
+      assert.equal(tag[0].includes(" hidden"), selected === "false");
     }
   }
   c.dispose();
 });
 
-test('idle context SVG groups explicit examples by object without writes or workflow commands', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-context-svg-'));
+test("idle context SVG groups explicit examples by object without writes or workflow commands", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-context-svg-"));
   try {
-    const slot = path.join(tmp, '.wave', 'orders');
+    const slot = path.join(tmp, ".wave", "orders");
     fs.mkdirSync(slot, { recursive: true });
-    const file = path.join(slot, '.context');
+    const file = path.join(slot, ".context");
     const requirements = [
-      { id: 'FR-001', source: 'private source', acceptance: ['[Orders.Order] In: Submit -> Draft -> Pending -> Fx: Charge<card>'] },
-      { id: 'FR-002', acceptance: ['[Orders.Order] In: Retry -> Pending -> Pending (Fx = [])'] },
-      { id: 'FR-003', acceptance: ['[Payments.Payment] In: Confirm -> Pending -> Paid'] },
-      { id: 'FR-004', acceptance: ['Unspecified refund policy'] },
+      {
+        id: "FR-001",
+        source: "private source",
+        acceptance: ["[Orders.Order] In: Submit -> Draft -> Pending -> Fx: Charge<card>"],
+      },
+      { id: "FR-002", acceptance: ["[Orders.Order] In: Retry -> Pending -> Pending (Fx = [])"] },
+      { id: "FR-003", acceptance: ["[Payments.Payment] In: Confirm -> Pending -> Paid"] },
+      { id: "FR-004", acceptance: ["Unspecified refund policy"] },
     ];
     const source = `PROBLEM: Orders\nREQUIREMENTS: ${JSON.stringify(requirements)}\n`;
     fs.writeFileSync(file, source);
     const tasks = indexWorkspaceTasksReadOnly(tmp);
     assert.doesNotMatch(JSON.stringify(tasks), /private source|Unspecified refund/);
-    const c = createUiController('context', { rpc: {
-      fetchSnapshot: async () => ({ ...snapshot, stateTag: 'Idle', runId: null, bands: [], attempts: [], tasks }),
-      subscribe: () => () => {},
-    } });
+    const c = createUiController("context", {
+      rpc: {
+        fetchSnapshot: async () => ({ ...snapshot, stateTag: "Idle", runId: null, bands: [], attempts: [], tasks }),
+        subscribe: () => () => {},
+      },
+    });
     await flush();
     const html = c.renderHtml();
     assert.equal(html, c.renderHtml());
@@ -1107,67 +1380,97 @@ test('idle context SVG groups explicit examples by object without writes or work
     assert.match(html, /protocolEdgeSelf/);
     assert.match(html, /FR-001 · In: Submit → Draft → Pending → Fx: Charge&lt;card&gt;/);
     assert.doesNotMatch(html, /Charge<card>|StartPipeline|PrepareWorker/);
-    assert.equal(fs.readFileSync(file, 'utf8'), source);
+    assert.equal(fs.readFileSync(file, "utf8"), source);
     c.dispose();
-    fs.writeFileSync(file, 'PROBLEM: Still visible\nREQUIREMENTS: [{');
-    assert.equal(indexWorkspaceTasksReadOnly(tmp)[0]?.problem, 'Still visible');
+    fs.writeFileSync(file, "PROBLEM: Still visible\nREQUIREMENTS: [{");
+    assert.equal(indexWorkspaceTasksReadOnly(tmp)[0]?.problem, "Still visible");
     assert.equal(indexWorkspaceTasksReadOnly(tmp)[0]?.examples, undefined);
     fs.writeFileSync(file, source);
-    fs.writeFileSync(path.join(slot, 'REVIEW.md'), 'review');
+    fs.writeFileSync(path.join(slot, "REVIEW.md"), "review");
     assert.equal(indexWorkspaceTasksReadOnly(tmp)[0]?.examples?.length, 3);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test('indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders read-only copyable prompts', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-tasks-'));
+test("indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders read-only copyable prompts", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-ui-tasks-"));
   try {
-    const slot = path.join(tmp, '.wave', 'euro-invoices');
-    fs.mkdirSync(path.join(slot, 'designs'), { recursive: true });
-    fs.writeFileSync(path.join(slot, '.context'), 'PROBLEM: Add euro invoices while keeping USD default.\n');
-    fs.writeFileSync(path.join(slot, 'designs', '01-overview.md'), '# Overview\n```text\n[Orders.Order] In: Submit\n  → Draft -> AwaitingPayment\n  → Err: EmptyOrder\n```\n');
-    fs.writeFileSync(path.join(slot, '.01.impl'), JSON.stringify({
-      units: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], roleInputs: { code: { writePaths: ['src/orders.ts'] } } }],
-    }));
+    const slot = path.join(tmp, ".wave", "euro-invoices");
+    fs.mkdirSync(path.join(slot, "designs"), { recursive: true });
+    fs.writeFileSync(path.join(slot, ".context"), "PROBLEM: Add euro invoices while keeping USD default.\n");
+    fs.writeFileSync(
+      path.join(slot, "designs", "01-overview.md"),
+      "# Overview\n```text\n[Orders.Order] In: Submit\n  → Draft -> AwaitingPayment\n  → Err: EmptyOrder\n```\n"
+    );
+    fs.writeFileSync(
+      path.join(slot, ".01.impl"),
+      JSON.stringify({
+        units: [
+          {
+            id: "U1",
+            dependsOn: [],
+            requiredGates: ["GATE_BEH"],
+            roleInputs: { code: { writePaths: ["src/orders.ts"] } },
+          },
+        ],
+      })
+    );
 
     const tasks = indexWorkspaceTasksReadOnly(tmp);
     assert.equal(tasks.length, 1);
-    assert.equal(tasks[0]?.slug, 'euro-invoices');
-    assert.equal(tasks[0]?.stage, 'Handoff');
+    assert.equal(tasks[0]?.slug, "euro-invoices");
+    assert.equal(tasks[0]?.stage, "Handoff");
     assert.equal(tasks[0]?.unitCount, 1);
-    assert.match(tasks[0]?.problem ?? '', /Add euro invoices/);
+    assert.match(tasks[0]?.problem ?? "", /Add euro invoices/);
 
-    const trace = '[Orders.Order] In: Pay -> Draft -> Paid -> Fx: Receipt -> mail.fake\n[Orders.Order] In: Pay (duplicate) -> Paid -> Paid (Fx = [])\n[Orders.Order] Query: Get -> read.fake -> OrderView';
-    fs.writeFileSync(path.join(slot, '.02.impl'), JSON.stringify({ units: [
-      { id: 'payments', protocolTraces: { tag: 'Traces', flows: [{ id: 'pay-order', trace }] } },
-      { id: 'other', protocolTraces: { tag: 'None', reason: 'No messages' } },
-    ] }));
-    const selected = indexSlotArtifactsReadOnly(tmp, '.wave/euro-invoices', '.02.impl');
+    const trace =
+      "[Orders.Order] In: Pay -> Draft -> Paid -> Fx: Receipt -> mail.fake\n[Orders.Order] In: Pay (duplicate) -> Paid -> Paid (Fx = [])\n[Orders.Order] Query: Get -> read.fake -> OrderView";
+    fs.writeFileSync(
+      path.join(slot, ".02.impl"),
+      JSON.stringify({
+        units: [
+          { id: "payments", protocolTraces: { tag: "Traces", flows: [{ id: "pay-order", trace }] } },
+          { id: "other", protocolTraces: { tag: "None", reason: "No messages" } },
+        ],
+      })
+    );
+    const selected = indexSlotArtifactsReadOnly(tmp, ".wave/euro-invoices", ".02.impl");
     assert.equal(selected.protocols.length, 2);
     const flow = selected.protocols[1]!;
-    assert.equal(flow.sourcePath, '.wave/euro-invoices/.02.impl');
+    assert.equal(flow.sourcePath, ".wave/euro-invoices/.02.impl");
     assert.equal(flow.text, trace);
-    assert.deepEqual(parseMessageProtocol(flow.text).machines[0]?.states, ['Draft', 'Paid']);
-    const diagram = renderProtocolVisualizer([flow], key => key, 'test');
+    assert.deepEqual(parseMessageProtocol(flow.text).machines[0]?.states, ["Draft", "Paid"]);
+    const diagram = renderProtocolVisualizer([flow], (key) => key, "test");
     assert.match(diagram, /Expected test · payments · pay-order/);
     assert.match(diagram, /protocolEdgeSelf/);
     assert.match(diagram, /Query: Get → read\.fake → OrderView/);
     assert.match(diagram, />FAKE</);
-    const indexed = indexSlotArtifactsReadOnly(tmp, '.wave/euro-invoices');
+    const indexed = indexSlotArtifactsReadOnly(tmp, ".wave/euro-invoices");
     assert.equal(indexed.protocols.length, 1);
     const parsed = parseMessageProtocol(indexed.protocols[0]!.text);
     assert.equal(parsed.machines.length, 1);
-    assert.equal(parsed.machines[0]?.name, 'Orders.Order');
-    assert.deepEqual(parsed.machines[0]?.states, ['Draft', 'AwaitingPayment']);
-    assert.deepEqual(parsed.machines[0]?.errors, ['EmptyOrder']);
+    assert.equal(parsed.machines[0]?.name, "Orders.Order");
+    assert.deepEqual(parsed.machines[0]?.states, ["Draft", "AwaitingPayment"]);
+    assert.deepEqual(parsed.machines[0]?.errors, ["EmptyOrder"]);
 
-    const c = createUiController('session-1', {
+    const c = createUiController("session-1", {
       rpc: {
         fetchSnapshot: async () => ({
-          schemaVersion: 1, sequence: 0, runId: null, stateTag: 'Idle', worktreeStage: 'all',
-          requiredGates: [], passedGates: [], bands: [], attempts: [], handoffUnits: [], artifacts: [],
-          tasks, activeScopes: [], failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+          schemaVersion: 1,
+          sequence: 0,
+          runId: null,
+          stateTag: "Idle",
+          worktreeStage: "all",
+          requiredGates: [],
+          passedGates: [],
+          bands: [],
+          attempts: [],
+          handoffUnits: [],
+          artifacts: [],
+          tasks,
+          activeScopes: [],
+          failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
         }),
         subscribe: () => () => {},
       },
@@ -1183,13 +1486,18 @@ test('indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
   }
 });
 
-test('context keeps rejection, query and unresolved evidence without drawing invented states', () => {
-  const examples = [{ id: 'FR-001', acceptance: [
-    '[Orders.Order] In: Submit -> Err: EmptyOrder (S unchanged, Fx = [])',
-    '[Orders.Order] In: Submit -> Draft -> ?',
-    '[Catalog.Product] Query: Get -> productRepo.db -> ProductView',
-  ] }];
-  const html = renderContextMachines(examples, key => key);
+test("context keeps rejection, query and unresolved evidence without drawing invented states", () => {
+  const examples = [
+    {
+      id: "FR-001",
+      acceptance: [
+        "[Orders.Order] In: Submit -> Err: EmptyOrder (S unchanged, Fx = [])",
+        "[Orders.Order] In: Submit -> Draft -> ?",
+        "[Catalog.Product] Query: Get -> productRepo.db -> ProductView",
+      ],
+    },
+  ];
+  const html = renderContextMachines(examples, (key) => key);
   assert.match(html, /FR-001 · In: Submit → Err: EmptyOrder/);
   assert.match(html, /Draft → \?/);
   assert.match(html, /Query: Get → productRepo.db → ProductView/);
@@ -1197,53 +1505,61 @@ test('context keeps rejection, query and unresolved evidence without drawing inv
   assert.doesNotMatch(html, /<title>Draft →|contextExamples ·/);
 });
 
-test('placeholder Before/After states and single-participant traces do not draw fake diagrams', () => {
-  const html = renderContextMachines([{ id: 'FR-010', acceptance: [
-    '[Orders.Order] In: Event -> Before -> After',
-    '[Orders.Order] In: Submit -> Draft -> Pending',
-  ] }], key => key);
+test("placeholder Before/After states and single-participant traces do not draw fake diagrams", () => {
+  const html = renderContextMachines(
+    [
+      {
+        id: "FR-010",
+        acceptance: ["[Orders.Order] In: Event -> Before -> After", "[Orders.Order] In: Submit -> Draft -> Pending"],
+      },
+    ],
+    (key) => key
+  );
   assert.doesNotMatch(html, /<title>Before<\/title>|<title>After<\/title>/);
   assert.doesNotMatch(html, /data-focus-key="cfsm:context:/);
   assert.match(html, /<title>Draft → Pending: Submit<\/title>/);
   assert.doesNotMatch(html, /protocolStateFinal/);
 });
 
-test('CFSM causal effect graph, static linter, and merged system view work end-to-end', () => {
+test("CFSM causal effect graph, static linter, and merged system view work end-to-end", () => {
   const text = [
-    '[Orders.Order] In: Submit -> Draft -> Pending -> Fx: Charge -> paymentPort.live',
-    '[Orders.Order] In: Submit -> Err: EmptyOrder',
-    '[Orders.Order] In: Confirm (duplicate) -> Draft -> Pending -> Fx: Dangling',
-  ].join('\n');
+    "[Orders.Order] In: Submit -> Draft -> Pending -> Fx: Charge -> paymentPort.live",
+    "[Orders.Order] In: Submit -> Err: EmptyOrder",
+    "[Orders.Order] In: Confirm (duplicate) -> Draft -> Pending -> Fx: Dangling",
+  ].join("\n");
   const parsed = parseMessageProtocol(text);
   const diags = lintParsedProtocol(parsed, { isTestTrace: true });
-  assert.ok(diags.some((d) => d.code === 'live-port-in-test'));
-  assert.ok(diags.some((d) => d.code === 'idempotency-violation'));
-  assert.ok(diags.some((d) => d.code === 'dangling-effect'));
+  assert.ok(diags.some((d) => d.code === "live-port-in-test"));
+  assert.ok(diags.some((d) => d.code === "idempotency-violation"));
+  assert.ok(diags.some((d) => d.code === "dangling-effect"));
 
   const merged = mergeParsedProtocols([
-    parseMessageProtocol('[Orders.Order] In: Submit -> Draft -> Pending -> Fx: Charge -> [Payments.Gateway] In: Charge -> Open -> Paid'),
-    parseMessageProtocol('[Orders.Order] In: Cancel -> Pending -> Cancelled'),
+    parseMessageProtocol(
+      "[Orders.Order] In: Submit -> Draft -> Pending -> Fx: Charge -> [Payments.Gateway] In: Charge -> Open -> Paid"
+    ),
+    parseMessageProtocol("[Orders.Order] In: Cancel -> Pending -> Cancelled"),
   ]);
-  const order = merged.machines.find((m) => m.name === 'Orders.Order');
-  assert.deepEqual(order?.states, ['Draft', 'Pending', 'Cancelled']);
+  const order = merged.machines.find((m) => m.name === "Orders.Order");
+  assert.deepEqual(order?.states, ["Draft", "Pending", "Cancelled"]);
   assert.equal(merged.effects.length, 1);
 
-  const cov = computeProtocolCoverage(merged, parseMessageProtocol('[Orders.Order] In: Submit -> Draft -> Pending'));
+  const cov = computeProtocolCoverage(merged, parseMessageProtocol("[Orders.Order] In: Submit -> Draft -> Pending"));
   assert.equal(cov.visitedStates, 2);
   assert.equal(cov.totalStates, 5);
   assert.equal(cov.matchedTransitions, 1);
 
-  const html = renderProtocolVisualizer([{ sourcePath: 'flow.impl', label: 'Flow', text }], key => key, 'cfsm');
+  const html = renderProtocolVisualizer([{ sourcePath: "flow.impl", label: "Flow", text }], (key) => key, "cfsm");
   assert.match(html, /data-focus-key="cfsm:/);
   assert.match(html, /Orders\.Order → paymentPort\.live: Charge/);
   assert.match(html, /Err: EmptyOrder/);
   assert.match(html, /Test trace uses live port/);
 });
 
-test('context distinguishes qualified inputs, feedback scopes and repeated edges', () => {
-  const trace = '[Orders.Order] State: Paid\n  → In: Confirm (duplicate)\n    → Paid -> Paid (Fx = [])';
-  const flow = '[Orders.Order] In: Cancel -> Paid -> Cancelled -> Fx: Refund -> [Payments.Payment] In: Refund -> Captured -> Refunded';
-  const html = renderContextMachines([{ id: 'FR-002', acceptance: [trace, trace, flow] }], key => key);
+test("context distinguishes qualified inputs, feedback scopes and repeated edges", () => {
+  const trace = "[Orders.Order] State: Paid\n  → In: Confirm (duplicate)\n    → Paid -> Paid (Fx = [])";
+  const flow =
+    "[Orders.Order] In: Cancel -> Paid -> Cancelled -> Fx: Refund -> [Payments.Payment] In: Refund -> Captured -> Refunded";
+  const html = renderContextMachines([{ id: "FR-002", acceptance: [trace, trace, flow] }], (key) => key);
   assert.equal(html.match(/<title>Paid → Paid: Confirm \(duplicate\)<\/title>/g)?.length, 1);
   assert.match(html, /<title>Paid → Cancelled: Cancel \/ Refund<\/title>/);
   assert.match(html, /<title>Captured → Refunded: Refund<\/title>/);
@@ -1254,10 +1570,13 @@ test('context distinguishes qualified inputs, feedback scopes and repeated edges
   assert.doesNotMatch(html, /Cancelled → Captured|Refunded → Paid/);
 });
 
-test('protocol SVG rebuilds deterministically and isolates invalid and oversized traces', () => {
-  const blocks = ['<script>bad</script>', '[Bad.Node] State: ' + 'x'.repeat(4000),
-    '[Orders.Order] In: Retry -> Paid -> Paid\n  → Fx: Send<script>'].map(text => ({ text, label: 'Trace', sourcePath: 'trace.md' }));
-  const render = () => renderProtocolVisualizer(blocks, key => key, 'panel');
+test("protocol SVG rebuilds deterministically and isolates invalid and oversized traces", () => {
+  const blocks = [
+    "<script>bad</script>",
+    "[Bad.Node] State: " + "x".repeat(4000),
+    "[Orders.Order] In: Retry -> Paid -> Paid\n  → Fx: Send<script>",
+  ].map((text) => ({ text, label: "Trace", sourcePath: "trace.md" }));
+  const render = () => renderProtocolVisualizer(blocks, (key) => key, "panel");
   const html = render();
   assert.equal(render(), html);
   assert.equal(html.match(/protocolFallback/g)?.length, 2);
@@ -1266,18 +1585,20 @@ test('protocol SVG rebuilds deterministically and isolates invalid and oversized
   assert.doesNotMatch(html, /<script>|Bad\.Node|NaN|Infinity/);
 });
 
-test('WaitingSignOff renders protocol visualizer without injecting command buttons', async () => {
-  const c = createUiController('session-1', {
+test("WaitingSignOff renders protocol visualizer without injecting command buttons", async () => {
+  const c = createUiController("session-1", {
     rpc: {
       fetchSnapshot: async () => ({
         ...snapshot,
-        stateTag: 'WaitingSignOff',
+        stateTag: "WaitingSignOff",
         afterWave: 3,
-        protocols: [{
-          sourcePath: '.wave/feat/designs/02-state.md',
-          label: '02-state',
-          text: '[Web.Checkout] State: Ready\n  → In: Click(Submit)\n    → Ready -> Submitting\n    → Fx(charge): POST /orders -> paymentPort.live\n    → Fx: Submit -> [Orders.Order] In: Submit -> Draft -> Paid\n        → Fx: Notify -> [Web.Checkout] In: Done -> Submitting -> Ready',
-        }],
+        protocols: [
+          {
+            sourcePath: ".wave/feat/designs/02-state.md",
+            label: "02-state",
+            text: "[Web.Checkout] State: Ready\n  → In: Click(Submit)\n    → Ready -> Submitting\n    → Fx(charge): POST /orders -> paymentPort.live\n    → Fx: Submit -> [Orders.Order] In: Submit -> Draft -> Paid\n        → Fx: Notify -> [Web.Checkout] In: Done -> Submitting -> Ready",
+          },
+        ],
       }),
       subscribe: () => () => {},
     },
@@ -1288,7 +1609,7 @@ test('WaitingSignOff renders protocol visualizer without injecting command butto
   assert.match(html, /Web\.Checkout/);
   assert.match(html, /Submitting/);
   assert.match(html, /<svg class="protocolSvg"/);
-  for (const kind of ['protocol', 'machine', 'cfsm', 'trace']) {
+  for (const kind of ["protocol", "machine", "cfsm", "trace"]) {
     assert.ok(html.includes(`data-focus-key="${kind}:`), kind);
   }
   assert.match(html, /<details open class="protocolMachine"><summary/);
@@ -1299,42 +1620,50 @@ test('WaitingSignOff renders protocol visualizer without injecting command butto
   c.dispose();
 });
 
-test('renders invariant matrix, ADR digest, FR coverage bar, write-scope map, and dimmed prior-revision attempts', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-viz-'));
+test("renders invariant matrix, ADR digest, FR coverage bar, write-scope map, and dimmed prior-revision attempts", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-ui-viz-"));
   try {
-    const slot = path.join(tmp, '.wave', 'viz');
-    fs.mkdirSync(path.join(slot, 'designs'), { recursive: true });
-    fs.mkdirSync(path.join(tmp, 'provness', 'viz', 'INV-1', 'v2'), { recursive: true });
-    fs.mkdirSync(path.join(tmp, 'adr'), { recursive: true });
-    fs.writeFileSync(path.join(tmp, 'provness', 'viz', 'INV-1', 'v2', 'result.md'), 'Status: PROVED\n');
-    fs.writeFileSync(path.join(tmp, 'adr', 'ADR-001.md'), '# ADR-001: Use Event Sourcing\nStatus: Accepted\n');
+    const slot = path.join(tmp, ".wave", "viz");
+    fs.mkdirSync(path.join(slot, "designs"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "provness", "viz", "INV-1", "v2"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "adr"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "provness", "viz", "INV-1", "v2", "result.md"), "Status: PROVED\n");
+    fs.writeFileSync(path.join(tmp, "adr", "ADR-001.md"), "# ADR-001: Use Event Sourcing\nStatus: Accepted\n");
 
-    const indexed = indexSlotArtifactsReadOnly(tmp, '.wave/viz');
+    const indexed = indexSlotArtifactsReadOnly(tmp, ".wave/viz");
     assert.equal(indexed.invariants.length, 1);
-    assert.equal(indexed.invariants[0]?.status, 'PROVED');
+    assert.equal(indexed.invariants[0]?.status, "PROVED");
     assert.equal(indexed.adrs.length, 1);
-    assert.equal(indexed.adrs[0]?.title, 'Use Event Sourcing');
-    assert.equal(indexed.adrs[0]?.status, 'Accepted');
+    assert.equal(indexed.adrs[0]?.title, "Use Event Sourcing");
+    assert.equal(indexed.adrs[0]?.status, "Accepted");
 
-    const c = createUiController('session-1', {
+    const c = createUiController("session-1", {
       rpc: {
         fetchSnapshot: async () => ({
           ...snapshot,
-          stateTag: 'Impl',
-          unitId: 'U1',
+          stateTag: "Impl",
+          unitId: "U1",
           handoffSummary: {
-            summary: 'Checkout core',
-            frCoverage: ['FR-1', 'FR-2'],
-            verifiedInvariants: ['INV-1'],
-            deferredFrs: ['FR-3'],
+            summary: "Checkout core",
+            frCoverage: ["FR-1", "FR-2"],
+            verifiedInvariants: ["INV-1"],
+            deferredFrs: ["FR-3"],
           },
-          handoffUnits: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], writePaths: ['src/orders.ts'] }],
-          activeScopes: [{ sessionId: 'session-1', role: 'Ui.code', scope: 'src/orders.ts' }],
+          handoffUnits: [{ id: "U1", dependsOn: [], requiredGates: ["GATE_BEH"], writePaths: ["src/orders.ts"] }],
+          activeScopes: [{ sessionId: "session-1", role: "Ui.code", scope: "src/orders.ts" }],
           invariants: indexed.invariants,
           adrs: indexed.adrs,
           attempts: [
-            { attemptId: 'a1', name: 'w1', nodeId: 'U1.code', role: 'Ui.code', status: 'settled', result: 'done', invalidated: true },
-            { attemptId: 'a2', name: 'w2', nodeId: 'U1.code', role: 'Ui.code', status: 'settled', result: 'done' },
+            {
+              attemptId: "a1",
+              name: "w1",
+              nodeId: "U1.code",
+              role: "Ui.code",
+              status: "settled",
+              result: "done",
+              invalidated: true,
+            },
+            { attemptId: "a2", name: "w2", nodeId: "U1.code", role: "Ui.code", status: "settled", result: "done" },
           ],
         }),
         subscribe: () => () => {},
@@ -1355,24 +1684,36 @@ test('renders invariant matrix, ADR digest, FR coverage bar, write-scope map, an
   }
 });
 
-test('Idle task cards, Idle Files tab, header slotDir, and concrete write-scope paths open artifacts via sidebarRight', async () => {
+test("Idle task cards, Idle Files tab, header slotDir, and concrete write-scope paths open artifacts via sidebarRight", async () => {
   const opened: string[] = [];
   const idleWithTasks = {
-    schemaVersion: 1, sequence: 0, runId: null, stateTag: 'Idle', worktreeStage: 'all',
-    requiredGates: [], passedGates: [], bands: [], attempts: [], handoffUnits: [], artifacts: [],
-    tasks: [{
-      slug: 'euro-invoices',
-      slotDir: '.wave/euro-invoices',
-      stage: 'Handoff',
-      artifactCount: 3,
-      handoffFiles: ['.01.impl'],
-      hasContext: true,
-      hasReview: true,
-      unitCount: 1,
-    }],
-    activeScopes: [], failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+    schemaVersion: 1,
+    sequence: 0,
+    runId: null,
+    stateTag: "Idle",
+    worktreeStage: "all",
+    requiredGates: [],
+    passedGates: [],
+    bands: [],
+    attempts: [],
+    handoffUnits: [],
+    artifacts: [],
+    tasks: [
+      {
+        slug: "euro-invoices",
+        slotDir: ".wave/euro-invoices",
+        stage: "Handoff",
+        artifactCount: 3,
+        handoffFiles: [".01.impl"],
+        hasContext: true,
+        hasReview: true,
+        unitCount: 1,
+      },
+    ],
+    activeScopes: [],
+    failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
   };
-  const c = createUiController('session-1', {
+  const c = createUiController("session-1", {
     rpc: { fetchSnapshot: async () => idleWithTasks, subscribe: () => () => {} },
     sidebarRight: { openResource: (addr) => opened.push(addr) },
   });
@@ -1381,11 +1722,11 @@ test('Idle task cards, Idle Files tab, header slotDir, and concrete write-scope 
   assert.match(idleHtml, /data-action="open-artifact" data-path="\.wave\/euro-invoices\/\.context"/);
   assert.match(idleHtml, /data-action="open-artifact" data-path="\.wave\/euro-invoices\/REVIEW\.md"/);
   assert.match(idleHtml, /data-action="open-artifact" data-path="\.wave\/euro-invoices\/\.01\.impl"/);
-  c.handleAction('open-artifact', { path: '.wave/euro-invoices/.context' });
-  assert.deepEqual(opened, ['dsh-resource://file/session/session-1/.wave/euro-invoices/.context']);
+  c.handleAction("open-artifact", { path: ".wave/euro-invoices/.context" });
+  assert.deepEqual(opened, ["dsh-resource://file/session/session-1/.wave/euro-invoices/.context"]);
 
   // Idle Files tab exposes discovered task files
-  c.handleAction('select-phase', { phase: 'files' });
+  c.handleAction("select-phase", { phase: "files" });
   const filesHtml = c.renderHtml();
   assert.match(filesHtml, /euro-invoices · \.context/);
   assert.match(filesHtml, /euro-invoices · REVIEW\.md/);
@@ -1393,112 +1734,145 @@ test('Idle task cards, Idle Files tab, header slotDir, and concrete write-scope 
   c.dispose();
 
   // Active header slotDir pill & concrete vs directory write-scope paths
-  const active = createUiController('session-1', {
+  const active = createUiController("session-1", {
     rpc: {
       fetchSnapshot: async () => ({
         ...snapshot,
-        stateTag: 'Impl',
-        slotDir: '.wave/euro-invoices',
-        artifacts: [{ kind: 'context', label: 'Context', path: '.wave/euro-invoices/.context', exists: true, wave: 0 }],
-        handoffUnits: [{ id: 'U1', dependsOn: [], requiredGates: ['GATE_BEH'], writePaths: ['src/orders.ts', 'src/dir/', 'src/*.spec.ts'] }],
+        stateTag: "Impl",
+        slotDir: ".wave/euro-invoices",
+        artifacts: [{ kind: "context", label: "Context", path: ".wave/euro-invoices/.context", exists: true, wave: 0 }],
+        handoffUnits: [
+          {
+            id: "U1",
+            dependsOn: [],
+            requiredGates: ["GATE_BEH"],
+            writePaths: ["src/orders.ts", "src/dir/", "src/*.spec.ts"],
+          },
+        ],
       }),
       subscribe: () => () => {},
     },
   });
   await flush();
   const activeHtml = active.renderHtml();
-  assert.match(activeHtml, /class="stagePill slotLink" data-action="open-artifact" data-path="\.wave\/euro-invoices\/\.context"/);
+  assert.match(
+    activeHtml,
+    /class="stagePill slotLink" data-action="open-artifact" data-path="\.wave\/euro-invoices\/\.context"/
+  );
   assert.match(activeHtml, /class="routePill scopeFileButton" data-action="open-artifact" data-path="src\/orders\.ts"/);
   assert.match(activeHtml, /<code class="routePill">src\/dir\/<\/code>/);
   assert.match(activeHtml, /<code class="routePill">src\/\*\.spec\.ts<\/code>/);
   active.dispose();
 });
 
-test('protocol lexer and parser support chained transitions, compact arrows, and malformed/oversized fallback', () => {
-  const line = parseProtocolLine('[Orders.Order] In: Advance -> Draft->Pending->Paid -> Fx: Notify', 'preview');
+test("protocol lexer and parser support chained transitions, compact arrows, and malformed/oversized fallback", () => {
+  const line = parseProtocolLine("[Orders.Order] In: Advance -> Draft->Pending->Paid -> Fx: Notify", "preview");
   assert.equal(line.ok, true);
   if (line.ok) {
     assert.deepEqual(
       line.segments.map((s) => s.kind),
-      ['In', 'Plain', 'Plain', 'Plain', 'Fx']
+      ["In", "Plain", "Plain", "Plain", "Fx"]
     );
-    assert.equal(line.segments[0]?.node, 'Orders.Order');
+    assert.equal(line.segments[0]?.node, "Orders.Order");
   }
 
-  const chained = parseMessageProtocol('[Orders.Order] In: Advance -> Draft -> Pending -> Paid');
-  assert.deepEqual(chained.machines[0]?.states, ['Draft', 'Pending', 'Paid']);
-  assert.deepEqual(chained.machines[0]?.transitions.map(({ from, to, trigger }) => ({ from, to, trigger })), [
-    { from: 'Draft', to: 'Pending', trigger: 'Advance' },
-    { from: 'Pending', to: 'Paid', trigger: 'Advance' },
-  ]);
+  const chained = parseMessageProtocol("[Orders.Order] In: Advance -> Draft -> Pending -> Paid");
+  assert.deepEqual(chained.machines[0]?.states, ["Draft", "Pending", "Paid"]);
+  assert.deepEqual(
+    chained.machines[0]?.transitions.map(({ from, to, trigger }) => ({ from, to, trigger })),
+    [
+      { from: "Draft", to: "Pending", trigger: "Advance" },
+      { from: "Pending", to: "Paid", trigger: "Advance" },
+    ]
+  );
 
-  const compact = parseMessageProtocol('[Orders.Order] In: Pay->Draft->Paid');
-  assert.deepEqual(compact.machines[0]?.states, ['Draft', 'Paid']);
-  assert.deepEqual(compact.machines[0]?.transitions.map(({ from, to, trigger }) => ({ from, to, trigger })), [
-    { from: 'Draft', to: 'Paid', trigger: 'Pay' },
-  ]);
+  const compact = parseMessageProtocol("[Orders.Order] In: Pay->Draft->Paid");
+  assert.deepEqual(compact.machines[0]?.states, ["Draft", "Paid"]);
+  assert.deepEqual(
+    compact.machines[0]?.transitions.map(({ from, to, trigger }) => ({ from, to, trigger })),
+    [{ from: "Draft", to: "Paid", trigger: "Pay" }]
+  );
 
   // Arrows inside parentheses do not split a segment
-  const parens = parseMessageProtocol('[Orders.Order] In: Check (a -> b) -> Draft -> Paid');
-  assert.deepEqual(parens.machines[0]?.transitions.map(({ from, to, trigger }) => ({ from, to, trigger })), [
-    { from: 'Draft', to: 'Paid', trigger: 'Check (a -> b)' },
-  ]);
+  const parens = parseMessageProtocol("[Orders.Order] In: Check (a -> b) -> Draft -> Paid");
+  assert.deepEqual(
+    parens.machines[0]?.transitions.map(({ from, to, trigger }) => ({ from, to, trigger })),
+    [{ from: "Draft", to: "Paid", trigger: "Check (a -> b)" }]
+  );
 
-  const nested = parseMessageProtocol('[A.B] In: Move([A -> B], Route(C → D)) → S->T');
-  assert.deepEqual(nested.machines[0]?.transitions.map(({ from, to, trigger }) => ({ from, to, trigger })), [
-    { from: 'S', to: 'T', trigger: 'Move([A -> B], Route(C → D))' },
-  ]);
-  const unclosed = parseProtocolLine('[A.B] In: Move(A -> B', 'preview');
+  const nested = parseMessageProtocol("[A.B] In: Move([A -> B], Route(C → D)) → S->T");
+  assert.deepEqual(
+    nested.machines[0]?.transitions.map(({ from, to, trigger }) => ({ from, to, trigger })),
+    [{ from: "S", to: "T", trigger: "Move([A -> B], Route(C → D))" }]
+  );
+  const unclosed = parseProtocolLine("[A.B] In: Move(A -> B", "preview");
   assert.equal(unclosed.ok, true);
-  if (unclosed.ok) assert.deepEqual(unclosed.segments.map(s => [s.node, s.kind]), [['A.B', 'In']]);
+  if (unclosed.ok)
+    assert.deepEqual(
+      unclosed.segments.map((s) => [s.node, s.kind]),
+      [["A.B", "In"]]
+    );
 
   // Oversized input returns empty without throwing
-  const oversized = parseMessageProtocol('[Orders.Order] State: ' + 'x'.repeat(70_000));
+  const oversized = parseMessageProtocol("[Orders.Order] State: " + "x".repeat(70_000));
   assert.deepEqual(oversized, { machines: [], effects: [], steps: [], ast: { roots: [] } });
 });
 
-test('idle handoff task cards preserve CONTEXT diagrams and render completed design diagrams', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-idle-diagrams-'));
+test("idle handoff task cards preserve CONTEXT diagrams and render completed design diagrams", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-ui-idle-diagrams-"));
   try {
-    const slot = path.join(tmp, '.wave', 'billing');
-    fs.mkdirSync(path.join(slot, 'designs'), { recursive: true });
+    const slot = path.join(tmp, ".wave", "billing");
+    fs.mkdirSync(path.join(slot, "designs"), { recursive: true });
     fs.writeFileSync(
-      path.join(slot, '.context'),
+      path.join(slot, ".context"),
       [
-        'PROBLEM: Support multi-currency billing',
+        "PROBLEM: Support multi-currency billing",
         'REQUIREMENTS: [{"id":"FR-1","acceptance":["[Billing.Invoice] In: Issue -> Draft -> Issued"]}]',
-      ].join('\n')
+      ].join("\n")
     );
     fs.writeFileSync(
-      path.join(slot, 'designs', '02-billing.md'),
-      '```text\n[Billing.Invoice] In: Settle -> Issued -> Paid\n```\n'
+      path.join(slot, "designs", "02-billing.md"),
+      "```text\n[Billing.Invoice] In: Settle -> Issued -> Paid\n```\n"
     );
     fs.writeFileSync(
-      path.join(slot, '.01.impl'),
+      path.join(slot, ".01.impl"),
       JSON.stringify({
-        units: [{
-          id: 'U1',
-          protocolTraces: {
-            tag: 'Traces',
-            flows: [{ id: 'settle', trace: '[Billing.Invoice] In: Settle -> Issued -> Paid' }],
+        units: [
+          {
+            id: "U1",
+            protocolTraces: {
+              tag: "Traces",
+              flows: [{ id: "settle", trace: "[Billing.Invoice] In: Settle -> Issued -> Paid" }],
+            },
           },
-        }],
+        ],
       })
     );
 
     const tasks = indexWorkspaceTasksReadOnly(tmp);
     assert.equal(tasks.length, 1);
     const task = tasks[0]!;
-    assert.equal(task.stage, 'Handoff');
+    assert.equal(task.stage, "Handoff");
     assert.equal(task.examples?.length, 1);
     assert.equal(task.protocols?.length, 2);
 
-    const c = createUiController('session-1', {
+    const c = createUiController("session-1", {
       rpc: {
         fetchSnapshot: async () => ({
-          schemaVersion: 1, sequence: 0, runId: null, stateTag: 'Idle', worktreeStage: 'all',
-          requiredGates: [], passedGates: [], bands: [], attempts: [], handoffUnits: [], artifacts: [],
-          tasks, activeScopes: [], failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+          schemaVersion: 1,
+          sequence: 0,
+          runId: null,
+          stateTag: "Idle",
+          worktreeStage: "all",
+          requiredGates: [],
+          passedGates: [],
+          bands: [],
+          attempts: [],
+          handoffUnits: [],
+          artifacts: [],
+          tasks,
+          activeScopes: [],
+          failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
         }),
         subscribe: () => () => {},
       },
@@ -1515,40 +1889,55 @@ test('idle handoff task cards preserve CONTEXT diagrams and render completed des
   }
 });
 
-test('protocol diagrams distinguish forward, self-loop, and return edges with WCAG/forced-colors CSS', () => {
-  const html = renderProtocolVisualizer([{
-    sourcePath: '.wave/orders/designs/02-flow.md',
-    label: '02-flow',
-    text: '[Orders.Order] In: Submit -> Draft -> Pending -> In: Retry -> Pending -> Pending -> In: Reopen -> Pending -> Draft',
-  }], key => key, 'a11y');
+test("protocol diagrams distinguish forward, self-loop, and return edges with WCAG/forced-colors CSS", () => {
+  const html = renderProtocolVisualizer(
+    [
+      {
+        sourcePath: ".wave/orders/designs/02-flow.md",
+        label: "02-flow",
+        text: "[Orders.Order] In: Submit -> Draft -> Pending -> In: Retry -> Pending -> Pending -> In: Reopen -> Pending -> Draft",
+      },
+    ],
+    (key) => key,
+    "a11y"
+  );
   assert.match(html, /class="protocolEdge"/);
   assert.match(html, /class="protocolEdge protocolEdgeSelf"/);
   assert.match(html, /class="protocolEdgeHead protocolEdgeHeadSelf"/);
   assert.match(html, /class="protocolEdge protocolEdgeBack"/);
   assert.match(html, /class="protocolEdgeHead protocolEdgeHeadBack"/);
 
-  const css = fs.readFileSync(path.resolve('packages/dsh-software-engineer-ui/src/view.module.css'), 'utf8');
+  const css = fs.readFileSync(path.resolve("packages/dsh-software-engineer-ui/src/view.module.css"), "utf8");
   assert.match(css, /@media \(prefers-contrast: more\)/);
   assert.match(css, /\.protocolSvgWrap:focus-visible/);
   assert.match(css, /\.protocolSvgNode rect\s*\{\s*fill:\s*Canvas;\s*stroke:\s*CanvasText;/);
 });
 
-test('state, relation, and sequence diagrams render as 2D layered graphs and UML sequence diagrams', () => {
-  const html = renderProtocolVisualizer([{
-    sourcePath: '.wave/orders/designs/03-lifecycle.md',
-    label: '03-lifecycle',
-    text: [
-      '[Orders.Order] In: Pay -> Draft -> Paid -> Fx: Charge -> [Payments.Gateway] In: Charge -> Pending -> Captured -> stripe.live -> Receipt',
-      '[Orders.Order] In: Cancel -> Draft -> Cancelled',
-      '[Orders.Order] In: Retry -> Paid -> Paid',
-      '[Orders.Order] In: Reopen -> Paid -> Draft',
-      '[Orders.Order] In: Fail -> Err: CardDeclined',
-      '[Web.Checkout] State: Ready\n  → View: Foreground(Form: enabled)\n  → Sub: BeforeUnload',
-    ].join('\n'),
-  }], key => key, 'real-diagrams');
+test("state, relation, and sequence diagrams render as 2D layered graphs and UML sequence diagrams", () => {
+  const html = renderProtocolVisualizer(
+    [
+      {
+        sourcePath: ".wave/orders/designs/03-lifecycle.md",
+        label: "03-lifecycle",
+        text: [
+          "[Orders.Order] In: Pay -> Draft -> Paid -> Fx: Charge -> [Payments.Gateway] In: Charge -> Pending -> Captured -> stripe.live -> Receipt",
+          "[Orders.Order] In: Cancel -> Draft -> Cancelled",
+          "[Orders.Order] In: Retry -> Paid -> Paid",
+          "[Orders.Order] In: Reopen -> Paid -> Draft",
+          "[Orders.Order] In: Fail -> Err: CardDeclined",
+          "[Web.Checkout] State: Ready\n  → View: Foreground(Form: enabled)\n  → Sub: BeforeUnload",
+        ].join("\n"),
+      },
+    ],
+    (key) => key,
+    "real-diagrams"
+  );
 
   // 2D layered state machine: Draft branches into Paid and Cancelled on distinct Y coordinates
-  const stateSection = html.slice(html.indexOf('aria-label="Orders.Order state diagram"'), html.indexOf('aria-label="Payments.Gateway state diagram"'));
+  const stateSection = html.slice(
+    html.indexOf('aria-label="Orders.Order state diagram"'),
+    html.indexOf('aria-label="Payments.Gateway state diagram"')
+  );
   assert.match(stateSection, /protocolInitDot/);
   assert.match(stateSection, /protocolStateStart/);
   assert.match(stateSection, /protocolStateFinal/);
@@ -1558,9 +1947,15 @@ test('state, relation, and sequence diagrams render as 2D layered graphs and UML
   assert.match(stateSection, /class="protocolEdge protocolEdgeBack" d="M [^"]+ C /);
   const paidY = stateSection.match(/<title>Paid<\/title>[^]*?<rect[^>]*y="([^"]+)"/)?.[1];
   const cancelledY = stateSection.match(/<title>Cancelled<\/title>[^]*?<rect[^>]*y="([^"]+)"/)?.[1];
-  assert.ok(paidY && cancelledY && paidY !== cancelledY, `expected Paid (${paidY}) and Cancelled (${cancelledY}) on distinct 2D rows`);
+  assert.ok(
+    paidY && cancelledY && paidY !== cancelledY,
+    `expected Paid (${paidY}) and Cancelled (${cancelledY}) on distinct 2D rows`
+  );
 
-  const gatewayState = html.slice(html.indexOf('aria-label="Payments.Gateway state diagram"'), html.indexOf('aria-label="objectLinks"'));
+  const gatewayState = html.slice(
+    html.indexOf('aria-label="Payments.Gateway state diagram"'),
+    html.indexOf('aria-label="objectLinks"')
+  );
   assert.match(gatewayState, /protocolStateTerminal/);
 
   // CFSM causal effect graph renders component cards with accent bars, domain tones, and domain eyebrows (no init dots)
@@ -1575,30 +1970,41 @@ test('state, relation, and sequence diagrams render as 2D layered graphs and UML
   assert.doesNotMatch(html, /NaN|Infinity/);
 });
 
-test('CONTEXT DOMAIN_OBJECTS feeds FSM state diagram and sequence diagram without duplicating transitions', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-domain-objects-'));
+test("CONTEXT DOMAIN_OBJECTS feeds FSM state diagram and sequence diagram without duplicating transitions", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-ui-domain-objects-"));
   try {
-    const slot = path.join(tmp, '.wave', 'orders');
+    const slot = path.join(tmp, ".wave", "orders");
     fs.mkdirSync(slot, { recursive: true });
     fs.writeFileSync(
-      path.join(slot, '.context'),
+      path.join(slot, ".context"),
       [
-        'PROBLEM: Order lifecycle with notification side effect',
+        "PROBLEM: Order lifecycle with notification side effect",
         'DOMAIN_OBJECTS: [{"domain":"Orders","object":"Order","states":["Draft","Pending","Cancelled"],"behaviour":["Submit: Draft -> Pending","Cancel: Pending -> Cancelled"],"sideEffects":["Fx: EmitNotice -> [Notify.Mailer] In: Send"]}]',
         'REQUIREMENTS: [{"id":"FR-1","domain":"Orders","object":"Order","statement":"Submit order","source":"user","acceptance":["[Orders.Order] In: Submit -> Draft -> Pending"]}]',
-      ].join('\n')
+      ].join("\n")
     );
 
     const tasks = indexWorkspaceTasksReadOnly(tmp);
     assert.equal(tasks.length, 1);
     assert.equal(tasks[0]!.domainObjects?.length, 1);
 
-    const c = createUiController('session-1', {
+    const c = createUiController("session-1", {
       rpc: {
         fetchSnapshot: async () => ({
-          schemaVersion: 1, sequence: 0, runId: null, stateTag: 'Idle', worktreeStage: 'all',
-          requiredGates: [], passedGates: [], bands: [], attempts: [], handoffUnits: [], artifacts: [],
-          tasks, activeScopes: [], failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+          schemaVersion: 1,
+          sequence: 0,
+          runId: null,
+          stateTag: "Idle",
+          worktreeStage: "all",
+          requiredGates: [],
+          passedGates: [],
+          bands: [],
+          attempts: [],
+          handoffUnits: [],
+          artifacts: [],
+          tasks,
+          activeScopes: [],
+          failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
         }),
         subscribe: () => () => {},
       },
@@ -1619,51 +2025,66 @@ test('CONTEXT DOMAIN_OBJECTS feeds FSM state diagram and sequence diagram withou
   }
 });
 
-test('UX extractions surface design headings/modes, openQuestions, unit contract fields, and unit-prioritized traces', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'se-ui-ux-'));
+test("UX extractions surface design headings/modes, openQuestions, unit contract fields, and unit-prioritized traces", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-ui-ux-"));
   try {
-    const slot = path.join(tmp, '.wave', 'checkout');
-    fs.mkdirSync(path.join(slot, 'designs'), { recursive: true });
+    const slot = path.join(tmp, ".wave", "checkout");
+    fs.mkdirSync(path.join(slot, "designs"), { recursive: true });
     fs.writeFileSync(
-      path.join(slot, '.context'),
+      path.join(slot, ".context"),
       [
-        'PROBLEM: Checkout with idempotent payment',
+        "PROBLEM: Checkout with idempotent payment",
         'OPEN_QUESTIONS: ["Should expired carts auto-cancel?"]',
         'REQUIREMENTS: [{"id":"FR-1","acceptance":["[Orders.Cart] In: Pay -> Draft -> Paid"]}]',
-      ].join('\n')
+      ].join("\n")
     );
     fs.writeFileSync(
-      path.join(slot, 'designs', '01-system-overview.md'),
-      '## FR-1 Checkout\n\nProduction:\n```text\n[Orders.Cart] In: Pay -> Draft -> Paid\n```\n'
+      path.join(slot, "designs", "01-system-overview.md"),
+      "## FR-1 Checkout\n\nProduction:\n```text\n[Orders.Cart] In: Pay -> Draft -> Paid\n```\n"
     );
     fs.writeFileSync(
-      path.join(slot, '.01.impl'),
+      path.join(slot, ".01.impl"),
       JSON.stringify({
-        metadata: { sequence: 1, summary: 'Checkout', frCoverage: ['FR-1'], verifiedInvariants: ['no-double-charge'], deferredFrs: [] },
+        metadata: {
+          sequence: 1,
+          summary: "Checkout",
+          frCoverage: ["FR-1"],
+          verifiedInvariants: ["no-double-charge"],
+          deferredFrs: [],
+        },
         units: [
           {
-            id: 'U1',
-            slug: 'cart-core',
+            id: "U1",
+            slug: "cart-core",
             dependsOn: [],
-            requiredGates: ['GATE_BEH'],
-            frIds: ['FR-1'],
-            invariantSlugs: ['no-double-charge'],
-            domainShapes: ['CartState'],
-            errorTypes: ['CartError::Expired'],
-            roleInputs: { code: { writePaths: ['src/cart'] }, tests: { writePaths: ['tests/cart.conformance.test.ts'] } },
-            protocolTraces: { tag: 'Traces', flows: [{ id: 'cart-pay', trace: '[Orders.Cart] In: Pay -> Draft -> Paid' }] },
+            requiredGates: ["GATE_BEH"],
+            frIds: ["FR-1"],
+            invariantSlugs: ["no-double-charge"],
+            domainShapes: ["CartState"],
+            errorTypes: ["CartError::Expired"],
+            roleInputs: {
+              code: { writePaths: ["src/cart"] },
+              tests: { writePaths: ["tests/cart.conformance.test.ts"] },
+            },
+            protocolTraces: {
+              tag: "Traces",
+              flows: [{ id: "cart-pay", trace: "[Orders.Cart] In: Pay -> Draft -> Paid" }],
+            },
           },
           {
-            id: 'U2',
-            slug: 'payment-shell',
-            dependsOn: ['U1'],
-            requiredGates: ['GATE_BEH'],
-            frIds: ['FR-2'],
-            invariantSlugs: ['idempotent-charge'],
-            domainShapes: ['PaymentIntent'],
-            errorTypes: ['PaymentError::Timeout'],
-            roleInputs: { code: { writePaths: ['src/pay'] }, tests: { writePaths: ['tests/pay.conformance.test.ts'] } },
-            protocolTraces: { tag: 'Traces', flows: [{ id: 'pay-charge', trace: '[Payments.Pay] In: Charge -> Idle -> Charged' }] },
+            id: "U2",
+            slug: "payment-shell",
+            dependsOn: ["U1"],
+            requiredGates: ["GATE_BEH"],
+            frIds: ["FR-2"],
+            invariantSlugs: ["idempotent-charge"],
+            domainShapes: ["PaymentIntent"],
+            errorTypes: ["PaymentError::Timeout"],
+            roleInputs: { code: { writePaths: ["src/pay"] }, tests: { writePaths: ["tests/pay.conformance.test.ts"] } },
+            protocolTraces: {
+              tag: "Traces",
+              flows: [{ id: "pay-charge", trace: "[Payments.Pay] In: Charge -> Idle -> Charged" }],
+            },
           },
         ],
       })
@@ -1672,15 +2093,26 @@ test('UX extractions surface design headings/modes, openQuestions, unit contract
     const tasks = indexWorkspaceTasksReadOnly(tmp);
     assert.equal(tasks.length, 1);
     const task = tasks[0]!;
-    assert.deepEqual(task.openQuestions, ['Should expired carts auto-cancel?']);
-    assert.ok(task.protocols?.some((p) => p.label === '01-system-overview · FR-1 Checkout (Production)'));
+    assert.deepEqual(task.openQuestions, ["Should expired carts auto-cancel?"]);
+    assert.ok(task.protocols?.some((p) => p.label === "01-system-overview · FR-1 Checkout (Production)"));
 
-    const idleCtrl = createUiController('session-idle', {
+    const idleCtrl = createUiController("session-idle", {
       rpc: {
         fetchSnapshot: async () => ({
-          schemaVersion: 1, sequence: 0, runId: null, stateTag: 'Idle', worktreeStage: 'all',
-          requiredGates: [], passedGates: [], bands: [], attempts: [], handoffUnits: [], artifacts: [],
-          tasks, activeScopes: [], failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+          schemaVersion: 1,
+          sequence: 0,
+          runId: null,
+          stateTag: "Idle",
+          worktreeStage: "all",
+          requiredGates: [],
+          passedGates: [],
+          bands: [],
+          attempts: [],
+          handoffUnits: [],
+          artifacts: [],
+          tasks,
+          activeScopes: [],
+          failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
         }),
         subscribe: () => () => {},
       },
@@ -1691,20 +2123,36 @@ test('UX extractions surface design headings/modes, openQuestions, unit contract
     assert.match(idleHtml, /Open questions \(1\)/);
     assert.match(idleHtml, /Should expired carts auto-cancel\?/);
     assert.match(idleHtml, /01-system-overview · FR-1 Checkout \(Production\)/);
-    assert.match(idleHtml, /<details class="protocolBlock contextUnverifiedBlock"><summary class="protocolSummary">Expected behaviour/);
+    assert.match(
+      idleHtml,
+      /<details class="protocolBlock contextUnverifiedBlock"><summary class="protocolSummary">Expected behaviour/
+    );
     assert.match(idleHtml, /domainGroupHeader protocolTone-[0-3]/);
     idleCtrl.dispose();
 
-    const slotIdx = indexSlotArtifactsReadOnly(tmp, '.wave/checkout', '.01.impl');
-    const implCtrl = createUiController('session-impl', {
+    const slotIdx = indexSlotArtifactsReadOnly(tmp, ".wave/checkout", ".01.impl");
+    const implCtrl = createUiController("session-impl", {
       rpc: {
         fetchSnapshot: async () => ({
-          schemaVersion: 1, sequence: 1, runId: 'run-1', stateTag: 'Impl', worktreeStage: 'all',
-          slotDir: '.wave/checkout', handoffFile: '.01.impl', unitId: 'U2', handoffUnitIndex: 1,
-          requiredGates: ['GATE_BEH'], passedGates: [], bands: [], attempts: [],
-          handoffUnits: slotIdx.handoffUnits, handoffSummary: slotIdx.handoffSummary,
-          protocols: slotIdx.protocols, artifacts: slotIdx.artifacts,
-          activeScopes: [], failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+          schemaVersion: 1,
+          sequence: 1,
+          runId: "run-1",
+          stateTag: "Impl",
+          worktreeStage: "all",
+          slotDir: ".wave/checkout",
+          handoffFile: ".01.impl",
+          unitId: "U2",
+          handoffUnitIndex: 1,
+          requiredGates: ["GATE_BEH"],
+          passedGates: [],
+          bands: [],
+          attempts: [],
+          handoffUnits: slotIdx.handoffUnits,
+          handoffSummary: slotIdx.handoffSummary,
+          protocols: slotIdx.protocols,
+          artifacts: slotIdx.artifacts,
+          activeScopes: [],
+          failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
         }),
         subscribe: () => () => {},
       },
@@ -1719,58 +2167,66 @@ test('UX extractions surface design headings/modes, openQuestions, unit contract
     assert.match(implHtml, /Domain shapes: PaymentIntent/);
     assert.match(implHtml, /Errors: PaymentError::Timeout/);
     // U2's expected test trace is ordered before U1's
-    assert.ok(implHtml.indexOf('Expected test · U2 · pay-charge') < implHtml.indexOf('Expected test · U1 · cart-pay'));
+    assert.ok(implHtml.indexOf("Expected test · U2 · pay-charge") < implHtml.indexOf("Expected test · U1 · cart-pay"));
     implCtrl.dispose();
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test('Sugiyama layout inserts dummy waypoints, distributes ports, groups domain clusters, and renders interactive toolbar + step numbers', () => {
+test("Sugiyama layout inserts dummy waypoints, distributes ports, groups domain clusters, and renders interactive toolbar + step numbers", () => {
   const layout = computeSugiyamaLayout(
-    ['A', 'B', 'C', 'D'],
+    ["A", "B", "C", "D"],
     [
-      { from: 'A', to: 'B', trigger: 'Start', output: 'Fx: init' },
-      { from: 'B', to: 'C', trigger: 'Step' },
-      { from: 'C', to: 'D', trigger: 'Finish' },
-      { from: 'A', to: 'D', trigger: 'FastTrack' },
+      { from: "A", to: "B", trigger: "Start", output: "Fx: init" },
+      { from: "B", to: "C", trigger: "Step" },
+      { from: "C", to: "D", trigger: "Finish" },
+      { from: "A", to: "D", trigger: "FastTrack" },
     ],
-    'state',
+    "state"
   );
   const skipEdge = layout.edges.find((e) => e.from === 0 && e.to === 3);
-  assert.ok(skipEdge, 'expected skip-rank edge A -> D');
-  assert.equal(skipEdge.waypoints.length, 2, 'skip-rank edge across 2 intermediate ranks should have 2 dummy waypoints');
+  assert.ok(skipEdge, "expected skip-rank edge A -> D");
+  assert.equal(
+    skipEdge.waypoints.length,
+    2,
+    "skip-rank edge across 2 intermediate ranks should have 2 dummy waypoints"
+  );
   const abEdge = layout.edges.find((e) => e.from === 0 && e.to === 1)!;
-  assert.notEqual(abEdge.srcPortY, skipEdge.srcPortY, 'fan-out ports from A should be vertically separated');
-  assert.equal(abEdge.triggerLine1, 'Start');
-  assert.equal(abEdge.triggerLine2, '/ Fx: init');
+  assert.notEqual(abEdge.srcPortY, skipEdge.srcPortY, "fan-out ports from A should be vertically separated");
+  assert.equal(abEdge.triggerLine1, "Start");
+  assert.equal(abEdge.triggerLine2, "/ Fx: init");
 
   const relLayout = computeSugiyamaLayout(
-    ['Orders.Cart', 'Orders.Checkout', 'Payments.Gateway'],
+    ["Orders.Cart", "Orders.Checkout", "Payments.Gateway"],
     [
-      { from: 'Orders.Cart', to: 'Orders.Checkout' },
-      { from: 'Orders.Checkout', to: 'Payments.Gateway' },
+      { from: "Orders.Cart", to: "Orders.Checkout" },
+      { from: "Orders.Checkout", to: "Payments.Gateway" },
     ],
-    'relation',
+    "relation"
   );
   assert.equal(relLayout.clusters.length, 1);
-  assert.equal(relLayout.clusters[0]!.name, 'Orders');
+  assert.equal(relLayout.clusters[0]!.name, "Orders");
 
   const msg = (k: keyof typeof VIEW_MESSAGES.en, v?: Readonly<Record<string, string | number>>) =>
-    VIEW_MESSAGES.en[k].replace(/\{(\w+)\}/g, (_, n: string) => String(v?.[n] ?? ''));
+    VIEW_MESSAGES.en[k].replace(/\{(\w+)\}/g, (_, n: string) => String(v?.[n] ?? ""));
   const html = renderProtocolVisualizer(
-    [{
-      sourcePath: '.wave/demo/.01.impl',
-      label: 'Expected test · U1 · order-flow',
-      text: '[Orders.Cart] In: Checkout -> Open -> Paid\n  → Fx: Charge -> [Payments.Gateway] In: Authorize -> Pending -> Settled',
-    }],
+    [
+      {
+        sourcePath: ".wave/demo/.01.impl",
+        label: "Expected test · U1 · order-flow",
+        text: "[Orders.Cart] In: Checkout -> Open -> Paid\n  → Fx: Charge -> [Payments.Gateway] In: Authorize -> Pending -> Settled",
+      },
+    ],
     msg,
-    'test',
-    [{
-      flowId: 'order-flow',
-      sourcePath: '.dsh-traces/order-flow.trace',
-      trace: '[Orders.Cart] In: Checkout -> Open -> Paid',
-    }],
+    "test",
+    [
+      {
+        flowId: "order-flow",
+        sourcePath: ".dsh-traces/order-flow.trace",
+        trace: "[Orders.Cart] In: Checkout -> Open -> Paid",
+      },
+    ]
   );
   assert.match(html, /data-diagram-frame/);
   assert.match(html, /data-diagram-action="zoom-fit"/);
@@ -1783,176 +2239,266 @@ test('Sugiyama layout inserts dummy waypoints, distributes ports, groups domain 
   assert.match(html, /data-protocol-symbol="Orders\.Cart"/);
 });
 
-test('Wave 0..5 extractors populate traceability, architecture, insights, critical path DAG, and gate telemetry', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-wave-all-'));
+test("Wave 0..5 extractors populate traceability, architecture, insights, critical path DAG, and gate telemetry", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-wave-all-"));
   try {
-    const slot = path.join(tmp, '.wave', 'billing');
-    fs.mkdirSync(path.join(slot, 'scratchs'), { recursive: true });
-    fs.mkdirSync(path.join(slot, 'researchs'), { recursive: true });
-    fs.mkdirSync(path.join(slot, 'designs'), { recursive: true });
-    fs.mkdirSync(path.join(tmp, 'ref'), { recursive: true });
-    fs.mkdirSync(path.join(tmp, 'provness', 'billing', 'no-double-charge', 'v1'), { recursive: true });
-    fs.mkdirSync(path.join(tmp, 'provness', 'billing', 'no-double-charge', 'v2'), { recursive: true });
-    fs.mkdirSync(path.join(tmp, 'adr'), { recursive: true });
-    fs.mkdirSync(path.join(tmp, '.dsh-traces'), { recursive: true });
+    const slot = path.join(tmp, ".wave", "billing");
+    fs.mkdirSync(path.join(slot, "scratchs"), { recursive: true });
+    fs.mkdirSync(path.join(slot, "researchs"), { recursive: true });
+    fs.mkdirSync(path.join(slot, "designs"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "ref"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "provness", "billing", "no-double-charge", "v1"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "provness", "billing", "no-double-charge", "v2"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "adr"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, ".dsh-traces"), { recursive: true });
 
-    fs.writeFileSync(path.join(slot, '.context'), [
-      'PROJECT_TYPE: existing',
-      'GUI_PRESENT: true',
-      'TOOLCHAIN: npm',
-      'VERIFICATION_TIER: targeted_fv',
-      'PROBLEM: Prevent duplicate invoice charges.',
-      'IN_SCOPE: ["Idempotent charge command"]',
-      'OUT_OF_SCOPE: ["Refund workflows"]',
-      'CONSTRAINTS: ["Zero external runtime deps"]',
-      'BOUNDARIES: ["Core stays pure"]',
-      'FACTS: ["src/billing.ts: existing charge endpoint"]',
-      'ASSUMPTIONS: ["Provider supports idempotency keys"]',
-      'OPEN_QUESTIONS: ["Should retries expire after 24h?"]',
-      'REQUIREMENTS: [{"id":"FR-1","domain":"Billing","object":"Invoice","statement":"Charge is idempotent","source":"spec","acceptance":["[Billing.Invoice] In: Charge -> Open -> Paid"]}]',
-    ].join('\n'));
+    fs.writeFileSync(
+      path.join(slot, ".context"),
+      [
+        "PROJECT_TYPE: existing",
+        "GUI_PRESENT: true",
+        "TOOLCHAIN: npm",
+        "VERIFICATION_TIER: targeted_fv",
+        "PROBLEM: Prevent duplicate invoice charges.",
+        'IN_SCOPE: ["Idempotent charge command"]',
+        'OUT_OF_SCOPE: ["Refund workflows"]',
+        'CONSTRAINTS: ["Zero external runtime deps"]',
+        'BOUNDARIES: ["Core stays pure"]',
+        'FACTS: ["src/billing.ts: existing charge endpoint"]',
+        'ASSUMPTIONS: ["Provider supports idempotency keys"]',
+        'OPEN_QUESTIONS: ["Should retries expire after 24h?"]',
+        'REQUIREMENTS: [{"id":"FR-1","domain":"Billing","object":"Invoice","statement":"Charge is idempotent","source":"spec","acceptance":["[Billing.Invoice] In: Charge -> Open -> Paid"]}]',
+      ].join("\n")
+    );
 
-    fs.writeFileSync(path.join(slot, 'scratchs', 'c1_idempotency.md'), 'KNOWN: Stripe uses Idempotency-Key.\nUNKNOWN: TTL policy.\nCONTESTED: Retry window.');
-    fs.writeFileSync(path.join(slot, 'scratchs', 'rc1_review_idempotency.md'), [
-      '# Cross-Examination: idempotency',
-      '## Verdict: PASS',
-      '## Claim Inventory',
-      '| Claim | Status | Source |',
-      '| --- | --- | --- |',
-      '| Stripe key | VERIFIED | docs |',
-      '| Old TTL | DISPUTED | RFC |',
-      '## Coverage Gaps',
-      '| Gap | Type | Priority |',
-      '| --- | --- | --- |',
-      '| Multi-currency | MISSING_UNKNOWN | High |',
-    ].join('\n'));
-    fs.writeFileSync(path.join(tmp, 'ref', 'INDEX.md'), '| Name | Kind | URL | Description | Node |\n| --- | --- | --- | --- | --- |\n| stripe | ref | https://example.com | API | C1 |');
-    fs.writeFileSync(path.join(slot, 'researchs', '01-idempotency.md'), '# billing — idempotency\n## Synopsis\nIdempotent charges require durable keys.\n## Known Gaps\n- Missing TTL rule\n## Open Questions\n1. Key retention?');
+    fs.writeFileSync(
+      path.join(slot, "scratchs", "c1_idempotency.md"),
+      "KNOWN: Stripe uses Idempotency-Key.\nUNKNOWN: TTL policy.\nCONTESTED: Retry window."
+    );
+    fs.writeFileSync(
+      path.join(slot, "scratchs", "rc1_review_idempotency.md"),
+      [
+        "# Cross-Examination: idempotency",
+        "## Verdict: PASS",
+        "## Claim Inventory",
+        "| Claim | Status | Source |",
+        "| --- | --- | --- |",
+        "| Stripe key | VERIFIED | docs |",
+        "| Old TTL | DISPUTED | RFC |",
+        "## Coverage Gaps",
+        "| Gap | Type | Priority |",
+        "| --- | --- | --- |",
+        "| Multi-currency | MISSING_UNKNOWN | High |",
+      ].join("\n")
+    );
+    fs.writeFileSync(
+      path.join(tmp, "ref", "INDEX.md"),
+      "| Name | Kind | URL | Description | Node |\n| --- | --- | --- | --- | --- |\n| stripe | ref | https://example.com | API | C1 |"
+    );
+    fs.writeFileSync(
+      path.join(slot, "researchs", "01-idempotency.md"),
+      "# billing — idempotency\n## Synopsis\nIdempotent charges require durable keys.\n## Known Gaps\n- Missing TTL rule\n## Open Questions\n1. Key retention?"
+    );
 
-    fs.writeFileSync(path.join(slot, 'designs', '01-system-overview.md'), [
-      '# billing — System Overview',
-      '## 5. Module / Crate Plan',
-      '| Module/Crate | Action | Responsibility | Rationale |',
-      '| --- | --- | --- | --- |',
-      '| billing-core | create | Pure invoice FSM | Isolation |',
-      '## 6. Functional Requirements',
-      '| FR-id | Statement | Segment | Status | Design Section |',
-      '| --- | --- | --- | --- | --- |',
-      '| FR-1 | Idempotent charge | Core | addressed | §2 |',
-      '## Invariants',
-      '- no-double-charge: Never charge twice (shape, SEC)',
-      'FV_REQUIRED: [no-double-charge]',
-    ].join('\n'));
+    fs.writeFileSync(
+      path.join(slot, "designs", "01-system-overview.md"),
+      [
+        "# billing — System Overview",
+        "## 5. Module / Crate Plan",
+        "| Module/Crate | Action | Responsibility | Rationale |",
+        "| --- | --- | --- | --- |",
+        "| billing-core | create | Pure invoice FSM | Isolation |",
+        "## 6. Functional Requirements",
+        "| FR-id | Statement | Segment | Status | Design Section |",
+        "| --- | --- | --- | --- | --- |",
+        "| FR-1 | Idempotent charge | Core | addressed | §2 |",
+        "## Invariants",
+        "- no-double-charge: Never charge twice (shape, SEC)",
+        "FV_REQUIRED: [no-double-charge]",
+      ].join("\n")
+    );
 
-    fs.writeFileSync(path.join(slot, 'designs', '02-app-architecture.md'), [
-      '# billing — Application Design',
-      '## §Error Topology',
-      'ParseError for bad payload, DomainError for DuplicateCharge, InfraError for timeout.',
-      '## §Crate / Module Implementation Plan',
-      '| Module/Crate | Action | Primary Types | Message Protocol Flows | Error Types Scoped | R Requirements |',
-      '| --- | --- | --- | --- | --- | --- |',
-      '| billing-core | create | Invoice, ChargeKey | Charge | DomainError | ChargeGatewayPort |',
-      '## §Security Findings',
-      '- Replay attack prevented by ChargeKey uniqueness',
-      '## §Surface Inventory',
-      '| Surface | Type | User | Production-Required | Rationale |',
-      '| --- | --- | --- | --- | --- |',
-      '| BillingPanel | web | Operator | true | Inspect charges |',
-    ].join('\n'));
+    fs.writeFileSync(
+      path.join(slot, "designs", "02-app-architecture.md"),
+      [
+        "# billing — Application Design",
+        "## §Error Topology",
+        "ParseError for bad payload, DomainError for DuplicateCharge, InfraError for timeout.",
+        "## §Crate / Module Implementation Plan",
+        "| Module/Crate | Action | Primary Types | Message Protocol Flows | Error Types Scoped | R Requirements |",
+        "| --- | --- | --- | --- | --- | --- |",
+        "| billing-core | create | Invoice, ChargeKey | Charge | DomainError | ChargeGatewayPort |",
+        "## §Security Findings",
+        "- Replay attack prevented by ChargeKey uniqueness",
+        "## §Surface Inventory",
+        "| Surface | Type | User | Production-Required | Rationale |",
+        "| --- | --- | --- | --- | --- |",
+        "| BillingPanel | web | Operator | true | Inspect charges |",
+      ].join("\n")
+    );
 
-    fs.writeFileSync(path.join(slot, 'designs', '03-web-surface.md'), [
-      '# billing — web Design',
-      '## Job',
-      'Let operators trigger and audit invoice charges.',
-      '## Surfaces',
-      '- ChargeButton',
-      '## Void States',
-      '- loading spinner, empty state, error banner, denied notice',
-    ].join('\n'));
+    fs.writeFileSync(
+      path.join(slot, "designs", "03-web-surface.md"),
+      [
+        "# billing — web Design",
+        "## Job",
+        "Let operators trigger and audit invoice charges.",
+        "## Surfaces",
+        "- ChargeButton",
+        "## Void States",
+        "- loading spinner, empty state, error banner, denied notice",
+      ].join("\n")
+    );
 
-    fs.writeFileSync(path.join(tmp, 'provness', 'billing', 'no-double-charge', 'v1', 'result.md'), '# no-double-charge\n## Verdict: COUNTEREXAMPLE\n## Invariant\nNever charge twice.\nquint run failed');
-    fs.writeFileSync(path.join(tmp, 'provness', 'billing', 'no-double-charge', 'v2', 'result.md'), '# no-double-charge\n## Verdict: PROVED\n## Invariant\nNever charge twice.\nquint run ok');
+    fs.writeFileSync(
+      path.join(tmp, "provness", "billing", "no-double-charge", "v1", "result.md"),
+      "# no-double-charge\n## Verdict: COUNTEREXAMPLE\n## Invariant\nNever charge twice.\nquint run failed"
+    );
+    fs.writeFileSync(
+      path.join(tmp, "provness", "billing", "no-double-charge", "v2", "result.md"),
+      "# no-double-charge\n## Verdict: PROVED\n## Invariant\nNever charge twice.\nquint run ok"
+    );
 
-    fs.writeFileSync(path.join(slot, 'scratchs', 'p1_review_core.md'), '# Review: core\n## Verdict: PASS\n## Findings\n| Item | Severity | Location | Required Resolution |\n| --- | --- | --- | --- |\n| Ok | OK | §1 | none |');
-    fs.writeFileSync(path.join(slot, 'REVIEW.md'), '# Pre-Impl Review\n## Verdict: PASS\n## Blockers\nNone\n## Gaps\nNone\n## Weak Specs\nNone');
-    fs.writeFileSync(path.join(tmp, 'adr', 'ADR-001.md'), '# ADR-001: Durable Charge Keys\n- Date: 2026-12-19\n- Status: Accepted\n- Scope: billing-core\nReferences ADR-000.');
+    fs.writeFileSync(
+      path.join(slot, "scratchs", "p1_review_core.md"),
+      "# Review: core\n## Verdict: PASS\n## Findings\n| Item | Severity | Location | Required Resolution |\n| --- | --- | --- | --- |\n| Ok | OK | §1 | none |"
+    );
+    fs.writeFileSync(
+      path.join(slot, "REVIEW.md"),
+      "# Pre-Impl Review\n## Verdict: PASS\n## Blockers\nNone\n## Gaps\nNone\n## Weak Specs\nNone"
+    );
+    fs.writeFileSync(
+      path.join(tmp, "adr", "ADR-001.md"),
+      "# ADR-001: Durable Charge Keys\n- Date: 2026-12-19\n- Status: Accepted\n- Scope: billing-core\nReferences ADR-000."
+    );
 
-    fs.writeFileSync(path.join(slot, '.01.impl'), JSON.stringify({
-      metadata: { sequence: 1, summary: 'Billing core', frCoverage: ['FR-1'], verifiedInvariants: ['no-double-charge'], deferredFrs: [], variant: 'standard', strategies: ['clean-room'] },
-      units: [
-        {
-          id: 'U1', slug: 'billing-core', waveGroup: 1, dependsOn: [], requiredGates: ['GATE_BEH', 'GATE_SEC'],
-          frIds: ['FR-1'], invariantSlugs: ['no-double-charge'], domainShapes: ['Invoice'], errorTypes: ['DuplicateCharge'], portDeps: ['ChargeGatewayPort'],
-          protocolTraces: { tag: 'Traces', flows: [{ id: 'charge-ok', trace: '[Billing.Invoice] In: Charge -> Open -> Paid' }] },
-          roleInputs: { code: { writePaths: ['src/billing-core.ts'], requirements: ['Pure step'] }, tests: { writePaths: ['tests/billing.conformance.test.ts'], cases: ['Idempotent'] }, gates: { GATE_BEH: ['Idempotency check passes'], GATE_PERF: [], GATE_RUN: [], GATE_SEC: [], GATE_DOCS: [] } },
+    fs.writeFileSync(
+      path.join(slot, ".01.impl"),
+      JSON.stringify({
+        metadata: {
+          sequence: 1,
+          summary: "Billing core",
+          frCoverage: ["FR-1"],
+          verifiedInvariants: ["no-double-charge"],
+          deferredFrs: [],
+          variant: "standard",
+          strategies: ["clean-room"],
         },
-        {
-          id: 'U2', slug: 'billing-ui', waveGroup: 2, dependsOn: ['U1'], requiredGates: ['GATE_BEH'],
-          frIds: ['FR-1'], protocolTraces: { tag: 'None', reason: 'Pure layout view' },
-          roleInputs: { code: { writePaths: ['src/billing-ui.ts'], requirements: [] }, tests: { writePaths: ['tests/billing-ui.conformance.test.ts'], cases: [] }, gates: { GATE_BEH: [], GATE_PERF: [], GATE_RUN: [], GATE_SEC: [], GATE_DOCS: [] } },
-        },
-      ],
-    }));
-    fs.writeFileSync(path.join(tmp, '.dsh-traces', 'charge-ok.trace'), '[Billing.Invoice] In: Charge -> Open -> Paid');
+        units: [
+          {
+            id: "U1",
+            slug: "billing-core",
+            waveGroup: 1,
+            dependsOn: [],
+            requiredGates: ["GATE_BEH", "GATE_SEC"],
+            frIds: ["FR-1"],
+            invariantSlugs: ["no-double-charge"],
+            domainShapes: ["Invoice"],
+            errorTypes: ["DuplicateCharge"],
+            portDeps: ["ChargeGatewayPort"],
+            protocolTraces: {
+              tag: "Traces",
+              flows: [{ id: "charge-ok", trace: "[Billing.Invoice] In: Charge -> Open -> Paid" }],
+            },
+            roleInputs: {
+              code: { writePaths: ["src/billing-core.ts"], requirements: ["Pure step"] },
+              tests: { writePaths: ["tests/billing.conformance.test.ts"], cases: ["Idempotent"] },
+              gates: {
+                GATE_BEH: ["Idempotency check passes"],
+                GATE_PERF: [],
+                GATE_RUN: [],
+                GATE_SEC: [],
+                GATE_DOCS: [],
+              },
+            },
+          },
+          {
+            id: "U2",
+            slug: "billing-ui",
+            waveGroup: 2,
+            dependsOn: ["U1"],
+            requiredGates: ["GATE_BEH"],
+            frIds: ["FR-1"],
+            protocolTraces: { tag: "None", reason: "Pure layout view" },
+            roleInputs: {
+              code: { writePaths: ["src/billing-ui.ts"], requirements: [] },
+              tests: { writePaths: ["tests/billing-ui.conformance.test.ts"], cases: [] },
+              gates: { GATE_BEH: [], GATE_PERF: [], GATE_RUN: [], GATE_SEC: [], GATE_DOCS: [] },
+            },
+          },
+        ],
+      })
+    );
+    fs.writeFileSync(path.join(tmp, ".dsh-traces", "charge-ok.trace"), "[Billing.Invoice] In: Charge -> Open -> Paid");
 
-    const indexed = indexSlotArtifactsReadOnly(tmp, '.wave/billing', '.01.impl');
-    assert.equal(indexed.contextSummary?.toolchain, 'npm');
+    const indexed = indexSlotArtifactsReadOnly(tmp, ".wave/billing", ".01.impl");
+    assert.equal(indexed.contextSummary?.toolchain, "npm");
     assert.equal(indexed.research?.verifiedClaims, 1);
     assert.equal(indexed.research?.disputedClaims, 1);
-    assert.equal(indexed.overview?.modules[0]?.name, 'billing-core');
-    assert.equal(indexed.architecture?.modules[0]?.ports[0], 'ChargeGatewayPort');
+    assert.equal(indexed.overview?.modules[0]?.name, "billing-core");
+    assert.equal(indexed.architecture?.modules[0]?.ports[0], "ChargeGatewayPort");
     assert.equal(indexed.surfaces?.[0]?.voidStates.denied, true);
-    assert.equal(indexed.review?.verdict, 'PASS');
+    assert.equal(indexed.review?.verdict, "PASS");
     assert.equal(indexed.invariants[0]?.versions?.length, 2);
-    assert.equal(indexed.invariants[0]?.tool, 'quint');
-    assert.equal(indexed.adrs[0]?.scope, 'billing-core');
-    assert.equal(indexed.handoffUnits[0]?.portDeps?.[0], 'ChargeGatewayPort');
-    assert.deepEqual(indexed.handoffUnits[0]?.gateCriteria?.GATE_BEH, ['Idempotency check passes']);
-    assert.equal(indexed.handoffUnits[1]?.protocolReason, 'Pure layout view');
-    assert.equal(indexed.observedTraces?.[0]?.flowId, 'charge-ok');
+    assert.equal(indexed.invariants[0]?.tool, "quint");
+    assert.equal(indexed.adrs[0]?.scope, "billing-core");
+    assert.equal(indexed.handoffUnits[0]?.portDeps?.[0], "ChargeGatewayPort");
+    assert.deepEqual(indexed.handoffUnits[0]?.gateCriteria?.GATE_BEH, ["Idempotency check passes"]);
+    assert.equal(indexed.handoffUnits[1]?.protocolReason, "Pure layout view");
+    assert.equal(indexed.observedTraces?.[0]?.flowId, "charge-ok");
 
     const gateMetrics = parseGateObserveMetrics([
-      { role: 'GATE_BEH', verdict: 'PASS', summary: 'OBSERVE: {"TEST_PASSED":12,"TEST_FAILED":0,"LINT_WARNS":0}' },
-      { role: 'GATE_PERF', verdict: 'PASS', summary: 'SIZE_DELTA=1024 COMPILE_TIME=2.4' },
+      { role: "GATE_BEH", verdict: "PASS", summary: 'OBSERVE: {"TEST_PASSED":12,"TEST_FAILED":0,"LINT_WARNS":0}' },
+      { role: "GATE_PERF", verdict: "PASS", summary: "SIZE_DELTA=1024 COMPILE_TIME=2.4" },
     ]);
     assert.equal(gateMetrics.length, 2);
     assert.equal(gateMetrics[0]!.metrics.TEST_PASSED, 12);
 
     const html = renderOperatorPanelHtml({
-      selection: { tag: 'None' },
-      layout: 'single-column',
-      bodyPresence: 'Foreground',
-      guideModalPresence: 'Unmounted',
-      livePhase: 'impl',
-      viewPhase: 'impl',
+      selection: { tag: "None" },
+      layout: "single-column",
+      bodyPresence: "Foreground",
+      guideModalPresence: "Unmounted",
+      livePhase: "impl",
+      viewPhase: "impl",
       isPeeking: false,
       phases: [
-        { id: 'context', index: 1, status: 'done' },
-        { id: 'execute', index: 2, status: 'done' },
-        { id: 'impl', index: 3, status: 'active' },
+        { id: "context", index: 1, status: "done" },
+        { id: "execute", index: 2, status: "done" },
+        { id: "impl", index: 3, status: "active" },
       ],
       reducedMotion: false,
-      headerBadge: { label: 'Impl', tone: 'active', glyph: '◐' },
+      headerBadge: { label: "Impl", tone: "active", glyph: "◐" },
       alertBanner: null,
       freshnessBanner: null,
-      notice: { tag: 'None' },
-      locksDrawer: 'Collapsed',
+      notice: { tag: "None" },
+      locksDrawer: "Collapsed",
       copyAnnouncement: null,
       remote: {
-        tag: 'Ready',
-        freshness: 'Live',
+        tag: "Ready",
+        freshness: "Live",
         snapshot: {
-          schemaVersion: 1, sequence: 5, runId: 'run-b', stateTag: 'Impl', worktreeStage: 'all',
-          slotDir: '.wave/billing', handoffFile: '.01.impl', unitId: 'U1', handoffUnitIndex: 0,
-          requiredGates: ['GATE_BEH', 'GATE_SEC'], passedGates: ['GATE_BEH'],
-          bands: [], attempts: [], activeScopes: [],
+          schemaVersion: 1,
+          sequence: 5,
+          runId: "run-b",
+          stateTag: "Impl",
+          worktreeStage: "all",
+          slotDir: ".wave/billing",
+          handoffFile: ".01.impl",
+          unitId: "U1",
+          handoffUnitIndex: 0,
+          requiredGates: ["GATE_BEH", "GATE_SEC"],
+          passedGates: ["GATE_BEH"],
+          bands: [],
+          attempts: [],
+          activeScopes: [],
           failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
           ...indexed,
           gateMetrics,
           timeline: [
-            { seq: 1, label: 'StartPipeline', kind: 'wave', wave: 0 },
-            { seq: 2, label: 'RewindToWave', kind: 'rewind', wave: 2 },
-            { seq: 3, label: 'RecordGatePass', kind: 'gate' },
+            { seq: 1, label: "StartPipeline", kind: "wave", wave: 0 },
+            { seq: 2, label: "RewindToWave", kind: "rewind", wave: 2 },
+            { seq: 3, label: "RecordGatePass", kind: "gate" },
           ],
         },
       },
@@ -1978,158 +2524,187 @@ test('Wave 0..5 extractors populate traceability, architecture, insights, critic
   }
 });
 
-test('Host marked GFM lexer, ELK orthogonal pre-layout, and Protocol AST preserve flags, queries, and Fx keys', async () => {
+test("Host marked GFM lexer, ELK orthogonal pre-layout, and Protocol AST preserve flags, queries, and Fx keys", async () => {
   const md = [
-    '# System Overview',
-    '```markdown',
-    '## Fake Heading Inside Fence',
-    '| Fake | Table |',
-    '| --- | --- |',
-    '| x | y |',
-    '```',
-    '## Real Table',
-    '| ColA | ColB |',
-    '| --- | --- |',
-    '| alpha | beta |',
-  ].join('\n');
+    "# System Overview",
+    "```markdown",
+    "## Fake Heading Inside Fence",
+    "| Fake | Table |",
+    "| --- | --- |",
+    "| x | y |",
+    "```",
+    "## Real Table",
+    "| ColA | ColB |",
+    "| --- | --- |",
+    "| alpha | beta |",
+  ].join("\n");
   const { sections } = lexMarkedSections(md);
-  assert.equal(sections.some((s) => /Fake Heading/.test(s.heading)), false, 'fenced headings must not become sections');
-  assert.equal(sections.some((s) => /Real Table/.test(s.heading)), true);
+  assert.equal(
+    sections.some((s) => /Fake Heading/.test(s.heading)),
+    false,
+    "fenced headings must not become sections"
+  );
+  assert.equal(
+    sections.some((s) => /Real Table/.test(s.heading)),
+    true
+  );
 
-  const traceText = '[Orders.Order] In: Pay (duplicate)\n  → Draft -> Paid (Fx = [])\n  → Fx(charge): ChargeCard\n[Orders.Order] Query: Status -> read.fake -> OrderView';
+  const traceText =
+    "[Orders.Order] In: Pay (duplicate)\n  → Draft -> Paid (Fx = [])\n  → Fx(charge): ChargeCard\n[Orders.Order] Query: Status -> read.fake -> OrderView";
   const parsed = parseMessageProtocol(traceText);
   assert.ok(parsed.ast && parsed.ast.roots.length === 2);
-  assert.equal(parsed.steps.some((s) => s.kind === 'query'), true);
-  assert.deepEqual(parsed.machines[0]?.transitions[0]?.flags, ['duplicate', 'noFx']);
-  assert.equal(parsed.machines[0]?.transitions[0]?.triggerKind, 'duplicate');
-  assert.equal(parsed.machines[0]?.transitions[0]?.output, 'Fx(charge): ChargeCard');
-  assert.deepEqual(parsed.machines[0]?.queries, [{ query: 'Status', port: 'read.fake', portMode: 'fake', returns: 'OrderView' }]);
+  assert.equal(
+    parsed.steps.some((s) => s.kind === "query"),
+    true
+  );
+  assert.deepEqual(parsed.machines[0]?.transitions[0]?.flags, ["duplicate", "noFx"]);
+  assert.equal(parsed.machines[0]?.transitions[0]?.triggerKind, "duplicate");
+  assert.equal(parsed.machines[0]?.transitions[0]?.output, "Fx(charge): ChargeCard");
+  assert.deepEqual(parsed.machines[0]?.queries, [
+    { query: "Status", port: "read.fake", portMode: "fake", returns: "OrderView" },
+  ]);
 
-  const elkLayout = await computeElkGraphLayout(['Draft', 'Pending', 'Paid'], [{ from: 0, to: 1 }, { from: 1, to: 2 }, { from: 0, to: 2 }], 'state');
-  assert.ok(elkLayout && elkLayout.engine === 'elk');
+  const elkLayout = await computeElkGraphLayout(
+    ["Draft", "Pending", "Paid"],
+    [
+      { from: 0, to: 1 },
+      { from: 1, to: 2 },
+      { from: 0, to: 2 },
+    ],
+    "state"
+  );
+  assert.ok(elkLayout && elkLayout.engine === "elk");
   assert.equal(elkLayout.nodes.length, 3);
   assert.equal(elkLayout.edges.length, 3);
 
-  const precomputed = await precomputeProtocolLayouts([{ sourcePath: '.wave/demo/.01.impl', label: 'Expected test · U1 · pay', text: traceText }]);
-  assert.ok(precomputed['Orders.Order state diagram']);
+  const precomputed = await precomputeProtocolLayouts([
+    { sourcePath: ".wave/demo/.01.impl", label: "Expected test · U1 · pay", text: traceText },
+  ]);
+  assert.ok(precomputed["Orders.Order state diagram"]);
   const msg = (k: keyof typeof VIEW_MESSAGES.en, v?: Readonly<Record<string, string | number>>) =>
-    VIEW_MESSAGES.en[k].replace(/\{(\w+)\}/g, (_, n: string) => String(v?.[n] ?? ''));
-  const html = renderProtocolVisualizer([{ sourcePath: '.wave/demo/.01.impl', label: 'Expected test · U1 · pay', text: traceText }], msg, 'elk-test', undefined, precomputed);
+    VIEW_MESSAGES.en[k].replace(/\{(\w+)\}/g, (_, n: string) => String(v?.[n] ?? ""));
+  const html = renderProtocolVisualizer(
+    [{ sourcePath: ".wave/demo/.01.impl", label: "Expected test · U1 · pay", text: traceText }],
+    msg,
+    "elk-test",
+    undefined,
+    precomputed
+  );
   assert.match(html, /data-layout-engine="elk"/);
   assert.match(html, />ELK</);
 });
 
-test('parseMessageProtocol extracts 2-layer Extended FSM and causal effect links losslessly', () => {
+test("parseMessageProtocol extracts 2-layer Extended FSM and causal effect links losslessly", () => {
   const full = [
-    '[Web.Checkout] State: Ready(tab = Payment)',
-    '  → View: Foreground(PaymentForm: enabled) | Hidden(ShippingForm)',
-    '  → Sub: BeforeUnload (while dirty)',
-    '  → In: Click(Submit)',
-    '    → Ready -> Submitting',
-    '    → View: Foreground(PaymentForm: disabled)',
-    '    → Fx(charge): POST /orders/:id/submit',
-    '      → [Orders.Order] In: Submit',
-    '        → Draft -> AwaitingPayment',
-    '        → Fx: ChargeCard',
-    '          → paymentPort.live (retry, timeout)',
-    '            → [Orders.Order] In: PaymentSucceeded (Fact)',
-    '              → AwaitingPayment -> Paid',
-    '              → Fx: SendReceipt -> emailPort.live',
-    '              → Fx: ReserveStock -> [Inventory.Stock] In: Reserve -> Available -> Reserved',
-    '              → Fx: NotifyPaid -> [Web.Checkout] In: ChargeOk(id)',
-    '                → Submitting -> Done',
-    '[Orders.Order] In: Submit -> Err: EmptyOrder (S unchanged, Fx = [])',
-    '[Orders.Order] Query: GetById -> readRepo.db -> OrderView',
-  ].join('\n');
+    "[Web.Checkout] State: Ready(tab = Payment)",
+    "  → View: Foreground(PaymentForm: enabled) | Hidden(ShippingForm)",
+    "  → Sub: BeforeUnload (while dirty)",
+    "  → In: Click(Submit)",
+    "    → Ready -> Submitting",
+    "    → View: Foreground(PaymentForm: disabled)",
+    "    → Fx(charge): POST /orders/:id/submit",
+    "      → [Orders.Order] In: Submit",
+    "        → Draft -> AwaitingPayment",
+    "        → Fx: ChargeCard",
+    "          → paymentPort.live (retry, timeout)",
+    "            → [Orders.Order] In: PaymentSucceeded (Fact)",
+    "              → AwaitingPayment -> Paid",
+    "              → Fx: SendReceipt -> emailPort.live",
+    "              → Fx: ReserveStock -> [Inventory.Stock] In: Reserve -> Available -> Reserved",
+    "              → Fx: NotifyPaid -> [Web.Checkout] In: ChargeOk(id)",
+    "                → Submitting -> Done",
+    "[Orders.Order] In: Submit -> Err: EmptyOrder (S unchanged, Fx = [])",
+    "[Orders.Order] Query: GetById -> readRepo.db -> OrderView",
+  ].join("\n");
 
   const parsed = parseMessageProtocol(full);
-  const checkout = parsed.machines.find((m) => m.name === 'Web.Checkout');
-  const order = parsed.machines.find((m) => m.name === 'Orders.Order');
-  const stock = parsed.machines.find((m) => m.name === 'Inventory.Stock');
+  const checkout = parsed.machines.find((m) => m.name === "Web.Checkout");
+  const order = parsed.machines.find((m) => m.name === "Orders.Order");
+  const stock = parsed.machines.find((m) => m.name === "Inventory.Stock");
   assert.ok(checkout && order && stock);
 
   // Parameterized state is normalized to base state name with params, views, and subs preserved
-  assert.equal(checkout.initialState, 'Ready');
-  assert.deepEqual(checkout.states, ['Ready', 'Submitting', 'Done']);
-  const readyDetail = checkout.stateDetails.find((s) => s.name === 'Ready');
-  assert.equal(readyDetail?.params, 'tab = Payment');
-  assert.deepEqual(readyDetail?.views, ['Foreground(PaymentForm: enabled) | Hidden(ShippingForm)']);
-  assert.deepEqual(readyDetail?.subs, ['BeforeUnload (while dirty)']);
-  const submittingDetail = checkout.stateDetails.find((s) => s.name === 'Submitting');
-  assert.deepEqual(submittingDetail?.views, ['Foreground(PaymentForm: disabled)']);
+  assert.equal(checkout.initialState, "Ready");
+  assert.deepEqual(checkout.states, ["Ready", "Submitting", "Done"]);
+  const readyDetail = checkout.stateDetails.find((s) => s.name === "Ready");
+  assert.equal(readyDetail?.params, "tab = Payment");
+  assert.deepEqual(readyDetail?.views, ["Foreground(PaymentForm: enabled) | Hidden(ShippingForm)"]);
+  assert.deepEqual(readyDetail?.subs, ["BeforeUnload (while dirty)"]);
+  const submittingDetail = checkout.stateDetails.find((s) => s.name === "Submitting");
+  assert.deepEqual(submittingDetail?.views, ["Foreground(PaymentForm: disabled)"]);
 
   // Fact flag propagates to transition; stateless Err is recorded on machine
-  const paidTx = order.transitions.find((t) => t.from === 'AwaitingPayment' && t.to === 'Paid');
-  assert.equal(paidTx?.triggerKind, 'fact');
-  assert.deepEqual(paidTx?.flags, ['fact']);
-  const errTx = order.transitions.find((t) => t.error === 'EmptyOrder');
+  const paidTx = order.transitions.find((t) => t.from === "AwaitingPayment" && t.to === "Paid");
+  assert.equal(paidTx?.triggerKind, "fact");
+  assert.deepEqual(paidTx?.flags, ["fact"]);
+  const errTx = order.transitions.find((t) => t.error === "EmptyOrder");
   assert.ok(errTx);
-  assert.equal(errTx.from, '*');
-  assert.equal(errTx.to, '*');
-  assert.deepEqual(errTx.flags, ['noFx', 'unchanged']);
+  assert.equal(errTx.from, "*");
+  assert.equal(errTx.to, "*");
+  assert.deepEqual(errTx.flags, ["noFx", "unchanged"]);
 
   // Query is extracted with port and return type
-  assert.deepEqual(order.queries, [{ query: 'GetById', port: 'readRepo.db', returns: 'OrderView' }]);
+  assert.deepEqual(order.queries, [{ query: "GetById", port: "readRepo.db", returns: "OrderView" }]);
 
   // Causal effect graph captures Fx -> Port(mode, annotations) -> Target.In
-  const chargeFx = parsed.effects.find((e) => e.intent === 'ChargeCard');
-  assert.equal(chargeFx?.fromNode, 'Orders.Order');
-  assert.equal(chargeFx?.port, 'paymentPort.live');
-  assert.equal(chargeFx?.portMode, 'live');
-  assert.deepEqual(chargeFx?.portAnnotations, ['retry', 'timeout']);
-  assert.equal(chargeFx?.toNode, 'Orders.Order');
-  assert.equal(chargeFx?.toInput, 'PaymentSucceeded');
-  assert.equal(chargeFx?.toInputKind, 'fact');
+  const chargeFx = parsed.effects.find((e) => e.intent === "ChargeCard");
+  assert.equal(chargeFx?.fromNode, "Orders.Order");
+  assert.equal(chargeFx?.port, "paymentPort.live");
+  assert.equal(chargeFx?.portMode, "live");
+  assert.deepEqual(chargeFx?.portAnnotations, ["retry", "timeout"]);
+  assert.equal(chargeFx?.toNode, "Orders.Order");
+  assert.equal(chargeFx?.toInput, "PaymentSucceeded");
+  assert.equal(chargeFx?.toInputKind, "fact");
 
-  const reserveFx = parsed.effects.find((e) => e.intent === 'ReserveStock');
-  assert.equal(reserveFx?.fromNode, 'Orders.Order');
-  assert.equal(reserveFx?.toNode, 'Inventory.Stock');
-  assert.equal(reserveFx?.toInput, 'Reserve');
+  const reserveFx = parsed.effects.find((e) => e.intent === "ReserveStock");
+  assert.equal(reserveFx?.fromNode, "Orders.Order");
+  assert.equal(reserveFx?.toNode, "Inventory.Stock");
+  assert.equal(reserveFx?.toInput, "Reserve");
 });
 
-test('3-phase stepper rail reflects Context, Execute, and Impl with aria-current and grouped Command Guide', async () => {
-  const makeCtrl = (stateTag: 'Idle' | 'Pipeline' | 'Impl') =>
-    createUiController('session-phase', {
+test("3-phase stepper rail reflects Context, Execute, and Impl with aria-current and grouped Command Guide", async () => {
+  const makeCtrl = (stateTag: "Idle" | "Pipeline" | "Impl") =>
+    createUiController("session-phase", {
       rpc: {
         fetchSnapshot: async () => ({
           ...snapshot,
           stateTag,
-          wave: stateTag === 'Pipeline' ? 2 : undefined,
-          unitId: stateTag === 'Impl' ? 'U1' : undefined,
+          wave: stateTag === "Pipeline" ? 2 : undefined,
+          unitId: stateTag === "Impl" ? "U1" : undefined,
         }),
         subscribe: () => () => {},
       },
     });
 
-  const cIdle = makeCtrl('Idle');
+  const cIdle = makeCtrl("Idle");
   await flush();
   const idleHtml = cIdle.renderHtml();
   assert.match(idleHtml, /data-live-phase="context"/);
   assert.match(idleHtml, /aria-current="step"[^>]*data-phase="context" data-phase-status="active"/);
   assert.match(idleHtml, /data-phase="execute" data-phase-status="pending"/);
   assert.match(idleHtml, /data-phase="impl" data-phase-status="pending"/);
-  cIdle.dispatch({ tag: 'OpenGuide' });
+  cIdle.dispatch({ tag: "OpenGuide" });
   const guideHtml = cIdle.renderHtml();
   assert.match(guideHtml, /1\. Context · Scope &amp; Domain/);
   assert.match(guideHtml, /2\. Execute · Exploration &amp; Sign-Off/);
   assert.match(guideHtml, /3\. Impl · Real Coding &amp; Gates/);
   cIdle.dispose();
 
-  const cExec = makeCtrl('Pipeline');
+  const cExec = makeCtrl("Pipeline");
   await flush();
   const execHtml = cExec.renderHtml();
   assert.match(execHtml, /data-live-phase="execute"/);
   assert.match(execHtml, /data-phase="context" data-phase-status="done"/);
   assert.match(execHtml, /aria-current="step"[^>]*data-phase="execute" data-phase-status="active"/);
-  cExec.handleAction('select-phase', { phase: 'context' });
+  cExec.handleAction("select-phase", { phase: "context" });
   const peekHtml = cExec.renderHtml();
   assert.match(peekHtml, /peekBanner/);
   assert.match(peekHtml, /data-action="follow-live"/);
-  cExec.handleAction('follow-live', {});
-  assert.equal(cExec.getViewModel().viewPhase, 'execute');
+  cExec.handleAction("follow-live", {});
+  assert.equal(cExec.getViewModel().viewPhase, "execute");
   cExec.dispose();
 
-  const cImpl = makeCtrl('Impl');
+  const cImpl = makeCtrl("Impl");
   await flush();
   const implHtml = cImpl.renderHtml();
   assert.match(implHtml, /data-live-phase="impl"/);

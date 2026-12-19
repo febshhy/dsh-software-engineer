@@ -54,7 +54,10 @@ function createPackedConsumerEnv(): PackedConsumerEnv {
   const consumerDir = path.join(workDir, "consumer");
   const pkgRoot = path.join(consumerDir, "node_modules", "dsh-software-engineer");
   fs.mkdirSync(pkgRoot, { recursive: true });
-  fs.writeFileSync(path.join(consumerDir, "package.json"), JSON.stringify({ name: "smoke-consumer", private: true, type: "module" }) + "\n");
+  fs.writeFileSync(
+    path.join(consumerDir, "package.json"),
+    JSON.stringify({ name: "smoke-consumer", private: true, type: "module" }) + "\n"
+  );
 
   const rawJson = execFileSync("npm", ["pack", "--pack-destination", workDir, "--json"], {
     cwd: REPO_ROOT,
@@ -69,7 +72,9 @@ function createPackedConsumerEnv(): PackedConsumerEnv {
 
   execFileSync("tar", ["-xzf", tgzPath, "-C", pkgRoot, "--strip-components=1"], { stdio: "pipe" });
   // Stage declared runtime dependencies from local node_modules to mirror `npm install` offline.
-  const packedPkg = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8")) as { dependencies?: Record<string, string> };
+  const packedPkg = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8")) as {
+    dependencies?: Record<string, string>;
+  };
   for (const dep of Object.keys(packedPkg.dependencies ?? {})) {
     const src = path.join(REPO_ROOT, "node_modules", dep);
     const dst = path.join(consumerDir, "node_modules", dep);
@@ -102,9 +107,15 @@ async function withStagedPackage<T>(run: (pkgRoot: string, env: PackedConsumerEn
 
 function assertExportsExist(pkgRoot: string): void {
   const manifest = readManifest(pkgRoot);
-  assert.ok(manifest.main && fs.existsSync(path.resolve(pkgRoot, manifest.main)), `${pkgRoot}: main missing in shipped files`);
+  assert.ok(
+    manifest.main && fs.existsSync(path.resolve(pkgRoot, manifest.main)),
+    `${pkgRoot}: main missing in shipped files`
+  );
   if (manifest.dsh?.bundle?.patch) {
-    assert.ok(fs.existsSync(path.resolve(pkgRoot, manifest.dsh.bundle.patch)), `${pkgRoot}: bundle patch missing in shipped files`);
+    assert.ok(
+      fs.existsSync(path.resolve(pkgRoot, manifest.dsh.bundle.patch)),
+      `${pkgRoot}: bundle patch missing in shipped files`
+    );
   }
   for (const [key, target] of Object.entries(manifest.exports ?? {})) {
     if (target.includes("*")) {
@@ -113,7 +124,10 @@ function assertExportsExist(pkgRoot: string): void {
       const matches = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(ext)) : [];
       assert.ok(matches.length > 0, `${pkgRoot}: glob export ${key} (${target}) matched no shipped files`);
     } else {
-      assert.ok(fs.existsSync(path.resolve(pkgRoot, target)), `${pkgRoot}: export ${key} (${target}) missing in shipped files`);
+      assert.ok(
+        fs.existsSync(path.resolve(pkgRoot, target)),
+        `${pkgRoot}: export ${key} (${target}) missing in shipped files`
+      );
     }
   }
 }
@@ -132,11 +146,18 @@ function listJsRecursive(dir: string): string[] {
 test("Smoke S1: real npm pack tarball passes hygiene/size budgets, consumer exports-map resolution, bundle syntax, and zero-dep checks", async () => {
   await withStagedPackage((stagedRoot, env) => {
     // 1. Real tarball hygiene & size budgets (catch accidental dev/test/bloat leaks before npm publish)
-    assert.ok(env.packMeta.size > 0 && env.packMeta.size < 512 * 1024, `tarball size ${env.packMeta.size}B must stay < 512KB`);
-    assert.ok(env.packMeta.unpackedSize > 0 && env.packMeta.unpackedSize < 2 * 1024 * 1024, `unpacked size ${env.packMeta.unpackedSize}B must stay < 2MB`);
+    assert.ok(
+      env.packMeta.size > 0 && env.packMeta.size < 512 * 1024,
+      `tarball size ${env.packMeta.size}B must stay < 512KB`
+    );
+    assert.ok(
+      env.packMeta.unpackedSize > 0 && env.packMeta.unpackedSize < 2 * 1024 * 1024,
+      `unpacked size ${env.packMeta.unpackedSize}B must stay < 2MB`
+    );
     for (const entry of env.packMeta.files) {
       assert.equal(
-        /^(?:dev|adr|dist-test|\.git|\.wave|node_modules)\//i.test(entry.path) || /\.test\.(?:js|ts|mjs)$/i.test(entry.path),
+        /^(?:dev|adr|dist-test|\.git|\.wave|node_modules)\//i.test(entry.path) ||
+          /\.test\.(?:js|ts|mjs)$/i.test(entry.path),
         false,
         `tarball must not ship dev/test artifact: ${entry.path}`
       );
@@ -221,10 +242,17 @@ test("Smoke S1: real npm pack tarball passes hygiene/size budgets, consumer expo
 test("Smoke S2: staged consumer dist/ plugins boot on real Cordis with prompts, skills, HTTP remote snapshot, full W5 Impl lifecycle, and clean disposal", async () => {
   await withStagedPackage(async (stagedRoot) => {
     await withTempGitRepo("dsh-smoke-impl-", async (ws) => {
-      const mainDist = await import(pathToFileURL(path.join(stagedRoot, "packages/dsh-software-engineer/dist/src/index.js")).href);
-      const uiDist = await import(pathToFileURL(path.join(stagedRoot, "packages/dsh-software-engineer-ui/dist/src/index.js")).href);
+      const mainDist = await import(
+        pathToFileURL(path.join(stagedRoot, "packages/dsh-software-engineer/dist/src/index.js")).href
+      );
+      const uiDist = await import(
+        pathToFileURL(path.join(stagedRoot, "packages/dsh-software-engineer-ui/dist/src/index.js")).href
+      );
 
-      const rootAgent: AgentLike = { id: "smoke-root", session: { id: "smoke-root", header: { origin: "user", delegationDepth: 0 } } };
+      const rootAgent: AgentLike = {
+        id: "smoke-root",
+        session: { id: "smoke-root", header: { origin: "user", delegationDepth: 0 } },
+      };
       const agents = new Map<string, AgentLike>([[rootAgent.id, rootAgent]]);
       const childNames = new Map<string, string>();
       const tools = new Map<string, ToolDefinitionLike>();
@@ -237,7 +265,9 @@ test("Smoke S2: staged consumer dist/ plugins boot on real Cordis with prompts, 
       ctx.provide("tools", {
         register(def: ToolDefinitionLike) {
           tools.set(def.name, def);
-          return () => { tools.delete(def.name); };
+          return () => {
+            tools.delete(def.name);
+          };
         },
         guard(fn: (exec: Readonly<ToolExecutionLike>) => ToolGuardDenialLike | undefined) {
           guards.push(fn);
@@ -272,7 +302,9 @@ test("Smoke S2: staged consumer dist/ plugins boot on real Cordis with prompts, 
         fetch: {
           register(route: { path: string; fetch: (req: Request) => Promise<Response> }) {
             httpRoutes.set(route.path, route.fetch);
-            return async () => { httpRoutes.delete(route.path); };
+            return async () => {
+              httpRoutes.delete(route.path);
+            };
           },
         },
       });
@@ -302,7 +334,9 @@ test("Smoke S2: staged consumer dist/ plugins boot on real Cordis with prompts, 
       assert.ok(snapshotRoute, "UI snapshot HTTP route must register from staged dist/");
 
       const snapshots: Array<{ sequence: number; stateTag: string }> = [];
-      const unsub = observer.subscribe(rootAgent.id, (s) => snapshots.push({ sequence: s.sequence, stateTag: s.stateTag }));
+      const unsub = observer.subscribe(rootAgent.id, (s) =>
+        snapshots.push({ sequence: s.sequence, stateTag: s.stateTag })
+      );
 
       const sig = new AbortController().signal;
       const transition = async (args: Record<string, unknown>) =>
@@ -311,7 +345,8 @@ test("Smoke S2: staged consumer dist/ plugins boot on real Cordis with prompts, 
           summary?: string;
           data?: { runId?: string; stateTag?: string; attemptId?: string; name?: string };
         };
-      const emitEvent = (event: string, payload: unknown) => (ctx.emit as (e: string, p: unknown) => void)(event, payload);
+      const emitEvent = (event: string, payload: unknown) =>
+        (ctx.emit as (e: string, p: unknown) => void)(event, payload);
       const checkGuard = (exec: Omit<ToolExecutionLike, "signal">): ToolGuardDenialLike | undefined => {
         for (const fn of guards) {
           const denied = fn({ ...exec, signal: sig });
@@ -325,7 +360,13 @@ test("Smoke S2: staged consumer dist/ plugins boot on real Cordis with prompts, 
       fs.writeFileSync(
         path.join(slotDir, ".01.impl"),
         JSON.stringify({
-          metadata: { sequence: 1, summary: "Smoke unit", frCoverage: ["FR-1"], verifiedInvariants: ["INV-1"], deferredFrs: [] },
+          metadata: {
+            sequence: 1,
+            summary: "Smoke unit",
+            frCoverage: ["FR-1"],
+            verifiedInvariants: ["INV-1"],
+            deferredFrs: [],
+          },
           units: [
             {
               id: "U1",
@@ -349,7 +390,13 @@ test("Smoke S2: staged consumer dist/ plugins boot on real Cordis with prompts, 
       );
 
       // 1. StartImplUnit
-      const started = await transition({ tag: "StartImplUnit", slotDir: ".wave/smoke-slot", fileName: ".01.impl", unitId: "U1", verificationTier: "pbt_fuzz" });
+      const started = await transition({
+        tag: "StartImplUnit",
+        slotDir: ".wave/smoke-slot",
+        fileName: ".01.impl",
+        unitId: "U1",
+        verificationTier: "pbt_fuzz",
+      });
       assert.equal(started.ok, true, started.summary);
       const runId = started.data!.runId!;
       assert.equal(started.data?.stateTag, "Impl");
@@ -360,13 +407,31 @@ test("Smoke S2: staged consumer dist/ plugins boot on real Cordis with prompts, 
       assert.doesNotMatch(activePrompt, /AGENT SUBGRAPH|^TASK$|^RETURN \(/m);
 
       // 2. Parallel [Ui.code || Ui.tests] preparation, worker prompt check, and clean-room guard check
-      const codePrep = await transition({ tag: "PrepareWorker", runId, nodeId: "U1.code", role: "Ui.code", writeScope: { tag: "Prefixes", prefixes: ["src/feature.ts"] } });
-      const testsPrep = await transition({ tag: "PrepareWorker", runId, nodeId: "U1.tests", role: "Ui.tests", writeScope: { tag: "Prefixes", prefixes: ["tests/feature.conformance.test.ts"] } });
+      const codePrep = await transition({
+        tag: "PrepareWorker",
+        runId,
+        nodeId: "U1.code",
+        role: "Ui.code",
+        writeScope: { tag: "Prefixes", prefixes: ["src/feature.ts"] },
+      });
+      const testsPrep = await transition({
+        tag: "PrepareWorker",
+        runId,
+        nodeId: "U1.tests",
+        role: "Ui.tests",
+        writeScope: { tag: "Prefixes", prefixes: ["tests/feature.conformance.test.ts"] },
+      });
       assert.equal(codePrep.ok, true, codePrep.summary);
       assert.equal(testsPrep.ok, true, testsPrep.summary);
 
-      const codeChild: AgentLike = { id: "child-code", session: { id: "child-code", header: { origin: "subagent", delegationDepth: 1 } } };
-      const testChild: AgentLike = { id: "child-tests", session: { id: "child-tests", header: { origin: "subagent", delegationDepth: 1 } } };
+      const codeChild: AgentLike = {
+        id: "child-code",
+        session: { id: "child-code", header: { origin: "subagent", delegationDepth: 1 } },
+      };
+      const testChild: AgentLike = {
+        id: "child-tests",
+        session: { id: "child-tests", header: { origin: "subagent", delegationDepth: 1 } },
+      };
       agents.set(codeChild.id, codeChild);
       agents.set(testChild.id, testChild);
       childNames.set(codeChild.id, codePrep.data!.name!);
@@ -381,51 +446,145 @@ test("Smoke S2: staged consumer dist/ plugins boot on real Cordis with prompts, 
       assert.match(workerPrompt, /^TASK$/m);
       assert.match(workerPrompt, /^RETURN \(/m);
       assert.doesNotMatch(workerPrompt, /Assigned role: Ui\.tests|Dispatch: GATE_BEH/);
-      assert.equal(checkGuard({ name: "write", arguments: { file_path: "src/feature.ts", content: "export const ok = true;\n" }, agent: codeChild }), undefined);
-      assert.equal(checkGuard({ name: "write", arguments: { file_path: "tests/feature.conformance.test.ts", content: "import assert from 'node:assert';\n" }, agent: testChild }), undefined);
-      assert.ok(checkGuard({ name: "read", arguments: { file_path: "src/feature.ts" }, agent: testChild }), "Ui.tests must be blind to Ui.code");
-      assert.ok(checkGuard({ name: "read", arguments: { file_path: "tests/feature.conformance.test.ts" }, agent: codeChild }), "Ui.code must be blind to Ui.tests");
+      assert.equal(
+        checkGuard({
+          name: "write",
+          arguments: { file_path: "src/feature.ts", content: "export const ok = true;\n" },
+          agent: codeChild,
+        }),
+        undefined
+      );
+      assert.equal(
+        checkGuard({
+          name: "write",
+          arguments: { file_path: "tests/feature.conformance.test.ts", content: "import assert from 'node:assert';\n" },
+          agent: testChild,
+        }),
+        undefined
+      );
+      assert.ok(
+        checkGuard({ name: "read", arguments: { file_path: "src/feature.ts" }, agent: testChild }),
+        "Ui.tests must be blind to Ui.code"
+      );
+      assert.ok(
+        checkGuard({ name: "read", arguments: { file_path: "tests/feature.conformance.test.ts" }, agent: codeChild }),
+        "Ui.code must be blind to Ui.tests"
+      );
 
       fs.mkdirSync(path.join(ws, "src"), { recursive: true });
       fs.mkdirSync(path.join(ws, "tests"), { recursive: true });
       fs.writeFileSync(path.join(ws, "src/feature.ts"), "export const ok = true;\n", "utf8");
       fs.writeFileSync(path.join(ws, "tests/feature.conformance.test.ts"), "export const checked = true;\n", "utf8");
 
-      const passMsg = [{ type: "text" as const, text: "---RESULT---\nSTATUS: done\nVERDICT: PASS\nSUMMARY: ok\n---END---" }];
-      emitEvent("subagent/end", { runId: "act-code", id: codeChild.id, parentSessionId: rootAgent.id, local: true, stopReason: "completed", lastAssistantMessage: passMsg });
-      emitEvent("subagent/end", { runId: "act-tests", id: testChild.id, parentSessionId: rootAgent.id, local: true, stopReason: "completed", lastAssistantMessage: passMsg });
-      assert.equal((await transition({ tag: "RecordWorkerResult", runId, attemptId: codePrep.data!.attemptId!, status: "done" })).ok, true);
-      assert.equal((await transition({ tag: "RecordWorkerResult", runId, attemptId: testsPrep.data!.attemptId!, status: "done" })).ok, true);
+      const passMsg = [
+        { type: "text" as const, text: "---RESULT---\nSTATUS: done\nVERDICT: PASS\nSUMMARY: ok\n---END---" },
+      ];
+      emitEvent("subagent/end", {
+        runId: "act-code",
+        id: codeChild.id,
+        parentSessionId: rootAgent.id,
+        local: true,
+        stopReason: "completed",
+        lastAssistantMessage: passMsg,
+      });
+      emitEvent("subagent/end", {
+        runId: "act-tests",
+        id: testChild.id,
+        parentSessionId: rootAgent.id,
+        local: true,
+        stopReason: "completed",
+        lastAssistantMessage: passMsg,
+      });
+      assert.equal(
+        (await transition({ tag: "RecordWorkerResult", runId, attemptId: codePrep.data!.attemptId!, status: "done" }))
+          .ok,
+        true
+      );
+      assert.equal(
+        (await transition({ tag: "RecordWorkerResult", runId, attemptId: testsPrep.data!.attemptId!, status: "done" }))
+          .ok,
+        true
+      );
 
       // 3. GATE_BEH passes
-      const gatePrep = await transition({ tag: "PrepareWorker", runId, nodeId: "U1.gate.beh", role: "GATE_BEH", unitId: "U1", epoch: 1, writeScope: { tag: "ReadOnly" } });
+      const gatePrep = await transition({
+        tag: "PrepareWorker",
+        runId,
+        nodeId: "U1.gate.beh",
+        role: "GATE_BEH",
+        unitId: "U1",
+        epoch: 1,
+        writeScope: { tag: "ReadOnly" },
+      });
       assert.equal(gatePrep.ok, true, gatePrep.summary);
-      const gateChild: AgentLike = { id: "child-gate", session: { id: "child-gate", header: { origin: "subagent", delegationDepth: 1 } } };
+      const gateChild: AgentLike = {
+        id: "child-gate",
+        session: { id: "child-gate", header: { origin: "subagent", delegationDepth: 1 } },
+      };
       agents.set(gateChild.id, gateChild);
       childNames.set(gateChild.id, gatePrep.data!.name!);
       emitEvent("subagent/start", { runId: "act-gate", id: gateChild.id, parentSessionId: rootAgent.id, local: true });
-      const gatePassMsg = [{
-        type: "text" as const,
-        text: '---RESULT---\nSTATUS: done\nOBSERVE: {"exitStatuses":[0],"diagnostics":[],"TEST_PASSED":1,"TEST_FAILED":0,"TEST_IGNORED":0,"REGRESSIONS":0,"LINT_WARNS":0,"RACE_DETECTED":0,"DEAD_COMMENTS":0,"LINT_SUPPRESSIONS":0}\nVERDICT: PASS\nSUMMARY: green\n---END---',
-      }];
-      emitEvent("subagent/end", { runId: "act-gate", id: gateChild.id, parentSessionId: rootAgent.id, local: true, stopReason: "completed", lastAssistantMessage: gatePassMsg });
-      assert.equal((await transition({ tag: "RecordGatePass", runId, unitId: "U1", gate: "GATE_BEH", epoch: 1, attemptId: gatePrep.data!.attemptId! })).ok, true);
+      const gatePassMsg = [
+        {
+          type: "text" as const,
+          text: '---RESULT---\nSTATUS: done\nOBSERVE: {"exitStatuses":[0],"diagnostics":[],"TEST_PASSED":1,"TEST_FAILED":0,"TEST_IGNORED":0,"REGRESSIONS":0,"LINT_WARNS":0,"RACE_DETECTED":0,"DEAD_COMMENTS":0,"LINT_SUPPRESSIONS":0}\nVERDICT: PASS\nSUMMARY: green\n---END---',
+        },
+      ];
+      emitEvent("subagent/end", {
+        runId: "act-gate",
+        id: gateChild.id,
+        parentSessionId: rootAgent.id,
+        local: true,
+        stopReason: "completed",
+        lastAssistantMessage: gatePassMsg,
+      });
+      assert.equal(
+        (
+          await transition({
+            tag: "RecordGatePass",
+            runId,
+            unitId: "U1",
+            gate: "GATE_BEH",
+            epoch: 1,
+            attemptId: gatePrep.data!.attemptId!,
+          })
+        ).ok,
+        true
+      );
 
       // 4. Real git commit -> RecordCommit -> UI HTTP snapshot check -> CleanupCompleted
-      assert.equal(checkGuard({ name: "bash", arguments: { command: "git add -- src/feature.ts tests/feature.conformance.test.ts" }, agent: rootAgent }), undefined);
-      assert.equal(checkGuard({ name: "bash", arguments: { command: 'git commit -m "feat: smoke unit"' }, agent: rootAgent }), undefined);
+      assert.equal(
+        checkGuard({
+          name: "bash",
+          arguments: { command: "git add -- src/feature.ts tests/feature.conformance.test.ts" },
+          agent: rootAgent,
+        }),
+        undefined
+      );
+      assert.equal(
+        checkGuard({ name: "bash", arguments: { command: 'git commit -m "feat: smoke unit"' }, agent: rootAgent }),
+        undefined
+      );
       execFileSync("git", ["add", "--", "src/feature.ts", "tests/feature.conformance.test.ts"], { cwd: ws });
       execFileSync("git", ["commit", "-q", "-m", "feat: smoke unit"], { cwd: ws });
       assert.equal((await transition({ tag: "RecordCommit", runId })).ok, true);
 
-      const httpRes = await snapshotRoute(new Request(`http://localhost/api/software-engineer/snapshot?sessionId=${encodeURIComponent(rootAgent.id)}`));
+      const httpRes = await snapshotRoute(
+        new Request(`http://localhost/api/software-engineer/snapshot?sessionId=${encodeURIComponent(rootAgent.id)}`)
+      );
       assert.equal(httpRes.status, 200);
-      const httpBody = (await httpRes.json()) as { runId: string | null; handoffUnits: Array<{ writePaths: string[] }> };
+      const httpBody = (await httpRes.json()) as {
+        runId: string | null;
+        handoffUnits: Array<{ writePaths: string[] }>;
+      };
       assert.equal(httpBody.runId, runId);
       assert.equal(httpBody.handoffUnits.length, 1);
       assert.deepEqual(httpBody.handoffUnits[0]?.writePaths, ["src/feature.ts", "tests/feature.conformance.test.ts"]);
 
-      assert.equal(checkGuard({ name: "bash", arguments: { command: "rm -rf -- .wave/smoke-slot" }, agent: rootAgent }), undefined);
+      assert.equal(
+        checkGuard({ name: "bash", arguments: { command: "rm -rf -- .wave/smoke-slot" }, agent: rootAgent }),
+        undefined
+      );
       fs.rmSync(slotDir, { recursive: true, force: true });
       const done = await transition({ tag: "CleanupCompleted", runId });
       assert.equal(done.ok, true, done.summary);
@@ -452,8 +611,13 @@ test("Smoke S2: staged consumer dist/ plugins boot on real Cordis with prompts, 
 test("Smoke S3: staged consumer dist/ plugin boots Pipeline mode (StartPipeline -> ConfigureBand Ci -> workers -> CompleteBand -> Reset)", async () => {
   await withStagedPackage(async (stagedRoot) => {
     await withTempGitRepo("dsh-smoke-pipe-", async (ws) => {
-      const mainDist = await import(pathToFileURL(path.join(stagedRoot, "packages/dsh-software-engineer/dist/src/index.js")).href);
-      const rootAgent: AgentLike = { id: "pipe-root", session: { id: "pipe-root", header: { origin: "user", delegationDepth: 0 } } };
+      const mainDist = await import(
+        pathToFileURL(path.join(stagedRoot, "packages/dsh-software-engineer/dist/src/index.js")).href
+      );
+      const rootAgent: AgentLike = {
+        id: "pipe-root",
+        session: { id: "pipe-root", header: { origin: "user", delegationDepth: 0 } },
+      };
       const agents = new Map<string, AgentLike>([[rootAgent.id, rootAgent]]);
       const childNames = new Map<string, string>();
       const tools = new Map<string, ToolDefinitionLike>();
@@ -462,7 +626,9 @@ test("Smoke S3: staged consumer dist/ plugin boots Pipeline mode (StartPipeline 
       ctx.provide("tools", {
         register(def: ToolDefinitionLike) {
           tools.set(def.name, def);
-          return () => { tools.delete(def.name); };
+          return () => {
+            tools.delete(def.name);
+          };
         },
         guard: () => () => {},
       });
@@ -487,9 +653,14 @@ test("Smoke S3: staged consumer dist/ plugin boots Pipeline mode (StartPipeline 
           summary?: string;
           data?: { runId?: string; stateTag?: string; attemptId?: string; name?: string };
         };
-      const emitEvent = (event: string, payload: unknown) => (ctx.emit as (e: string, p: unknown) => void)(event, payload);
+      const emitEvent = (event: string, payload: unknown) =>
+        (ctx.emit as (e: string, p: unknown) => void)(event, payload);
 
-      const started = await transition({ tag: "StartPipeline", slotDir: ".wave/pipe-smoke", verificationTier: "pbt_fuzz" });
+      const started = await transition({
+        tag: "StartPipeline",
+        slotDir: ".wave/pipe-smoke",
+        verificationTier: "pbt_fuzz",
+      });
       assert.equal(started.ok, true, started.summary);
       const runId = started.data!.runId!;
       assert.equal(started.data?.stateTag, "Pipeline");
@@ -513,19 +684,32 @@ test("Smoke S3: staged consumer dist/ plugin boots Pipeline mode (StartPipeline 
         });
         assert.equal(prep.ok, true, prep.summary);
 
-        const child: AgentLike = { id: `child-${nodeId}`, session: { id: `child-${nodeId}`, header: { origin: "subagent", delegationDepth: 1 } } };
+        const child: AgentLike = {
+          id: `child-${nodeId}`,
+          session: { id: `child-${nodeId}`, header: { origin: "subagent", delegationDepth: 1 } },
+        };
         agents.set(child.id, child);
         childNames.set(child.id, prep.data!.name!);
-        emitEvent("subagent/start", { runId: `act-${nodeId}`, id: child.id, parentSessionId: rootAgent.id, local: true });
+        emitEvent("subagent/start", {
+          runId: `act-${nodeId}`,
+          id: child.id,
+          parentSessionId: rootAgent.id,
+          local: true,
+        });
         emitEvent("subagent/end", {
           runId: `act-${nodeId}`,
           id: child.id,
           parentSessionId: rootAgent.id,
           local: true,
           stopReason: "completed",
-          lastAssistantMessage: [{ type: "text", text: "---RESULT---\nSTATUS: done\nVERDICT: PASS\nSUMMARY: context gathered\n---END---" }],
+          lastAssistantMessage: [
+            { type: "text", text: "---RESULT---\nSTATUS: done\nVERDICT: PASS\nSUMMARY: context gathered\n---END---" },
+          ],
         });
-        assert.equal((await transition({ tag: "RecordWorkerResult", runId, attemptId: prep.data!.attemptId!, status: "done" })).ok, true);
+        assert.equal(
+          (await transition({ tag: "RecordWorkerResult", runId, attemptId: prep.data!.attemptId!, status: "done" })).ok,
+          true
+        );
       }
 
       assert.equal((await transition({ tag: "CompleteBand", runId, band: "Ci" })).ok, true);

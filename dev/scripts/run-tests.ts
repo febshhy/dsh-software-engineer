@@ -44,10 +44,7 @@ if (explicitFiles && explicitFiles.length > 0) {
   const smokeFiles = allDevTests.filter((f) => f.endsWith(".smoke.test.js"));
   const restDevTests = allDevTests.filter((f) => !f.endsWith(".smoke.test.js"));
   runSmokeGateFirst = smokeFiles.length > 0;
-  files = [
-    ...restDevTests,
-    ...listJsFiles(path.join(root, "dev", "fitness"), ".test.js"),
-  ];
+  files = [...restDevTests, ...listJsFiles(path.join(root, "dev", "fitness"), ".test.js")];
 }
 
 if (files.length === 0 && !runSmokeGateFirst) {

@@ -1,28 +1,23 @@
 import path from "node:path";
-import { checkWorktreeStage, cleanupTarget } from "./core.config.js";
+import { cleanupTarget } from "./core.config.js";
 import {
   assertNever,
-  DEFAULT_MAX_OPENAI_PAYLOAD_BYTES,
-  HANDOFF_FILE_PATTERN,
-  MIGRATION_GATES,
-  type CordisGuardSnapshot,
   type GuardConfig,
   type GuardDecision,
-  type IdleTurnCommand,
+  HANDOFF_FILE_PATTERN,
+  MIGRATION_GATES,
   type PluginState,
   type PollCheckDetails,
   type PollToolName,
-  type SpawnCheckDetails,
   type PreStepCheck,
+  type SpawnCheckDetails,
   type StopDecision,
   type ToolCallCheck,
   type ToolExecutionLike,
-  type UserMessageLike,
 } from "./core.types.js";
 import {
-  canonicalizeWorkspacePath,
   CONTEXT_FILE_PATTERN,
-  validateContextTemplate,
+  canonicalizeWorkspacePath,
   denyRoleRoute,
   evaluateConformanceWritePolicy,
   evaluateEffortForRoute,
@@ -32,29 +27,30 @@ import {
   implUnitComplete,
   isActive,
   isAllowedRole,
-  MODEL_EFFORT_BOUNDS,
-  referencesWavePath,
   isCoordinator,
+  MAX_WARM_REPAIR_MESSAGE_BYTES,
+  MODEL_EFFORT_BOUNDS,
   matchesScope,
   matchRoleRoute,
-  MAX_WARM_REPAIR_MESSAGE_BYTES,
   NOOP_PATH_ORACLE,
   normalExecutionViolation,
   normalizeEffort,
+  type PathOraclePort,
   parseEffort,
-  registeredWorker,
   ROLE_ROUTE,
+  referencesWavePath,
+  registeredWorker,
   routesForRole,
   terminalSlot,
   underPath,
-  type PathOraclePort,
+  validateContextTemplate,
 } from "./guards.routes.js";
 import {
   evaluateExecCommand,
-  exactShellPath,
-  migrationAllows,
   evaluatePipelineReadFirewall,
   evaluateReservedToolMutationPure,
+  exactShellPath,
+  migrationAllows,
 } from "./guards.shell.js";
 
 export {
@@ -66,10 +62,10 @@ export {
   NOOP_PATH_ORACLE,
   normalExecutionViolation,
   normalizeEffort,
+  type PathOraclePort,
   parseEffort,
   ROLE_ROUTE,
   routesForRole,
-  type PathOraclePort,
 };
 
 export function evaluatePreToolPure(
@@ -96,15 +92,22 @@ export function evaluatePreToolPure(
   if (call.operation === "message") {
     if (!isActive(state)) return { kind: "allow" };
     if (state.tag !== "Impl") {
-      return { kind: "deny", reason: "Delegation guard: send_message is only permitted for warm repair in W5 Impl Mode." };
+      return {
+        kind: "deny",
+        reason: "Delegation guard: send_message is only permitted for warm repair in W5 Impl Mode.",
+      };
     }
     if (!isCoordinator(state, call)) {
-      return { kind: "deny", reason: "Delegation guard: only the active coordinator can send_message during W5 Impl Mode." };
+      return {
+        kind: "deny",
+        reason: "Delegation guard: only the active coordinator can send_message during W5 Impl Mode.",
+      };
     }
     if (state.lastFailedGate === "GATE_SEC") {
       return {
         kind: "deny",
-        reason: "Security gate failures require a fresh Ui.repair.sec worker; warm repair send_message is forbidden after GATE_SEC failure.",
+        reason:
+          "Security gate failures require a fresh Ui.repair.sec worker; warm repair send_message is forbidden after GATE_SEC failure.",
       };
     }
     const message = call.message?.message;
@@ -162,7 +165,8 @@ export function evaluatePreToolPure(
     if (call.operation === "delete") {
       return {
         kind: "deny",
-        reason: "Proof immutability: existing versioned proofs under provness/<slot>/<invariant>/v<N>/ cannot be deleted.",
+        reason:
+          "Proof immutability: existing versioned proofs under provness/<slot>/<invariant>/v<N>/ cannot be deleted.",
       };
     }
     if (call.operation === "write" && call.isExistingFile) {
@@ -212,7 +216,13 @@ export function evaluatePreToolPure(
     );
     return direct.kind === "deny"
       ? direct
-      : evaluatePipelineReadFirewall(state.slotDir, worker.role, physical, state.lastRewind?.wave === 2, worker.writeScope);
+      : evaluatePipelineReadFirewall(
+          state.slotDir,
+          worker.role,
+          physical,
+          state.lastRewind?.wave === 2,
+          worker.writeScope
+        );
   }
 
   if (
@@ -327,11 +337,7 @@ export function evaluatePreToolPure(
   return { kind: "allow" };
 }
 
-export function evaluatePreStep(
-  state: PluginState,
-  req: PreStepCheck,
-  _config?: GuardConfig
-): GuardDecision {
+export function evaluatePreStep(state: PluginState, req: PreStepCheck, _config?: GuardConfig): GuardDecision {
   const worker = isActive(state) && req.sessionId ? registeredWorker(state, req.sessionId) : undefined;
   if (!req.humanOverride && isActive(state) && req.sessionId) {
     if (!worker) return { kind: "deny", reason: "Role enforcement: the worker step has no exact registered scope." };
@@ -351,9 +357,7 @@ export function evaluatePreStep(
         reason: `Effort cap: '${req.effort}' is banned in automated runs; use 'medium' (or 'high' after 2 failed retries).`,
       };
     }
-    const bound = Object.hasOwn(MODEL_EFFORT_BOUNDS, req.modelId)
-      ? MODEL_EFFORT_BOUNDS[req.modelId]
-      : undefined;
+    const bound = Object.hasOwn(MODEL_EFFORT_BOUNDS, req.modelId) ? MODEL_EFFORT_BOUNDS[req.modelId] : undefined;
     if (bound) {
       if (bound.lockLow && req.effort !== "low") {
         return { kind: "deny", reason: bound.lockLow };
@@ -368,7 +372,8 @@ export function evaluatePreStep(
     if (req.effort === "high" && !worker) {
       return {
         kind: "deny",
-        reason: "Escalation rule: automated high effort is reserved for the matching worker role after consecutive failures.",
+        reason:
+          "Escalation rule: automated high effort is reserved for the matching worker role after consecutive failures.",
       };
     }
   }
@@ -376,7 +381,11 @@ export function evaluatePreStep(
   return { kind: "allow" };
 }
 
-export function evaluateStop(state: PluginState, cleanupTargetExists: boolean, preserveDesignCache = false): StopDecision {
+export function evaluateStop(
+  state: PluginState,
+  cleanupTargetExists: boolean,
+  preserveDesignCache = false
+): StopDecision {
   switch (state.tag) {
     case "Idle":
     case "Pipeline":
@@ -456,11 +465,7 @@ function asFiniteNumberField(obj: Record<string, unknown>, key: string): number 
 export function normalizeToolExecution(
   exec: Readonly<ToolExecutionLike>,
   fileExists: (rawPath: string) => boolean,
-  lookupElapsedPollMs?: (
-    sessionId: string,
-    toolName: PollToolName,
-    targetKey: string
-  ) => number | undefined,
+  lookupElapsedPollMs?: (sessionId: string, toolName: PollToolName, targetKey: string) => number | undefined,
   resolvedSessionId?: string
 ): ToolCallCheck | null {
   const sessionId = resolvedSessionId ?? exec.agent?.id ?? "host";
@@ -529,20 +534,33 @@ export function normalizeToolExecution(
       };
     }
     case "agy_tool": {
-      const innerTool = asStringField(args, "tool"), innerInput = args.input;
+      const innerTool = asStringField(args, "tool"),
+        innerInput = args.input;
       if (!innerTool || typeof innerInput !== "object" || innerInput === null || Array.isArray(innerInput)) return null;
-      return normalizeToolExecution({ ...exec, name: innerTool, arguments: innerInput as Readonly<Record<string, unknown>> }, fileExists, lookupElapsedPollMs, sessionId);
+      return normalizeToolExecution(
+        { ...exec, name: innerTool, arguments: innerInput as Readonly<Record<string, unknown>> },
+        fileExists,
+        lookupElapsedPollMs,
+        sessionId
+      );
     }
     case "run_command":
     case "execute_command":
     case "bash":
-      return { sessionId, operation: "exec", targetPath: asStringField(args, "workdir") ?? asStringField(args, "Cwd") ?? "", command: asStringField(args, "command") ?? asStringField(args, "CommandLine") ?? "", isExistingFile: false };
+      return {
+        sessionId,
+        operation: "exec",
+        targetPath: asStringField(args, "workdir") ?? asStringField(args, "Cwd") ?? "",
+        command: asStringField(args, "command") ?? asStringField(args, "CommandLine") ?? "",
+        isExistingFile: false,
+      };
     case "read":
     case "read_image":
     case "read_file":
     case "view_file":
     case "open_file": {
-      const filePath = asStringField(args, "file_path") ?? asStringField(args, "Path") ?? asStringField(args, "AbsolutePath");
+      const filePath =
+        asStringField(args, "file_path") ?? asStringField(args, "Path") ?? asStringField(args, "AbsolutePath");
       return filePath ? { sessionId, operation: "read", targetPath: filePath, isExistingFile: true } : null;
     }
     case "glob":
@@ -553,7 +571,12 @@ export function normalizeToolExecution(
     case "grep_search":
     case "search_files":
     case "search_file_content": {
-      const dir = asStringField(args, "path") ?? asStringField(args, "DirectoryPath") ?? asStringField(args, "SearchDirectory") ?? asStringField(args, "SearchPath") ?? ".";
+      const dir =
+        asStringField(args, "path") ??
+        asStringField(args, "DirectoryPath") ??
+        asStringField(args, "SearchDirectory") ??
+        asStringField(args, "SearchPath") ??
+        ".";
       const pattern =
         exec.name === "glob" || exec.name === "find_by_name"
           ? (asStringField(args, "pattern") ?? asStringField(args, "Pattern"))?.replace(/^\.\//, "")
@@ -582,9 +605,11 @@ export function normalizeToolExecution(
     case "write_file":
     case "write_to_file":
     case "create_file": {
-      const filePath = asStringField(args, "file_path") ?? asStringField(args, "Path") ?? asStringField(args, "TargetFile");
+      const filePath =
+        asStringField(args, "file_path") ?? asStringField(args, "Path") ?? asStringField(args, "TargetFile");
       if (!filePath) return null;
-      const content = asStringField(args, "content") ?? asStringField(args, "Content") ?? asStringField(args, "CodeContent");
+      const content =
+        asStringField(args, "content") ?? asStringField(args, "Content") ?? asStringField(args, "CodeContent");
       return {
         sessionId,
         operation: "write",
@@ -597,9 +622,14 @@ export function normalizeToolExecution(
     case "edit_file":
     case "replace_file_content":
     case "multi_replace_file_content": {
-      const filePath = asStringField(args, "file_path") ?? asStringField(args, "Path") ?? asStringField(args, "TargetFile");
+      const filePath =
+        asStringField(args, "file_path") ?? asStringField(args, "Path") ?? asStringField(args, "TargetFile");
       if (!filePath) return null;
-      const newStr = asStringField(args, "new_string") ?? asStringField(args, "Replacement") ?? asStringField(args, "ReplacementContent") ?? "";
+      const newStr =
+        asStringField(args, "new_string") ??
+        asStringField(args, "Replacement") ??
+        asStringField(args, "ReplacementContent") ??
+        "";
       return {
         sessionId,
         operation: "write",
@@ -617,177 +647,4 @@ export function normalizeToolExecution(
     default:
       return null;
   }
-}
-
-const IDLE_READ_ONLY_TRANSITION_TAGS = new Set<string>(["GetRun", "ReadGraph", "ReadHandoff"]);
-const IDLE_DELEGATION_TOOLS = new Set<string>(["subagent", "subagent_fork", "workflow", "run_code", "invoke_subagent", "swarm", "run_workflow"]);
-
-function isIdleDelegationTool(toolName: string, args: Readonly<Record<string, unknown>>): boolean {
-  if (IDLE_DELEGATION_TOOLS.has(toolName)) return true;
-  if (toolName === "agy_tool") {
-    const inner = asStringField(args, "tool");
-    return inner !== null && IDLE_DELEGATION_TOOLS.has(inner);
-  }
-  return false;
-}
-
-export function classifyIdleTurnCommand(messages: readonly UserMessageLike[]): IdleTurnCommand | "other" | null {
-  const parts: string[] = [];
-  for (const message of messages) {
-    if (message.source?.kind === "dsh-software-engineer-guard" || message.source?.kind === "time-context") continue;
-    for (const block of message.content) {
-      if (block.type !== "text" || typeof block.text !== "string") continue;
-      const t = block.text.trim();
-      if (!t || t.startsWith("<system-reminder>")) continue;
-      parts.push(t);
-    }
-  }
-  const trimmed = parts.join("\n").trim();
-  if (trimmed.length === 0) return null;
-  if (/^CONTEXT(?:\s|$)/.test(trimmed)) return "context";
-  if (/^EXECUTE(?:\s|$)/.test(trimmed)) return "execute";
-  if (/^IMPL(?:\s|$)/.test(trimmed)) return "impl";
-  if (/^MIGRATION_MAP:(?:\s|$)/.test(trimmed)) return "migration";
-  return "other";
-}
-
-function evaluateIdleCommandGuard(
-  snapshot: CordisGuardSnapshot,
-  check: ToolCallCheck | null,
-  oracle: PathOraclePort,
-  config?: GuardConfig
-): GuardDecision {
-  const command = snapshot.idleTurnCommand;
-  const contextConfig: GuardConfig = config
-    ? { ...config, worktreeStage: "context" }
-    : { maxOpenAiPayloadBytes: DEFAULT_MAX_OPENAI_PAYLOAD_BYTES, worktreeStage: "context" };
-
-  if (snapshot.worktreeStage === "context" || command === "context") {
-    if (snapshot.toolName === "workflow_transition") {
-      const tag = typeof snapshot.args.tag === "string" ? snapshot.args.tag : "";
-      const denied = checkWorktreeStage("context", tag);
-      if (denied) {
-        return {
-          kind: "deny",
-          reason:
-            command === "context" && snapshot.worktreeStage !== "context"
-              ? "CONTEXT only prepares .wave/<slot>/.context and stops; do not start EXECUTE, IMPL, or any workflow transition in a CONTEXT turn."
-              : denied.message,
-        };
-      }
-    }
-    if (isIdleDelegationTool(snapshot.toolName, snapshot.args)) {
-      return {
-        kind: "deny",
-        reason: "CONTEXT only prepares .wave/<slot>/.context directly; do not spawn subagents, workflows, or code runners.",
-      };
-    }
-    if (check) return evaluatePreToolPure({ tag: "Idle" }, check, oracle, contextConfig);
-    return { kind: "allow" };
-  }
-
-  if (command === "impl" && snapshot.worktreeStage === "trigger") {
-    if (snapshot.toolName === "workflow_transition") {
-      const tag = typeof snapshot.args.tag === "string" ? snapshot.args.tag : "";
-      if (!IDLE_READ_ONLY_TRANSITION_TAGS.has(tag)) {
-        return {
-          kind: "deny",
-          reason: "Worktree stage 'trigger' treats IMPL as ordinary implementation; do not start StartPipeline, StartImplUnit, or StartMigration.",
-        };
-      }
-    }
-    return { kind: "allow" };
-  }
-
-  if (command === "execute" || command === "impl" || command === "migration") {
-    const expectedTag =
-      command === "execute" ? "StartPipeline" : command === "impl" ? "StartImplUnit" : "StartMigration";
-    const label = command === "execute" ? "EXECUTE" : command === "impl" ? "IMPL" : "MIGRATION_MAP";
-    if (snapshot.toolName === "workflow_transition") {
-      const tag = typeof snapshot.args.tag === "string" ? snapshot.args.tag : "";
-      const stageDenied = checkWorktreeStage(snapshot.worktreeStage, tag);
-      if (stageDenied) return { kind: "deny", reason: stageDenied.message };
-      if (tag !== expectedTag && !IDLE_READ_ONLY_TRANSITION_TAGS.has(tag)) {
-        return {
-          kind: "deny",
-          reason: `${label} must activate the workflow via ${expectedTag}; do not start other workflow transitions in a ${label} turn.`,
-        };
-      }
-    }
-    if (isIdleDelegationTool(snapshot.toolName, snapshot.args)) {
-      return {
-        kind: "deny",
-        reason: `${label} must call ${expectedTag} first; do not spawn subagents, workflows, or code runners before activation.`,
-      };
-    }
-    if (check) {
-      if (check.operation === "write" || check.operation === "delete") {
-        return {
-          kind: "deny",
-          reason: `${label} must activate the workflow via ${expectedTag} before writing or deleting files.`,
-        };
-      }
-      if (check.operation === "exec") {
-        return evaluatePreToolPure({ tag: "Idle" }, check, oracle, contextConfig);
-      }
-    }
-  }
-
-  return { kind: "allow" };
-}
-
-export function evaluateCordisToolGuard(
-  snapshot: CordisGuardSnapshot,
-  check: ToolCallCheck | null,
-  oracle: PathOraclePort = NOOP_PATH_ORACLE,
-  config?: GuardConfig
-): GuardDecision {
-  if (check) {
-    const protectedPath = evaluateReservedToolMutationPure(check, oracle);
-    if (protectedPath.kind === "deny") return protectedPath;
-    const target = canonicalizeWorkspacePath(check.targetPath, oracle.workspaceRoot);
-    if (target && /^\.wave\/[^/]+\/\.\d{2}\.impl$/.test(target)) {
-      if ((check.operation === "read" || check.operation === "write" || check.operation === "delete") && !snapshot.ownsTargetSlot) {
-        return { kind: "deny", reason: "This implementation handoff belongs to a different workflow slot." };
-      }
-      if (check.operation === "read" && snapshot.isCoordinator) {
-        return { kind: "deny", reason: "Use ReadHandoff to validate and read the selected unit." };
-      }
-    }
-  }
-  if (!snapshot.isActive) {
-    return evaluateIdleCommandGuard(snapshot, check, oracle, config);
-  }
-  if (!snapshot.callerInOwnedWorkspace) {
-    return { kind: "deny", reason: "Workflow tools must run in the owned workspace." };
-  }
-  if (snapshot.toolName === "working_directory" && snapshot.args.cd !== undefined) {
-    return { kind: "deny", reason: "Do not change directories during an active workflow." };
-  }
-  if (snapshot.toolName === "workflow" || snapshot.toolName === "run_code" || isIdleDelegationTool(snapshot.toolName, snapshot.args) && snapshot.toolName !== "subagent" && snapshot.toolName !== "subagent_fork") {
-    return { kind: "deny", reason: "Use reserved native worker attempts for this workflow." };
-  }
-  if (snapshot.toolName === "subagent" || snapshot.toolName === "subagent_fork") {
-    const attempt = snapshot.spawnAttempt;
-    if (
-      !snapshot.isCoordinator ||
-      !attempt ||
-      attempt.name !== snapshot.args.name ||
-      attempt.status !== "reserved" ||
-      attempt.hasSession
-    ) {
-      return { kind: "deny", reason: "Prepare a fresh worker attempt and use its returned name. Use send_message for a warm repair." };
-    }
-    if (!snapshot.spawnCwdValid) {
-      return { kind: "deny", reason: "A worker must start in the workflow's owned workspace." };
-    }
-  }
-  if (snapshot.toolName === "send_message" && snapshot.isCoordinator) {
-    const attempt = snapshot.messageAttempt;
-    if (!attempt || attempt.status !== "reserved" || !attempt.hasSession || attempt.role !== "Ui.repair.code") {
-      return { kind: "deny", reason: "PrepareRepair is required before sending a warm-worker delta." };
-    }
-  }
-  if (!check) return { kind: "allow" };
-  return evaluatePreToolPure(snapshot.state, check, oracle, config);
 }

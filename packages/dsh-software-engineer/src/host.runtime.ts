@@ -31,7 +31,7 @@ import { parsePluginInput, stepPlugin } from "./core.state.js";
 import { canonicalizeWorkspacePath } from "./guards.js";
 import { createNodePathOracle, DEFAULT_GIT_PORT, type GitPort } from "./host.git.js";
 import { createHandoffReader } from "./store.handoff.js";
-import { RunJournal, type PersistedRun, type WorkerAttempt } from "./store.journal.js";
+import type { PersistedRun, RunJournalAddress, WorkerAttempt } from "./store.journal.js";
 
 // ── Workflow Host Helpers ───────────────────────────────────────────────────
 
@@ -48,8 +48,9 @@ export interface RunAccess {
 
 export interface RunCell {
   readonly rootId: string;
-  readonly journal: RunJournal;
+  readonly journal: RunJournalAddress;
   readonly workspace: string;
+  sequence: number | undefined;
   record: PersistedRun | undefined;
   recovering: Set<string>;
   reconciling?: Promise<void>;
@@ -102,9 +103,11 @@ export function isDelegated(ctx: CordisContext, agent: AgentLike): boolean {
   } catch {
     // Lifecycle providers can temporarily be unavailable during assembly.
   }
-  return agent.session?.header?.origin === "subagent"
-    || (agent.session?.header?.delegationDepth ?? 0) > 0
-    || (agent.options?.subagentDepth ?? 0) > 0;
+  return (
+    agent.session?.header?.origin === "subagent" ||
+    (agent.session?.header?.delegationDepth ?? 0) > 0 ||
+    (agent.options?.subagentDepth ?? 0) > 0
+  );
 }
 
 export function transition(state: PluginState, input: PluginInput, ctx?: StepContext): StepOutcome {
@@ -130,7 +133,7 @@ export function inFlight(attempt: WorkerAttempt): boolean {
 export function evictIdleRuns(runs: Map<string, Map<string, RunCell>>, max = 128): void {
   if (runs.size < max) return;
   for (const [id, cells] of runs) {
-    if ([...cells.values()].every(c => !c.reconciling && !c.fault && (!c.record || c.record.state.tag === "Idle"))) {
+    if ([...cells.values()].every((c) => !c.reconciling && !c.fault && (!c.record || c.record.state.tag === "Idle"))) {
       runs.delete(id);
       if (runs.size < max) break;
     }
@@ -141,24 +144,37 @@ export function scopeState(state: PluginState): state is Extract<PluginState, { 
   return state.tag === "Pipeline" || state.tag === "Impl" || state.tag === "Migration";
 }
 
-export function inspectHandoff(cell: RunCell, slot: string, candidate: unknown) {
+export function inspectHandoff(
+  cell: RunCell,
+  slot: string,
+  candidate: unknown
+): { fileName: string; plan: ReturnType<ReturnType<typeof createHandoffReader>>["plan"]; digest: string } {
   if (!STRICT_KEBAB_SLOT_PATTERN.test(slot)) deny("Invalid workflow slot.");
   if (typeof candidate !== "string" || !HANDOFF_FILE_PATTERN.test(candidate) || candidate === ".00.impl") {
     deny("A numbered handoff such as .01.impl is required.");
   }
-  const readPlan = cell.readPlan ??= createHandoffReader();
+  const readPlan = (cell.readPlan ??= createHandoffReader());
   return { ...readPlan(cell.workspace, slot, candidate), fileName: candidate };
 }
 
 export function workerScope(input: unknown): WriteScope {
   if (!isRecord(input)) deny("Invalid writeScope.");
   if (input.tag === "ReadOnly" && input.prefixes === undefined) return { tag: "ReadOnly" };
-  if (input.tag !== "Prefixes" || !Array.isArray(input.prefixes) || input.prefixes.length > 32 || input.prefixes.length === 0) {
+  if (
+    input.tag !== "Prefixes" ||
+    !Array.isArray(input.prefixes) ||
+    input.prefixes.length > 32 ||
+    input.prefixes.length === 0
+  ) {
     deny("writeScope must be ReadOnly or a nonempty Prefixes list.");
   }
-  const prefixes = input.prefixes.map(raw => {
+  const prefixes = input.prefixes.map((raw) => {
     const prefix = textField(raw, "scope prefix");
-    if (canonicalizeWorkspacePath(prefix) !== prefix || prefix === "" || /(^|\/)(\.git|\.dsh-workflows|\.state\.graph)(\/|$)/.test(prefix)) {
+    if (
+      canonicalizeWorkspacePath(prefix) !== prefix ||
+      prefix === "" ||
+      /(^|\/)(\.git|\.dsh-workflows|\.state\.graph)(\/|$)/.test(prefix)
+    ) {
       deny("Write scope must use canonical repository paths outside workflow metadata.");
     }
     return prefix;
@@ -175,20 +191,35 @@ export function phaseKey(record: PersistedRun): string {
 }
 
 export function implementationReady(record: PersistedRun, tests: boolean): boolean {
-  const phase = Object.values(record.attempts).filter(a => a.phaseKey === phaseKey(record));
-  const latestCode = phase.filter(a => a.role === "Ui.code").at(-1);
+  const phase = Object.values(record.attempts).filter((a) => a.phaseKey === phaseKey(record));
+  const latestCode = phase.filter((a) => a.role === "Ui.code").at(-1);
   if (!latestCode || latestCode.status !== "settled" || latestCode.result === undefined) return false;
-  const current = phase.filter(a => a.codeRevision === (record.codeRevision ?? 0));
-  const mutation = current.filter(a => a.role === "Ui.code" || a.role.startsWith("Ui.repair.")).at(-1);
-  if (!mutation || mutation.status !== "settled" || mutation.verdict !== "PASS" || !["done", "evolved"].includes(mutation.result ?? "")) return false;
+  const current = phase.filter((a) => a.codeRevision === (record.codeRevision ?? 0));
+  const mutation = current.filter((a) => a.role === "Ui.code" || a.role.startsWith("Ui.repair.")).at(-1);
+  if (
+    !mutation ||
+    mutation.status !== "settled" ||
+    mutation.verdict !== "PASS" ||
+    !["done", "evolved"].includes(mutation.result ?? "")
+  )
+    return false;
   if (!tests) return true;
-  const test = phase.filter(a => a.role === "Ui.tests").at(-1);
-  return !!test && test.status === "settled" && test.verdict === "PASS" && ["done", "evolved"].includes(test.result ?? "");
+  const test = phase.filter((a) => a.role === "Ui.tests").at(-1);
+  return (
+    !!test && test.status === "settled" && test.verdict === "PASS" && ["done", "evolved"].includes(test.result ?? "")
+  );
 }
 
 export function roleAllowed(state: PluginState, role: WorkerRole): boolean {
   if (state.tag === "Pipeline") return role.startsWith(`W${state.wave}.`);
-  if (state.tag === "Impl") return role === "Ui.code" || role === "Ui.tests" || role === "Ui.repair.code" || role === "Ui.repair.sec" || VALID_GATES.has(role);
+  if (state.tag === "Impl")
+    return (
+      role === "Ui.code" ||
+      role === "Ui.tests" ||
+      role === "Ui.repair.code" ||
+      role === "Ui.repair.sec" ||
+      VALID_GATES.has(role)
+    );
   return state.tag === "Migration" && MIGRATION_GATES.some((gate) => gate === role);
 }
 
@@ -215,7 +246,9 @@ export function validateRecordedArtifact(
     stat = fs.lstatSync(full);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw new WorkflowInfraError(infraError("IO_FAILED", `Cannot stat artifact '${outputFile}': ${errorText(error)}`, error));
+    throw new WorkflowInfraError(
+      infraError("IO_FAILED", `Cannot stat artifact '${outputFile}': ${errorText(error)}`, error)
+    );
   }
   if (!stat.isFile() || stat.isSymbolicLink()) {
     deny(`Artifact '${outputFile}' must be a regular file.`);
@@ -227,7 +260,9 @@ export function validateRecordedArtifact(
   try {
     bytes = fs.readFileSync(full);
   } catch (error) {
-    throw new WorkflowInfraError(infraError("IO_FAILED", `Cannot read artifact '${outputFile}': ${errorText(error)}`, error));
+    throw new WorkflowInfraError(
+      infraError("IO_FAILED", `Cannot read artifact '${outputFile}': ${errorText(error)}`, error)
+    );
   }
   const check = validateRoleArtifact(role, bytes.toString("utf8"), expectedVerdict);
   if (!check.ok) deny(check.error);
@@ -237,27 +272,42 @@ export function validateRecordedArtifact(
 export function artifactCurrent(workspace: string, attempt: WorkerAttempt | undefined): boolean {
   if (attempt?.status !== "settled" || !attempt.artifactDigest) return false;
   try {
-    return validateRecordedArtifact(workspace, attempt.role, attempt.outputFile, attempt.contentVerdict) === attempt.artifactDigest;
+    return (
+      validateRecordedArtifact(workspace, attempt.role, attempt.outputFile, attempt.contentVerdict) ===
+      attempt.artifactDigest
+    );
   } catch (error) {
     if (isExpectedWorkflowError(error)) return false;
     throw error;
   }
 }
 
-export function currentArtifactIds(workspace: string, attempts: Readonly<Record<string, WorkerAttempt>>): ReadonlySet<string> {
-  return new Set(Object.entries(attempts).filter(([, a]) => artifactCurrent(workspace, a)).map(([id]) => id));
+export function currentArtifactIds(
+  workspace: string,
+  attempts: Readonly<Record<string, WorkerAttempt>>
+): ReadonlySet<string> {
+  return new Set(
+    Object.entries(attempts)
+      .filter(([, a]) => artifactCurrent(workspace, a))
+      .map(([id]) => id)
+  );
 }
 
 export function verifyReusedArtifacts(workspace: string, record: PersistedRun): void {
-  const reused = Object.values(record.pipelinePlan ?? {}).flatMap(b => b.reusedNodeIds ?? []);
+  const reused = Object.values(record.pipelinePlan ?? {}).flatMap((b) => b.reusedNodeIds ?? []);
   if (!reused.length) return;
-  const latest = new Map<string, WorkerAttempt>(Object.values(record.attempts).map(a => [a.nodeId, a] as const));
+  const latest = new Map<string, WorkerAttempt>(Object.values(record.attempts).map((a) => [a.nodeId, a] as const));
   for (const id of reused) {
     if (!artifactCurrent(workspace, latest.get(id))) deny(`Reused artifact for ${id} changed; rewind before REVIEW.`);
   }
 }
 
-export function validateUnitScope(cell: RunCell, record: PersistedRun, role: WorkerRole, scope: WriteScope): WriteScope {
+export function validateUnitScope(
+  cell: RunCell,
+  record: PersistedRun,
+  role: WorkerRole,
+  scope: WriteScope
+): WriteScope {
   if (!record.handoff || !record.ownedSlot) deny("Missing validated implementation handoff.");
   const { plan, digest } = inspectHandoff(cell, record.ownedSlot, record.handoff.fileName);
   if (record.handoff.digest !== digest) deny("The accepted handoff changed during execution.");
@@ -274,9 +324,13 @@ export function validateUnitScope(cell: RunCell, record: PersistedRun, role: Wor
   return authorized.value;
 }
 
-function resumeAttempts(record: PersistedRun | undefined, workers: [string, WorkerAttempt][], phase: string | undefined) {
-  const band = BAND_ORDER.find(b => !record?.pipelinePlan?.[b]?.completed);
-  const nodes = new Set(band ? record?.pipelinePlan?.[band]?.nodes.map(n => n.nodeId) : []);
+function resumeAttempts(
+  record: PersistedRun | undefined,
+  workers: [string, WorkerAttempt][],
+  phase: string | undefined
+) {
+  const band = BAND_ORDER.find((b) => !record?.pipelinePlan?.[b]?.completed);
+  const nodes = new Set(band ? record?.pipelinePlan?.[band]?.nodes.map((n) => n.nodeId) : []);
   const latest = new Map<string, string>();
   const recent = new Set<string>();
   for (const [id, attempt] of workers) {
@@ -289,64 +343,90 @@ function resumeAttempts(record: PersistedRun | undefined, workers: [string, Work
   return workers.filter(([id, attempt]) => inFlight(attempt) || recent.has(id));
 }
 
-export function buildRunView(cell: RunCell, worktreeStage: WorktreeStage, includeAttempts = true): Record<string, unknown> {
+export function buildRunView(
+  cell: RunCell,
+  worktreeStage: WorktreeStage,
+  includeAttempts = true
+): Record<string, unknown> {
   const record = cell.record;
   const state = record?.state ?? IDLE;
   const workers = record ? Object.entries(record.attempts) : [];
   const currentPhase = record ? phaseKey(record) : undefined;
   const outstanding = workers.filter(([, a]) => inFlight(a)).length;
-  const cleanupEligible = outstanding === 0 && (state.tag === "Migration" ? state.commitStatus === "Committed"
-    : state.tag === "Impl" && state.unitOutcome.tag !== "Active" && state.continuation === "Final");
+  const cleanupEligible =
+    outstanding === 0 &&
+    (state.tag === "Migration"
+      ? state.commitStatus === "Committed"
+      : state.tag === "Impl" && state.unitOutcome.tag !== "Active" && state.continuation === "Final");
   const failureSummary = summarizeFailures(state, record?.attempts ?? {}, currentPhase);
   return {
     stateTag: state.tag,
     worktreeStage,
     runId: state.tag === "Idle" ? null : record?.runId,
     outstanding,
-    ...(state.tag !== "Idle" ? { phaseKey: currentPhase, cleanupEligible, coordinatorRoute: record?.coordinatorRoute } : {}),
+    ...(state.tag !== "Idle"
+      ? { phaseKey: currentPhase, cleanupEligible, coordinatorRoute: record?.coordinatorRoute }
+      : {}),
     ...(state.tag !== "Idle" ? { slotDir: state.slotDir } : {}),
     ...(state.tag === "Pipeline" ? { wave: state.wave, bands: record?.pipelinePlan ?? {} } : {}),
     ...(state.tag === "WaitingSignOff" && state.afterWave !== undefined ? { afterWave: state.afterWave } : {}),
-    ...(state.tag === "Impl" ? {
-      unitId: state.activeUnit,
-      fileName: record?.handoff?.fileName,
-      unitOutcome: state.unitOutcome.tag,
-      continuation: state.continuation,
-      committed: state.unitOutcome.tag === "Committed",
-      skipped: state.unitOutcome.tag === "Skipped" ? true : undefined,
-      hasNextUnit: state.continuation === "NextUnit",
-      hasNextImplFile: state.continuation === "NextImplFile",
-      requiredGates: state.requiredGates,
-    } : {}),
-    ...(state.tag === "Impl" || state.tag === "Migration" ? {
-      epoch: state.gateEpoch,
-      passedGates: state.passedGates,
-      ...(state.tag === "Migration" ? { unitId: MIGRATION_UNIT_ID, commitStatus: state.commitStatus, committed: state.commitStatus === "Committed" } : {}),
-    } : {}),
+    ...(state.tag === "Impl"
+      ? {
+          unitId: state.activeUnit,
+          fileName: record?.handoff?.fileName,
+          unitOutcome: state.unitOutcome.tag,
+          continuation: state.continuation,
+          committed: state.unitOutcome.tag === "Committed",
+          skipped: state.unitOutcome.tag === "Skipped" ? true : undefined,
+          hasNextUnit: state.continuation === "NextUnit",
+          hasNextImplFile: state.continuation === "NextImplFile",
+          requiredGates: state.requiredGates,
+        }
+      : {}),
+    ...(state.tag === "Impl" || state.tag === "Migration"
+      ? {
+          epoch: state.gateEpoch,
+          passedGates: state.passedGates,
+          ...(state.tag === "Migration"
+            ? {
+                unitId: MIGRATION_UNIT_ID,
+                commitStatus: state.commitStatus,
+                committed: state.commitStatus === "Committed",
+              }
+            : {}),
+        }
+      : {}),
     ...(state.tag === "Halted" ? { reason: state.reason } : {}),
-    ...(failureSummary.consecutiveFailureCount > 0 || failureSummary.failurePayloads.length > 0 ? { failureSummary } : {}),
-    ...(includeAttempts ? {
-      attempts: resumeAttempts(record, workers, currentPhase)
-        .map(([attemptId, a]) => ({
-          attemptId,
-          name: a.name,
-          nodeId: a.nodeId,
-          role: a.role,
-          status: a.status,
-          outcome: a.status === "settled" || a.status === "cancelled" ? a.outcome : undefined,
-          verdict: a.status === "settled" ? a.verdict : undefined,
-          contentVerdict: a.status === "settled" ? a.contentVerdict : undefined,
-          structuredStatus: a.status === "settled" ? a.structuredStatus : undefined,
-          result: a.status === "settled" ? a.result : undefined,
-          binding: a.binding,
-          codeRevision: a.codeRevision,
-          invalidated: a.invalidated,
-        })),
-    } : {}),
+    ...(failureSummary.consecutiveFailureCount > 0 || failureSummary.failurePayloads.length > 0
+      ? { failureSummary }
+      : {}),
+    ...(includeAttempts
+      ? {
+          attempts: resumeAttempts(record, workers, currentPhase).map(([attemptId, a]) => ({
+            attemptId,
+            name: a.name,
+            nodeId: a.nodeId,
+            role: a.role,
+            status: a.status,
+            outcome: a.status === "settled" || a.status === "cancelled" ? a.outcome : undefined,
+            verdict: a.status === "settled" ? a.verdict : undefined,
+            contentVerdict: a.status === "settled" ? a.contentVerdict : undefined,
+            structuredStatus: a.status === "settled" ? a.structuredStatus : undefined,
+            result: a.status === "settled" ? a.result : undefined,
+            binding: a.binding,
+            codeRevision: a.codeRevision,
+            invalidated: a.invalidated,
+          })),
+        }
+      : {}),
   };
 }
 
-export function buildUiSnapshot(cell: RunCell, worktreeStage: WorktreeStage, sequence: number): Record<string, unknown> {
+export function buildUiSnapshot(
+  cell: RunCell,
+  worktreeStage: WorktreeStage,
+  sequence: number
+): Record<string, unknown> {
   const record = cell.record;
   const state = record?.state ?? IDLE;
   const currentPhase = record ? phaseKey(record) : undefined;
@@ -354,13 +434,15 @@ export function buildUiSnapshot(cell: RunCell, worktreeStage: WorktreeStage, seq
   const bands = BAND_ORDER.flatMap((band) => {
     const entry = record?.pipelinePlan?.[band];
     if (!entry) return [];
-    return [{
-      band,
-      wave: BAND_WAVE[band],
-      completed: entry.completed,
-      nodeIds: entry.nodes.map((n) => n.nodeId),
-      ...(entry.skipReason !== undefined ? { skipReason: entry.skipReason } : {}),
-    }];
+    return [
+      {
+        band,
+        wave: BAND_WAVE[band],
+        completed: entry.completed,
+        nodeIds: entry.nodes.map((n) => n.nodeId),
+        ...(entry.skipReason !== undefined ? { skipReason: entry.skipReason } : {}),
+      },
+    ];
   });
   const scopesMap = scopeState(state) ? state.workerScopes : {};
   const attempts = Object.entries(record?.attempts ?? {}).map(([attemptId, a]) => {
@@ -388,11 +470,7 @@ export function buildUiSnapshot(cell: RunCell, worktreeStage: WorktreeStage, seq
     .filter(([, a]) => inFlight(a))
     .map(([attemptId, a]) => {
       const ws = scopesMap[a.name]?.writeScope;
-      const scopeText = ws
-        ? ws.tag === "ReadOnly"
-          ? "read-only"
-          : ws.prefixes.join(", ")
-        : a.nodeId;
+      const scopeText = ws ? (ws.tag === "ReadOnly" ? "read-only" : ws.prefixes.join(", ")) : a.nodeId;
       return {
         sessionId: a.sessionId ?? attemptId,
         role: a.role,
@@ -412,7 +490,9 @@ export function buildUiSnapshot(cell: RunCell, worktreeStage: WorktreeStage, seq
     worktreeStage,
     ...(verificationTier !== undefined ? { verificationTier } : {}),
     ...(state.tag !== "Idle" ? { slotDir: state.slotDir } : {}),
-    ...(state.tag === "Pipeline" ? { wave: state.wave, ...(state.lastRewind ? { lastRewind: state.lastRewind } : {}) } : {}),
+    ...(state.tag === "Pipeline"
+      ? { wave: state.wave, ...(state.lastRewind ? { lastRewind: state.lastRewind } : {}) }
+      : {}),
     ...(state.tag === "WaitingSignOff" && state.afterWave !== undefined ? { afterWave: state.afterWave } : {}),
     ...(state.tag === "Impl"
       ? {

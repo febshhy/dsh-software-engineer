@@ -33,7 +33,7 @@ export const BAND_ORDER = [
   "IMPL_PROMPT",
 ] as const;
 
-export type BandName = typeof BAND_ORDER[number];
+export type BandName = (typeof BAND_ORDER)[number];
 
 export interface BandNode {
   nodeId: string;
@@ -42,9 +42,7 @@ export interface BandNode {
 }
 
 export type BandStatus =
-  | { readonly tag: "Declared" }
-  | { readonly tag: "Completed" }
-  | { readonly tag: "Skipped"; readonly reason: string };
+  { readonly tag: "Declared" } | { readonly tag: "Completed" } | { readonly tag: "Skipped"; readonly reason: string };
 
 export interface PipelineBand {
   nodes: BandNode[];
@@ -98,10 +96,15 @@ export function isPipelinePlan(value: unknown): value is PipelinePlan {
     if (band.skipReason !== undefined && typeof band.skipReason !== "string") return false;
     if (!Array.isArray(band.nodes) || band.nodes.length > 128) return false;
     if (band.reusedNodeIds !== undefined) {
-      const ids = new Set(band.nodes.map(n => isRecord(n) ? n.nodeId : undefined));
-      if (![0, 2].includes(BAND_WAVE[name as BandName]) || !Array.isArray(band.reusedNodeIds) ||
-          band.reusedNodeIds.length > ids.size || new Set(band.reusedNodeIds).size !== band.reusedNodeIds.length ||
-          !band.reusedNodeIds.every(id => isNodeId(id) && ids.has(id))) return false;
+      const ids = new Set(band.nodes.map((n) => (isRecord(n) ? n.nodeId : undefined)));
+      if (
+        ![0, 2].includes(BAND_WAVE[name as BandName]) ||
+        !Array.isArray(band.reusedNodeIds) ||
+        band.reusedNodeIds.length > ids.size ||
+        new Set(band.reusedNodeIds).size !== band.reusedNodeIds.length ||
+        !band.reusedNodeIds.every((id) => isNodeId(id) && ids.has(id))
+      )
+        return false;
     }
     const expectedRole = bandRole(name as BandName);
     return band.nodes.every(
@@ -161,10 +164,7 @@ export function configureBandResult(
       return err(bandContractError("Duplicate declared node ID."));
     }
     ids.add(node.nodeId);
-    if (
-      new Set(node.dependsOn).size !== node.dependsOn.length ||
-      node.dependsOn.some((id) => !existing.has(id))
-    ) {
+    if (new Set(node.dependsOn).size !== node.dependsOn.length || node.dependsOn.some((id) => !existing.has(id))) {
       return err(bandContractError("Dependencies must name prior declared nodes."));
     }
   }
@@ -187,10 +187,7 @@ export function configureBandResult(
   return ok({ ...plan, [band]: candidate } as PipelinePlan);
 }
 
-export function checkWaveComplete(
-  plan: PipelinePlan | undefined,
-  wave: number
-): Result<void, BandContractError> {
+export function checkWaveComplete(plan: PipelinePlan | undefined, wave: number): Result<void, BandContractError> {
   if (BAND_ORDER.some((b) => BAND_WAVE[b] === wave && !plan?.[b]?.completed)) {
     return err(bandContractError("Complete every declared required band before leaving this wave."));
   }
@@ -209,8 +206,14 @@ export interface AttemptEvidence {
 }
 
 function successful(attempt: AttemptEvidence | undefined, node: BandNode): attempt is AttemptEvidence {
-  return !!attempt && attempt.role === node.role && attempt.status === "settled" && !attempt.invalidated &&
-    (attempt.result === "done" || attempt.result === "evolved") && attempt.verdict === "PASS";
+  return (
+    !!attempt &&
+    attempt.role === node.role &&
+    attempt.status === "settled" &&
+    !attempt.invalidated &&
+    (attempt.result === "done" || attempt.result === "evolved") &&
+    attempt.verdict === "PASS"
+  );
 }
 
 function phaseMatches(attempt: AttemptEvidence, band: PipelineBand, phase: string): boolean {
@@ -223,16 +226,24 @@ function phaseMatches(attempt: AttemptEvidence, band: PipelineBand, phase: strin
 
 // Mandatory shared inputs supplement declared edges. Missing edges are not evidence of independence.
 function explicitInputs(plan: PipelinePlan, band: BandName, node: BandNode): boolean {
-  const usesAll = (source: BandName) => plan[source]?.nodes.every(n => node.dependsOn.includes(n.nodeId)) === true;
+  const usesAll = (source: BandName) => plan[source]?.nodes.every((n) => node.dependsOn.includes(n.nodeId)) === true;
   switch (band) {
-    case "Ci": return !node.dependsOn.length;
-    case "RCi": return node.dependsOn.length === 1 && !!plan.Ci?.nodes.some(n => node.dependsOn.includes(n.nodeId));
-    case "REFS": return usesAll("RCi");
-    case "RSi": return usesAll("REFS") && !!plan.RCi?.nodes.some(n => node.dependsOn.includes(n.nodeId));
-    case "FVi": return usesAll("DESIGN_CORE");
-    case "APP_DESIGN": return usesAll("DESIGN_CORE") && usesAll("FVi");
-    case "Si": return usesAll("APP_DESIGN");
-    default: return false; // Harnesses publish multiple files; one OUTPUT_FILE cannot attest the set.
+    case "Ci":
+      return !node.dependsOn.length;
+    case "RCi":
+      return node.dependsOn.length === 1 && !!plan.Ci?.nodes.some((n) => node.dependsOn.includes(n.nodeId));
+    case "REFS":
+      return usesAll("RCi");
+    case "RSi":
+      return usesAll("REFS") && !!plan.RCi?.nodes.some((n) => node.dependsOn.includes(n.nodeId));
+    case "FVi":
+      return usesAll("DESIGN_CORE");
+    case "APP_DESIGN":
+      return usesAll("DESIGN_CORE") && usesAll("FVi");
+    case "Si":
+      return usesAll("APP_DESIGN");
+    default:
+      return false; // Harnesses publish multiple files; one OUTPUT_FILE cannot attest the set.
   }
 }
 
@@ -250,9 +261,9 @@ export function rewindPipelineDecision(
     if (declared && BAND_WAVE[band] < wave) next[band] = declared;
   }
   if (!affectedNodeIds) return ok(next);
-  const target = BAND_ORDER.filter(b => BAND_WAVE[b] === wave);
-  const nodes = new Set(target.flatMap(b => plan[b]?.nodes.map(n => n.nodeId) ?? []));
-  if (!affectedNodeIds.length || affectedNodeIds.some(id => !nodes.has(id))) {
+  const target = BAND_ORDER.filter((b) => BAND_WAVE[b] === wave);
+  const nodes = new Set(target.flatMap((b) => plan[b]?.nodes.map((n) => n.nodeId) ?? []));
+  if (!affectedNodeIds.length || affectedNodeIds.some((id) => !nodes.has(id))) {
     return err(bandContractError("Selective rewind requires existing node IDs in the target wave."));
   }
   const dirty = new Set(affectedNodeIds);
@@ -261,7 +272,8 @@ export function rewindPipelineDecision(
   if (wave === 2) {
     const design = plan.DESIGN_CORE?.nodes[0];
     const source = design && latest.get(design.nodeId);
-    if (!design || !source || !successful(source.a, design) || !currentArtifactAttemptIds.has(source.id)) return ok(next);
+    if (!design || !source || !successful(source.a, design) || !currentArtifactAttemptIds.has(source.id))
+      return ok(next);
   }
   let pending = false;
   for (const band of target) {
@@ -271,10 +283,18 @@ export function rewindPipelineDecision(
     const reusedNodeIds: string[] = [];
     for (const node of declared.nodes) {
       const evidence = latest.get(node.nodeId);
-      if (dirty.has(node.nodeId) || node.dependsOn.some(id => dirty.has(id)) || !explicitInputs(plan, band, node) ||
-          !evidence || !phaseMatches(evidence.a, declared, phase) || !successful(evidence.a, node) ||
-          evidence.a.result !== "done" || (band === "RCi" && evidence.a.contentVerdict !== "PASS") ||
-          (band === "FVi" && evidence.a.contentVerdict !== "PROVED") || !currentArtifactAttemptIds.has(evidence.id)) {
+      if (
+        dirty.has(node.nodeId) ||
+        node.dependsOn.some((id) => dirty.has(id)) ||
+        !explicitInputs(plan, band, node) ||
+        !evidence ||
+        !phaseMatches(evidence.a, declared, phase) ||
+        !successful(evidence.a, node) ||
+        evidence.a.result !== "done" ||
+        (band === "RCi" && evidence.a.contentVerdict !== "PASS") ||
+        (band === "FVi" && evidence.a.contentVerdict !== "PROVED") ||
+        !currentArtifactAttemptIds.has(evidence.id)
+      ) {
         dirty.add(node.nodeId);
       } else {
         reusedNodeIds.push(node.nodeId);
@@ -288,7 +308,10 @@ export function rewindPipelineDecision(
 }
 
 function contentError(band: BandName, latest: AttemptEvidence): string | undefined {
-  if ((band === "FVi" || band === "AFVi") && !["PROVED", "UNVERIFIED", "COUNTEREXAMPLE"].includes(latest.contentVerdict ?? "")) {
+  if (
+    (band === "FVi" || band === "AFVi") &&
+    !["PROVED", "UNVERIFIED", "COUNTEREXAMPLE"].includes(latest.contentVerdict ?? "")
+  ) {
     return "Formal nodes require an explicit verification verdict.";
   }
   if (band === "Pi" && latest.contentVerdict !== "PASS" && latest.contentVerdict !== "FAIL") {
@@ -300,7 +323,12 @@ function contentError(band: BandName, latest: AttemptEvidence): string | undefin
   return undefined;
 }
 
-export function dispatchBlocked(band: BandName, node: BandNode, latest: AttemptEvidence | undefined, phase: string): boolean {
+export function dispatchBlocked(
+  band: BandName,
+  node: BandNode,
+  latest: AttemptEvidence | undefined,
+  phase: string
+): boolean {
   if (!latest || latest.phaseKey !== phase || latest.invalidated || latest.status !== "settled") return false;
   return !latest.result || (successful(latest, node) && !contentError(band, latest));
 }
@@ -321,7 +349,7 @@ export function completeBandDecision(
   if (preceding && !plan[preceding]?.completed) {
     return err(bandContractError("Complete the preceding band first."));
   }
-  const latestByNode = new Map(Object.values(attempts).map(a => [a.nodeId, a] as const));
+  const latestByNode = new Map(Object.values(attempts).map((a) => [a.nodeId, a] as const));
   if (band === "REVIEW") {
     for (const source of ["FVi", "AFVi"] as const) {
       const proofs = plan[source];
@@ -330,7 +358,9 @@ export function completeBandDecision(
       for (const node of proofs.nodes) {
         const latest = latestByNode.get(node.nodeId);
         if (!successful(latest, node) || !phaseMatches(latest, proofs, phase) || latest.contentVerdict !== "PROVED") {
-          return err(bandContractError("Unresolved or unverified formal evidence blocks REVIEW; rewind and resolve it first."));
+          return err(
+            bandContractError("Unresolved or unverified formal evidence blocks REVIEW; rewind and resolve it first.")
+          );
         }
       }
     }
@@ -353,13 +383,20 @@ export function retryRejectedResearchDecision(
   currentPhaseKey: string,
   nodeId: string,
   rejectionAttemptId: string
-): Result<{ readonly invalidatedAttemptIds: readonly string[]; readonly pipelinePlan: PipelinePlan }, BandContractError> {
+): Result<
+  { readonly invalidatedAttemptIds: readonly string[]; readonly pipelinePlan: PipelinePlan },
+  BandContractError
+> {
   if (wave !== 0 || plan?.REFS) {
     return err(bandContractError("Research rejection retry is available only before REFS is declared."));
   }
   const rejection = Object.hasOwn(attempts, rejectionAttemptId) ? attempts[rejectionAttemptId] : undefined;
-  const rc = plan?.RCi?.nodes.find((n) => n.nodeId === rejection?.nodeId && n.dependsOn.length === 1 && n.dependsOn[0] === nodeId);
-  const latest = Object.entries(attempts).reverse().find(([, a]) => a.nodeId === rc?.nodeId && a.phaseKey === currentPhaseKey);
+  const rc = plan?.RCi?.nodes.find(
+    (n) => n.nodeId === rejection?.nodeId && n.dependsOn.length === 1 && n.dependsOn[0] === nodeId
+  );
+  const latest = Object.entries(attempts)
+    .reverse()
+    .find(([, a]) => a.nodeId === rc?.nodeId && a.phaseKey === currentPhaseKey);
   if (
     !plan?.Ci ||
     !plan.RCi ||
@@ -382,14 +419,20 @@ export function retryRejectedResearchDecision(
     invalidatedAttemptIds,
     pipelinePlan: {
       ...plan,
-      Ci: { ...plan.Ci, completed: false, reusedNodeIds: (plan.Ci.reusedNodeIds ?? []).filter(id => id !== nodeId) },
-      RCi: { ...plan.RCi, completed: false, reusedNodeIds: (plan.RCi.reusedNodeIds ?? []).filter(id => id !== rc.nodeId) },
+      Ci: { ...plan.Ci, completed: false, reusedNodeIds: (plan.Ci.reusedNodeIds ?? []).filter((id) => id !== nodeId) },
+      RCi: {
+        ...plan.RCi,
+        completed: false,
+        reusedNodeIds: (plan.RCi.reusedNodeIds ?? []).filter((id) => id !== rc.nodeId),
+      },
     },
   });
 }
 
 export function resolveImplUnitStep(params: {
-  readonly previousHandoff: { readonly fileName: string; readonly digest: string; readonly unitIndex: number } | undefined;
+  readonly previousHandoff:
+    | { readonly fileName: string; readonly digest: string; readonly unitIndex: number }
+    | undefined;
   readonly stateTag: string;
   readonly currentContinuation: "NextUnit" | "NextImplFile" | "Final" | undefined;
   readonly fileName: string;
@@ -398,8 +441,21 @@ export function resolveImplUnitStep(params: {
   readonly unitIds: readonly string[];
   readonly requestedUnitId: unknown;
   readonly hasNextFile: boolean;
-}): Result<{ readonly unitIndex: number; readonly continuation: "NextUnit" | "NextImplFile" | "Final" }, BandContractError> {
-  const { previousHandoff, stateTag, currentContinuation, fileName, digest, sequence, unitIds, requestedUnitId, hasNextFile } = params;
+}): Result<
+  { readonly unitIndex: number; readonly continuation: "NextUnit" | "NextImplFile" | "Final" },
+  BandContractError
+> {
+  const {
+    previousHandoff,
+    stateTag,
+    currentContinuation,
+    fileName,
+    digest,
+    sequence,
+    unitIds,
+    requestedUnitId,
+    hasNextFile,
+  } = params;
   const previousSequence = previousHandoff ? Number(previousHandoff.fileName.slice(1, 3)) : 0;
   const sameFile = previousHandoff?.fileName === fileName;
   if (sameFile && previousHandoff.digest !== digest) {
@@ -441,14 +497,7 @@ export const GATE_METRICS: Readonly<Record<GateName, readonly string[]>> = {
     "DEAD_COMMENTS",
     "LINT_SUPPRESSIONS",
   ],
-  GATE_PERF: [
-    "SIZE_BEFORE",
-    "SIZE_AFTER",
-    "SIZE_DELTA",
-    "PEAK_RSS",
-    "COMPILE_TIME",
-    "BENCH_PASS_FAIL",
-  ],
+  GATE_PERF: ["SIZE_BEFORE", "SIZE_AFTER", "SIZE_DELTA", "PEAK_RSS", "COMPILE_TIME", "BENCH_PASS_FAIL"],
   GATE_RUN: [
     "HELP_EXIT_CODE",
     "STARTUP_MS",
@@ -458,27 +507,11 @@ export const GATE_METRICS: Readonly<Record<GateName, readonly string[]>> = {
     "SHUTDOWN_EXIT",
     "UI_SMOKE",
   ],
-  GATE_SEC: [
-    "FUZZ_CRASHES",
-    "AUDIT_VULNS",
-    "UNSAFE_BLOCKS",
-    "STUB_MARKERS",
-    "NEW_DEPS",
-    "SECRET_HITS",
-  ],
-  GATE_DOCS: [
-    "DOCS_DIFF_STAT",
-    "FILE_SIZES",
-    "LEAKAGE_HITS",
-  ],
+  GATE_SEC: ["FUZZ_CRASHES", "AUDIT_VULNS", "UNSAFE_BLOCKS", "STUB_MARKERS", "NEW_DEPS", "SECRET_HITS"],
+  GATE_DOCS: ["DOCS_DIFF_STAT", "FILE_SIZES", "LEAKAGE_HITS"],
 };
 
-const ALLOWED_NON_GATE_VERDICTS: ReadonlySet<string> = new Set([
-  "PASS",
-  "PROVED",
-  "UNVERIFIED",
-  "COUNTEREXAMPLE",
-]);
+const ALLOWED_NON_GATE_VERDICTS: ReadonlySet<string> = new Set(["PASS", "PROVED", "UNVERIFIED", "COUNTEREXAMPLE"]);
 
 const NUMERIC_METRIC_KEYS: readonly string[] = [
   "TEST_PASSED",
@@ -522,16 +555,11 @@ const ZERO_REQUIRED_METRIC_KEYS: readonly string[] = [
   "SHUTDOWN_EXIT",
 ];
 
-const MEASURED_TEXT_KEYS: readonly string[] = [
-  "DOCS_DIFF_STAT",
-  "BAD_ARG_OUTPUT",
-  "BENCH_PASS_FAIL",
-];
+const MEASURED_TEXT_KEYS: readonly string[] = ["DOCS_DIFF_STAT", "BAD_ARG_OUTPUT", "BENCH_PASS_FAIL"];
 
 const MEASURED_LIST_KEYS: readonly string[] = ["LOG_LINES_SAMPLE", "NEW_DEPS"];
 
 const PLACEHOLDER_PATTERN = /placeholder|<[^>]*>|^n\/?a$|not (?:run|measured)|unknown/i;
-
 
 function isMeasuredText(value: unknown): boolean {
   return typeof value === "string" && value.trim().length > 0 && !PLACEHOLDER_PATTERN.test(value);
@@ -545,9 +573,7 @@ export function parseClosingResult(
   const failed: ClosingResult = { verdict: "FAIL" };
   if (stopReason !== "completed") return failed;
   const closing = (lastAssistantMessage ?? [])
-    .flatMap((block) =>
-      block.type === "text" && typeof block.text === "string" ? [block.text] : []
-    )
+    .flatMap((block) => (block.type === "text" && typeof block.text === "string" ? [block.text] : []))
     .join("\n");
   const block = parseResultBlock(closing);
   if (!block) return failed;
@@ -646,11 +672,7 @@ export function parseClosingResult(
     return parsed;
   }
 
-  if (
-    MEASURED_TEXT_KEYS.some(
-      (key) => Object.hasOwn(observe, key) && !isMeasuredText(observe[key])
-    )
-  ) {
+  if (MEASURED_TEXT_KEYS.some((key) => Object.hasOwn(observe, key) && !isMeasuredText(observe[key]))) {
     return parsed;
   }
 
@@ -679,14 +701,12 @@ export function parseClosingResult(
     Object.hasOwn(observe, "FILE_SIZES") &&
     (!isRecord(observe.FILE_SIZES) ||
       Object.keys(observe.FILE_SIZES).length === 0 ||
-      Object.values(observe.FILE_SIZES).some(
-        (size) => typeof size !== "number" || !Number.isFinite(size) || size < 0
-      ))
+      Object.values(observe.FILE_SIZES).some((size) => typeof size !== "number" || !Number.isFinite(size) || size < 0))
   ) {
     return parsed;
   }
 
-  if (role === "GATE_BEH" && ((observe.TEST_PASSED as number) < 1)) {
+  if (role === "GATE_BEH" && (observe.TEST_PASSED as number) < 1) {
     return parsed;
   }
 

@@ -8,6 +8,7 @@ import {
   ok,
   parseError,
   VALID_ROLES,
+  WorkflowParseError,
   type ParseError,
   type Result,
   type SkillRegistrationLike,
@@ -27,7 +28,8 @@ export interface CanonicalPrompt {
 }
 
 const ROUTE_MARKER = "<!-- ROLE_ROUTE_ROWS -->";
-const MARKER_PATTERN = /^<!-- PROMPT:(IDLE|COORDINATOR|COMMON|POLICY:(?:CODE|TEST|GATE|WARM)|ROLE:([^:]+)):(BEGIN|END) -->$/;
+const MARKER_PATTERN =
+  /^<!-- PROMPT:(IDLE|COORDINATOR|COMMON|POLICY:(?:CODE|TEST|GATE|WARM)|ROLE:([^:]+)):(BEGIN|END) -->$/;
 const WORKER_POLICIES: Readonly<Record<string, readonly WorkerRole[]>> = {
   COMMON: ALL_WORKER_ROLES,
   "POLICY:CODE": ["W2.HARNESS", "Ui.code", "Ui.repair.code", "Ui.repair.sec", "GATE_BEH"],
@@ -56,7 +58,8 @@ function splitSections(source: string): PromptSections {
   return {
     preamble: source.slice(0, headings[0]?.start).trimEnd(),
     sections: headings.map(({ heading, start }, i) => ({
-      heading, body: source.slice(start, headings[i + 1]?.start).trimEnd(),
+      heading,
+      body: source.slice(start, headings[i + 1]?.start).trimEnd(),
     })),
   };
 }
@@ -67,23 +70,43 @@ function renderIdle({ preamble, sections }: PromptSections, stage: WorktreeStage
 }
 
 // Keep the wire contract, not the worker's procedure or worked examples.
+type ContractSection = "inputs" | "task" | "outputs";
+
+const CONTRACT_SECTION_HANDLERS: Readonly<
+  Record<
+    ContractSection,
+    (acc: { inputs: string[]; outputs: string[] }, line: string, field: { key: string; value: string }) => void
+  >
+> = {
+  inputs: (acc, line, field) => {
+    if (field.key !== "ROLE" && !/^\s/.test(line)) acc.inputs.push(line);
+  },
+  task: () => {},
+  outputs: (acc, _line, field) => {
+    if (field.key !== "TASK_INPUTS") acc.outputs.push(field.key);
+  },
+};
+
 function dispatchContract(role: string, lines: readonly string[]): string {
-  const inputs: string[] = [];
-  const outputs: string[] = [];
+  const acc = { inputs: [] as string[], outputs: [] as string[] };
   let observe: string | undefined;
-  let section: "inputs" | "task" | "outputs" = "inputs";
+  let section: ContractSection = "inputs";
   for (const line of lines) {
     if (line.startsWith("EMIT OBSERVE:")) observe ??= line;
-    if (/^TASK\b/.test(line)) section = "task";
-    else if (/^RETURN\b/.test(line)) section = "outputs";
-    else if (section !== "task") {
-      const field = readContractField(line);
-      if (!field) continue;
-      if (section === "inputs" && field.key !== "ROLE" && !/^\s/.test(line)) inputs.push(line);
-      if (section === "outputs" && field.key !== "TASK_INPUTS") outputs.push(field.key);
+    if (/^TASK\b/.test(line)) {
+      section = "task";
+      continue;
     }
+    if (/^RETURN\b/.test(line)) {
+      section = "outputs";
+      continue;
+    }
+    const field = readContractField(line);
+    if (field) CONTRACT_SECTION_HANDLERS[section](acc, line, field);
   }
-  return ["```text", `Dispatch: ${role}`, ...inputs, `Result fields: ${outputs.join(", ")}`, observe, "```"].filter(Boolean).join("\n");
+  return ["```text", `Dispatch: ${role}`, ...acc.inputs, `Result fields: ${acc.outputs.join(", ")}`, observe, "```"]
+    .filter(Boolean)
+    .join("\n");
 }
 
 function renderStageCoordinator({ preamble, sections }: PromptSections, stage: "trigger" | "impl"): string {
@@ -120,10 +143,7 @@ function renderStageCoordinator({ preamble, sections }: PromptSections, stage: "
   return `${[preamble, banner, ...kept].filter(Boolean).join("\n\n")}\n`;
 }
 
-export function parseCanonicalPrompt(
-  text: string,
-  routeTable: string
-): Result<CanonicalPrompt, ParseError> {
+export function parseCanonicalPrompt(text: string, routeTable: string): Result<CanonicalPrompt, ParseError> {
   const sections = new Map<string, string[]>();
   const stack: string[] = [];
   const coordinatorLines: string[] = [];
@@ -174,7 +194,12 @@ export function parseCanonicalPrompt(
     return err(parseError(`Unclosed canonical prompt section: ${stack.at(-1)}`, "INVALID_PROMPT"));
   }
 
-  const required = ["IDLE", "COORDINATOR", ...Object.keys(WORKER_POLICIES), ...ALL_WORKER_ROLES.map((role) => `ROLE:${role}`)];
+  const required = [
+    "IDLE",
+    "COORDINATOR",
+    ...Object.keys(WORKER_POLICIES),
+    ...ALL_WORKER_ROLES.map((role) => `ROLE:${role}`),
+  ];
   for (const section of required) {
     if (!sections.get(section)?.join("\n").trim()) {
       return err(parseError(`Missing or empty canonical prompt section: ${section}`, "INVALID_PROMPT"));
@@ -205,7 +230,7 @@ export function parseCanonicalPrompt(
       return err(parseError(`Invalid canonical role header: ${role}`, "INVALID_PROMPT"));
     }
     const instructions = template.replace(/^ROLE\s*:\s*.+$/gm, `Assigned role: ${role}`);
-    const prefix = policies.filter(policy => policy.roles.includes(role)).map(policy => policy.text);
+    const prefix = policies.filter((policy) => policy.roles.includes(role)).map((policy) => policy.text);
     workers[role] = [...prefix, instructions].join("\n\n") + "\n";
   }
 
@@ -213,8 +238,10 @@ export function parseCanonicalPrompt(
   const coordinatorSections = splitSections(fullCoordinator);
   const idleSource = splitSections(sections.get("IDLE")!.join("\n"));
   const idle = {
-    context: renderIdle(idleSource, "context"), trigger: renderIdle(idleSource, "trigger"),
-    impl: renderIdle(idleSource, "impl"), all: renderIdle(idleSource, "all"),
+    context: renderIdle(idleSource, "context"),
+    trigger: renderIdle(idleSource, "trigger"),
+    impl: renderIdle(idleSource, "impl"),
+    all: renderIdle(idleSource, "all"),
   };
   const stagePrompts = {
     all: fullCoordinator,
@@ -223,23 +250,27 @@ export function parseCanonicalPrompt(
     impl: renderStageCoordinator(coordinatorSections, "impl"),
   };
   function coordinatorForStage(stage: WorktreeStage, preserveDesignCache = false): string {
-    if (!Object.hasOwn(stagePrompts, stage)) throw new Error(`Unknown worktree stage: ${stage}`);
-    return stagePrompts[stage].replace("<!-- CLEANUP_TARGET -->", preserveDesignCache
-      ? "preserveDesignCache=true: remove ONLY '.wave/<active-slot>/scratchs'; never delete the slot or retained documents."
-      : "preserveDesignCache=false: remove only '.wave/<active-slot>'.");
+    if (!Object.hasOwn(stagePrompts, stage))
+      throw new WorkflowParseError(parseError(`Unknown worktree stage: ${stage}`));
+    return stagePrompts[stage].replace(
+      "<!-- CLEANUP_TARGET -->",
+      preserveDesignCache
+        ? "preserveDesignCache=true: remove ONLY '.wave/<active-slot>/scratchs'; never delete the slot or retained documents."
+        : "preserveDesignCache=false: remove only '.wave/<active-slot>'."
+    );
   }
 
   return ok(
     Object.freeze({
       coordinator: coordinatorForStage("all"),
       idleForStage(stage: WorktreeStage): string {
-        if (!Object.hasOwn(idle, stage)) throw new Error(`Unknown worktree stage: ${stage}`);
+        if (!Object.hasOwn(idle, stage)) throw new WorkflowParseError(parseError(`Unknown worktree stage: ${stage}`));
         return idle[stage];
       },
       coordinatorForStage,
       workerForRole(role: WorkerRole): string {
         if (!Object.hasOwn(workers, role)) {
-          throw new Error(`Unknown worker role: ${role}`);
+          throw new WorkflowParseError(parseError(`Unknown worker role: ${role}`));
         }
         return workers[role];
       },
@@ -250,7 +281,7 @@ export function parseCanonicalPrompt(
 export function loadCanonicalPrompt(text: string, routeTable: string): CanonicalPrompt {
   const result = parseCanonicalPrompt(text, routeTable);
   if (!result.ok) {
-    throw new Error(result.error.message);
+    throw new WorkflowParseError(result.error);
   }
   return result.value;
 }
@@ -309,7 +340,10 @@ export function parseSkillDocument(raw: string): Result<ParsedSkillDocument, Par
     }
   }
 
-  const description = descriptionLines.filter((l) => l.length > 0).join(" ").trim();
+  const description = descriptionLines
+    .filter((l) => l.length > 0)
+    .join(" ")
+    .trim();
   if (!name || !description) {
     return err(parseError("Skill frontmatter requires non-empty 'name' and 'description'.", "INVALID_SKILL"));
   }
@@ -322,10 +356,7 @@ export function parseSkillFrontmatter(raw: string): ParsedSkillDocument | null {
   return result.ok ? result.value : null;
 }
 
-export function loadBundledSkills(
-  skillsDir: string,
-  providerName: string
-): readonly SkillRegistrationLike[] {
+export function loadBundledSkills(skillsDir: string, providerName: string): readonly SkillRegistrationLike[] {
   if (!fs.existsSync(skillsDir)) return [];
 
   const entries = fs

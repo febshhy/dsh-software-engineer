@@ -26,9 +26,7 @@ export function cleanupTarget(slot: string, preserveDesignCache = false): string
 }
 
 export function parseWorktreeStage(raw: unknown): WorktreeStage {
-  return typeof raw === "string" && VALID_WORKTREE_STAGES.has(raw)
-    ? (raw as WorktreeStage)
-    : DEFAULT_WORKTREE_STAGE;
+  return typeof raw === "string" && VALID_WORKTREE_STAGES.has(raw) ? (raw as WorktreeStage) : DEFAULT_WORKTREE_STAGE;
 }
 
 export function parseGuardConfig(raw: unknown): GuardConfig {
@@ -74,21 +72,50 @@ export function parseGuardConfig(raw: unknown): GuardConfig {
 // ── Pure Worktree Stage Policy ──────────────────────────────────────────────
 
 const CONTEXT_STAGE_DENIED_TAGS = new Set<string>([
-  "StartPipeline", "StartImplUnit", "StartMigration", "ConfigureBand", "CompleteBand",
-  "AdvanceWave", "RewindPipeline", "RecordPipelineFail", "RetryRejectedResearch", "EnterWaitingSignOff",
-  "RegisterWorkerScope", "RegisterGateAttempt", "PrepareWorker", "PrepareRepair", "CancelWorker",
-  "RecordWorkerResult", "RecordGatePass", "RecordGateFail", "SkipCleanUnit", "RecordCommit", "CleanupCompleted",
+  "StartPipeline",
+  "StartImplUnit",
+  "StartMigration",
+  "ConfigureBand",
+  "CompleteBand",
+  "AdvanceWave",
+  "RewindPipeline",
+  "RecordPipelineFail",
+  "RetryRejectedResearch",
+  "EnterWaitingSignOff",
+  "RegisterWorkerScope",
+  "RegisterGateAttempt",
+  "PrepareWorker",
+  "PrepareRepair",
+  "CancelWorker",
+  "RecordWorkerResult",
+  "RecordGatePass",
+  "RecordGateFail",
+  "SkipCleanUnit",
+  "RecordCommit",
+  "CleanupCompleted",
 ]);
 
 const TRIGGER_STAGE_DENIED_TAGS = new Set<string>([
-  "StartImplUnit", "StartMigration", "PrepareRepair",
-  "RegisterGateAttempt", "RecordGatePass", "RecordGateFail",
-  "SkipCleanUnit", "RecordCommit", "CleanupCompleted",
+  "StartImplUnit",
+  "StartMigration",
+  "PrepareRepair",
+  "RegisterGateAttempt",
+  "RecordGatePass",
+  "RecordGateFail",
+  "SkipCleanUnit",
+  "RecordCommit",
+  "CleanupCompleted",
 ]);
 
 const IMPL_STAGE_DENIED_TAGS = new Set<string>([
-  "StartPipeline", "ConfigureBand", "CompleteBand",
-  "AdvanceWave", "RewindPipeline", "RecordPipelineFail", "RetryRejectedResearch", "EnterWaitingSignOff",
+  "StartPipeline",
+  "ConfigureBand",
+  "CompleteBand",
+  "AdvanceWave",
+  "RewindPipeline",
+  "RecordPipelineFail",
+  "RetryRejectedResearch",
+  "EnterWaitingSignOff",
 ]);
 
 export function checkWorktreeStage(stage: WorktreeStage | undefined, tag: string): StageDeniedError | null {
@@ -129,14 +156,18 @@ export function authorizeUnitWriteScope(params: {
     role === "Ui.repair.code" &&
     typeof lastErrorSig === "string" &&
     lastErrorSig.startsWith("TRACE_MISMATCH:");
-  const allow = role === "Ui.code" || traceMismatchLock
-    ? codeWritePaths
-    : role === "Ui.tests"
-      ? testWritePaths
-      : role === "Ui.repair.code" || role === "Ui.repair.sec"
-        ? [...codeWritePaths, ...testWritePaths]
-        : [];
-  if (scope.tag === "Prefixes" && scope.prefixes.some(prefix => !allow.some(parent => prefix === parent || prefix.startsWith(`${parent}/`)))) {
+  const allow =
+    role === "Ui.code" || traceMismatchLock
+      ? codeWritePaths
+      : role === "Ui.tests"
+        ? testWritePaths
+        : role === "Ui.repair.code" || role === "Ui.repair.sec"
+          ? [...codeWritePaths, ...testWritePaths]
+          : [];
+  if (
+    scope.tag === "Prefixes" &&
+    scope.prefixes.some((prefix) => !allow.some((parent) => prefix === parent || prefix.startsWith(`${parent}/`)))
+  ) {
     return err(
       traceMismatchLock
         ? "TRACE_MISMATCH repair is locked to code.writePaths; trace/test files cannot be edited by Ui.repair.code (rewind to wave 2 if the design trace is wrong)."

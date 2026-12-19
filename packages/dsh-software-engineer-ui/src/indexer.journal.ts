@@ -1,0 +1,282 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { isGateName, parseSnapshot, type WorkflowUiSnapshot } from "./core.js";
+import { parseGateObserveMetrics, type UiTimelineEvent } from "./extract.js";
+
+const MAX_JOURNAL_FRAME_BYTES = 1024 * 1024;
+const MIGRATION_UNIT_ID = "MIGRATION";
+const MIGRATION_GATES = ["GATE_BEH", "GATE_SEC"] as const;
+const BAND_WAVE_ORDER: readonly (readonly [string, number])[] = [
+  ["Ci", 0],
+  ["RCi", 0],
+  ["REFS", 0],
+  ["RSi", 0],
+  ["DESIGN_CORE", 1],
+  ["FVi", 2],
+  ["APP_DESIGN", 2],
+  ["Si", 2],
+  ["HARNESS", 2],
+  ["AFVi", 3],
+  ["Pi", 3],
+  ["REVIEW", 3],
+  ["ADR_WRITER", 4],
+  ["IMPL_PROMPT", 4],
+];
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+function asStringArray(v: unknown): readonly string[] {
+  return Array.isArray(v) ? v.filter((item): item is string => typeof item === "string") : [];
+}
+
+function isSafeDir(rootReal: string, fullPath: string): boolean {
+  try {
+    const stat = fs.lstatSync(fullPath);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+    const real = fs.realpathSync(fullPath);
+    return real === rootReal || real.startsWith(`${rootReal}${path.sep}`);
+  } catch {
+    return false;
+  }
+}
+
+function statSafeRegularFile(
+  rootReal: string,
+  fullPath: string
+): { readonly safe: true; readonly mtimeMs: number; readonly size: number } | { readonly safe: false } {
+  try {
+    const stat = fs.lstatSync(fullPath);
+    if (!stat.isFile() || stat.isSymbolicLink()) return { safe: false };
+    const real = fs.realpathSync(fullPath);
+    if (real !== rootReal && !real.startsWith(`${rootReal}${path.sep}`)) return { safe: false };
+    return { safe: true, mtimeMs: Math.floor(stat.mtimeMs), size: stat.size };
+  } catch {
+    return { safe: false };
+  }
+}
+
+/** Strictly read-only cold-start hydration from RunJournal frames (SHA-256 verified). */
+export function hydrateSnapshotFromJournalReadOnly(workspace: string, sessionId: string): WorkflowUiSnapshot | null {
+  try {
+    const rootReal = fs.realpathSync.native(workspace);
+    const scope = createHash("sha256")
+      .update(JSON.stringify([rootReal, sessionId]))
+      .digest("hex");
+    const journalDir = path.join(rootReal, ".wave", ".dsh-workflows", scope);
+    if (!isSafeDir(rootReal, journalDir)) return null;
+    const readVerifiedFrame = (
+      fileName: string
+    ): { readonly frame: Record<string, unknown>; readonly mtimeMs: number } | null => {
+      const full = path.join(journalDir, fileName);
+      const info = statSafeRegularFile(rootReal, full);
+      if (!info.safe || info.size > MAX_JOURNAL_FRAME_BYTES) return null;
+      const raw = fs.readFileSync(full, "utf8");
+      const nl = raw.indexOf("\n");
+      if (nl <= 0) return null;
+      const header = raw.slice(0, nl).split(" ");
+      if (header.length !== 2 || header[0] !== "v1") return null;
+      const data = raw.slice(nl + 1);
+      if (createHash("sha256").update(data, "utf8").digest("hex") !== header[1]) return null;
+      const frame = JSON.parse(data) as unknown;
+      return isRecord(frame) ? { frame, mtimeMs: info.mtimeMs } : null;
+    };
+    const frames = fs
+      .readdirSync(journalDir)
+      .filter((f) => /^\d{16}\.frame$/.test(f))
+      .sort();
+    for (let i = frames.length - 1; i >= 0; i -= 1) {
+      const verified = readVerifiedFrame(frames[i]!);
+      if (!verified) continue;
+      const { frame } = verified;
+      if (typeof frame.sequence !== "number" || !isRecord(frame.record)) continue;
+      const rec = frame.record;
+      const st = isRecord(rec.state) ? rec.state : null;
+      if (!st || typeof st.tag !== "string") continue;
+      const currentRunId = typeof rec.runId === "string" ? rec.runId : null;
+      let lastSignOffRewindAtMs: number | undefined;
+      const timeline: UiTimelineEvent[] = [];
+      if (currentRunId !== null) {
+        const floor = Math.max(0, i - 31);
+        for (let j = i; j >= floor; j -= 1) {
+          const prior = j === i ? verified : readVerifiedFrame(frames[j]!);
+          if (!prior || !isRecord(prior.frame.record)) continue;
+          if (prior.frame.record.runId !== currentRunId) break;
+          const ev = isRecord(prior.frame.event) ? prior.frame.event : undefined;
+          const evTag = typeof ev?.tag === "string" ? ev.tag : undefined;
+          if (evTag === "RewindToWave" && lastSignOffRewindAtMs === undefined) lastSignOffRewindAtMs = prior.mtimeMs;
+          if (evTag && typeof prior.frame.sequence === "number") {
+            const kind: UiTimelineEvent["kind"] =
+              evTag === "RewindToWave"
+                ? "rewind"
+                : evTag.includes("Gate")
+                  ? "gate"
+                  : evTag.includes("SignOff")
+                    ? "signoff"
+                    : evTag.includes("Commit")
+                      ? "commit"
+                      : evTag.includes("Wave") || evTag.includes("Band")
+                        ? "wave"
+                        : "attempt";
+            const evWave = typeof ev?.wave === "number" ? ev.wave : undefined;
+            timeline.push({
+              seq: prior.frame.sequence,
+              label: evTag,
+              kind,
+              ...(evWave !== undefined ? { wave: evWave } : {}),
+            });
+          }
+        }
+        timeline.reverse();
+      }
+      const plan = isRecord(rec.pipelinePlan) ? rec.pipelinePlan : undefined;
+      const bands = BAND_WAVE_ORDER.flatMap(([band, wave]) => {
+        const entry = plan && isRecord(plan[band]) ? plan[band] : null;
+        if (!entry) return [];
+        const nodes = Array.isArray(entry.nodes)
+          ? entry.nodes
+              .filter(isRecord)
+              .map((n) => n.nodeId)
+              .filter((id): id is string => typeof id === "string")
+          : [];
+        return [
+          {
+            band,
+            wave,
+            completed: entry.completed === true,
+            nodeIds: nodes,
+            ...(typeof entry.skipReason === "string" ? { skipReason: entry.skipReason } : {}),
+          },
+        ];
+      });
+      const scopesMap = isRecord(st.workerScopes) ? st.workerScopes : {};
+      const attemptsObj = isRecord(rec.attempts) ? rec.attempts : {};
+      const attempts = Object.entries(attemptsObj).flatMap(([attemptId, v]) => {
+        if (!isRecord(v) || typeof v.nodeId !== "string" || typeof v.role !== "string") return [];
+        const binding = isRecord(v.binding) ? v.binding : undefined;
+        const settled = v.status === "settled";
+        const active = v.status === "running" || v.status === "reserved";
+        const wsEntry =
+          active && typeof v.name === "string" && isRecord(scopesMap[v.name])
+            ? (scopesMap[v.name] as Record<string, unknown>)
+            : undefined;
+        const ws = wsEntry && isRecord(wsEntry.writeScope) ? wsEntry.writeScope : undefined;
+        const writeScope = ws
+          ? ws.tag === "ReadOnly"
+            ? "read-only"
+            : asStringArray(ws.prefixes).join(", ")
+          : undefined;
+        return [
+          {
+            attemptId,
+            name: typeof v.name === "string" ? v.name : v.nodeId,
+            nodeId: v.nodeId,
+            role: v.role,
+            status: typeof v.status === "string" ? v.status : "settled",
+            ...(settled && typeof v.verdict === "string" ? { verdict: v.verdict } : {}),
+            ...(settled && typeof v.result === "string" ? { result: v.result } : {}),
+            ...(settled && typeof v.contentVerdict === "string" ? { contentVerdict: v.contentVerdict } : {}),
+            ...(binding && typeof binding.provider === "string" ? { provider: binding.provider } : {}),
+            ...(binding && typeof binding.model === "string" ? { model: binding.model } : {}),
+            ...(binding && typeof binding.reasoningEffort === "string" ? { effort: binding.reasoningEffort } : {}),
+            ...(settled && typeof v.outputFile === "string" ? { outputFile: v.outputFile } : {}),
+            ...(settled && typeof v.summary === "string" ? { summary: v.summary } : {}),
+            ...(v.invalidated === true ? { invalidated: true } : {}),
+            ...(writeScope ? { writeScope } : {}),
+          },
+        ];
+      });
+      const activeScopes = Object.entries(attemptsObj)
+        .filter(([, v]) => isRecord(v) && (v.status === "running" || v.status === "reserved"))
+        .map(([attemptId, v]) => {
+          const a = v as Record<string, unknown>;
+          const wsEntry =
+            typeof a.name === "string" && isRecord(scopesMap[a.name])
+              ? (scopesMap[a.name] as Record<string, unknown>)
+              : undefined;
+          const ws = wsEntry && isRecord(wsEntry.writeScope) ? wsEntry.writeScope : undefined;
+          const scopeText = ws
+            ? ws.tag === "ReadOnly"
+              ? "read-only"
+              : asStringArray(ws.prefixes).join(", ")
+            : typeof a.nodeId === "string"
+              ? a.nodeId
+              : attemptId;
+          return {
+            sessionId: typeof a.sessionId === "string" ? a.sessionId : attemptId,
+            role: typeof a.role === "string" ? a.role : "worker",
+            scope: scopeText,
+          };
+        });
+      const handoff = isRecord(rec.handoff) ? rec.handoff : undefined;
+      const unitOutcome =
+        st.tag === "Impl" && isRecord(st.unitOutcome) && typeof st.unitOutcome.tag === "string"
+          ? st.unitOutcome.tag
+          : undefined;
+      const verificationTier = typeof st.verificationTier === "string" ? st.verificationTier : undefined;
+      const lastRewind =
+        st.tag === "Pipeline" &&
+        isRecord(st.lastRewind) &&
+        typeof st.lastRewind.wave === "number" &&
+        typeof st.lastRewind.reason === "string"
+          ? { wave: st.lastRewind.wave, reason: st.lastRewind.reason }
+          : undefined;
+      const continuation = st.tag === "Impl" && typeof st.continuation === "string" ? st.continuation : undefined;
+      const unitStatuses =
+        st.tag === "Impl" && typeof st.activeUnit === "string" && unitOutcome
+          ? { [st.activeUnit]: unitOutcome }
+          : undefined;
+      const parsed = parseSnapshot({
+        schemaVersion: 1,
+        sequence: frame.sequence,
+        runId: st.tag === "Idle" ? null : typeof rec.runId === "string" ? rec.runId : null,
+        stateTag: st.tag,
+        worktreeStage: "all",
+        ...(verificationTier ? { verificationTier } : {}),
+        ...(typeof st.slotDir === "string" ? { slotDir: st.slotDir } : {}),
+        ...(st.tag === "Pipeline" && typeof st.wave === "number"
+          ? { wave: st.wave, ...(lastRewind ? { lastRewind } : {}) }
+          : {}),
+        ...(st.tag === "WaitingSignOff" && typeof st.afterWave === "number" ? { afterWave: st.afterWave } : {}),
+        ...(st.tag === "Impl" && typeof st.activeUnit === "string"
+          ? {
+              unitId: st.activeUnit,
+              ...(unitOutcome ? { unitOutcome } : {}),
+              ...(continuation ? { continuation } : {}),
+              ...(unitStatuses ? { unitStatuses } : {}),
+            }
+          : st.tag === "Migration"
+            ? { unitId: MIGRATION_UNIT_ID }
+            : {}),
+        ...(handoff && typeof handoff.fileName === "string" ? { handoffFile: handoff.fileName } : {}),
+        ...(handoff && typeof handoff.unitIndex === "number" ? { handoffUnitIndex: handoff.unitIndex } : {}),
+        ...(typeof st.gateEpoch === "number" ? { epoch: st.gateEpoch } : {}),
+        requiredGates: st.tag === "Impl" ? st.requiredGates : st.tag === "Migration" ? MIGRATION_GATES : [],
+        passedGates: st.tag === "Impl" || st.tag === "Migration" ? st.passedGates : [],
+        ...(st.tag === "Halted" && typeof st.reason === "string" ? { haltReason: st.reason } : {}),
+        ...(lastSignOffRewindAtMs !== undefined ? { lastSignOffRewindAtMs } : {}),
+        bands,
+        attempts,
+        handoffUnits: [],
+        artifacts: [],
+        activeScopes,
+        failureSummary: {
+          consecutiveFailureCount: typeof st.consecutiveFailureCount === "number" ? st.consecutiveFailureCount : 0,
+          lastErrorSig: typeof st.lastErrorSig === "string" ? st.lastErrorSig : null,
+          ...(st.tag === "Impl" && isGateName(st.lastFailedGate) ? { lastFailedGate: st.lastFailedGate } : {}),
+        },
+        ...(timeline.length > 0 ? { timeline } : {}),
+        ...(() => {
+          const gm = parseGateObserveMetrics(attempts);
+          return gm.length > 0 ? { gateMetrics: gm } : {};
+        })(),
+      });
+      if (parsed.ok) return parsed.value;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

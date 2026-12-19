@@ -37,7 +37,11 @@ export interface UiViewModel {
   readonly viewPhase: ViewPhase;
   readonly isPeeking: boolean;
   readonly phases: readonly PhaseStepView[];
-  readonly headerBadge: { readonly glyph: string; readonly label: string; readonly tone: "neutral" | "active" | "warning" | "danger" };
+  readonly headerBadge: {
+    readonly glyph: string;
+    readonly label: string;
+    readonly tone: "neutral" | "active" | "warning" | "danger";
+  };
   readonly alertBanner: AlertBannerView | null;
   readonly freshnessBanner: string | null;
   readonly notice: CopyNotice;
@@ -53,7 +57,9 @@ function buildPhases(snap: WorkflowUiSnapshot | null, livePhase: WorkflowPhase):
   const activeIdx = order.indexOf(livePhase);
   const statusOf = (idx: number): "done" | "active" | "pending" =>
     idx < activeIdx ? "done" : idx === activeIdx ? "active" : "pending";
-  const implFailed = Boolean(snap && (snap.stateTag === "Impl" || snap.stateTag === "Migration") && snap.failureSummary.lastFailedGate);
+  const implFailed = Boolean(
+    snap && (snap.stateTag === "Impl" || snap.stateTag === "Migration") && snap.failureSummary.lastFailedGate
+  );
   return [
     { id: "context", index: 1, status: statusOf(0) },
     { id: "execute", index: 2, status: statusOf(1) },
@@ -73,8 +79,12 @@ function buildAlertBanner(snap: WorkflowUiSnapshot | null): AlertBannerView | nu
     };
   }
   if (snap.stateTag === "WaitingSignOff") {
-    const review = snap.artifacts.find((a) => a.exists && (a.kind === "review" || a.kind === "handoff") &&
-      (snap.afterWave === undefined || a.wave === snap.afterWave));
+    const review = snap.artifacts.find(
+      (a) =>
+        a.exists &&
+        (a.kind === "review" || a.kind === "handoff") &&
+        (snap.afterWave === undefined || a.wave === snap.afterWave)
+    );
     return {
       tone: "info",
       urgency: "polite",
@@ -91,7 +101,9 @@ function buildAlertBanner(snap: WorkflowUiSnapshot | null): AlertBannerView | nu
       urgency: lastFailedGate ? "assertive" : "polite",
       glyph: "▲",
       title: lastFailedGate ? `Last failed gate: ${lastFailedGate}` : "Last failure",
-      detail: [consecutiveFailureCount > 0 ? `Consecutive failures: ${consecutiveFailureCount}` : null, lastErrorSig].filter(Boolean).join(" · "),
+      detail: [consecutiveFailureCount > 0 ? `Consecutive failures: ${consecutiveFailureCount}` : null, lastErrorSig]
+        .filter(Boolean)
+        .join(" · "),
     };
   }
   return null;

@@ -1,8 +1,6 @@
 // ── Result & Exhaustiveness ─────────────────────────────────────────────────
 
-export type Result<T, E> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: E };
+export type Result<T, E> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E };
 
 export const ok = <T>(value: T): Result<T, never> => ({ ok: true, value });
 export const err = <E>(error: E): Result<never, E> => ({ ok: false, error });
@@ -23,16 +21,9 @@ export type ProviderId = "agy-acp" | "openai-codex";
 
 export type WorktreeStage = "all" | "context" | "trigger" | "impl";
 
-export const VARIANT_REGISTRY = [
-  "code",
-  "migration",
-  "docs",
-  "marketing",
-  "research",
-  "design",
-] as const;
+export const VARIANT_REGISTRY = ["code", "migration", "docs", "marketing", "research", "design"] as const;
 
-export type WorkflowVariant = typeof VARIANT_REGISTRY[number];
+export type WorkflowVariant = (typeof VARIANT_REGISTRY)[number];
 export const VALID_VARIANTS: ReadonlySet<string> = new Set<string>(VARIANT_REGISTRY);
 
 export const STRATEGY_REGISTRY = [
@@ -44,15 +35,10 @@ export const STRATEGY_REGISTRY = [
   "delete_originals",
 ] as const;
 
-export type WorkflowStrategy = typeof STRATEGY_REGISTRY[number];
+export type WorkflowStrategy = (typeof STRATEGY_REGISTRY)[number];
 export const VALID_STRATEGIES: ReadonlySet<string> = new Set<string>(STRATEGY_REGISTRY);
 
-export type GateName =
-  | "GATE_BEH"
-  | "GATE_PERF"
-  | "GATE_RUN"
-  | "GATE_SEC"
-  | "GATE_DOCS";
+export type GateName = "GATE_BEH" | "GATE_PERF" | "GATE_RUN" | "GATE_SEC" | "GATE_DOCS";
 
 export type PipelineRole =
   | "W0.Ci"
@@ -70,22 +56,11 @@ export type PipelineRole =
   | "W4.ADR_WRITER"
   | "W4.IMPL_PROMPT";
 
-export type ImplRole =
-  | "Ui.code"
-  | "Ui.tests"
-  | "Ui.repair.code"
-  | "Ui.repair.sec"
-  | GateName;
+export type ImplRole = "Ui.code" | "Ui.tests" | "Ui.repair.code" | "Ui.repair.sec" | GateName;
 
 export type WorkerRole = PipelineRole | ImplRole;
 
-export type PluginStateTag =
-  | "Idle"
-  | "Pipeline"
-  | "WaitingSignOff"
-  | "Impl"
-  | "Migration"
-  | "Halted";
+export type PluginStateTag = "Idle" | "Pipeline" | "WaitingSignOff" | "Impl" | "Migration" | "Halted";
 
 export type PluginInputTag =
   | "StartPipeline"
@@ -190,18 +165,9 @@ export type DomainError =
   | ScopeExceededError
   | DomainRuleError;
 
-export type StateError =
-  | InvalidTransitionError
-  | OverlappingWriteScopeError
-  | StageDeniedError
-  | ParseError;
+export type StateError = InvalidTransitionError | OverlappingWriteScopeError | StageDeniedError | ParseError;
 
-export type InfraErrorCode =
-  | "IO_FAILED"
-  | "GIT_FAILED"
-  | "SLOT_CONFLICT"
-  | "JOURNAL_CORRUPT"
-  | "SYMLINK_ESCAPE";
+export type InfraErrorCode = "IO_FAILED" | "GIT_FAILED" | "SLOT_CONFLICT" | "JOURNAL_CORRUPT" | "SYMLINK_ESCAPE";
 
 export type InfraError = {
   readonly tag: "InfraError";
@@ -227,9 +193,7 @@ export function domainRuleError(message: string): DomainRuleError {
 }
 
 export function infraError(code: InfraErrorCode, message: string, cause?: unknown): InfraError {
-  return cause === undefined
-    ? { tag: "InfraError", code, message }
-    : { tag: "InfraError", code, message, cause };
+  return cause === undefined ? { tag: "InfraError", code, message } : { tag: "InfraError", code, message, cause };
 }
 
 export function formatDomainError(error: DomainError | ParseError): string {
@@ -281,9 +245,9 @@ export class WorkflowInfraError extends Error {
 export type ExpectedWorkflowError = WorkflowParseError | WorkflowDomainError | WorkflowInfraError;
 
 export function isExpectedWorkflowError(error: unknown): error is ExpectedWorkflowError {
-  return error instanceof WorkflowParseError
-    || error instanceof WorkflowDomainError
-    || error instanceof WorkflowInfraError;
+  return (
+    error instanceof WorkflowParseError || error instanceof WorkflowDomainError || error instanceof WorkflowInfraError
+  );
 }
 
 // ── Bounds & Smart Constructors ─────────────────────────────────────────────
@@ -293,20 +257,9 @@ export const DEFAULT_POLL_COOLDOWN_MS = 15_000;
 export const DEFAULT_MIN_WAIT_TIMEOUT_MS = 30_000;
 export const DEFAULT_WORKTREE_STAGE: WorktreeStage = "trigger";
 
-export const ALL_WORKTREE_STAGES: readonly WorktreeStage[] = [
-  "all",
-  "context",
-  "trigger",
-  "impl",
-];
+export const ALL_WORKTREE_STAGES: readonly WorktreeStage[] = ["all", "context", "trigger", "impl"];
 
-export const ALL_GATES: readonly GateName[] = [
-  "GATE_BEH",
-  "GATE_PERF",
-  "GATE_RUN",
-  "GATE_SEC",
-  "GATE_DOCS",
-];
+export const ALL_GATES: readonly GateName[] = ["GATE_BEH", "GATE_PERF", "GATE_RUN", "GATE_SEC", "GATE_DOCS"];
 
 export const MIGRATION_GATES: readonly GateName[] = ["GATE_BEH", "GATE_SEC"];
 
@@ -354,12 +307,7 @@ export function asNonEmptyString(value: unknown): string | null {
 
 export function canonicalizeWorkspacePathPure(raw: string): string | null {
   const unified = raw.replace(/\\/g, "/").trim();
-  if (
-    unified === "" ||
-    unified.startsWith("/") ||
-    unified.includes("\0") ||
-    /^[a-zA-Z]:/.test(unified)
-  ) {
+  if (unified === "" || unified.startsWith("/") || unified.includes("\0") || /^[a-zA-Z]:/.test(unified)) {
     return null;
   }
   const stack: string[] = [];
@@ -463,4 +411,35 @@ export function parsePositiveEpoch(raw: unknown): Result<PositiveEpoch, ParseErr
     return err(parseError("Expected a positive safe-integer epoch.", "INVALID_INPUT"));
   }
   return ok(raw as PositiveEpoch);
+}
+
+export function parseRunId(raw: unknown): Result<RunId, ParseError> {
+  const s = asNonEmptyString(raw);
+  if (s === null) {
+    return err(parseError("Expected non-empty runId.", "INVALID_INPUT"));
+  }
+  return ok(s as RunId);
+}
+
+export function parseWorkerRole(raw: unknown): Result<WorkerRole, ParseError> {
+  if (typeof raw !== "string" || !VALID_ROLES.has(raw as WorkerRole)) {
+    return err(parseError(`Unknown worker role: ${String(raw)}`, "INVALID_INPUT"));
+  }
+  return ok(raw as WorkerRole);
+}
+
+export type TagHandlers<U extends { readonly tag: string }, R> = {
+  readonly [K in U["tag"]]: (value: Extract<U, { tag: K }>) => R;
+};
+
+export function matchTag<U extends { readonly tag: string }, R>(value: U, handlers: TagHandlers<U, R>): R {
+  const handler = handlers[value.tag as U["tag"]] as (v: U) => R;
+  return handler(value);
+}
+
+export function parseGateName(raw: unknown): Result<GateName, ParseError> {
+  if (typeof raw !== "string" || !VALID_GATES.has(raw as GateName)) {
+    return err(parseError(`Unknown gate name: ${String(raw)}`, "INVALID_INPUT"));
+  }
+  return ok(raw as GateName);
 }
