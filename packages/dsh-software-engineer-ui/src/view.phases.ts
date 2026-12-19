@@ -26,7 +26,7 @@ export interface PhaseWorkspaceSlices {
 
 const WAVE_GROUP_KEYS = ["waveGroup0", "waveGroup1", "waveGroup2", "waveGroup3", "waveGroup4", "waveGroup5"] as const;
 
-function glyphSpan(glyph: string): string {
+export function glyphSpan(glyph: string): string {
   return `<span aria-hidden="true">${escapeHtml(glyph)}</span>`;
 }
 

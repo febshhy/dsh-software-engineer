@@ -2,6 +2,7 @@ import { escapeHtml, VIEW_MESSAGES, type ViewTranslator } from "./messages.js";
 import type { ViewPhase, WorkflowPhase, WorkflowUiSnapshot } from "./core.js";
 import type { UiViewModel } from "./viewmodel.js";
 import {
+  glyphSpan,
   renderContextPhase,
   renderExecutePhase,
   renderFilesPhase,
@@ -13,10 +14,6 @@ import {
 
 // DSH-compliant 3-phase operator panel shell (Zero DOM, Zero I/O).
 // Mounts inside DSH conversation.view: no <main> or <h1>; all files open via sidebarRight.
-
-function glyphSpan(glyph: string): string {
-  return `<span aria-hidden="true">${escapeHtml(glyph)}</span>`;
-}
 
 const PHASE_LABEL_KEYS: Record<WorkflowPhase, { readonly title: MsgKey; readonly sub: MsgKey }> = {
   context: { title: "phaseContext", sub: "phaseContextSub" },
