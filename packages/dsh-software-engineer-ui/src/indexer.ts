@@ -28,6 +28,7 @@ import {
   type UiObservedTrace,
   type UiSurfaceDigest,
 } from "./extract.js";
+import { parseMarkdownAst } from "./markdown.ast.js";
 
 const MAX_HANDOFF_READ_BYTES = 131_072;
 const MAX_JOURNAL_FRAME_BYTES = 524_288;
@@ -257,26 +258,20 @@ const MAX_WAVE_TASKS = 24;
 
 function extractProtocolBlocksFromMarkdown(sourcePath: string, label: string, content: string): UiProtocolBlock[] {
   const blocks: UiProtocolBlock[] = [];
-  const fenceRe = /```(?:text|txt|protocol)?[ \t]*\r?\n([\s\S]*?)```/g;
-  let match: RegExpExecArray | null;
+  const ast = parseMarkdownAst(content);
   let idx = 0;
-  while ((match = fenceRe.exec(content)) !== null) {
-    const body = match[1]?.trim();
+  for (const blk of ast.blocks) {
+    if (blk.kind !== "codeFence") continue;
+    if (blk.lang && blk.lang !== "text" && blk.lang !== "txt" && blk.lang !== "protocol") continue;
+    const body = blk.body;
     if (!body || body.length > MAX_PROTOCOL_BLOCK_CHARS) continue;
     if (!/\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\]/.test(body)) continue;
     if (!/(?:->|→)/.test(body)) continue;
     idx += 1;
-    const before = content.slice(Math.max(0, match.index - 600), match.index);
-    const headings = [...before.matchAll(/^#{1,6}\s+(.+)$/gm)];
-    const heading = headings.at(-1)?.[1]?.trim().replace(/[*`]/g, "").slice(0, 64);
-    const modeMatch = before.match(/(?:^|\n)\s*(?:\*\*)?(Production|Tests)(?:\*\*)?\s*:?\s*$/i);
+    const modeMatch = blk.leadingLine?.match(/^(?:\*\*)?(Production|Tests)(?:\*\*)?\s*:?$/i);
     const mode = modeMatch?.[1] ? ` (${modeMatch[1]})` : "";
-    const blockLabel = heading ? `${label} · ${heading}${mode}` : idx === 1 ? `${label}${mode}` : `${label}${mode} #${idx}`;
-    blocks.push({
-      sourcePath,
-      label: blockLabel,
-      text: body,
-    });
+    const blockLabel = blk.heading ? `${label} · ${blk.heading}${mode}` : idx === 1 ? `${label}${mode}` : `${label}${mode} #${idx}`;
+    blocks.push({ sourcePath, label: blockLabel, text: body });
     if (blocks.length >= MAX_PROTOCOL_BLOCKS) break;
   }
   return blocks;

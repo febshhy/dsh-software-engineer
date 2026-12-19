@@ -17,6 +17,7 @@ import { renderContextMachines } from '../src/context.render.js';
 import { lexProtocolLine, parseMessageProtocol, renderProtocolVisualizer } from '../src/protocol.js';
 import { computeSugiyamaLayout } from '../src/layout.js';
 import { parseGateObserveMetrics } from '../src/extract.js';
+import { findMdSection, lexMarkdown, parseMarkdownAst, sectionTables } from '../src/markdown.ast.js';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { BASE_SNAPSHOT as snapshot, createDeferred as createDeferredVoid, type Deferred as DeferredVoid } from './controller.harness.js';
@@ -1951,4 +1952,35 @@ test('Wave 0..5 extractors populate traceability, architecture, insights, critic
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('Zero-dep Markdown lexer/parser/AST ignores fenced fake headings/tables and Protocol AST preserves flags, queries, and Fx keys', () => {
+  const md = [
+    '# System Overview',
+    '```markdown',
+    '## Fake Heading Inside Fence',
+    '| Fake | Table |',
+    '| --- | --- |',
+    '| x | y |',
+    '```',
+    '## Real Table',
+    '| ColA | ColB |',
+    '| --- | --- |',
+    '| alpha | beta |',
+  ].join('\n');
+  const tokens = lexMarkdown(md);
+  assert.ok(tokens.some((t) => t.kind === 'fence' && t.lang === 'markdown'));
+  const mdAst = parseMarkdownAst(md);
+  assert.equal(findMdSection(mdAst, /Fake Heading/), undefined, 'fenced headings must not become AST sections');
+  const realSec = findMdSection(mdAst, /Real Table/);
+  assert.ok(realSec);
+  assert.deepEqual(sectionTables(realSec), [['alpha', 'beta']]);
+
+  const parsed = parseMessageProtocol(
+    '[Orders.Order] In: Pay (duplicate)\n  → Draft -> Paid (Fx = [])\n  → Fx(charge): ChargeCard\n[Orders.Order] Query: Status -> read.fake -> OrderView'
+  );
+  assert.ok(parsed.ast && parsed.ast.roots.length === 2);
+  assert.equal(parsed.steps.some((s) => s.kind === 'query'), true);
+  assert.deepEqual(parsed.subsystems[0]?.transitions[0]?.flags, ['noFx']);
+  assert.equal(parsed.subsystems[0]?.transitions[0]?.output, 'Fx(charge): ChargeCard');
 });

@@ -1,4 +1,10 @@
-import { parseProtocolLine } from "./protocol.syntax.js";
+import {
+  parseProtocolAst,
+  parseProtocolLine,
+  type ProtocolAst,
+  type ProtocolAstNode,
+  type ProtocolFlag,
+} from "./protocol.syntax.js";
 import type { UiObservedTrace, UiProtocolBlock } from "./core.js";
 import {
   arrowHeadPoints,
@@ -28,6 +34,7 @@ export interface ProtocolTransition {
   readonly to: string;
   readonly trigger?: string;
   readonly output?: string;
+  readonly flags?: readonly ProtocolFlag[];
   readonly status?: "observed" | "expected" | "mismatch";
 }
 
@@ -39,7 +46,7 @@ export interface ParsedSubsystem {
   readonly initialState?: string;
 }
 
-export type ProtocolStepKind = "node" | "input" | "transition" | "error" | "effect" | "port" | "return" | "view" | "sub";
+export type ProtocolStepKind = "node" | "input" | "query" | "transition" | "error" | "effect" | "port" | "return" | "view" | "sub";
 
 export interface ProtocolStep {
   readonly depth: number;
@@ -49,11 +56,13 @@ export interface ProtocolStep {
   readonly from?: string;
   readonly to?: string;
   readonly key?: string;
+  readonly flags?: readonly ProtocolFlag[];
 }
 
 export interface ParsedProtocol {
   readonly subsystems: readonly ParsedSubsystem[];
   readonly steps: readonly ProtocolStep[];
+  readonly ast?: ProtocolAst;
 }
 
 interface MutableSubsystem {
@@ -122,63 +131,88 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
   if (!text || text.length > MAX_PROTOCOL_PARSE_CHARS) {
     return { subsystems: [], steps: [] };
   }
+  const ast = parseProtocolAst(text, "preview");
   const subsystems = new Map<string, MutableSubsystem>();
   const steps: ProtocolStep[] = [];
-  const stack: { indent: number; depth: number; subsystem: MutableSubsystem; trigger: string; state: string; lastTx?: { from: string; to: string; trigger?: string; output?: string } }[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const indent = line.length - line.trimStart().length;
-    while (stack.length && stack.at(-1)!.indent >= indent) stack.pop();
-    const parent = stack.at(-1);
-    let depth = parent?.depth ?? 0, sub = parent?.subsystem, trigger = parent?.trigger ?? "", state = parent?.state ?? "";
-    let lastTx = parent?.lastTx;
-    const tokens = lexProtocolLine(line);
-    for (let i = 0; i < tokens.length; i++) {
-      const token = tokens[i]!;
-      if (token.kind === "address") {
-        sub = getOrCreateSubsystem(subsystems, token.name);
-        trigger = ""; state = sub.initialState ?? ""; lastTx = undefined;
-        steps.push({ depth: depth++, subsystem: sub.name, kind: "node", label: `[${sub.name}]` });
-        continue;
-      }
-      if (!sub) continue;
-      if (token.kind === "state") {
-        if (isKnownName(token.value)) {
-          addUnique(sub.states, token.value);
-          state = token.value.trim();
+
+  const isPlainState = (n: ProtocolAstNode): boolean =>
+    n.kind === "Plain" && isKnownName(n.body) && !n.raw.startsWith("[");
+
+  interface TxRecord { from: string; to: string; trigger?: string; output?: string; flags?: readonly ProtocolFlag[] }
+
+  const walk = (
+    node: ProtocolAstNode,
+    depth: number,
+    curSub: MutableSubsystem | undefined,
+    curTrigger: string,
+    curState: string,
+    txBox: { lastTx?: TxRecord },
+  ): void => {
+    let sub = curSub, trigger = curTrigger, state = curState, d = depth;
+    const flagProp = node.flags.length > 0 ? { flags: node.flags } : {};
+
+    if (node.node) {
+      sub = getOrCreateSubsystem(subsystems, node.node);
+      trigger = "";
+      state = sub.initialState ?? "";
+      txBox = {};
+      steps.push({ depth: d++, subsystem: sub.name, kind: "node", label: `[${sub.name}]` });
+    }
+    if (!sub) {
+      for (const ch of node.children) walk(ch, d, sub, trigger, state, txBox);
+      return;
+    }
+
+    if (node.raw) {
+      if (node.kind === "State") {
+        if (isKnownName(node.body)) {
+          addUnique(sub.states, node.body);
+          state = node.body.trim();
           if (!sub.initialState) sub.initialState = state;
         }
-        steps.push({ depth: depth++, subsystem: sub.name, label: token.raw, kind: "transition" });
-      } else if (token.kind === "input") {
-        trigger = token.trigger; lastTx = undefined;
-        steps.push({ depth: depth++, subsystem: sub.name, label: token.raw, kind: "input" });
-      } else if (token.kind === "error") {
-        addUnique(sub.errors, token.message);
-        if (state && !lastTx) sub.transitions.push({ from: state, to: state, ...(trigger ? { trigger } : {}), output: `Err: ${token.message}` });
-        steps.push({ depth: depth++, subsystem: sub.name, label: token.raw, kind: "error" });
-      } else if (token.kind === "effect") {
-        const fx = token.raw.slice(token.raw.indexOf(":") + 1).trim();
-        if (lastTx && fx) lastTx.output = lastTx.output ? `${lastTx.output}, ${fx}` : fx;
-        steps.push({ depth: depth++, subsystem: sub.name, label: token.raw, kind: "effect", ...(token.key ? { key: token.key } : {}) });
-      } else if (token.kind === "view" || token.kind === "sub") {
-        steps.push({ depth: depth++, subsystem: sub.name, label: token.raw, kind: token.kind });
-      } else if (token.kind === "plain" && tokens[i + 1]?.kind === "plain") {
-        while (i + 1 < tokens.length && tokens[i]!.kind === "plain" && tokens[i + 1]!.kind === "plain") {
-          const fromTok = tokens[i] as Extract<ProtocolToken, { kind: "plain" }>, toTok = tokens[i + 1] as Extract<ProtocolToken, { kind: "plain" }>;
-          addUnique(sub.states, fromTok.name); addUnique(sub.states, toTok.name);
-          lastTx = { from: fromTok.name, to: toTok.name, ...(trigger ? { trigger } : {}) };
-          sub.transitions.push(lastTx);
-          state = toTok.name;
-          steps.push({ depth: depth++, subsystem: sub.name, kind: "transition", from: fromTok.name, to: toTok.name, label: `${fromTok.raw} → ${toTok.raw}` });
-          i++;
+        steps.push({ depth: d++, subsystem: sub.name, label: node.raw, kind: "transition", ...flagProp });
+      } else if (node.kind === "In" || node.kind === "Query") {
+        trigger = node.raw.slice(node.raw.indexOf(":") + 1).trim();
+        txBox = {};
+        steps.push({ depth: d++, subsystem: sub.name, label: node.raw, kind: node.kind === "Query" ? "query" : "input", ...flagProp });
+      } else if (node.kind === "Err") {
+        const message = node.raw.slice(node.raw.indexOf(":") + 1).trim();
+        addUnique(sub.errors, message);
+        if (state && !txBox.lastTx) sub.transitions.push({ from: state, to: state, ...(trigger ? { trigger } : {}), output: `Err: ${message}`, ...flagProp });
+        steps.push({ depth: d++, subsystem: sub.name, label: node.raw, kind: "error", ...flagProp });
+      } else if (node.kind === "Fx") {
+        const fxBody = node.raw.slice(node.raw.indexOf(":") + 1).trim();
+        const fx = node.key ? `Fx(${node.key}): ${fxBody}` : fxBody;
+        if (txBox.lastTx && fx) txBox.lastTx.output = txBox.lastTx.output ? `${txBox.lastTx.output}, ${fx}` : fx;
+        steps.push({ depth: d++, subsystem: sub.name, label: node.raw, kind: "effect", ...(node.key ? { key: node.key } : {}), ...flagProp });
+      } else if (node.kind === "View" || node.kind === "Sub") {
+        steps.push({ depth: d++, subsystem: sub.name, label: node.raw, kind: node.kind === "View" ? "view" : "sub", ...flagProp });
+      } else if (isPlainState(node) && node.children.length === 1 && !node.children[0]!.node && isPlainState(node.children[0]!)) {
+        let cur: ProtocolAstNode = node;
+        while (cur.children.length === 1 && !cur.children[0]!.node && isPlainState(cur.children[0]!)) {
+          const nextNode: ProtocolAstNode = cur.children[0]!;
+          const mergedFlags = [...new Set([...cur.flags, ...nextNode.flags])].sort();
+          addUnique(sub.states, cur.body);
+          addUnique(sub.states, nextNode.body);
+          const tx: TxRecord = { from: cur.body, to: nextNode.body, ...(trigger ? { trigger } : {}), ...(mergedFlags.length ? { flags: mergedFlags } : {}) };
+          txBox.lastTx = tx;
+          sub.transitions.push(tx);
+          state = nextNode.body;
+          steps.push({ depth: d++, subsystem: sub.name, kind: "transition", from: cur.body, to: nextNode.body, label: `${cur.raw} → ${nextNode.raw}`, ...(mergedFlags.length ? { flags: mergedFlags } : {}) });
+          cur = nextNode;
         }
+        for (const grand of cur.children) walk(grand, d, sub, trigger, state, txBox);
+        return;
       } else {
-        steps.push({ depth: depth++, subsystem: sub.name, label: token.raw, kind: token.kind === "port" ? "port" : "return" });
+        steps.push({ depth: d++, subsystem: sub.name, label: node.raw, kind: node.kind === "Port" ? "port" : "return", ...flagProp });
       }
     }
-    if (sub) stack.push({ indent, depth, subsystem: sub, trigger, state, ...(lastTx ? { lastTx } : {}) });
-  }
-  return { subsystems: [...subsystems.values()], steps };
+
+    for (const ch of node.children) walk(ch, d, sub, trigger, state, txBox);
+  };
+
+  for (const root of ast.roots) walk(root, 0, undefined, "", "", {});
+  return { subsystems: [...subsystems.values()], steps, ast };
 }
 
 function transitionSignature(sub: string, tr: ProtocolTransition): string {
@@ -470,11 +504,11 @@ export function renderSequenceDiagram(key: string, steps: readonly ProtocolStep[
       stack.push({ depth: step.depth, name: target, owner: step.subsystem });
       if (!parent) continue;
       const next = steps[i + 1];
-      const label = step.kind === "port" ? target : (next?.kind === "input" && next.subsystem === target ? next.label : step.label);
+      const label = step.kind === "port" ? target : ((next?.kind === "input" || next?.kind === "query") && next.subsystem === target ? next.label : step.label);
       rows.push({ from: parent, to: target, label, kind: "call" });
     } else if (step.kind === "return" && stack.at(-1)?.name !== target) {
       rows.push({ from: stack.at(-1)?.name ?? target, to: target, label: step.label, kind: "return" });
-    } else if (!(step.kind === "input" && steps[i - 1]?.kind === "node" && stack.length > 1)) {
+    } else if (!((step.kind === "input" || step.kind === "query") && steps[i - 1]?.kind === "node" && stack.length > 1)) {
       const kind = step.kind === "transition" ? "transition" : step.kind === "error" ? "error" : step.kind === "view" ? "view" : step.kind === "sub" ? "sub" : "note";
       rows.push({ from: target, to: target, label: step.label, kind });
     }

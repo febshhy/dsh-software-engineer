@@ -7,6 +7,13 @@ import {
   type ContextDomainObject,
   type ContextExample,
 } from "./context.js";
+import {
+  findMdSection,
+  parseMarkdownAst,
+  sectionBullets,
+  sectionPlainText,
+  sectionTables,
+} from "./markdown.ast.js";
 
 export interface ContextRequirement {
   readonly id: string;
@@ -147,54 +154,26 @@ function safeJsonParse(raw: string | undefined): unknown {
   }
 }
 
-function extractSection(md: string, headingRe: RegExp): string {
-  const lines = md.split(/\r?\n/);
-  let start = -1;
-  let level = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const m = /^(#{1,6})\s+(.+)$/.exec(lines[i]!);
-    if (!m) continue;
-    if (start === -1) {
-      if (headingRe.test(m[2]!.trim())) {
-        start = i + 1;
-        level = m[1]!.length;
-      }
-    } else if (m[1]!.length <= level) {
-      return lines.slice(start, i).join("\n").trim();
-    }
-  }
-  return start === -1 ? "" : lines.slice(start).join("\n").trim();
+function extractSectionText(md: string, headingRe: RegExp): string {
+  return sectionPlainText(findMdSection(parseMarkdownAst(md), headingRe));
 }
 
-function parseMarkdownTable(section: string, maxRows = 32): string[][] {
-  const rows: string[][] = [];
-  let headerSeen = false;
-  for (const line of section.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith("|") || !trimmed.endsWith("|")) continue;
-    const cells = trimmed.slice(1, -1).split("|").map((c) => c.trim().replace(/`/g, ""));
-    if (cells.every((c) => /^:?-+:?$/.test(c))) {
-      headerSeen = true;
-      continue;
+function parseMarkdownTable(md: string, headingRe?: RegExp, maxRows = 32): readonly (readonly string[])[] {
+  const ast = parseMarkdownAst(md);
+  if (headingRe) return sectionTables(findMdSection(ast, headingRe), maxRows);
+  const rows: (readonly string[])[] = [];
+  for (const blk of ast.blocks) {
+    if (blk.kind !== "table") continue;
+    for (const row of blk.rows) {
+      rows.push(row);
+      if (rows.length >= maxRows) return rows;
     }
-    if (!headerSeen) continue;
-    rows.push(cells);
-    if (rows.length >= maxRows) break;
   }
   return rows;
 }
 
-function parseBullets(section: string, maxItems = 16, maxLen = 160): string[] {
-  const items: string[] = [];
-  for (const line of section.split(/\r?\n/)) {
-    const m = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/.exec(line);
-    if (!m) continue;
-    const cleaned = m[1]!.trim().replace(/[*`]/g, "");
-    if (!cleaned || /^none\.?$/i.test(cleaned)) continue;
-    items.push(cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 3)}...` : cleaned);
-    if (items.length >= maxItems) break;
-  }
-  return items;
+function parseSectionBullets(md: string, headingRe: RegExp, maxItems = 16, maxLen = 160): string[] {
+  return sectionBullets(findMdSection(parseMarkdownAst(md), headingRe), maxItems, maxLen);
 }
 
 function splitChips(cell: string | undefined, max = 8): string[] {
@@ -289,18 +268,18 @@ export function parseResearchDocs(docs: {
   let disputedClaims = 0;
   let coverageGaps = 0;
   for (const text of docs.reviews) {
-    const claims = parseMarkdownTable(extractSection(text, /Claim Inventory/i));
+    const claims = parseMarkdownTable(text, /Claim Inventory/i);
     for (const row of claims) {
       const st = row[1] ?? "";
       if (/\bVERIFIED\b/i.test(st)) verifiedClaims += 1;
       else if (/\bDISPUTED\b/i.test(st)) disputedClaims += 1;
     }
-    const gaps = parseMarkdownTable(extractSection(text, /Coverage Gaps/i));
+    const gaps = parseMarkdownTable(text, /Coverage Gaps/i);
     coverageGaps += gaps.length;
   }
   let refCounts: { readonly repo: number; readonly ref: number; readonly doc: number } | undefined;
   if (docs.refIndex) {
-    const rows = parseMarkdownTable(docs.refIndex, 128);
+    const rows = parseMarkdownTable(docs.refIndex, undefined, 128);
     let repo = 0, ref = 0, doc = 0;
     for (const row of rows) {
       const kind = (row[1] ?? "").toLowerCase();
@@ -311,9 +290,9 @@ export function parseResearchDocs(docs: {
     if (repo + ref + doc > 0) refCounts = { repo, ref, doc };
   }
   const threads = docs.threads.slice(0, 12).map(({ slug, text }) => {
-    const synopsis = str(extractSection(text, /^Synopsis$/i).split(/\r?\n/)[0], 160);
-    const gapCount = parseBullets(extractSection(text, /^Known Gaps$/i), 32).length;
-    const questionCount = parseBullets(extractSection(text, /^Open Questions$/i), 32).length;
+    const synopsis = str(extractSectionText(text, /^Synopsis$/i).split(/\r?\n/)[0], 160);
+    const gapCount = parseSectionBullets(text, /^Known Gaps$/i, 32).length;
+    const questionCount = parseSectionBullets(text, /^Open Questions$/i, 32).length;
     return { slug, ...(synopsis ? { synopsis } : {}), gapCount, questionCount };
   });
   const hasAny = knownCount + unknownCount + contestedCount + verifiedClaims + disputedClaims + coverageGaps > 0 || Boolean(refCounts) || threads.length > 0;
@@ -333,7 +312,7 @@ export function parseResearchDocs(docs: {
 // ── Wave 1: 01-system-overview.md ───────────────────────────────────────────
 
 export function parseOverviewMarkdown(text: string): UiOverviewDigest | undefined {
-  const modRows = parseMarkdownTable(extractSection(text, /Module\s*\/\s*Crate Plan/i), 24);
+  const modRows = parseMarkdownTable(text, /Module\s*\/\s*Crate Plan/i, 24);
   const modules = modRows
     .filter((r) => Boolean(r[0]))
     .map((r) => ({
@@ -341,7 +320,7 @@ export function parseOverviewMarkdown(text: string): UiOverviewDigest | undefine
       action: /modify/i.test(r[1] ?? "") ? "modify" : "create",
       ...(r[2] ? { summary: r[2].slice(0, 120) } : {}),
     }));
-  const frRows = parseMarkdownTable(extractSection(text, /Functional Requirements/i), 48);
+  const frRows = parseMarkdownTable(text, /Functional Requirements/i, 48);
   const frs = frRows
     .filter((r) => Boolean(r[0]))
     .map((r) => ({
@@ -349,7 +328,7 @@ export function parseOverviewMarkdown(text: string): UiOverviewDigest | undefine
       statement: (r[1] ?? "").slice(0, 140),
       status: (/gap/i.test(r[3] ?? "") ? "gap" : "addressed") as "addressed" | "gap",
     }));
-  const invSec = extractSection(text, /^Invariants$/i);
+  const invSec = extractSectionText(text, /^Invariants$/i);
   const fvMatch = /FV_REQUIRED\s*[:=]\s*\[([^\]]*)\]/i.exec(invSec);
   const fvSet = new Set(
     (fvMatch?.[1] ?? "")
@@ -358,7 +337,7 @@ export function parseOverviewMarkdown(text: string): UiOverviewDigest | undefine
       .filter(Boolean)
   );
   const invariants: { readonly name: string; readonly derivation?: string; readonly sec?: boolean; readonly fvRequired?: boolean }[] = [];
-  for (const item of parseBullets(invSec, 16, 180)) {
+  for (const item of parseSectionBullets(text, /^Invariants$/i, 16, 180)) {
     const m = /^([A-Za-z0-9_.-]+)\s*[:—–-]\s*(.+)$/.exec(item);
     const name = m ? m[1]! : item.split(/\s+/)[0]!;
     if (!name || /^(?:COVERAGE|DUPLICATION|DERIVATION|VERIFIABILITY|SECURITY|FV_REQUIRED)$/i.test(name)) continue;
@@ -378,7 +357,7 @@ export function parseOverviewMarkdown(text: string): UiOverviewDigest | undefine
 // ── Wave 2: 02-app-architecture.md & 03..0N-*-surface.md ────────────────────
 
 export function parseArchitectureMarkdown(text: string): UiArchitectureDigest | undefined {
-  const modRows = parseMarkdownTable(extractSection(text, /Crate\s*\/\s*Module Implementation Plan/i), 24);
+  const modRows = parseMarkdownTable(text, /Crate\s*\/\s*Module Implementation Plan/i, 24);
   const modules: UiArchitectureModule[] = modRows
     .filter((r) => Boolean(r[0]))
     .map((r) => ({
@@ -388,7 +367,7 @@ export function parseArchitectureMarkdown(text: string): UiArchitectureDigest | 
       errors: splitChips(r[4], 6),
       ports: splitChips(r[5], 6),
     }));
-  const errSec = extractSection(text, /Error Topology/i);
+  const errSec = extractSectionText(text, /Error Topology/i);
   const countBucket = (name: string): number => (errSec.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length;
   const errorBuckets = {
     ParseError: countBucket("ParseError"),
@@ -396,7 +375,7 @@ export function parseArchitectureMarkdown(text: string): UiArchitectureDigest | 
     InfraError: countBucket("InfraError"),
     Defect: countBucket("Defect"),
   };
-  const surfRows = parseMarkdownTable(extractSection(text, /Surface Inventory/i), 16);
+  const surfRows = parseMarkdownTable(text, /Surface Inventory/i, 16);
   const surfaces = surfRows
     .filter((r) => Boolean(r[0]))
     .map((r) => ({
@@ -404,7 +383,7 @@ export function parseArchitectureMarkdown(text: string): UiArchitectureDigest | 
       type: (r[1] ?? "derived").slice(0, 24),
       ...(r[2] ? { consumer: r[2].slice(0, 48) } : {}),
     }));
-  const securityFindings = parseBullets(extractSection(text, /Security Findings/i), 12, 140);
+  const securityFindings = parseSectionBullets(text, /Security Findings/i, 12, 140);
   const hasErr = errorBuckets.ParseError + errorBuckets.DomainError + errorBuckets.InfraError + errorBuckets.Defect > 0;
   if (!modules.length && !hasErr && !surfaces.length && !securityFindings.length) return undefined;
   return { modules, errorBuckets, surfaces, securityFindings };
@@ -413,9 +392,9 @@ export function parseArchitectureMarkdown(text: string): UiArchitectureDigest | 
 export function parseSurfaceMarkdown(file: string, text: string): UiSurfaceDigest | undefined {
   const typeMatch = /^\d+[-_]([a-z0-9]+)[-_]surface\.md$/i.exec(file);
   const type = typeMatch?.[1] ?? "surface";
-  const job = str(extractSection(text, /^Job$/i).split(/\r?\n/)[0], 140);
-  const surfaces = parseBullets(extractSection(text, /^Surfaces$/i), 12, 80);
-  const voidSec = extractSection(text, /^Void States$/i);
+  const job = str(extractSectionText(text, /^Job$/i).split(/\r?\n/)[0], 140);
+  const surfaces = parseSectionBullets(text, /^Surfaces$/i, 12, 80);
+  const voidSec = extractSectionText(text, /^Void States$/i);
   const voidStates = {
     loading: /\bloading\b/i.test(voidSec),
     empty: /\bempty\b/i.test(voidSec),
@@ -435,14 +414,14 @@ export function parseReviewMarkdown(
   if (!reviewText && passDocs.length === 0) return undefined;
   const verdictRaw = reviewText?.match(/^##\s*Verdict\s*:\s*(PASS|FAIL)/im)?.[1]?.toUpperCase();
   const verdict: "PASS" | "FAIL" | "UNKNOWN" = verdictRaw === "PASS" || verdictRaw === "FAIL" ? verdictRaw : "UNKNOWN";
-  const blockers = reviewText ? parseBullets(extractSection(reviewText, /^Blockers$/i), 12, 160) : [];
-  const gaps = reviewText ? parseBullets(extractSection(reviewText, /^Gaps$/i), 12, 160) : [];
-  const weakCount = reviewText ? parseBullets(extractSection(reviewText, /^Weak Specs$/i), 24, 160).length : 0;
-  const backArcLine = reviewText ? extractSection(reviewText, /^Back-Arc Target$/i).split(/\r?\n/)[0]?.trim() : undefined;
+  const blockers = reviewText ? parseSectionBullets(reviewText, /^Blockers$/i, 12, 160) : [];
+  const gaps = reviewText ? parseSectionBullets(reviewText, /^Gaps$/i, 12, 160) : [];
+  const weakCount = reviewText ? parseSectionBullets(reviewText, /^Weak Specs$/i, 24, 160).length : 0;
+  const backArcLine = reviewText ? extractSectionText(reviewText, /^Back-Arc Target$/i).split(/\r?\n/)[0]?.trim() : undefined;
   const backArcTarget = backArcLine && !/^none\.?$/i.test(backArcLine) ? backArcLine.slice(0, 120) : undefined;
   const passFindings = passDocs.slice(0, 12).map(({ area, text }) => {
     const pv = text.match(/^##\s*Verdict\s*:\s*(PASS|FAIL)/im)?.[1]?.toUpperCase() ?? "UNKNOWN";
-    const rows = parseMarkdownTable(extractSection(text, /^Findings$/i), 32);
+    const rows = parseMarkdownTable(text, /^Findings$/i, 32);
     let b = 0, g = 0;
     for (const row of rows) {
       const sev = (row[1] ?? "").toUpperCase();
