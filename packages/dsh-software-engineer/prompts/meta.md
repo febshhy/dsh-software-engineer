@@ -293,7 +293,7 @@ Hard model guards (`agent/pre-step`):
 ```text
 xhigh | max               → BANNED in automated runs
 gemini-4-neon             → never high
-gemini-4-hydrogen         → never high
+gemini-4-helium           → never high
 gpt-6-luna                → locked low
 gpt-6.3-astra             → payload <= 600,000 bytes
 high effort escalation    → denied until >= 2 consecutive identical failures on same FAILURE_REASON
