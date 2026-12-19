@@ -1,235 +1,65 @@
-// ── Pure GUI Design Graph Core (Zero DOM, Zero I/O, Zero Async) ─────────────
+import { parseSnapshotExtras } from "./extract.js";
 
-export type Result<T, E> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E };
-export const ok = <T>(value: T): Result<T, never> => ({ ok: true, value });
-export const err = <E>(error: E): Result<never, E> => ({ ok: false, error });
+export * from "./core.types.js";
 
-export type UiStateTag = "Idle" | "Pipeline" | "WaitingSignOff" | "Impl" | "Migration" | "Halted";
-export type WorktreeStage = "all" | "context" | "trigger" | "impl";
-export type GateName = "GATE_BEH" | "GATE_PERF" | "GATE_RUN" | "GATE_SEC" | "GATE_DOCS";
-export type WorkflowPhase = "context" | "execute" | "impl";
-export type ViewPhase = WorkflowPhase | "files";
-export type PhaseSelection = ViewPhase | "auto";
-export type PresenceMode = "Foreground" | "Inert" | "Hidden-Preserved" | "Unmounted";
+import { contextDomainObjects, contextExamples, contextStrings } from "./context.js";
+import {
+  err,
+  type GateName,
+  ok,
+  type PhaseSelection,
+  type RemoteData,
+  type Result,
+  type Selection,
+  type UiAdrDigest,
+  type UiArtifactLink,
+  type UiAttemptView,
+  type UiBandSummary,
+  type UiFailureSummary,
+  type UiHandoffUnit,
+  type UiInput,
+  type UiInvariantView,
+  type UiProtocolBlock,
+  type UiState,
+  type UiStateTag,
+  type UiStepOutcome,
+  type UiSubscription,
+  type UiWaveTask,
+  type UiWriteLock,
+  type ViewPhase,
+  type WaveTaskStage,
+  type WorkflowPhase,
+  type WorkflowUiSnapshot,
+  type WorktreeStage,
+} from "./core.types.js";
 
-export interface UiAttemptView {
-  readonly attemptId: string;
-  readonly name: string;
-  readonly nodeId: string;
-  readonly role: string;
-  readonly status: "reserved" | "running" | "settled" | "cancelled";
-  readonly verdict?: "PASS" | "FAIL";
-  readonly result?: "done" | "evolved" | "failed";
-  readonly contentVerdict?: string;
-  readonly provider?: string;
-  readonly model?: string;
-  readonly effort?: string;
-  readonly outputFile?: string;
-  readonly summary?: string;
-  readonly invalidated?: boolean;
-  readonly writeScope?: string;
-}
-
-export interface UiBandSummary {
-  readonly band: string;
-  readonly wave: number;
-  readonly completed: boolean;
-  readonly nodeIds: readonly string[];
-  readonly skipReason?: string;
-}
-
-export interface UiHandoffUnit {
-  readonly id: string; readonly slug?: string; readonly waveGroup?: number;
-  readonly dependsOn: readonly string[]; readonly requiredGates: readonly GateName[]; readonly writePaths: readonly string[];
-  readonly frIds?: readonly string[]; readonly invariantSlugs?: readonly string[];
-  readonly domainShapes?: readonly string[]; readonly errorTypes?: readonly string[];
-  readonly portDeps?: readonly string[]; readonly codePaths?: readonly string[]; readonly testPaths?: readonly string[];
-  readonly requirements?: readonly string[]; readonly testCases?: readonly string[];
-  readonly gateCriteria?: Readonly<Record<string, readonly string[]>>;
-  readonly protocolReason?: string; readonly handoffFile?: string;
-}
-
-export interface UiArtifactLink {
-  readonly kind: "context" | "design" | "review" | "proof" | "adr" | "handoff" | "output";
-  readonly label: string;
-  readonly path: string;
-  readonly exists: boolean;
-  readonly wave?: number;
-  readonly mtimeMs?: number;
-}
-
-export interface UiWriteLock {
-  readonly sessionId: string;
-  readonly role: string;
-  readonly scope: string;
-}
-
-export interface UiFailureSummary {
-  readonly consecutiveFailureCount: number;
-  readonly lastErrorSig: string | null;
-  readonly lastFailedGate?: GateName;
-}
-
-export interface UiHandoffSummary {
-  readonly summary?: string; readonly frCoverage: readonly string[];
-  readonly verifiedInvariants: readonly string[]; readonly deferredFrs: readonly string[];
-  readonly variant?: string; readonly strategies?: readonly string[]; readonly sequence?: number; readonly fileCount?: number;
-}
-
-export type WaveTaskStage = "Empty" | "Context" | "Designing" | "Review" | "Handoff" | "Implementing";
-
-import { contextDomainObjects, contextExamples, contextStrings, type ContextDomainObject, type ContextExample } from "./context.js";
-import { parseSnapshotExtras, type UiArchitectureDigest, type UiContextSummary, type UiGateMetric, type UiObservedTrace, type UiOverviewDigest, type UiResearchSummary, type UiReviewDigest, type UiSnapshotExtras, type UiSurfaceDigest, type UiTimelineEvent } from "./extract.js";
-export { contextDomainObjects, contextExamples, contextStrings, type ContextDomainObject, type ContextExample, type UiArchitectureDigest, type UiContextSummary, type UiGateMetric, type UiObservedTrace, type UiOverviewDigest, type UiResearchSummary, type UiReviewDigest, type UiSnapshotExtras, type UiSurfaceDigest, type UiTimelineEvent };
-
-export interface UiWaveTask extends UiSnapshotExtras {
-  readonly examples?: readonly ContextExample[]; readonly domainObjects?: readonly ContextDomainObject[];
-  readonly openQuestions?: readonly string[]; readonly protocols?: readonly UiProtocolBlock[];
-  readonly slug: string; readonly slotDir: string; readonly stage: WaveTaskStage;
-  readonly problem?: string; readonly artifactCount: number; readonly handoffFiles: readonly string[];
-  readonly hasContext?: boolean; readonly hasReview?: boolean; readonly unitCount?: number; readonly mtimeMs?: number;
-}
-
-export interface UiProtocolBlock {
-  readonly sourcePath: string;
-  readonly label: string;
-  readonly text: string;
-}
-
-export interface UiInvariantView {
-  readonly id: string; readonly version: string; readonly status: "PROVED" | "FAILED" | "UNKNOWN"; readonly path: string;
-  readonly versions?: readonly string[]; readonly appSurface?: boolean; readonly tool?: "quint" | "bend2"; readonly statement?: string;
-}
-
-export interface UiAdrDigest {
-  readonly id: string; readonly title: string; readonly status?: string; readonly path: string;
-  readonly date?: string; readonly scope?: string; readonly refs?: readonly string[];
-}
-
-export interface WorkflowUiSnapshot extends UiSnapshotExtras {
-  readonly schemaVersion: 1;
-  readonly sequence: number;
-  readonly runId: string | null;
-  readonly stateTag: UiStateTag;
-  readonly worktreeStage: WorktreeStage;
-  readonly verificationTier?: "pbt_fuzz" | "targeted_fv" | "fv_fuzz";
-  readonly slotDir?: string;
-  readonly wave?: number;
-  readonly lastRewind?: { readonly wave: number; readonly reason: string };
-  readonly afterWave?: number;
-  readonly unitId?: string;
-  readonly epoch?: number;
-  readonly requiredGates: readonly GateName[];
-  readonly passedGates: readonly GateName[];
-  readonly haltReason?: string;
-  readonly bands: readonly UiBandSummary[];
-  readonly attempts: readonly UiAttemptView[];
-  readonly handoffFile?: string;
-  readonly handoffUnitIndex?: number;
-  readonly unitOutcome?: "Active" | "Committed" | "Skipped";
-  readonly continuation?: "NextUnit" | "NextImplFile" | "Final";
-  readonly unitStatuses?: Readonly<Record<string, "Active" | "Committed" | "Skipped">>;
-  readonly handoffSummary?: UiHandoffSummary;
-  readonly lastSignOffRewindAtMs?: number;
-  readonly handoffUnits: readonly UiHandoffUnit[];
-  readonly artifacts: readonly UiArtifactLink[];
-  readonly tasks?: readonly UiWaveTask[];
-  readonly protocols?: readonly UiProtocolBlock[];
-  readonly invariants?: readonly UiInvariantView[];
-  readonly adrs?: readonly UiAdrDigest[];
-  readonly activeScopes: readonly UiWriteLock[];
-  readonly failureSummary: UiFailureSummary;
-}
-
-// ── §1 & §2: Closed State (4 Lifetimes, Zero Boolean Flags) ─────────────────
-
-export type RemoteData =
-  | { readonly tag: "Loading"; readonly reqId: string }
-  | { readonly tag: "Empty" }
-  | { readonly tag: "Ready"; readonly snapshot: WorkflowUiSnapshot; readonly freshness: "Live" | "Stale" }
-  | { readonly tag: "Failed"; readonly reason: string; readonly canRetry: boolean };
-
-export type StreamState =
-  | { readonly tag: "Idle" }
-  | { readonly tag: "Subscribing" }
-  | { readonly tag: "Live"; readonly lastSeq: number; readonly runId: string | null }
-  | { readonly tag: "Reconnecting"; readonly attempt: number };
-
-export type CopyNotice =
-  | { readonly tag: "CopyPending"; readonly noticeId: string; readonly label: string }
-  | { readonly tag: "None" }
-  | { readonly tag: "Copied"; readonly noticeId: string; readonly label: string }
-  | { readonly tag: "CopyFailed"; readonly noticeId: string }
-  | { readonly tag: "OpenFailed"; readonly noticeId: string };
-
-export type Selection =
-  | { readonly tag: "None" }
-  | { readonly tag: "Band"; readonly band: string }
-  | { readonly tag: "Unit"; readonly unitId: string };
-
-export interface UiState {
-  readonly sessionId: string;
-  readonly viewPhase: PhaseSelection;
-  readonly selection: Selection;
-  readonly panelVisibility: "Foreground" | "Hidden-Preserved";
-  readonly remote: RemoteData;
-  readonly stream: StreamState;
-  readonly locksDrawer: "Collapsed" | "Expanded";
-  readonly guideModal: "Closed" | "Open";
-  readonly copyNotice: CopyNotice;
-  readonly paneWidth: number;
-  readonly reducedMotion: boolean;
-}
-
-// ── §5: Closed Inputs (User, Host/OS, Async) ────────────────────────────────
-
-export type UiInput =
-  | { readonly tag: "SelectPhase"; readonly phase: ViewPhase }
-  | { readonly tag: "FollowLivePhase" }
-  | { readonly tag: "SelectTarget"; readonly selection: Selection }
-  | { readonly tag: "ToggleLocks" }
-  | { readonly tag: "CopyCommand"; readonly noticeId: string; readonly label: string; readonly text: string }
-  | { readonly tag: "OpenArtifact"; readonly path: string }
-  | { readonly tag: "OpenGuide" }
-  | { readonly tag: "CloseGuide" }
-  | { readonly tag: "RetryFetch"; readonly reqId: string }
-  | { readonly tag: "SessionChanged"; readonly sessionId: string; readonly reqId: string }
-  | { readonly tag: "PanelVisibilityChanged"; readonly visibility: "Foreground" | "Hidden-Preserved" }
-  | { readonly tag: "PaneResized"; readonly width: number }
-  | { readonly tag: "ReducedMotionChanged"; readonly reducedMotion: boolean }
-  | { readonly tag: "SnapshotOk"; readonly reqId: string; readonly snapshot: WorkflowUiSnapshot }
-  | { readonly tag: "SnapshotErr"; readonly reqId: string; readonly reason: string }
-  | { readonly tag: "StreamPush"; readonly snapshot: WorkflowUiSnapshot }
-  | { readonly tag: "StreamDropped" }
-  | { readonly tag: "CopySucceeded"; readonly noticeId: string }
-  | { readonly tag: "CopyFailed"; readonly noticeId: string }
-  | { readonly tag: "OpenResourceFailed"; readonly noticeId: string }
-  | { readonly tag: "CopyNoticeExpired"; readonly noticeId: string };
-
-// ── §6: Cancellable Keyed Effects, Subscriptions & Host Commands ────────────
-
-export type UiEffect =
-  | { readonly tag: "FetchSnapshot"; readonly key: "fetch-snapshot"; readonly sessionId: string; readonly reqId: string }
-  | { readonly tag: "CopyToClipboard"; readonly text: string; readonly noticeId: string }
-  | { readonly tag: "ScheduleCopyNoticeExpiry"; readonly key: "copy-notice"; readonly noticeId: string }
-  | { readonly tag: "OpenResource"; readonly address: string }
-  | { readonly tag: "Focus"; readonly target: "guide-modal" | "guide-trigger" };
-
-export type UiSubscription =
-  | { readonly tag: "WorkflowStream"; readonly sessionId: string };
-
-export interface UiStepOutcome {
-  readonly state: UiState;
-  readonly effects: readonly UiEffect[];
-}
-
-// ── §5: Boundary Parser (unknown -> WorkflowUiSnapshot) ─────────────────────
-
-const VALID_STATE_TAGS: ReadonlySet<string> = new Set(["Idle", "Pipeline", "WaitingSignOff", "Impl", "Migration", "Halted"]);
+const VALID_STATE_TAGS: ReadonlySet<string> = new Set([
+  "Idle",
+  "Pipeline",
+  "WaitingSignOff",
+  "Impl",
+  "Migration",
+  "Halted",
+]);
 const VALID_STAGES: ReadonlySet<string> = new Set(["all", "context", "trigger", "impl"]);
 const VALID_GATES: ReadonlySet<string> = new Set(["GATE_BEH", "GATE_PERF", "GATE_RUN", "GATE_SEC", "GATE_DOCS"]);
-const VALID_ARTIFACT_KINDS: ReadonlySet<string> = new Set(["context", "design", "review", "proof", "adr", "handoff", "output"]);
-const VALID_TASK_STAGES: ReadonlySet<string> = new Set(["Empty", "Context", "Designing", "Review", "Handoff", "Implementing"]);
+const VALID_ARTIFACT_KINDS: ReadonlySet<string> = new Set([
+  "context",
+  "design",
+  "review",
+  "proof",
+  "adr",
+  "handoff",
+  "output",
+]);
+const VALID_TASK_STAGES: ReadonlySet<string> = new Set([
+  "Empty",
+  "Context",
+  "Designing",
+  "Review",
+  "Handoff",
+  "Implementing",
+]);
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -256,7 +86,10 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
   if (typeof raw.stateTag !== "string" || !VALID_STATE_TAGS.has(raw.stateTag)) {
     return err("Invalid snapshot stateTag.");
   }
-  if (raw.worktreeStage !== undefined && (typeof raw.worktreeStage !== "string" || !VALID_STAGES.has(raw.worktreeStage))) {
+  if (
+    raw.worktreeStage !== undefined &&
+    (typeof raw.worktreeStage !== "string" || !VALID_STAGES.has(raw.worktreeStage))
+  ) {
     return err("Invalid snapshot worktreeStage.");
   }
   const worktreeStage: WorktreeStage = (raw.worktreeStage as WorktreeStage | undefined) ?? "all";
@@ -276,7 +109,12 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
   const attempts: UiAttemptView[] = [];
   if (Array.isArray(raw.attempts)) {
     for (const a of raw.attempts) {
-      if (!isRecord(a) || typeof a.attemptId !== "string" || typeof a.nodeId !== "string" || typeof a.role !== "string") {
+      if (
+        !isRecord(a) ||
+        typeof a.attemptId !== "string" ||
+        typeof a.nodeId !== "string" ||
+        typeof a.role !== "string"
+      ) {
         return err("Invalid snapshot attempt entry.");
       }
       if (a.status !== "reserved" && a.status !== "running" && a.status !== "settled" && a.status !== "cancelled") {
@@ -312,19 +150,44 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
           dependsOn: Array.isArray(u.dependsOn) ? u.dependsOn.filter((d): d is string => typeof d === "string") : [],
           requiredGates: parseGates(u.requiredGates),
           writePaths: Array.isArray(u.writePaths) ? u.writePaths.filter((p): p is string => typeof p === "string") : [],
-          ...(Array.isArray(u.frIds) && u.frIds.length ? { frIds: u.frIds.filter((x): x is string => typeof x === "string") } : {}),
-          ...(Array.isArray(u.invariantSlugs) && u.invariantSlugs.length ? { invariantSlugs: u.invariantSlugs.filter((x): x is string => typeof x === "string") } : {}),
-          ...(Array.isArray(u.domainShapes) && u.domainShapes.length ? { domainShapes: u.domainShapes.filter((x): x is string => typeof x === "string") } : {}),
-          ...(Array.isArray(u.errorTypes) && u.errorTypes.length ? { errorTypes: u.errorTypes.filter((x): x is string => typeof x === "string") } : {}),
-          ...(Array.isArray(u.portDeps) && u.portDeps.length ? { portDeps: u.portDeps.filter((x): x is string => typeof x === "string") } : {}),
-          ...(Array.isArray(u.codePaths) && u.codePaths.length ? { codePaths: u.codePaths.filter((x): x is string => typeof x === "string") } : {}),
-          ...(Array.isArray(u.testPaths) && u.testPaths.length ? { testPaths: u.testPaths.filter((x): x is string => typeof x === "string") } : {}),
-          ...(Array.isArray(u.requirements) && u.requirements.length ? { requirements: u.requirements.filter((x): x is string => typeof x === "string") } : {}),
-          ...(Array.isArray(u.testCases) && u.testCases.length ? { testCases: u.testCases.filter((x): x is string => typeof x === "string") } : {}),
-          ...(isRecord(u.gateCriteria) ? (() => {
-            const gc = Object.fromEntries(Object.entries(u.gateCriteria).filter((e): e is [string, unknown[]] => isGateName(e[0]) && Array.isArray(e[1])).map(([k, v]): [string, string[]] => [k, v.filter((x): x is string => typeof x === "string")]).filter(([, v]) => v.length > 0));
-            return Object.keys(gc).length ? { gateCriteria: gc } : {};
-          })() : {}),
+          ...(Array.isArray(u.frIds) && u.frIds.length
+            ? { frIds: u.frIds.filter((x): x is string => typeof x === "string") }
+            : {}),
+          ...(Array.isArray(u.invariantSlugs) && u.invariantSlugs.length
+            ? { invariantSlugs: u.invariantSlugs.filter((x): x is string => typeof x === "string") }
+            : {}),
+          ...(Array.isArray(u.domainShapes) && u.domainShapes.length
+            ? { domainShapes: u.domainShapes.filter((x): x is string => typeof x === "string") }
+            : {}),
+          ...(Array.isArray(u.errorTypes) && u.errorTypes.length
+            ? { errorTypes: u.errorTypes.filter((x): x is string => typeof x === "string") }
+            : {}),
+          ...(Array.isArray(u.portDeps) && u.portDeps.length
+            ? { portDeps: u.portDeps.filter((x): x is string => typeof x === "string") }
+            : {}),
+          ...(Array.isArray(u.codePaths) && u.codePaths.length
+            ? { codePaths: u.codePaths.filter((x): x is string => typeof x === "string") }
+            : {}),
+          ...(Array.isArray(u.testPaths) && u.testPaths.length
+            ? { testPaths: u.testPaths.filter((x): x is string => typeof x === "string") }
+            : {}),
+          ...(Array.isArray(u.requirements) && u.requirements.length
+            ? { requirements: u.requirements.filter((x): x is string => typeof x === "string") }
+            : {}),
+          ...(Array.isArray(u.testCases) && u.testCases.length
+            ? { testCases: u.testCases.filter((x): x is string => typeof x === "string") }
+            : {}),
+          ...(isRecord(u.gateCriteria)
+            ? (() => {
+                const gc = Object.fromEntries(
+                  Object.entries(u.gateCriteria)
+                    .filter((e): e is [string, unknown[]] => isGateName(e[0]) && Array.isArray(e[1]))
+                    .map(([k, v]): [string, string[]] => [k, v.filter((x): x is string => typeof x === "string")])
+                    .filter(([, v]) => v.length > 0)
+                );
+                return Object.keys(gc).length ? { gateCriteria: gc } : {};
+              })()
+            : {}),
           ...(asString(u.protocolReason) ? { protocolReason: asString(u.protocolReason)! } : {}),
           ...(asString(u.handoffFile) ? { handoffFile: asString(u.handoffFile)! } : {}),
         }))
@@ -332,14 +195,24 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
   const artifacts: UiArtifactLink[] = Array.isArray(raw.artifacts)
     ? raw.artifacts
         .filter(isRecord)
-        .filter((f) => typeof f.kind === "string" && VALID_ARTIFACT_KINDS.has(f.kind) && typeof f.label === "string" && typeof f.path === "string")
+        .filter(
+          (f) =>
+            typeof f.kind === "string" &&
+            VALID_ARTIFACT_KINDS.has(f.kind) &&
+            typeof f.label === "string" &&
+            typeof f.path === "string"
+        )
         .map((f) => ({
           kind: f.kind as UiArtifactLink["kind"],
           label: f.label as string,
           path: f.path as string,
           exists: f.exists === true,
-          ...(typeof f.wave === "number" && Number.isInteger(f.wave) && f.wave >= 0 && f.wave <= 5 ? { wave: f.wave } : {}),
-          ...(typeof f.mtimeMs === "number" && Number.isFinite(f.mtimeMs) && f.mtimeMs >= 0 ? { mtimeMs: Math.floor(f.mtimeMs) } : {}),
+          ...(typeof f.wave === "number" && Number.isInteger(f.wave) && f.wave >= 0 && f.wave <= 5
+            ? { wave: f.wave }
+            : {}),
+          ...(typeof f.mtimeMs === "number" && Number.isFinite(f.mtimeMs) && f.mtimeMs >= 0
+            ? { mtimeMs: Math.floor(f.mtimeMs) }
+            : {}),
         }))
     : [];
   const parseProtocols = (input: unknown): UiProtocolBlock[] | undefined =>
@@ -356,7 +229,10 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
   const tasks: UiWaveTask[] | undefined = Array.isArray(raw.tasks)
     ? raw.tasks
         .filter(isRecord)
-        .filter((t) => asString(t.slug) && asString(t.slotDir) && typeof t.stage === "string" && VALID_TASK_STAGES.has(t.stage))
+        .filter(
+          (t) =>
+            asString(t.slug) && asString(t.slotDir) && typeof t.stage === "string" && VALID_TASK_STAGES.has(t.stage)
+        )
         .map((t) => {
           const taskExamples = Array.isArray(t.examples) ? contextExamples(t.examples) : [];
           const taskDomainObjects = Array.isArray(t.domainObjects) ? contextDomainObjects(t.domainObjects) : [];
@@ -371,12 +247,21 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
             ...(taskOpenQuestions.length > 0 ? { openQuestions: taskOpenQuestions } : {}),
             ...(taskProtocols && taskProtocols.length > 0 ? { protocols: taskProtocols } : {}),
             ...(asString(t.problem) ? { problem: asString(t.problem)! } : {}),
-            artifactCount: typeof t.artifactCount === "number" && Number.isInteger(t.artifactCount) && t.artifactCount >= 0 ? t.artifactCount : 0,
-            handoffFiles: Array.isArray(t.handoffFiles) ? t.handoffFiles.filter((x): x is string => typeof x === "string" && x.length > 0) : [],
+            artifactCount:
+              typeof t.artifactCount === "number" && Number.isInteger(t.artifactCount) && t.artifactCount >= 0
+                ? t.artifactCount
+                : 0,
+            handoffFiles: Array.isArray(t.handoffFiles)
+              ? t.handoffFiles.filter((x): x is string => typeof x === "string" && x.length > 0)
+              : [],
             ...(t.hasContext === true ? { hasContext: true } : {}),
             ...(t.hasReview === true ? { hasReview: true } : {}),
-            ...(typeof t.unitCount === "number" && Number.isInteger(t.unitCount) && t.unitCount >= 0 ? { unitCount: t.unitCount } : {}),
-            ...(typeof t.mtimeMs === "number" && Number.isFinite(t.mtimeMs) && t.mtimeMs >= 0 ? { mtimeMs: Math.floor(t.mtimeMs) } : {}),
+            ...(typeof t.unitCount === "number" && Number.isInteger(t.unitCount) && t.unitCount >= 0
+              ? { unitCount: t.unitCount }
+              : {}),
+            ...(typeof t.mtimeMs === "number" && Number.isFinite(t.mtimeMs) && t.mtimeMs >= 0
+              ? { mtimeMs: Math.floor(t.mtimeMs) }
+              : {}),
             ...parseSnapshotExtras(t),
           };
         })
@@ -387,9 +272,13 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
         .filter(isRecord)
         .filter((inv) => asString(inv.id) && asString(inv.version) && asString(inv.path))
         .map((inv) => ({
-          id: asString(inv.id)!, version: asString(inv.version)!,
-          status: inv.status === "PROVED" || inv.status === "FAILED" ? inv.status : "UNKNOWN", path: asString(inv.path)!,
-          ...(Array.isArray(inv.versions) && inv.versions.length ? { versions: inv.versions.filter((x): x is string => typeof x === "string") } : {}),
+          id: asString(inv.id)!,
+          version: asString(inv.version)!,
+          status: inv.status === "PROVED" || inv.status === "FAILED" ? inv.status : "UNKNOWN",
+          path: asString(inv.path)!,
+          ...(Array.isArray(inv.versions) && inv.versions.length
+            ? { versions: inv.versions.filter((x): x is string => typeof x === "string") }
+            : {}),
           ...(inv.appSurface === true ? { appSurface: true } : {}),
           ...(inv.tool === "quint" || inv.tool === "bend2" ? { tool: inv.tool } : {}),
           ...(asString(inv.statement) ? { statement: asString(inv.statement)! } : {}),
@@ -400,11 +289,15 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
         .filter(isRecord)
         .filter((a) => asString(a.id) && asString(a.title) && asString(a.path))
         .map((a) => ({
-          id: asString(a.id)!, title: asString(a.title)!, path: asString(a.path)!,
+          id: asString(a.id)!,
+          title: asString(a.title)!,
+          path: asString(a.path)!,
           ...(asString(a.status) ? { status: asString(a.status)! } : {}),
           ...(asString(a.date) ? { date: asString(a.date)! } : {}),
           ...(asString(a.scope) ? { scope: asString(a.scope)! } : {}),
-          ...(Array.isArray(a.refs) && a.refs.length ? { refs: a.refs.filter((x): x is string => typeof x === "string") } : {}),
+          ...(Array.isArray(a.refs) && a.refs.length
+            ? { refs: a.refs.filter((x): x is string => typeof x === "string") }
+            : {}),
         }))
     : undefined;
   const activeScopes: UiWriteLock[] = Array.isArray(raw.activeScopes)
@@ -415,7 +308,10 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
     : [];
   const fsRaw = isRecord(raw.failureSummary) ? raw.failureSummary : {};
   const failureSummary: UiFailureSummary = {
-    consecutiveFailureCount: typeof fsRaw.consecutiveFailureCount === "number" && fsRaw.consecutiveFailureCount >= 0 ? Math.floor(fsRaw.consecutiveFailureCount) : 0,
+    consecutiveFailureCount:
+      typeof fsRaw.consecutiveFailureCount === "number" && fsRaw.consecutiveFailureCount >= 0
+        ? Math.floor(fsRaw.consecutiveFailureCount)
+        : 0,
     lastErrorSig: typeof fsRaw.lastErrorSig === "string" ? fsRaw.lastErrorSig : null,
     ...(isGateName(fsRaw.lastFailedGate) ? { lastFailedGate: fsRaw.lastFailedGate } : {}),
   };
@@ -456,24 +352,42 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
     requiredGates: parseGates(raw.requiredGates),
     passedGates: parseGates(raw.passedGates),
     ...(asString(raw.haltReason) ? { haltReason: asString(raw.haltReason)! } : {}),
-    ...(typeof raw.lastSignOffRewindAtMs === "number" && Number.isFinite(raw.lastSignOffRewindAtMs) && raw.lastSignOffRewindAtMs >= 0 ? { lastSignOffRewindAtMs: Math.floor(raw.lastSignOffRewindAtMs) } : {}),
+    ...(typeof raw.lastSignOffRewindAtMs === "number" &&
+    Number.isFinite(raw.lastSignOffRewindAtMs) &&
+    raw.lastSignOffRewindAtMs >= 0
+      ? { lastSignOffRewindAtMs: Math.floor(raw.lastSignOffRewindAtMs) }
+      : {}),
     ...(asString(raw.handoffFile) ? { handoffFile: asString(raw.handoffFile)! } : {}),
-    ...(typeof raw.handoffUnitIndex === "number" && Number.isInteger(raw.handoffUnitIndex) && raw.handoffUnitIndex >= 0 ? { handoffUnitIndex: raw.handoffUnitIndex } : {}),
-    ...(raw.unitOutcome === "Active" || raw.unitOutcome === "Committed" || raw.unitOutcome === "Skipped" ? { unitOutcome: raw.unitOutcome } : {}),
+    ...(typeof raw.handoffUnitIndex === "number" && Number.isInteger(raw.handoffUnitIndex) && raw.handoffUnitIndex >= 0
+      ? { handoffUnitIndex: raw.handoffUnitIndex }
+      : {}),
+    ...(raw.unitOutcome === "Active" || raw.unitOutcome === "Committed" || raw.unitOutcome === "Skipped"
+      ? { unitOutcome: raw.unitOutcome }
+      : {}),
     ...(continuation ? { continuation } : {}),
     ...(unitStatuses && Object.keys(unitStatuses).length > 0 ? { unitStatuses } : {}),
-    ...(isRecord(raw.handoffSummary) ? {
-      handoffSummary: {
-        ...(asString(raw.handoffSummary.summary) ? { summary: asString(raw.handoffSummary.summary)! } : {}),
-        frCoverage: Array.isArray(raw.handoffSummary.frCoverage) ? raw.handoffSummary.frCoverage.filter((x): x is string => typeof x === "string") : [],
-        verifiedInvariants: Array.isArray(raw.handoffSummary.verifiedInvariants) ? raw.handoffSummary.verifiedInvariants.filter((x): x is string => typeof x === "string") : [],
-        deferredFrs: Array.isArray(raw.handoffSummary.deferredFrs) ? raw.handoffSummary.deferredFrs.filter((x): x is string => typeof x === "string") : [],
-        ...(asString(raw.handoffSummary.variant) ? { variant: asString(raw.handoffSummary.variant)! } : {}),
-        ...(Array.isArray(raw.handoffSummary.strategies) && raw.handoffSummary.strategies.length ? { strategies: raw.handoffSummary.strategies.filter((x): x is string => typeof x === "string") } : {}),
-        ...(typeof raw.handoffSummary.sequence === "number" ? { sequence: raw.handoffSummary.sequence } : {}),
-        ...(typeof raw.handoffSummary.fileCount === "number" ? { fileCount: raw.handoffSummary.fileCount } : {}),
-      },
-    } : {}),
+    ...(isRecord(raw.handoffSummary)
+      ? {
+          handoffSummary: {
+            ...(asString(raw.handoffSummary.summary) ? { summary: asString(raw.handoffSummary.summary)! } : {}),
+            frCoverage: Array.isArray(raw.handoffSummary.frCoverage)
+              ? raw.handoffSummary.frCoverage.filter((x): x is string => typeof x === "string")
+              : [],
+            verifiedInvariants: Array.isArray(raw.handoffSummary.verifiedInvariants)
+              ? raw.handoffSummary.verifiedInvariants.filter((x): x is string => typeof x === "string")
+              : [],
+            deferredFrs: Array.isArray(raw.handoffSummary.deferredFrs)
+              ? raw.handoffSummary.deferredFrs.filter((x): x is string => typeof x === "string")
+              : [],
+            ...(asString(raw.handoffSummary.variant) ? { variant: asString(raw.handoffSummary.variant)! } : {}),
+            ...(Array.isArray(raw.handoffSummary.strategies) && raw.handoffSummary.strategies.length
+              ? { strategies: raw.handoffSummary.strategies.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(typeof raw.handoffSummary.sequence === "number" ? { sequence: raw.handoffSummary.sequence } : {}),
+            ...(typeof raw.handoffSummary.fileCount === "number" ? { fileCount: raw.handoffSummary.fileCount } : {}),
+          },
+        }
+      : {}),
     ...parseSnapshotExtras(raw),
     bands,
     attempts,
@@ -493,7 +407,12 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
 export function createInitialUiState(
   sessionId: string,
   reqId: string,
-  opts?: { paneWidth?: number; reducedMotion?: boolean; defaultPhase?: PhaseSelection; panelVisibility?: UiState["panelVisibility"] }
+  opts?: {
+    paneWidth?: number;
+    reducedMotion?: boolean;
+    defaultPhase?: PhaseSelection;
+    panelVisibility?: UiState["panelVisibility"];
+  }
 ): UiStepOutcome {
   const panelVisibility = opts?.panelVisibility ?? "Foreground";
   const state: UiState = {
@@ -511,7 +430,8 @@ export function createInitialUiState(
   };
   return {
     state,
-    effects: panelVisibility === "Foreground" ? [{ tag: "FetchSnapshot", key: "fetch-snapshot", sessionId, reqId }] : [],
+    effects:
+      panelVisibility === "Foreground" ? [{ tag: "FetchSnapshot", key: "fetch-snapshot", sessionId, reqId }] : [],
   };
 }
 
@@ -527,39 +447,63 @@ function selectionsEqual(a: Selection, b: Selection): boolean {
 function dataEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
-  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => dataEqual(v, b[i]));
-  const ar = a as Record<string, unknown>, br = b as Record<string, unknown>, ak = Object.keys(ar);
-  return ak.length === Object.keys(br).length && ak.every((k) => Object.prototype.hasOwnProperty.call(br, k) && dataEqual(ar[k], br[k]));
+  if (Array.isArray(a) || Array.isArray(b))
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => dataEqual(v, b[i]));
+  const ar = a as Record<string, unknown>,
+    br = b as Record<string, unknown>,
+    ak = Object.keys(ar);
+  return (
+    ak.length === Object.keys(br).length &&
+    ak.every((k) => Object.prototype.hasOwnProperty.call(br, k) && dataEqual(ar[k], br[k]))
+  );
 }
 
 function retainedSelection(state: UiState, snap: WorkflowUiSnapshot): Selection {
   const { selection, remote } = state;
   if (remote.tag === "Ready" && remote.snapshot.runId === snap.runId) {
-    if (selection.tag === "Unit" && snap.handoffUnits.some(unit => unit.id === selection.unitId)) return selection;
-    if (selection.tag === "Band" && snap.bands.some(band => band.band === selection.band)) return selection;
+    if (selection.tag === "Unit" && snap.handoffUnits.some((unit) => unit.id === selection.unitId)) return selection;
+    if (selection.tag === "Band" && snap.bands.some((band) => band.band === selection.band)) return selection;
   }
   return { tag: "None" };
 }
 
 function snapshotRemote(snap: WorkflowUiSnapshot): RemoteData {
   // An idle run can still carry indexed files, worktree metadata or history.
-  const empty = snap.stateTag === "Idle" && snap.runId === null && !snap.slotDir &&
-    snap.worktreeStage === "all" && snap.wave === undefined && snap.afterWave === undefined &&
-    snap.unitId === undefined && snap.epoch === undefined && !snap.haltReason &&
-    snap.attempts.length === 0 && snap.artifacts.length === 0 && snap.handoffUnits.length === 0 &&
-    (!snap.tasks || snap.tasks.length === 0) && (!snap.protocols || snap.protocols.length === 0) &&
-    snap.bands.length === 0 && snap.activeScopes.length === 0 && snap.requiredGates.length === 0 &&
-    snap.passedGates.length === 0 && snap.failureSummary.consecutiveFailureCount === 0 &&
-    snap.failureSummary.lastErrorSig === null && !snap.failureSummary.lastFailedGate;
+  const empty =
+    snap.stateTag === "Idle" &&
+    snap.runId === null &&
+    !snap.slotDir &&
+    snap.worktreeStage === "all" &&
+    snap.wave === undefined &&
+    snap.afterWave === undefined &&
+    snap.unitId === undefined &&
+    snap.epoch === undefined &&
+    !snap.haltReason &&
+    snap.attempts.length === 0 &&
+    snap.artifacts.length === 0 &&
+    snap.handoffUnits.length === 0 &&
+    (!snap.tasks || snap.tasks.length === 0) &&
+    (!snap.protocols || snap.protocols.length === 0) &&
+    snap.bands.length === 0 &&
+    snap.activeScopes.length === 0 &&
+    snap.requiredGates.length === 0 &&
+    snap.passedGates.length === 0 &&
+    snap.failureSummary.consecutiveFailureCount === 0 &&
+    snap.failureSummary.lastErrorSig === null &&
+    !snap.failureSummary.lastFailedGate;
   return empty ? { tag: "Empty" } : { tag: "Ready", snapshot: snap, freshness: "Live" };
 }
 
 export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
   switch (input.tag) {
     case "SelectPhase":
-      return state.viewPhase === input.phase ? { state, effects: [] } : { state: { ...state, viewPhase: input.phase }, effects: [] };
+      return state.viewPhase === input.phase
+        ? { state, effects: [] }
+        : { state: { ...state, viewPhase: input.phase }, effects: [] };
     case "FollowLivePhase":
-      return state.viewPhase === "auto" ? { state, effects: [] } : { state: { ...state, viewPhase: "auto" }, effects: [] };
+      return state.viewPhase === "auto"
+        ? { state, effects: [] }
+        : { state: { ...state, viewPhase: "auto" }, effects: [] };
 
     case "SelectTarget": {
       if (selectionsEqual(state.selection, input.selection)) return { state, effects: [] };
@@ -584,9 +528,13 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
         return { state, effects: [] };
       }
       return {
-        state: { ...state, copyNotice: input.tag === "CopySucceeded"
-          ? { tag: "Copied", noticeId: input.noticeId, label: state.copyNotice.label }
-          : { tag: "CopyFailed", noticeId: input.noticeId } },
+        state: {
+          ...state,
+          copyNotice:
+            input.tag === "CopySucceeded"
+              ? { tag: "Copied", noticeId: input.noticeId, label: state.copyNotice.label }
+              : { tag: "CopyFailed", noticeId: input.noticeId },
+        },
         effects: [{ tag: "ScheduleCopyNoticeExpiry", key: "copy-notice", noticeId: input.noticeId }],
       };
 
@@ -603,8 +551,12 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
       return { state: { ...state, copyNotice: { tag: "None" } }, effects: [] };
 
     case "OpenArtifact": {
-      const normalized = input.path.replace(/\\/g, "/").replace(/^\/+/, "").replace(/^(?:\.\/)+/, "");
-      if (!normalized || normalized.split("/").includes("..") || /[\u0000-\u001f]/.test(normalized)) return { state, effects: [] };
+      const normalized = input.path
+        .replace(/\\/g, "/")
+        .replace(/^\/+/, "")
+        .replace(/^(?:\.\/)+/, "");
+      if (!normalized || normalized.split("/").includes("..") || /[\u0000-\u001f]/.test(normalized))
+        return { state, effects: [] };
       const encodeSegment = (segment: string) => encodeURIComponent(segment).replace(/%3A/gi, ":");
       const encoded = normalized.split("/").map(encodeSegment).join("/");
       const address = `dsh-resource://file/session/${encodeSegment(state.sessionId)}/${encoded}`;
@@ -644,11 +596,15 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
         state: {
           ...state,
           panelVisibility: input.visibility,
-          stream: input.visibility === "Hidden-Preserved" || state.remote.tag === "Failed" ? { tag: "Idle" } : { tag: "Subscribing" },
+          stream:
+            input.visibility === "Hidden-Preserved" || state.remote.tag === "Failed"
+              ? { tag: "Idle" }
+              : { tag: "Subscribing" },
         },
-        effects: input.visibility === "Foreground" && state.remote.tag === "Loading"
-          ? [{ tag: "FetchSnapshot", key: "fetch-snapshot", sessionId: state.sessionId, reqId: state.remote.reqId }]
-          : [],
+        effects:
+          input.visibility === "Foreground" && state.remote.tag === "Loading"
+            ? [{ tag: "FetchSnapshot", key: "fetch-snapshot", sessionId: state.sessionId, reqId: state.remote.reqId }]
+            : [],
       };
 
     case "PaneResized":
@@ -689,15 +645,25 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
         state.remote.tag === "Ready" && state.remote.snapshot.runId === input.snapshot.runId
           ? state.remote.snapshot.sequence
           : -1;
-      const minSeq = state.stream.tag === "Live" && state.stream.runId === input.snapshot.runId
-        ? Math.max(state.stream.lastSeq, sameRunReadySeq) : sameRunReadySeq;
+      const minSeq =
+        state.stream.tag === "Live" && state.stream.runId === input.snapshot.runId
+          ? Math.max(state.stream.lastSeq, sameRunReadySeq)
+          : sameRunReadySeq;
       if (input.snapshot.sequence < minSeq) return { state, effects: [] };
       const remote = snapshotRemote(input.snapshot);
-      const unchanged = remote.tag === "Empty" ? state.remote.tag === "Empty" :
-        state.remote.tag === "Ready" && state.remote.freshness === "Live" &&
-        dataEqual(state.remote.snapshot, input.snapshot);
-      if (unchanged && state.stream.tag === "Live" && state.stream.runId === input.snapshot.runId &&
-          state.stream.lastSeq === input.snapshot.sequence) return { state, effects: [] };
+      const unchanged =
+        remote.tag === "Empty"
+          ? state.remote.tag === "Empty"
+          : state.remote.tag === "Ready" &&
+            state.remote.freshness === "Live" &&
+            dataEqual(state.remote.snapshot, input.snapshot);
+      if (
+        unchanged &&
+        state.stream.tag === "Live" &&
+        state.stream.runId === input.snapshot.runId &&
+        state.stream.lastSeq === input.snapshot.sequence
+      )
+        return { state, effects: [] };
       return {
         state: {
           ...state,
@@ -711,8 +677,7 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
 
     case "StreamDropped": {
       const attempt = state.stream.tag === "Reconnecting" ? state.stream.attempt + 1 : 1;
-      const remote: RemoteData =
-        state.remote.tag === "Ready" ? { ...state.remote, freshness: "Stale" } : state.remote;
+      const remote: RemoteData = state.remote.tag === "Ready" ? { ...state.remote, freshness: "Stale" } : state.remote;
       return { state: { ...state, remote, stream: { tag: "Reconnecting", attempt } }, effects: [] };
     }
   }
@@ -736,17 +701,23 @@ export function deriveLivePhase(snap: WorkflowUiSnapshot | null): WorkflowPhase 
 }
 
 export function resolveViewPhase(state: UiState): ViewPhase {
-  return state.viewPhase !== "auto" ? state.viewPhase : deriveLivePhase(state.remote.tag === "Ready" ? state.remote.snapshot : null);
+  return state.viewPhase !== "auto"
+    ? state.viewPhase
+    : deriveLivePhase(state.remote.tag === "Ready" ? state.remote.snapshot : null);
 }
 
 export function mapKeyToInput(state: UiState, key: string): UiInput | null {
   if (state.guideModal === "Open") return key === "Escape" ? { tag: "CloseGuide" } : null;
   if (key === "?") return { tag: "OpenGuide" };
   if (key === "1" || key === "2" || key === "3") return { tag: "SelectPhase", phase: PHASE_ORDER[Number(key) - 1]! };
-  if (key === "f" || key === "F") return resolveViewPhase(state) === "files" ? { tag: "FollowLivePhase" } : { tag: "SelectPhase", phase: "files" };
+  if (key === "f" || key === "F")
+    return resolveViewPhase(state) === "files" ? { tag: "FollowLivePhase" } : { tag: "SelectPhase", phase: "files" };
   if (key === "ArrowRight" || key === "ArrowLeft") {
     const idx = PHASE_ORDER.indexOf(resolveViewPhase(state));
-    return { tag: "SelectPhase", phase: PHASE_ORDER[(idx + (key === "ArrowRight" ? 1 : PHASE_ORDER.length - 1)) % PHASE_ORDER.length]! };
+    return {
+      tag: "SelectPhase",
+      phase: PHASE_ORDER[(idx + (key === "ArrowRight" ? 1 : PHASE_ORDER.length - 1)) % PHASE_ORDER.length]!,
+    };
   }
   if (key === "Home") return { tag: "SelectPhase", phase: "context" };
   if (key === "End") return { tag: "SelectPhase", phase: "files" };
@@ -761,7 +732,9 @@ export function mapActionToInput(
   switch (action) {
     case "select-phase": {
       const p = dataset.phase;
-      return p === "context" || p === "execute" || p === "impl" || p === "files" ? { tag: "SelectPhase", phase: p } : null;
+      return p === "context" || p === "execute" || p === "impl" || p === "files"
+        ? { tag: "SelectPhase", phase: p }
+        : null;
     }
     case "follow-live":
       return { tag: "FollowLivePhase" };

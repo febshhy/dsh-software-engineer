@@ -1,5 +1,5 @@
-import { createUiController, type ClientRpcLike } from '../src/client.js';
-import type { WorkflowUiSnapshot } from '../src/core.js';
+import { createUiController, type ClientRpcLike } from "../src/client.js";
+import type { WorkflowUiSnapshot } from "../src/core.js";
 
 export interface Deferred<T = void> {
   promise: Promise<T>;
@@ -20,9 +20,9 @@ export function createDeferred<T = void>(): Deferred<T> {
 export const BASE_SNAPSHOT: WorkflowUiSnapshot = {
   schemaVersion: 1,
   sequence: 1,
-  runId: 'run-1',
-  stateTag: 'Pipeline',
-  worktreeStage: 'all',
+  runId: "run-1",
+  stateTag: "Pipeline",
+  worktreeStage: "all",
   requiredGates: [],
   passedGates: [],
   bands: [],

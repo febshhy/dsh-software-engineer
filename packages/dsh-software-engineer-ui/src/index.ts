@@ -40,7 +40,6 @@ export interface WorkflowUiObserverService {
 
 export const name = "dsh-software-engineer-ui";
 
-
 const INDEX_CACHE_TTL_MS = 2_000;
 const HYDRATION_CACHE_TTL_MS = 2_000;
 const TASKS_CACHE_TTL_MS = 2_000;
@@ -73,7 +72,10 @@ export function apply(ctx: HostCordisContext): void {
   const elkPending = new Set<string>();
   const lastGoodHandoff = new Map<string, { units: readonly UiHandoffUnit[]; summary?: UiHandoffSummary }>();
 
-  const warmElkLayouts = (cacheKey: string, protocols: readonly { readonly sourcePath: string; readonly label: string; readonly text: string }[]): Readonly<Record<string, PrecomputedGraphLayout>> | undefined => {
+  const warmElkLayouts = (
+    cacheKey: string,
+    protocols: readonly { readonly sourcePath: string; readonly label: string; readonly text: string }[]
+  ): Readonly<Record<string, PrecomputedGraphLayout>> | undefined => {
     const cached = getLru(elkCache, cacheKey);
     if (cached) return cached;
     if (!alive || protocols.length === 0 || elkPending.has(cacheKey)) return undefined;
@@ -82,7 +84,9 @@ export function apply(ctx: HostCordisContext): void {
       .then((layouts) => {
         if (alive && Object.keys(layouts).length > 0) setLru(elkCache, cacheKey, layouts, 64);
       })
-      .finally(() => { elkPending.delete(cacheKey); });
+      .finally(() => {
+        elkPending.delete(cacheKey);
+      });
     return undefined;
   };
 
@@ -112,7 +116,10 @@ export function apply(ctx: HostCordisContext): void {
     if (cached && now - cached.at < INDEX_CACHE_TTL_MS) return cached.result;
     const fresh = indexSlotArtifactsReadOnly(workspace, slotDir, handoffFile);
     if (fresh.handoffUnits.length > 0) {
-      setLru(lastGoodHandoff, key, { units: fresh.handoffUnits, ...(fresh.handoffSummary ? { summary: fresh.handoffSummary } : {}) });
+      setLru(lastGoodHandoff, key, {
+        units: fresh.handoffUnits,
+        ...(fresh.handoffSummary ? { summary: fresh.handoffSummary } : {}),
+      });
     }
     const fallback = fresh.handoffUnits.length === 0 ? getLru(lastGoodHandoff, key) : undefined;
     const result: SlotIndexResult = fallback
@@ -136,15 +143,19 @@ export function apply(ctx: HostCordisContext): void {
         return tasks.length > 0 ? { ...idleSnapshot(), tasks } : null;
       }
       const rewindAt = base.lastSignOffRewindAtMs ?? lastRewindAtBySession.get(sessionId);
-      const snap: WorkflowUiSnapshot = rewindAt !== undefined && base.lastSignOffRewindAtMs === undefined
-        ? { ...base, lastSignOffRewindAtMs: rewindAt }
-        : base;
-      const liveMetrics = !snap.gateMetrics?.length && snap.attempts.length > 0 ? parseGateObserveMetrics(snap.attempts) : undefined;
-      const withMetrics: WorkflowUiSnapshot = liveMetrics && liveMetrics.length > 0 ? { ...snap, gateMetrics: liveMetrics } : snap;
+      const snap: WorkflowUiSnapshot =
+        rewindAt !== undefined && base.lastSignOffRewindAtMs === undefined
+          ? { ...base, lastSignOffRewindAtMs: rewindAt }
+          : base;
+      const liveMetrics =
+        !snap.gateMetrics?.length && snap.attempts.length > 0 ? parseGateObserveMetrics(snap.attempts) : undefined;
+      const withMetrics: WorkflowUiSnapshot =
+        liveMetrics && liveMetrics.length > 0 ? { ...snap, gateMetrics: liveMetrics } : snap;
       if (!workspace) return withMetrics;
-      const tasks = withMetrics.stateTag === "Idle" && (!withMetrics.tasks || withMetrics.tasks.length === 0)
-        ? getCachedWorkspaceTasks(workspace)
-        : withMetrics.tasks;
+      const tasks =
+        withMetrics.stateTag === "Idle" && (!withMetrics.tasks || withMetrics.tasks.length === 0)
+          ? getCachedWorkspaceTasks(workspace)
+          : withMetrics.tasks;
       if (!withMetrics.slotDir) {
         return tasks && tasks.length > 0 ? { ...withMetrics, tasks } : withMetrics;
       }
@@ -161,7 +172,8 @@ export function apply(ctx: HostCordisContext): void {
         return tasks && tasks.length > 0 ? { ...withMetrics, tasks } : withMetrics;
       }
       const indexed = getCachedSlotIndex(workspace, withMetrics.slotDir, withMetrics.handoffFile);
-      const mergedProtocols = withMetrics.protocols && withMetrics.protocols.length > 0 ? withMetrics.protocols : indexed.protocols;
+      const mergedProtocols =
+        withMetrics.protocols && withMetrics.protocols.length > 0 ? withMetrics.protocols : indexed.protocols;
       const elkKey = `${workspace}\0${withMetrics.slotDir}\0${mergedProtocols.map((p) => `${p.sourcePath}:${p.label}:${p.text.length}`).join("|")}`;
       const precomputedLayouts = withMetrics.precomputedLayouts ?? warmElkLayouts(elkKey, mergedProtocols);
       return {
@@ -170,15 +182,31 @@ export function apply(ctx: HostCordisContext): void {
         handoffUnits: withMetrics.handoffUnits.length > 0 ? withMetrics.handoffUnits : indexed.handoffUnits,
         ...(withMetrics.handoffSummary ? {} : indexed.handoffSummary ? { handoffSummary: indexed.handoffSummary } : {}),
         ...(mergedProtocols.length > 0 ? { protocols: mergedProtocols } : {}),
-        ...(withMetrics.invariants && withMetrics.invariants.length > 0 ? {} : indexed.invariants.length > 0 ? { invariants: indexed.invariants } : {}),
-        ...(withMetrics.adrs && withMetrics.adrs.length > 0 ? {} : indexed.adrs.length > 0 ? { adrs: indexed.adrs } : {}),
+        ...(withMetrics.invariants && withMetrics.invariants.length > 0
+          ? {}
+          : indexed.invariants.length > 0
+            ? { invariants: indexed.invariants }
+            : {}),
+        ...(withMetrics.adrs && withMetrics.adrs.length > 0
+          ? {}
+          : indexed.adrs.length > 0
+            ? { adrs: indexed.adrs }
+            : {}),
         ...(withMetrics.contextSummary ? {} : indexed.contextSummary ? { contextSummary: indexed.contextSummary } : {}),
         ...(withMetrics.research ? {} : indexed.research ? { research: indexed.research } : {}),
         ...(withMetrics.overview ? {} : indexed.overview ? { overview: indexed.overview } : {}),
         ...(withMetrics.architecture ? {} : indexed.architecture ? { architecture: indexed.architecture } : {}),
-        ...(withMetrics.surfaces && withMetrics.surfaces.length > 0 ? {} : indexed.surfaces && indexed.surfaces.length > 0 ? { surfaces: indexed.surfaces } : {}),
+        ...(withMetrics.surfaces && withMetrics.surfaces.length > 0
+          ? {}
+          : indexed.surfaces && indexed.surfaces.length > 0
+            ? { surfaces: indexed.surfaces }
+            : {}),
         ...(withMetrics.review ? {} : indexed.review ? { review: indexed.review } : {}),
-        ...(withMetrics.observedTraces && withMetrics.observedTraces.length > 0 ? {} : indexed.observedTraces && indexed.observedTraces.length > 0 ? { observedTraces: indexed.observedTraces } : {}),
+        ...(withMetrics.observedTraces && withMetrics.observedTraces.length > 0
+          ? {}
+          : indexed.observedTraces && indexed.observedTraces.length > 0
+            ? { observedTraces: indexed.observedTraces }
+            : {}),
         ...(precomputedLayouts ? { precomputedLayouts } : {}),
         ...(tasks && tasks.length > 0 ? { tasks } : {}),
       };
@@ -217,7 +245,10 @@ export function apply(ctx: HostCordisContext): void {
         setLru(lastRewindAtBySession, record.sessionId, Date.now());
       }
       const slotDir = parsed.value.slotDir ?? prev?.slotDir;
-      if (slotDir && (runReset || prev?.stateTag !== parsed.value.stateTag || prev?.handoffFile !== parsed.value.handoffFile)) {
+      if (
+        slotDir &&
+        (runReset || prev?.stateTag !== parsed.value.stateTag || prev?.handoffFile !== parsed.value.handoffFile)
+      ) {
         const needle = `\0${slotDir}\0`;
         for (const key of indexCache.keys()) if (key.includes(needle)) indexCache.delete(key);
         for (const key of elkCache.keys()) if (key.includes(needle)) elkCache.delete(key);
@@ -226,9 +257,10 @@ export function apply(ctx: HostCordisContext): void {
         }
       }
       const rewindAt = parsed.value.lastSignOffRewindAtMs ?? lastRewindAtBySession.get(record.sessionId);
-      const nextSnap: WorkflowUiSnapshot = rewindAt !== undefined && parsed.value.lastSignOffRewindAtMs === undefined
-        ? { ...parsed.value, lastSignOffRewindAtMs: rewindAt }
-        : parsed.value;
+      const nextSnap: WorkflowUiSnapshot =
+        rewindAt !== undefined && parsed.value.lastSignOffRewindAtMs === undefined
+          ? { ...parsed.value, lastSignOffRewindAtMs: rewindAt }
+          : parsed.value;
       setLru(latestBySession, record.sessionId, nextSnap);
       for (const fn of listenersBySession.get(record.sessionId) ?? []) fn(nextSnap);
     });

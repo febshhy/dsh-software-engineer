@@ -21,9 +21,16 @@ import { isPipelinePlan, type PipelinePlan } from "./core.pipeline.js";
 
 // ── Persistent Run Journal ──────────────────────────────────────────────────
 
-export interface RouteBinding { provider: string; model: string; reasoningEffort?: string }
-const isRoute = (v: unknown): v is RouteBinding => isObject(v) && isNonemptyString(v.provider) && isNonemptyString(v.model)
-  && (v.reasoningEffort === undefined || isNonemptyString(v.reasoningEffort));
+export interface RouteBinding {
+  provider: string;
+  model: string;
+  reasoningEffort?: string;
+}
+const isRoute = (v: unknown): v is RouteBinding =>
+  isObject(v) &&
+  isNonemptyString(v.provider) &&
+  isNonemptyString(v.model) &&
+  (v.reasoningEffort === undefined || isNonemptyString(v.reasoningEffort));
 
 export interface WorkerAttemptBase {
   readonly name: string;
@@ -68,10 +75,7 @@ export interface CancelledWorkerAttempt extends WorkerAttemptBase {
 }
 
 export type WorkerAttempt =
-  | ReservedWorkerAttempt
-  | RunningWorkerAttempt
-  | SettledWorkerAttempt
-  | CancelledWorkerAttempt;
+  ReservedWorkerAttempt | RunningWorkerAttempt | SettledWorkerAttempt | CancelledWorkerAttempt;
 
 export interface PersistedRun {
   readonly runId: RunId;
@@ -130,48 +134,82 @@ function isGateArray(value: unknown): boolean {
 }
 
 function isWorkerScopes(value: unknown): boolean {
-  return isObject(value) && Object.values(value).every((scope) => {
-    if (!isObject(scope) || !ROLES.has(scope.role) || !isObject(scope.writeScope)) return false;
-    return scope.writeScope.tag === "ReadOnly" ||
-      (scope.writeScope.tag === "Prefixes" && isStringArray(scope.writeScope.prefixes));
-  });
+  return (
+    isObject(value) &&
+    Object.values(value).every((scope) => {
+      if (!isObject(scope) || !ROLES.has(scope.role) || !isObject(scope.writeScope)) return false;
+      return (
+        scope.writeScope.tag === "ReadOnly" ||
+        (scope.writeScope.tag === "Prefixes" && isStringArray(scope.writeScope.prefixes))
+      );
+    })
+  );
 }
 
 function isState(value: unknown): value is PluginState {
   if (!isObject(value)) return false;
   if (value.tag === "Idle") return true;
   if (!isString(value.slotDir) || normalizeSlotDir(value.slotDir) !== value.slotDir) return false;
-  const hasTier = value.verificationTier === "pbt_fuzz" || value.verificationTier === "targeted_fv" || value.verificationTier === "fv_fuzz";
-  const hasFailureCounts = isObject(value.failureCounts) &&
+  const hasTier =
+    value.verificationTier === "pbt_fuzz" ||
+    value.verificationTier === "targeted_fv" ||
+    value.verificationTier === "fv_fuzz";
+  const hasFailureCounts =
+    isObject(value.failureCounts) &&
     Object.values(value.failureCounts).every(isNonnegativeInteger) &&
     (value.lastErrorSig === null || isString(value.lastErrorSig)) &&
     (value.consecutiveFailureCount === undefined || isNonnegativeInteger(value.consecutiveFailureCount));
   const hasGateEpoch = isNonnegativeInteger(value.gateEpoch) && value.gateEpoch > 0;
   const attempts = value.gateAttempts;
-  const hasGateState = isObject(attempts) && Object.entries(attempts)
-    .every(([gate, attempt]) => GATES.has(gate) && isNonemptyString(attempt)) &&
-    Array.isArray(value.passedGates) && value.passedGates.every((gate) => GATES.has(gate) && Object.hasOwn(attempts, gate));
+  const hasGateState =
+    isObject(attempts) &&
+    Object.entries(attempts).every(([gate, attempt]) => GATES.has(gate) && isNonemptyString(attempt)) &&
+    Array.isArray(value.passedGates) &&
+    value.passedGates.every((gate) => GATES.has(gate) && Object.hasOwn(attempts, gate));
   switch (value.tag) {
     case "Pipeline":
-      return hasTier && isNonnegativeInteger(value.wave) && value.wave <= 4 &&
-        isWorkerScopes(value.workerScopes) && hasFailureCounts &&
-        (value.lastRewind === undefined || (isObject(value.lastRewind) &&
-          (value.lastRewind.wave === 0 || value.lastRewind.wave === 2) && isString(value.lastRewind.reason)));
+      return (
+        hasTier &&
+        isNonnegativeInteger(value.wave) &&
+        value.wave <= 4 &&
+        isWorkerScopes(value.workerScopes) &&
+        hasFailureCounts &&
+        (value.lastRewind === undefined ||
+          (isObject(value.lastRewind) &&
+            (value.lastRewind.wave === 0 || value.lastRewind.wave === 2) &&
+            isString(value.lastRewind.reason)))
+      );
     case "WaitingSignOff":
       return hasTier && (value.afterWave === undefined || value.afterWave === 3 || value.afterWave === 4);
     case "Impl":
-      return hasTier && isNonemptyString(value.activeUnit) && isWorkerScopes(value.workerScopes) &&
-        isGateArray(value.requiredGates) && hasGateEpoch && hasGateState &&
+      return (
+        hasTier &&
+        isNonemptyString(value.activeUnit) &&
+        isWorkerScopes(value.workerScopes) &&
+        isGateArray(value.requiredGates) &&
+        hasGateEpoch &&
+        hasGateState &&
         isObject(value.unitOutcome) &&
-        (value.unitOutcome.tag === "Active" || value.unitOutcome.tag === "Committed" || value.unitOutcome.tag === "Skipped") &&
-        (value.continuation === "NextUnit" || value.continuation === "NextImplFile" || value.continuation === "Final") &&
+        (value.unitOutcome.tag === "Active" ||
+          value.unitOutcome.tag === "Committed" ||
+          value.unitOutcome.tag === "Skipped") &&
+        (value.continuation === "NextUnit" ||
+          value.continuation === "NextImplFile" ||
+          value.continuation === "Final") &&
         (value.lastFailedGate === undefined || GATES.has(value.lastFailedGate)) &&
         (value.codeWritePaths === undefined || isStringArray(value.codeWritePaths)) &&
-        (value.testWritePaths === undefined || isStringArray(value.testWritePaths)) && hasFailureCounts;
+        (value.testWritePaths === undefined || isStringArray(value.testWritePaths)) &&
+        hasFailureCounts
+      );
     case "Migration":
-      return isStringArray(value.allowedTargets) && isStringArray(value.targetsToDelete) &&
+      return (
+        isStringArray(value.allowedTargets) &&
+        isStringArray(value.targetsToDelete) &&
         (value.commitStatus === "Pending" || value.commitStatus === "Committed") &&
-        hasGateEpoch && hasGateState && isWorkerScopes(value.workerScopes);
+        hasGateEpoch &&
+        hasGateState &&
+        isWorkerScopes(value.workerScopes)
+      );
     case "Halted":
       return isString(value.reason);
     default:
@@ -191,32 +229,54 @@ function isAttempt(value: unknown): value is WorkerAttempt {
   if (!baseValid) return false;
   switch (value.status) {
     case "reserved":
-      return (value.sessionId === undefined || isString(value.sessionId)) &&
-        value.outcome === undefined && value.activationId === undefined &&
-        value.verdict === undefined && value.result === undefined &&
-        value.structuredStatus === undefined && value.contentVerdict === undefined;
+      return (
+        (value.sessionId === undefined || isString(value.sessionId)) &&
+        value.outcome === undefined &&
+        value.activationId === undefined &&
+        value.verdict === undefined &&
+        value.result === undefined &&
+        value.structuredStatus === undefined &&
+        value.contentVerdict === undefined
+      );
     case "running":
-      return isNonemptyString(value.sessionId) &&
+      return (
+        isNonemptyString(value.sessionId) &&
         (value.activationId === undefined || isString(value.activationId)) &&
-        value.outcome === undefined && value.verdict === undefined && value.result === undefined &&
-        value.structuredStatus === undefined && value.contentVerdict === undefined;
+        value.outcome === undefined &&
+        value.verdict === undefined &&
+        value.result === undefined &&
+        value.structuredStatus === undefined &&
+        value.contentVerdict === undefined
+      );
     case "settled":
-      return (value.sessionId === undefined || isString(value.sessionId)) &&
+      return (
+        (value.sessionId === undefined || isString(value.sessionId)) &&
         isString(value.outcome) &&
         value.activationId === undefined &&
         (value.verdict === undefined || value.verdict === "PASS" || value.verdict === "FAIL") &&
-        (value.result === undefined || value.result === "done" || value.result === "evolved" || value.result === "failed") &&
-        (value.structuredStatus === undefined || ["done", "evolved", "failed"].includes(String(value.structuredStatus))) &&
+        (value.result === undefined ||
+          value.result === "done" ||
+          value.result === "evolved" ||
+          value.result === "failed") &&
+        (value.structuredStatus === undefined ||
+          ["done", "evolved", "failed"].includes(String(value.structuredStatus))) &&
         (value.contentVerdict === undefined || isString(value.contentVerdict)) &&
         (value.outputFile === undefined || isString(value.outputFile)) &&
         (value.summary === undefined || isString(value.summary)) &&
-        (value.artifactDigest === undefined || (isString(value.artifactDigest) && /^[a-f0-9]{64}$/.test(value.artifactDigest))) &&
-        (value.errorSig === undefined || isString(value.errorSig));
+        (value.artifactDigest === undefined ||
+          (isString(value.artifactDigest) && /^[a-f0-9]{64}$/.test(value.artifactDigest))) &&
+        (value.errorSig === undefined || isString(value.errorSig))
+      );
     case "cancelled":
-      return (value.sessionId === undefined || isString(value.sessionId)) &&
+      return (
+        (value.sessionId === undefined || isString(value.sessionId)) &&
         (value.outcome === undefined || isString(value.outcome)) &&
-        value.activationId === undefined && value.verdict === undefined && value.result === undefined &&
-        value.structuredStatus === undefined && value.contentVerdict === undefined;
+        value.activationId === undefined &&
+        value.verdict === undefined &&
+        value.result === undefined &&
+        value.structuredStatus === undefined &&
+        value.contentVerdict === undefined
+      );
     default:
       return false;
   }
@@ -231,22 +291,39 @@ function isBaseline(value: unknown): boolean {
 }
 
 function isHandoff(value: unknown): boolean {
-  return isObject(value) && isNonemptyString(value.fileName) && isNonemptyString(value.digest) &&
-    isNonnegativeInteger(value.unitIndex) && isBaseline(value.baselineHead);
+  return (
+    isObject(value) &&
+    isNonemptyString(value.fileName) &&
+    isNonemptyString(value.digest) &&
+    isNonnegativeInteger(value.unitIndex) &&
+    isBaseline(value.baselineHead)
+  );
 }
 
 function isFrame(value: unknown, scope: string, sequence: number): value is Frame {
-  if (!isObject(value) || value.scope !== scope || value.sequence !== sequence ||
-    !isObject(value.record) || typeof value.event !== "object" || value.event === null) return false;
+  if (
+    !isObject(value) ||
+    value.scope !== scope ||
+    value.sequence !== sequence ||
+    !isObject(value.record) ||
+    typeof value.event !== "object" ||
+    value.event === null
+  )
+    return false;
   const { runId, state, attempts, handoff, migrationBaselineHead, ownedSlot, pipelineRevision } = value.record;
-  return isNonemptyString(runId) && isState(state) && isObject(attempts) && Object.values(attempts).every(isAttempt) &&
+  return (
+    isNonemptyString(runId) &&
+    isState(state) &&
+    isObject(attempts) &&
+    Object.values(attempts).every(isAttempt) &&
     (handoff === undefined || isHandoff(handoff)) &&
     (migrationBaselineHead === undefined || isBaseline(migrationBaselineHead)) &&
     (ownedSlot === undefined || (isString(ownedSlot) && normalizeSlotDir(ownedSlot) === ownedSlot)) &&
     (pipelineRevision === undefined || isNonnegativeInteger(pipelineRevision)) &&
     (value.record.pipelinePlan === undefined || isPipelinePlan(value.record.pipelinePlan)) &&
     (value.record.codeRevision === undefined || isNonnegativeInteger(value.record.codeRevision)) &&
-    (value.record.coordinatorRoute === undefined || isRoute(value.record.coordinatorRoute));
+    (value.record.coordinatorRoute === undefined || isRoute(value.record.coordinatorRoute))
+  );
 }
 
 function isErrno(error: unknown, code: string): boolean {
@@ -305,11 +382,15 @@ export interface LoadedRunJournal {
 function checkStreamDirectories(addr: RunJournalAddress, create: boolean): boolean {
   for (const directory of addr.directories) {
     if (create && directory !== addr.workspace) {
-      try { fs.mkdirSync(directory, { mode: 0o700 }); } catch (error) {
+      try {
+        fs.mkdirSync(directory, { mode: 0o700 });
+      } catch (error) {
         if (!isErrno(error, "EEXIST")) throw error;
       }
     }
-    try { verifyDirectory(directory); } catch (error) {
+    try {
+      verifyDirectory(directory);
+    } catch (error) {
       if (!create && directory !== addr.workspace && isErrno(error, "ENOENT")) return false;
       throw error;
     }
@@ -319,12 +400,14 @@ function checkStreamDirectories(addr: RunJournalAddress, create: boolean): boole
 
 function countStreamFrames(addr: RunJournalAddress): number {
   if (!checkStreamDirectories(addr, false)) return 0;
-  const entries = fs.readdirSync(addr.directory, { withFileTypes: true })
+  const entries = fs
+    .readdirSync(addr.directory, { withFileTypes: true })
     .filter(({ name }) => !PENDING_NAME.test(name))
-    .sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1);
+    .sort((a, b) => (a.name < b.name ? -1 : a.name === b.name ? 0 : 1));
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i]!;
-    if (entry.name !== frameName(i + 1)) failInfra("JOURNAL_CORRUPT", "Run journal has an invalid filename or a missing frame");
+    if (entry.name !== frameName(i + 1))
+      failInfra("JOURNAL_CORRUPT", "Run journal has an invalid filename or a missing frame");
     if (!entry.isFile()) failInfra("SYMLINK_ESCAPE", `Unsafe run journal frame ${i + 1}`);
   }
   return entries.length;
@@ -371,7 +454,8 @@ function publishStreamFrame(addr: RunJournalAddress, sequence: number, data: str
     try {
       fs.linkSync(temporary, destination);
     } catch (error) {
-      if (isErrno(error, "EEXIST")) throw new ConcurrentAppend("Concurrent run journal append; reload and retry", { cause: error });
+      if (isErrno(error, "EEXIST"))
+        throw new ConcurrentAppend("Concurrent run journal append; reload and retry", { cause: error });
       throw error;
     }
     try {
@@ -380,7 +464,11 @@ function publishStreamFrame(addr: RunJournalAddress, sequence: number, data: str
       failInfra("IO_FAILED", "Run journal publication durability is uncertain; reload before retrying", error);
     }
   } finally {
-    try { fs.unlinkSync(temporary); } catch { /* best effort */ }
+    try {
+      fs.unlinkSync(temporary);
+    } catch {
+      /* best effort */
+    }
   }
 }
 
@@ -392,7 +480,8 @@ function readValidatedFrame(addr: RunJournalAddress, sequence: number): Frame {
 
 /** Resolve the canonical, immutable address for a workspace + root session journal. */
 export function openRunJournal(workspaceDir: string, rootId: string): RunJournalAddress {
-  if (!isNonemptyString(rootId)) throw new WorkflowParseError(parseError("A root session ID is required for the run journal"));
+  if (!isNonemptyString(rootId))
+    throw new WorkflowParseError(parseError("A root session ID is required for the run journal"));
   const workspace = fs.realpathSync.native(workspaceDir);
   const scope = hash(JSON.stringify([workspace, rootId]));
   const wave = path.join(workspace, ".wave");
@@ -412,7 +501,8 @@ export function loadRunJournal(addr: RunJournalAddress): LoadedRunJournal {
 
 /** Direct read projection: latest `limit` events, oldest first; no aggregate mutation. */
 export function readRunJournalEvents(addr: RunJournalAddress, limit: number): readonly RunJournalEvent[] {
-  if (!isNonnegativeInteger(limit)) throw new WorkflowParseError(parseError("Run journal event limit must be a nonnegative integer"));
+  if (!isNonnegativeInteger(limit))
+    throw new WorkflowParseError(parseError("Run journal event limit must be a nonnegative integer"));
   if (limit === 0) return [];
   const count = countStreamFrames(addr);
   const events: RunJournalEvent[] = [];

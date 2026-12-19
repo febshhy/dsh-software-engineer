@@ -19,7 +19,7 @@ const declarations = `
   import { x as y } /* note */ from "./shell";
 `;
 
-test("Core import policy ignores examples but checks every statement in order", t => {
+test("Core import policy ignores examples but checks every statement in order", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "core-imports-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const check = (source: string) => {
@@ -33,7 +33,7 @@ test("Core import policy ignores examples but checks every statement in order", 
   assert.deepEqual([...importSpecifiers("js", declarations)], ["node:fs", "./pure", "./types", "./mixed", "./shell"]);
 });
 
-test("Repeated checks use current bytes even with unchanged size and mtime", t => {
+test("Repeated checks use current bytes even with unchanged size and mtime", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "import-cache-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, "core.ts");
@@ -50,7 +50,7 @@ test("Repeated checks use current bytes even with unchanged size and mtime", t =
   assert.ok(check("ok").ok);
 });
 
-test("Identical bytes are checked against each language's own import policy", t => {
+test("Identical bytes are checked against each language's own import policy", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "import-lang-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const name of ["core.ts", "core.go"]) fs.writeFileSync(path.join(dir, name), 'import "io/fs";');
@@ -70,11 +70,17 @@ test("Static specifiers include re-exports, calls and template expressions", () 
 
 test("Language-specific imports preserve aliases, groups and source order", () => {
   assert.deepEqual([...importSpecifiers("go", 'import (alias "os"; /* "net" */ _ `io/fs`)')], ["os", "io/fs"]);
-  assert.deepEqual([...importSpecifiers("rs", '/* use std::fs; */ pub use std::{fmt, net::TcpStream as T};')], ["std::fmt", "std::net::TcpStream"]);
-  assert.deepEqual([...importSpecifiers("py", '"""\nimport os\n"""\nimport a as b, socket\nfrom .host import x')], ["a", "socket", ".host"]);
+  assert.deepEqual(
+    [...importSpecifiers("rs", "/* use std::fs; */ pub use std::{fmt, net::TcpStream as T};")],
+    ["std::fmt", "std::net::TcpStream"]
+  );
+  assert.deepEqual(
+    [...importSpecifiers("py", '"""\nimport os\n"""\nimport a as b, socket\nfrom .host import x')],
+    ["a", "socket", ".host"]
+  );
 });
 
-test("Tree-sitter agrees on TypeScript import declaration sources", t => {
+test("Tree-sitter agrees on TypeScript import declaration sources", (t) => {
   const rule = `id: imports
 language: TypeScript
 rule:
@@ -83,9 +89,15 @@ rule:
     kind: import_statement
     field: source
 severity: info`;
-  const result = spawnSync("ast-grep", ["scan", "--inline-rules", rule, "--stdin", "--json=compact"], { input: declarations, encoding: "utf8" });
+  const result = spawnSync("ast-grep", ["scan", "--inline-rules", rule, "--stdin", "--json=compact"], {
+    input: declarations,
+    encoding: "utf8",
+  });
   if (result.error && "code" in result.error && result.error.code === "ENOENT") return t.skip("TOOL_MISSING:ast-grep");
   assert.equal(result.status, 0, result.stderr);
   const nodes: { text: string }[] = JSON.parse(result.stdout);
-  assert.deepEqual([...importSpecifiers("js", declarations)], nodes.map(node => node.text.slice(1, -1)));
+  assert.deepEqual(
+    [...importSpecifiers("js", declarations)],
+    nodes.map((node) => node.text.slice(1, -1))
+  );
 });

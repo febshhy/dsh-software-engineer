@@ -19,13 +19,17 @@ function tokens(source: string, language: Language): string[] {
   const template = /(?:[^`$\\]|\$(?!\{)|\\[\s\S])*(?:`|\$\{)/y;
   const expressions: number[] = [];
   let braces = 0;
-  for (let i = 0; i < source.length;) {
+  for (let i = 0; i < source.length; ) {
     word.lastIndex = i;
     const match = word.exec(source);
     if (!match) break;
     const ch = match[0];
     i = match.index;
-    if (ch.length > 1) { out.push(ch); i = word.lastIndex; continue; }
+    if (ch.length > 1) {
+      out.push(ch);
+      i = word.lastIndex;
+      continue;
+    }
     if (language === "py" ? ch === "#" : source.startsWith("//", i)) {
       const end = source.indexOf("\n", i);
       if (end < 0) break;
@@ -47,7 +51,11 @@ function tokens(source: string, language: Language): string[] {
       }
       quote.lastIndex = i;
       const literal = quote.exec(source);
-      if (literal) { out.push(literal[0]); i = quote.lastIndex; continue; }
+      if (literal) {
+        out.push(literal[0]);
+        i = quote.lastIndex;
+        continue;
+      }
     }
     if (language === "go" && ch === "`") {
       const end = source.indexOf("`", i + 1);
@@ -59,7 +67,11 @@ function tokens(source: string, language: Language): string[] {
     if (language === "js") {
       if (ch === "/" && /^(?:[=(:,;!?{\[]|return|case|)$/.test(out.at(-1) ?? "")) {
         regexLiteral.lastIndex = i;
-        if (regexLiteral.test(source)) { out.push("/regex/"); i = regexLiteral.lastIndex; continue; }
+        if (regexLiteral.test(source)) {
+          out.push("/regex/");
+          i = regexLiteral.lastIndex;
+          continue;
+        }
       }
       if (ch === "{") braces++;
       if (ch === "}") braces--;
@@ -83,8 +95,12 @@ function tokens(source: string, language: Language): string[] {
 
 function literal(token: string | undefined): string | null {
   if (!token || token.length < 2 || !/^["'`]/.test(token)) return null;
-  return token.slice(1, -1).replace(/\\(?:x([\da-f]{2})|u([\da-f]{4})|u\{([\da-f]{1,6})\}|(.))/gi,
-    (_, x, u, point, char) => char ?? String.fromCodePoint(Math.min(0x10ffff, parseInt(x ?? u ?? point, 16))));
+  return token
+    .slice(1, -1)
+    .replace(
+      /\\(?:x([\da-f]{2})|u([\da-f]{4})|u\{([\da-f]{1,6})\}|(.))/gi,
+      (_, x, u, point, char) => char ?? String.fromCodePoint(Math.min(0x10ffff, parseInt(x ?? u ?? point, 16)))
+    );
 }
 
 function jsImport(t: string[], i: number): string | null {
@@ -120,17 +136,29 @@ export function* importSpecifiers(language: Language, source: string): Generator
       if (group) i++;
       while (++i < t.length && t[i] !== ")") {
         const spec = literal(t[i]);
-        if (spec) { yield spec; if (!group) break; }
+        if (spec) {
+          yield spec;
+          if (!group) break;
+        }
       }
     } else if (language === "py" && (t[i] === "from" || t[i] === "import")) {
       const from = t[i] === "from";
       do {
         let name = "";
-        while (t[i + 1] === ".") { i++; name += "."; }
+        while (t[i + 1] === ".") {
+          i++;
+          name += ".";
+        }
         if (t[i + 1] !== "import") name += t[++i] ?? "";
-        while (t[i + 1] === ".") { i += 2; name += `.${t[i]}`; }
+        while (t[i + 1] === ".") {
+          i += 2;
+          name += `.${t[i]}`;
+        }
         if (name) yield name;
-        if (from) { if (t[i + 1] === "import") i++; break; }
+        if (from) {
+          if (t[i + 1] === "import") i++;
+          break;
+        }
         if (t[i + 1] === "as") i += 2;
         if (t[i + 1] !== ",") break;
         i++;
@@ -140,8 +168,10 @@ export function* importSpecifiers(language: Language, source: string): Generator
       let name = "";
       while (++i < t.length) {
         const token = t[i]!;
-        if (token === "{") { prefix.push(name); name = ""; }
-        else if (token === "," || token === "}" || token === ";") {
+        if (token === "{") {
+          prefix.push(name);
+          name = "";
+        } else if (token === "," || token === "}" || token === ";") {
           if (name) yield prefix.join("") + name;
           if (token === "}") prefix.pop();
           if (token === ";") break;

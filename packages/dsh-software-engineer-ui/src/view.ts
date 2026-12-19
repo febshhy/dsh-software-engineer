@@ -1,5 +1,5 @@
 import { escapeHtml, VIEW_MESSAGES, type ViewTranslator } from "./messages.js";
-import type { ViewPhase, WorkflowPhase, } from "./core.js";
+import type { ViewPhase, WorkflowPhase } from "./core.js";
 import type { UiViewModel } from "./viewmodel.js";
 import {
   glyphSpan,
@@ -27,10 +27,11 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     const fallback = VIEW_MESSAGES.en[key];
     const template = translate?.(key, fallback) || fallback;
     return template.replace(/\{(\w+)\}/g, (token, name: string) =>
-      Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : token,
+      Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : token
     );
   };
-  const label = (key: MsgKey, values?: Readonly<Record<string, string | number>>): string => escapeHtml(message(key, values));
+  const label = (key: MsgKey, values?: Readonly<Record<string, string | number>>): string =>
+    escapeHtml(message(key, values));
   const ctx: PhaseRenderContext = { prefix, message, label };
 
   const tabId = (phase: ViewPhase): string => `${prefix}-tab-${phase}`;
@@ -42,14 +43,16 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
   }
 
   function renderPhaseRail(): string {
-    const phaseTabs = vm.phases.map((p) => {
-      const glyph = p.status === "done" ? "✓" : p.hasFailure ? "✕" : p.status === "active" ? "●" : "○";
-      const selected = vm.viewPhase === p.id;
-      const isLive = vm.livePhase === p.id;
-      const keys = PHASE_LABEL_KEYS[p.id];
-      const cls = `phaseStep phaseStep-${p.status}${selected ? " phaseStep-selected" : ""}${p.hasFailure ? " phaseStep-error" : ""}`;
-      return `<li role="presentation"><button type="button" role="tab" id="${tabId(p.id)}" aria-controls="${panelId(p.id)}" aria-selected="${selected ? "true" : "false"}"${isLive ? ' aria-current="step"' : ""} tabindex="${selected ? "0" : "-1"}" class="${cls}" data-action="select-phase" data-phase="${p.id}" data-phase-status="${p.status}"><span class="phaseStepGlyph" aria-hidden="true">${glyph}</span><span class="phaseStepText"><span class="phaseStepLabel">${p.index}. ${label(keys.title)}</span><span class="phaseStepSub">${label(keys.sub)}</span></span></button></li>`;
-    }).join("");
+    const phaseTabs = vm.phases
+      .map((p) => {
+        const glyph = p.status === "done" ? "✓" : p.hasFailure ? "✕" : p.status === "active" ? "●" : "○";
+        const selected = vm.viewPhase === p.id;
+        const isLive = vm.livePhase === p.id;
+        const keys = PHASE_LABEL_KEYS[p.id];
+        const cls = `phaseStep phaseStep-${p.status}${selected ? " phaseStep-selected" : ""}${p.hasFailure ? " phaseStep-error" : ""}`;
+        return `<li role="presentation"><button type="button" role="tab" id="${tabId(p.id)}" aria-controls="${panelId(p.id)}" aria-selected="${selected ? "true" : "false"}"${isLive ? ' aria-current="step"' : ""} tabindex="${selected ? "0" : "-1"}" class="${cls}" data-action="select-phase" data-phase="${p.id}" data-phase-status="${p.status}"><span class="phaseStepGlyph" aria-hidden="true">${glyph}</span><span class="phaseStepText"><span class="phaseStepLabel">${p.index}. ${label(keys.title)}</span><span class="phaseStepSub">${label(keys.sub)}</span></span></button></li>`;
+      })
+      .join("");
 
     const filesSelected = vm.viewPhase === "files";
     const filesTab = `<li role="presentation"><button type="button" role="tab" id="${tabId("files")}" aria-controls="${panelId("files")}" aria-selected="${filesSelected ? "true" : "false"}" tabindex="${filesSelected ? "0" : "-1"}" class="phaseStep phaseStep-files${filesSelected ? " phaseStep-selected" : ""}" data-action="select-phase" data-phase="files">${label("files")}</button></li>`;
@@ -60,21 +63,34 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
   function renderBanners(): string {
     const banners: string[] = [];
     if (vm.freshnessBanner) {
-      banners.push(`<aside class="alert alertWarning graphSpanFull" role="status"><div class="staleRow"><p class="alertTitle">${glyphSpan("▲")} ${escapeHtml(vm.freshnessBanner)}</p><button type="button" class="retryButton" data-action="retry-fetch">${label("refresh")}</button></div><p class="alertDetail">${label("staleDetail")}</p></aside>`);
+      banners.push(
+        `<aside class="alert alertWarning graphSpanFull" role="status"><div class="staleRow"><p class="alertTitle">${glyphSpan("▲")} ${escapeHtml(vm.freshnessBanner)}</p><button type="button" class="retryButton" data-action="retry-fetch">${label("refresh")}</button></div><p class="alertDetail">${label("staleDetail")}</p></aside>`
+      );
     }
     if (vm.isPeeking) {
       const viewedLabel = message(PHASE_LABEL_KEYS[vm.viewPhase as WorkflowPhase].title);
       const liveLabel = message(PHASE_LABEL_KEYS[vm.livePhase].title);
-      banners.push(`<aside class="alert graphSpanFull peekBanner" role="status"><div class="staleRow"><p class="alertDetail">${label("peekingPhase", { viewed: viewedLabel, live: liveLabel })}</p><button type="button" class="commandChip" data-action="follow-live">${label("jumpToLive")}</button></div></aside>`);
+      banners.push(
+        `<aside class="alert graphSpanFull peekBanner" role="status"><div class="staleRow"><p class="alertDetail">${label("peekingPhase", { viewed: viewedLabel, live: liveLabel })}</p><button type="button" class="commandChip" data-action="follow-live">${label("jumpToLive")}</button></div></aside>`
+      );
     }
     if (vm.alertBanner && vm.viewPhase !== "files") {
-      const cls = vm.alertBanner.tone === "danger" ? "alert alertDanger graphSpanFull" : vm.alertBanner.tone === "warning" ? "alert alertWarning graphSpanFull" : "alert graphSpanFull";
+      const cls =
+        vm.alertBanner.tone === "danger"
+          ? "alert alertDanger graphSpanFull"
+          : vm.alertBanner.tone === "warning"
+            ? "alert alertWarning graphSpanFull"
+            : "alert graphSpanFull";
       const role = vm.alertBanner.urgency === "assertive" ? "alert" : "status";
       const path = vm.alertBanner.actionArtifactPath;
       const evidence = path
         ? `<button type="button" class="commandChip" data-focus-key="signoff-evidence" data-action="open-artifact" data-path="${escapeHtml(path)}">${label("inspectEvidence")}</button>`
-        : snap?.stateTag === "WaitingSignOff" ? `<span class="sectionMeta">${label("evidenceUnavailable")}</span>` : "";
-      banners.push(`<aside class="${cls}" role="${role}"><p class="alertTitle">${glyphSpan(vm.alertBanner.glyph)} ${escapeHtml(vm.alertBanner.title)}</p>${vm.alertBanner.detail ? `<p class="alertDetail">${escapeHtml(vm.alertBanner.detail)}</p>` : ""}${evidence}</aside>`);
+        : snap?.stateTag === "WaitingSignOff"
+          ? `<span class="sectionMeta">${label("evidenceUnavailable")}</span>`
+          : "";
+      banners.push(
+        `<aside class="${cls}" role="${role}"><p class="alertTitle">${glyphSpan(vm.alertBanner.glyph)} ${escapeHtml(vm.alertBanner.title)}</p>${vm.alertBanner.detail ? `<p class="alertDetail">${escapeHtml(vm.alertBanner.detail)}</p>` : ""}${evidence}</aside>`
+      );
     }
     return banners.length > 0 ? `<div class="bannerSlot">${banners.join("")}</div>` : "";
   }
@@ -83,18 +99,32 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     if (vm.remote.tag === "Loading") return renderLoadingSkeleton();
     if (vm.remote.tag === "Failed") {
       return `<section class="alert alertDanger graphSpanFull" role="alert"><p class="alertTitle">${glyphSpan("✕")} ${label("connectionError")}</p><p class="alertDetail">${escapeHtml(vm.remote.reason)}</p>${
-        vm.remote.canRetry ? `<div><button type="button" class="retryButton" data-action="retry-fetch">${label("retry")}</button></div>` : ""
+        vm.remote.canRetry
+          ? `<div><button type="button" class="retryButton" data-action="retry-fetch">${label("retry")}</button></div>`
+          : ""
       }</section>`;
     }
     let slices: PhaseWorkspaceSlices;
     switch (vm.viewPhase) {
-      case "context": slices = renderContextPhase(snap, ctx); break;
-      case "execute": slices = renderExecutePhase(snap, vm, ctx); break;
-      case "impl": slices = renderImplPhase(snap, vm, ctx); break;
-      case "files": slices = renderFilesPhase(snap, ctx); break;
+      case "context":
+        slices = renderContextPhase(snap, ctx);
+        break;
+      case "execute":
+        slices = renderExecutePhase(snap, vm, ctx);
+        break;
+      case "impl":
+        slices = renderImplPhase(snap, vm, ctx);
+        break;
+      case "files":
+        slices = renderFilesPhase(snap, ctx);
+        break;
     }
-    const primaryHtml = slices.primary ? `<section class="slotPrimary" aria-label="Current focus">${slices.primary}</section>` : "";
-    const visualHtml = slices.visual ? `<section class="slotVisual" aria-label="Diagrams">${slices.visual}</section>` : "";
+    const primaryHtml = slices.primary
+      ? `<section class="slotPrimary" aria-label="Current focus">${slices.primary}</section>`
+      : "";
+    const visualHtml = slices.visual
+      ? `<section class="slotVisual" aria-label="Diagrams">${slices.visual}</section>`
+      : "";
     const secondaryHtml = slices.secondary
       ? `<section class="slotSecondary" aria-label="${label("supportingEvidence")}"><details class="evidenceDrawer"><summary class="drawerSummary" data-focus-key="evidence-${vm.viewPhase}">${label("supportingEvidence")}</summary><div class="drawerBody">${slices.secondary}</div></details></section>`
       : "";
@@ -102,10 +132,15 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
   }
 
   function renderGuideBody(): string {
-    const slug = snap?.slotDir ? snap.slotDir.replace(/^\.wave\//, "").replace(/\/+$/, "") || "invoice-currencies" : "invoice-currencies";
+    const slug = snap?.slotDir
+      ? snap.slotDir.replace(/^\.wave\//, "").replace(/\/+$/, "") || "invoice-currencies"
+      : "invoice-currencies";
     const handoff = snap?.handoffFile ?? ".01.impl";
     const groups = [
-      { key: "guidePhaseContext" as const, items: [["CONTEXT", `CONTEXT ${slug} ${message("exampleProblem")}`, "guideContext"]] as const },
+      {
+        key: "guidePhaseContext" as const,
+        items: [["CONTEXT", `CONTEXT ${slug} ${message("exampleProblem")}`, "guideContext"]] as const,
+      },
       {
         key: "guidePhaseExecute" as const,
         items: [
@@ -116,37 +151,54 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       },
       { key: "guidePhaseImpl" as const, items: [["IMPL", `IMPL ${slug} ${handoff}`, "guideImpl"]] as const },
     ];
-    return `<p class="alertDetail">${label("guideIntro")}</p>` + groups.map((g) =>
-      `<section class="guidePhaseGroup"><h3 class="guidePhaseHeading">${label(g.key)}</h3>` +
-      g.items.map(([name, example, description]) =>
-        `<div class="guideCard"><p class="alertDetail">${label(description)}</p><code class="commandPreview">${escapeHtml(example)}</code><div><button type="button" class="commandChip" data-action="copy-command" data-label="${name}" data-text="${escapeHtml(example)}">${label("copyLabel", { label: name })}</button></div></div>`,
-      ).join("") +
-      `</section>`,
-    ).join("");
+    return (
+      `<p class="alertDetail">${label("guideIntro")}</p>` +
+      groups
+        .map(
+          (g) =>
+            `<section class="guidePhaseGroup"><h3 class="guidePhaseHeading">${label(g.key)}</h3>` +
+            g.items
+              .map(
+                ([name, example, description]) =>
+                  `<div class="guideCard"><p class="alertDetail">${label(description)}</p><code class="commandPreview">${escapeHtml(example)}</code><div><button type="button" class="commandChip" data-action="copy-command" data-label="${name}" data-text="${escapeHtml(example)}">${label("copyLabel", { label: name })}</button></div></div>`
+              )
+              .join("") +
+            `</section>`
+        )
+        .join("")
+    );
   }
 
   const badgeCls =
-    vm.headerBadge.tone === "danger" ? "badge badgeDanger"
-    : vm.headerBadge.tone === "warning" ? "badge badgeWarning"
-    : vm.headerBadge.tone === "active" ? "badge badgeActive"
-    : "badge";
+    vm.headerBadge.tone === "danger"
+      ? "badge badgeDanger"
+      : vm.headerBadge.tone === "warning"
+        ? "badge badgeWarning"
+        : vm.headerBadge.tone === "active"
+          ? "badge badgeActive"
+          : "badge";
   const bodyCls = `body${vm.layout === "split-column" ? " bodySplit" : ""}${vm.bodyPresence === "Inert" ? " bodyInert" : ""}`;
   const inactivePanels = (["context", "execute", "impl", "files"] as const)
     .filter((p) => p !== vm.viewPhase)
     .map((p) => `<div id="${panelId(p)}" role="tabpanel" aria-labelledby="${tabId(p)}" hidden></div>`)
     .join("");
-  const modal = vm.guideModalPresence === "Foreground"
-    ? `<dialog class="guideModal" aria-modal="true" aria-labelledby="${prefix}-guide-title" tabindex="-1" data-focus-target="guide-modal"><div class="modalHeader"><h2 id="${prefix}-guide-title" class="modalTitle">${label("commandGuide")}</h2><div class="modalActions"><kbd class="kbd" aria-hidden="true">Esc</kbd><button type="button" class="iconButton" data-action="close-guide" aria-label="${label("closeGuide")}">${glyphSpan("✕")}</button></div></div><p class="guideFeedback" data-copy-feedback role="status" aria-live="polite" aria-atomic="true"></p>${renderGuideBody()}</dialog>`
-    : "";
+  const modal =
+    vm.guideModalPresence === "Foreground"
+      ? `<dialog class="guideModal" aria-modal="true" aria-labelledby="${prefix}-guide-title" tabindex="-1" data-focus-target="guide-modal"><div class="modalHeader"><h2 id="${prefix}-guide-title" class="modalTitle">${label("commandGuide")}</h2><div class="modalActions"><kbd class="kbd" aria-hidden="true">Esc</kbd><button type="button" class="iconButton" data-action="close-guide" aria-label="${label("closeGuide")}">${glyphSpan("✕")}</button></div></div><p class="guideFeedback" data-copy-feedback role="status" aria-live="polite" aria-atomic="true"></p>${renderGuideBody()}</dialog>`
+      : "";
 
   return `<section class="root" role="region" aria-label="${label("monitor")}" data-layout="${vm.layout}" data-live-phase="${vm.livePhase}" data-view-phase="${vm.viewPhase}" data-reduced-motion="${vm.reducedMotion ? "true" : "false"}">
   <header class="stickyHeader"${vm.guideModalPresence === "Foreground" ? " inert" : ""}>
     <div class="headerRow statusBar">
       <div class="headerBadges">
         ${snap && snap.stateTag !== "Idle" ? `<span class="${badgeCls}">${glyphSpan(vm.headerBadge.glyph)} ${escapeHtml(vm.headerBadge.label)}</span>` : ""}
-        ${snap?.slotDir ? (snap.artifacts.some((a) => a.path === `${snap.slotDir}/.context` && a.exists)
-          ? `<button type="button" class="stagePill slotLink" data-action="open-artifact" data-path="${escapeHtml(`${snap.slotDir}/.context`)}" title="${escapeHtml(`${snap.slotDir}/.context`)}">${escapeHtml(snap.slotDir)}</button>`
-          : `<code class="artifactPath">${escapeHtml(snap.slotDir)}</code>`) : ""}
+        ${
+          snap?.slotDir
+            ? snap.artifacts.some((a) => a.path === `${snap.slotDir}/.context` && a.exists)
+              ? `<button type="button" class="stagePill slotLink" data-action="open-artifact" data-path="${escapeHtml(`${snap.slotDir}/.context`)}" title="${escapeHtml(`${snap.slotDir}/.context`)}">${escapeHtml(snap.slotDir)}</button>`
+              : `<code class="artifactPath">${escapeHtml(snap.slotDir)}</code>`
+            : ""
+        }
         ${snap?.verificationTier ? `<span class="stagePill">${escapeHtml(snap.verificationTier)}</span>` : ""}
         ${snap && snap.worktreeStage !== "all" ? `<span class="stagePill">${label("worktree")}: ${escapeHtml(snap.worktreeStage)}</span>` : ""}
       </div>

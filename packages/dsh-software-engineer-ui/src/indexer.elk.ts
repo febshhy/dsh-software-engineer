@@ -7,7 +7,9 @@ import { parseMessageProtocol } from "./protocol.js";
 import { round1, textWidth } from "./layout.js";
 
 type ElkCtor = new () => ElkInstance;
-const ElkConstructor = (typeof ELKImport === "function" ? ELKImport : (ELKImport as unknown as { default: ElkCtor }).default) as ElkCtor;
+const ElkConstructor = (
+  typeof ELKImport === "function" ? ELKImport : (ELKImport as unknown as { default: ElkCtor }).default
+) as ElkCtor;
 const elk: ElkInstance = new ElkConstructor();
 const MAX_ELK_NODES = 48;
 const MAX_ELK_EDGES = 96;
@@ -53,7 +55,9 @@ export async function computeElkGraphLayout(
     return Math.max(112, textWidth(label, 24));
   });
 
-  const nonSelfEdges = edges.filter((e) => e.from !== e.to && e.from >= 0 && e.from < labels.length && e.to >= 0 && e.to < labels.length);
+  const nonSelfEdges = edges.filter(
+    (e) => e.from !== e.to && e.from >= 0 && e.from < labels.length && e.to >= 0 && e.to < labels.length
+  );
   const children: ElkNode[] = [];
   const clusterMap = new Map<string, number[]>();
 
@@ -108,8 +112,20 @@ export async function computeElkGraphLayout(
 
   try {
     const res = await elk.layout(graph);
-    const positionedNodes = new Array<{ readonly label: string; readonly x: number; readonly y: number; readonly w: number; readonly h: number }>(labels.length);
-    const clusters: { readonly name: string; readonly x: number; readonly y: number; readonly w: number; readonly h: number }[] = [];
+    const positionedNodes = new Array<{
+      readonly label: string;
+      readonly x: number;
+      readonly y: number;
+      readonly w: number;
+      readonly h: number;
+    }>(labels.length);
+    const clusters: {
+      readonly name: string;
+      readonly x: number;
+      readonly y: number;
+      readonly w: number;
+      readonly h: number;
+    }[] = [];
 
     const collect = (parent: ElkNode, ox: number, oy: number): void => {
       for (const ch of parent.children ?? []) {
@@ -123,7 +139,13 @@ export async function computeElkGraphLayout(
         } else if (ch.id.startsWith("n")) {
           const idx = Number(ch.id.slice(1));
           if (Number.isInteger(idx) && idx >= 0 && idx < labels.length) {
-            positionedNodes[idx] = { label: labels[idx]!, x: round1(x + w / 2), y: round1(y + h / 2), w: round1(w), h: round1(h) };
+            positionedNodes[idx] = {
+              label: labels[idx]!,
+              x: round1(x + w / 2),
+              y: round1(y + h / 2),
+              w: round1(w),
+              h: round1(h),
+            };
           }
         }
       }
@@ -201,11 +223,23 @@ export async function precomputeProtocolLayouts(
       .map((fx) => ({ from: fx.fromNode, to: fx.toNode ?? fx.port }))
       .filter((l): l is { from: string; to: string } => Boolean(l.to));
     if (links.length > 0 && budget > 0) {
-      const key = JSON.stringify([block.sourcePath, block.label]).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+      const key = JSON.stringify([block.sourcePath, block.label])
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
       const objLabels = [...new Set(links.flatMap((l) => [l.from, l.to]))];
       const objIdx = new Map(objLabels.map((l, i) => [l, i]));
-      const cfsmLayout = await computeElkGraphLayout(objLabels, links.map((l) => ({ from: objIdx.get(l.from)!, to: objIdx.get(l.to)! })), "relation", cache);
-      if (cfsmLayout) { layouts[`cfsm:${key}`] = cfsmLayout; budget -= 1; }
+      const cfsmLayout = await computeElkGraphLayout(
+        objLabels,
+        links.map((l) => ({ from: objIdx.get(l.from)!, to: objIdx.get(l.to)! })),
+        "relation",
+        cache
+      );
+      if (cfsmLayout) {
+        layouts[`cfsm:${key}`] = cfsmLayout;
+        budget -= 1;
+      }
     }
   }
   return layouts;

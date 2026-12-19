@@ -13,7 +13,7 @@ import { mountCordisHarness, withTempGitRepo } from "./cordis.harness.js";
 import { seedHandoff } from "./workflow.fixtures.js";
 
 test("Handoff reuse checks source bytes, sequence and current write paths on cache hits", async () => {
-  await withTempGitRepo("dsh-int-cache-", async ws => {
+  await withTempGitRepo("dsh-int-cache-", async (ws) => {
     const slot = seedHandoff(ws, "cached");
     const read = createHandoffReader();
     const load = () => read(ws, ".wave/cached", ".01.impl");
@@ -37,7 +37,14 @@ test("Integration I1: Cordis waterfall hooks (agent/pre-step & llm/stream) enfor
     const h = await mountCordisHarness({ ws });
     const root = h.registerRoot("root-hooks");
     const fast = { provider: "openai-fast", model: "gpt-5.4", speed: "fast" };
-    const idle = await h.dispatchPreStep({ agent: root.agent, messages: [], turn: 0, step: 1, signal: h.sig, modelSelection: fast });
+    const idle = await h.dispatchPreStep({
+      agent: root.agent,
+      messages: [],
+      turn: 0,
+      step: 1,
+      signal: h.sig,
+      modelSelection: fast,
+    });
     assert.equal(idle.kind, "enter");
     assert.equal(root.notices.length, 0);
     for (const sessionId of [root.agent.id, undefined]) {
@@ -72,7 +79,10 @@ test("Integration I1: Cordis waterfall hooks (agent/pre-step & llm/stream) enfor
     assert.ok(root.notices.length >= 1, "rejected pre-step must inject a notice");
 
     await assert.rejects(async () => {
-      for await (const _ of h.dispatchLlmStream({ sessionId: root.agent.id, provider: "openai-fast", model: "gpt-5.4", messages: [] }, ["x"])) {
+      for await (const _ of h.dispatchLlmStream(
+        { sessionId: root.agent.id, provider: "openai-fast", model: "gpt-5.4", messages: [] },
+        ["x"]
+      )) {
         /* unreachable */
       }
     }, /Workflow request rejected/);
@@ -100,13 +110,25 @@ test("Integration I1: Cordis waterfall hooks (agent/pre-step & llm/stream) enfor
 
     // llm/stream passes on bound route, throws on switched route
     const chunks: unknown[] = [];
-    for await (const c of h.dispatchLlmStream({ sessionId: root.agent.id, provider: "openai", model: "gpt-5.4", reasoningEffort: "high", messages: [] }, ["ok"])) {
+    for await (const c of h.dispatchLlmStream(
+      { sessionId: root.agent.id, provider: "openai", model: "gpt-5.4", reasoningEffort: "high", messages: [] },
+      ["ok"]
+    )) {
       chunks.push(c);
     }
     assert.deepEqual(chunks, ["ok"]);
 
     await assert.rejects(async () => {
-      for await (const _ of h.dispatchLlmStream({ sessionId: root.agent.id, provider: "anthropic", model: "claude-opus-4-6", reasoningEffort: "high", messages: [] }, ["bad"])) {
+      for await (const _ of h.dispatchLlmStream(
+        {
+          sessionId: root.agent.id,
+          provider: "anthropic",
+          model: "claude-opus-4-6",
+          reasoningEffort: "high",
+          messages: [],
+        },
+        ["bad"]
+      )) {
         /* unreachable */
       }
     }, /Workflow request rejected/);
@@ -130,7 +152,11 @@ test("Integration I1: Cordis waterfall hooks (agent/pre-step & llm/stream) enfor
       turn: 1,
       step: 1,
       signal: h.sig,
-      modelSelection: { provider: allowedRoute.provider, model: allowedRoute.model, reasoningEffort: allowedRoute.minEffort },
+      modelSelection: {
+        provider: allowedRoute.provider,
+        model: allowedRoute.model,
+        reasoningEffort: allowedRoute.minEffort,
+      },
     });
     assert.equal(workerOk.kind, "enter");
 
@@ -151,7 +177,11 @@ test("Integration I1: Cordis waterfall hooks (agent/pre-step & llm/stream) enfor
       turn: 1,
       step: 3,
       signal: h.sig,
-      modelSelection: { provider: allowedRoute.provider, model: allowedRoute.model, reasoningEffort: allowedRoute.minEffort },
+      modelSelection: {
+        provider: allowedRoute.provider,
+        model: allowedRoute.model,
+        reasoningEffort: allowedRoute.minEffort,
+      },
     });
     assert.equal(workerEscapedCwd.kind, "reject");
 
@@ -219,8 +249,16 @@ test("Integration I3: Cordis tools.guard (with frozen arguments) enforces coordi
     const rootA = h.registerRoot("root-a");
     const rootB = h.registerRoot("root-b");
 
-    const runA = await h.transition(rootA.agent, { tag: "StartPipeline", slotDir: ".wave/slot-a", verificationTier: "pbt_fuzz" });
-    const runB = await h.transition(rootB.agent, { tag: "StartPipeline", slotDir: ".wave/slot-b", verificationTier: "pbt_fuzz" });
+    const runA = await h.transition(rootA.agent, {
+      tag: "StartPipeline",
+      slotDir: ".wave/slot-a",
+      verificationTier: "pbt_fuzz",
+    });
+    const runB = await h.transition(rootB.agent, {
+      tag: "StartPipeline",
+      slotDir: ".wave/slot-b",
+      verificationTier: "pbt_fuzz",
+    });
     assert.equal(runA.ok, true);
     assert.equal(runB.ok, true);
 
@@ -230,17 +268,25 @@ test("Integration I3: Cordis tools.guard (with frozen arguments) enforces coordi
     assert.ok(h.checkGuard({ name: "workflow_transition", arguments: { tag: "GetRun" }, agent: childA.agent }));
 
     // 2. Multi-session slot access: rootA can read .wave/slot-b and .wave/slot-a
-    assert.equal(h.checkGuard({ name: "read", arguments: { file_path: ".wave/slot-b/.context" }, agent: rootA.agent }), undefined);
-    assert.equal(h.checkGuard({ name: "read", arguments: { file_path: ".wave/slot-a/.context" }, agent: rootA.agent }), undefined);
+    assert.equal(
+      h.checkGuard({ name: "read", arguments: { file_path: ".wave/slot-b/.context" }, agent: rootA.agent }),
+      undefined
+    );
+    assert.equal(
+      h.checkGuard({ name: "read", arguments: { file_path: ".wave/slot-a/.context" }, agent: rootA.agent }),
+      undefined
+    );
 
     // 3. Subagent spawn cwd confinement
     assert.equal(
-      (await h.transition(rootA.agent, {
-        tag: "ConfigureBand",
-        runId: runA.data!.runId,
-        band: "Ci",
-        nodes: ["C1", "C2", "C3"].map((nodeId) => ({ nodeId, role: "W0.Ci", dependsOn: [] })),
-      })).ok,
+      (
+        await h.transition(rootA.agent, {
+          tag: "ConfigureBand",
+          runId: runA.data!.runId,
+          band: "Ci",
+          nodes: ["C1", "C2", "C3"].map((nodeId) => ({ nodeId, role: "W0.Ci", dependsOn: [] })),
+        })
+      ).ok,
       true
     );
     const prep = await h.transition(rootA.agent, {
@@ -257,15 +303,22 @@ test("Integration I3: Cordis tools.guard (with frozen arguments) enforces coordi
     );
 
     // 4. Poll cooldown throttles back-to-back list_agents calls
-    assert.equal(h.checkGuard({ name: "list_agents", arguments: {}, agent: rootA.agent }), undefined, "first poll must be allowed");
-    assert.ok(h.checkGuard({ name: "list_agents", arguments: {}, agent: rootA.agent }), "immediate second poll within pollCooldownMs must be denied");
+    assert.equal(
+      h.checkGuard({ name: "list_agents", arguments: {}, agent: rootA.agent }),
+      undefined,
+      "first poll must be allowed"
+    );
+    assert.ok(
+      h.checkGuard({ name: "list_agents", arguments: {}, agent: rootA.agent }),
+      "immediate second poll within pollCooldownMs must be denied"
+    );
 
     await h.dispose();
   });
 });
 
 test("GetRun covers a wide band and blocks duplicate successful or unrecorded dispatch", async () => {
-  await withTempGitRepo("dsh-int-wide-", async ws => {
+  await withTempGitRepo("dsh-int-wide-", async (ws) => {
     const h = await mountCordisHarness({ ws });
     const { agent } = h.registerRoot("wide");
     try {
@@ -273,39 +326,73 @@ test("GetRun covers a wide band and blocks duplicate successful or unrecorded di
       const runId = start.data!.runId;
       const nodes = Array.from({ length: 17 }, (_, i) => ({ nodeId: `C${i}`, role: "W0.Ci", dependsOn: [] }));
       assert.ok((await h.transition(agent, { tag: "ConfigureBand", runId, band: "Ci", nodes })).ok);
-      const prepare = (nodeId: string) => h.transition(agent, { tag: "PrepareWorker", runId, nodeId, role: "W0.Ci", writeScope: { tag: "Prefixes", prefixes: [`.wave/wide/scratchs/${nodeId}.md`] } });
+      const prepare = (nodeId: string) =>
+        h.transition(agent, {
+          tag: "PrepareWorker",
+          runId,
+          nodeId,
+          role: "W0.Ci",
+          writeScope: { tag: "Prefixes", prefixes: [`.wave/wide/scratchs/${nodeId}.md`] },
+        });
       const pending = [];
       for (const node of nodes) {
         const prep = await prepare(node.nodeId);
         assert.ok(prep.ok, prep.summary);
         pending.push(prep.data!);
       }
-      const resume = async () => (await h.transition(agent, { tag: "GetRun" })).data!.attempts as { attemptId: string }[];
-      assert.deepEqual((await resume()).map(a => a.attemptId), pending.map(a => a.attemptId));
+      const resume = async () =>
+        (await h.transition(agent, { tag: "GetRun" })).data!.attempts as { attemptId: string }[];
+      assert.deepEqual(
+        (await resume()).map((a) => a.attemptId),
+        pending.map((a) => a.attemptId)
+      );
       for (const [i, prep] of pending.entries()) {
         const child = h.registerChild(`child-${i}`, agent, prep.name as string);
         const info = { runId: `activation-${i}`, id: child.agent.id, parentSessionId: agent.id, local: true };
         h.emit("subagent/start", info);
-        h.emit("subagent/end", { ...info, stopReason: "completed", lastAssistantMessage: [{ type: "text", text: "---RESULT---\nSTATUS: done\nVERDICT: PASS\n---END---" }] });
+        h.emit("subagent/end", {
+          ...info,
+          stopReason: "completed",
+          lastAssistantMessage: [{ type: "text", text: "---RESULT---\nSTATUS: done\nVERDICT: PASS\n---END---" }],
+        });
         if (!i) assert.equal((await prepare("C0")).ok, false);
-        assert.ok((await h.transition(agent, { tag: "RecordWorkerResult", runId, attemptId: prep.attemptId, status: "done" })).ok);
+        assert.ok(
+          (await h.transition(agent, { tag: "RecordWorkerResult", runId, attemptId: prep.attemptId, status: "done" }))
+            .ok
+        );
       }
       assert.equal((await resume()).length, 17);
       assert.equal((await prepare("C0")).ok, false);
       assert.ok((await h.transition(agent, { tag: "CompleteBand", runId, band: "Ci" })).ok);
-    } finally { await h.dispose(); }
+    } finally {
+      await h.dispose();
+    }
   });
 });
 
 test("Gate admission cancellation preserves sibling passes and permits same-epoch retry", async () => {
-  await withTempGitRepo("dsh-int-cancel-", async ws => {
+  await withTempGitRepo("dsh-int-cancel-", async (ws) => {
     const h = await mountCordisHarness({ ws });
     const { agent } = h.registerRoot("cancel");
     try {
-      const start = await h.transition(agent, { tag: "StartMigration", slotDir: ".wave/move", allowedTargets: ["next.ts"], targetsToDelete: ["old.ts"] });
+      const start = await h.transition(agent, {
+        tag: "StartMigration",
+        slotDir: ".wave/move",
+        allowedTargets: ["next.ts"],
+        targetsToDelete: ["old.ts"],
+      });
       assert.ok(start.ok, start.summary);
       const runId = start.data!.runId;
-      const prepare = (role: string) => h.transition(agent, { tag: "PrepareWorker", runId, role, nodeId: `gate.${role}`, epoch: 1, unitId: "migration", writeScope: { tag: "ReadOnly" } });
+      const prepare = (role: string) =>
+        h.transition(agent, {
+          tag: "PrepareWorker",
+          runId,
+          role,
+          nodeId: `gate.${role}`,
+          epoch: 1,
+          unitId: "migration",
+          writeScope: { tag: "ReadOnly" },
+        });
       const beh = await prepare("GATE_BEH");
       const sec = await prepare("GATE_SEC");
       assert.ok(beh.ok, beh.summary);
@@ -313,16 +400,50 @@ test("Gate admission cancellation preserves sibling passes and permits same-epoc
       const child = h.registerChild("gate-child", agent, beh.data!.name as string);
       const info = { runId: "activation", id: child.agent.id, parentSessionId: agent.id, local: true };
       h.emit("subagent/start", info);
-      const metrics = { exitStatuses: [0], diagnostics: [], TEST_PASSED: 1, TEST_FAILED: 0, TEST_IGNORED: 0, REGRESSIONS: 0, LINT_WARNS: 0, RACE_DETECTED: 0, DEAD_COMMENTS: 0, LINT_SUPPRESSIONS: 0 };
-      h.emit("subagent/end", { ...info, stopReason: "completed", lastAssistantMessage: [{ type: "text", text: `---RESULT---\nSTATUS: done\nOBSERVE: ${JSON.stringify(metrics)}\nVERDICT: PASS\n---END---` }] });
-      const pass = await h.transition(agent, { tag: "RecordGatePass", runId, unitId: "migration", gate: "GATE_BEH", epoch: 1, attemptId: beh.data!.attemptId });
+      const metrics = {
+        exitStatuses: [0],
+        diagnostics: [],
+        TEST_PASSED: 1,
+        TEST_FAILED: 0,
+        TEST_IGNORED: 0,
+        REGRESSIONS: 0,
+        LINT_WARNS: 0,
+        RACE_DETECTED: 0,
+        DEAD_COMMENTS: 0,
+        LINT_SUPPRESSIONS: 0,
+      };
+      h.emit("subagent/end", {
+        ...info,
+        stopReason: "completed",
+        lastAssistantMessage: [
+          {
+            type: "text",
+            text: `---RESULT---\nSTATUS: done\nOBSERVE: ${JSON.stringify(metrics)}\nVERDICT: PASS\n---END---`,
+          },
+        ],
+      });
+      const pass = await h.transition(agent, {
+        tag: "RecordGatePass",
+        runId,
+        unitId: "migration",
+        gate: "GATE_BEH",
+        epoch: 1,
+        attemptId: beh.data!.attemptId,
+      });
       assert.ok(pass.ok, pass.summary);
-      const cancel = await h.transition(agent, { tag: "CancelWorker", runId, attemptId: sec.data!.attemptId, reason: "spawn unavailable" });
+      const cancel = await h.transition(agent, {
+        tag: "CancelWorker",
+        runId,
+        attemptId: sec.data!.attemptId,
+        reason: "spawn unavailable",
+      });
       assert.equal(cancel.data?.epoch, 1);
       assert.deepEqual(cancel.data?.passedGates, ["GATE_BEH"]);
       assert.equal(cancel.data?.failureSummary, undefined);
       assert.ok((await prepare("GATE_SEC")).ok);
-    } finally { await h.dispose(); }
+    } finally {
+      await h.dispose();
+    }
   });
 });
 
@@ -370,9 +491,17 @@ test("Integration I4: RunJournal persists across Cordis restart with monotonic U
     assert.equal(reloaded.data!.runId, runId);
     assert.equal(reloaded.data!.stateTag, "Impl");
 
-    const cancel = await h2.transition(root2.agent, { tag: "CancelWorker", runId, attemptId: prep.data!.attemptId, reason: "restart test" });
+    const cancel = await h2.transition(root2.agent, {
+      tag: "CancelWorker",
+      runId,
+      attemptId: prep.data!.attemptId,
+      reason: "restart test",
+    });
     assert.equal(cancel.ok, true);
-    assert.ok(Math.max(...seqs2) > maxSeqBeforeRestart, "post-restart UI sequence must continue strictly above pre-restart journal head");
+    assert.ok(
+      Math.max(...seqs2) > maxSeqBeforeRestart,
+      "post-restart UI sequence must continue strictly above pre-restart journal head"
+    );
     await h2.dispose();
 
     // Tamper with latest persisted journal frame and verify fail-closed SHA-256 reload
@@ -380,20 +509,25 @@ test("Integration I4: RunJournal persists across Cordis restart with monotonic U
     const sessionDir = fs.readdirSync(journalsRoot)[0];
     assert.ok(sessionDir, "persisted journal session directory must exist");
     const frameDir = path.join(journalsRoot, sessionDir);
-    const frames = fs.readdirSync(frameDir).filter((f) => !f.startsWith(".")).sort();
+    const frames = fs
+      .readdirSync(frameDir)
+      .filter((f) => !f.startsWith("."))
+      .sort();
     assert.ok(frames.length > 0, "persisted journal frame must exist");
     fs.appendFileSync(path.join(frameDir, frames.at(-1)!), "TAMPERED", "utf8");
 
     const h3 = await mountCordisHarness({ ws });
     const root3 = h3.registerRoot("root-journal");
-    assert.ok(h3.checkGuard({ name: "write", arguments: { file_path: "src/u1.ts", content: "x" }, agent: root3.agent }));
+    assert.ok(
+      h3.checkGuard({ name: "write", arguments: { file_path: "src/u1.ts", content: "x" }, agent: root3.agent })
+    );
 
     await h3.dispose();
   });
 });
 
 test("Default planning releases documents for independent sessions without activating implementation", async () => {
-  await withTempGitRepo("dsh-int-preview-", async ws => {
+  await withTempGitRepo("dsh-int-preview-", async (ws) => {
     seedHandoff(ws, "shared", ".01.impl", 1);
     const h = await mountCordisHarness({ ws, config: {} });
     const owner = h.registerRoot("planner");
@@ -404,7 +538,11 @@ test("Default planning releases documents for independent sessions without activ
       const started = await h.transition(owner.agent, { tag: "StartPipeline", slotDir, verificationTier: "pbt_fuzz" });
       assert.equal(started.data?.worktreeStage, "trigger");
       assert.equal((await h.transition(next.agent, read)).ok, true);
-      const concurrent = await h.transition(next.agent, { tag: "StartPipeline", slotDir, verificationTier: "pbt_fuzz" });
+      const concurrent = await h.transition(next.agent, {
+        tag: "StartPipeline",
+        slotDir,
+        verificationTier: "pbt_fuzz",
+      });
       assert.equal(concurrent.ok, true);
       assert.equal((await h.transition(next.agent, { tag: "Reset", runId: concurrent.data?.runId })).ok, true);
       assert.equal((await h.transition(owner.agent, { tag: "Reset", runId: started.data?.runId })).ok, true);
@@ -412,12 +550,20 @@ test("Default planning releases documents for independent sessions without activ
       assert.equal(result.ok, true, result.summary);
       assert.equal((result.data?.unit as { id: string }).id, "U1");
       assert.equal((await h.transition(next.agent, { ...read, runId: started.data?.runId })).ok, false);
-      assert.equal((await h.transition(next.agent, { ...read, tag: "StartImplUnit", verificationTier: "pbt_fuzz" })).ok, false);
+      assert.equal(
+        (await h.transition(next.agent, { ...read, tag: "StartImplUnit", verificationTier: "pbt_fuzz" })).ok,
+        false
+      );
       assert.equal((await h.transition(next.agent, { tag: "GetRun" })).data?.stateTag, "Idle");
-      assert.equal(h.checkGuard({ name: "write", arguments: { file_path: "src/code.ts", content: "ok" }, agent: next.agent }), undefined);
+      assert.equal(
+        h.checkGuard({ name: "write", arguments: { file_path: "src/code.ts", content: "ok" }, agent: next.agent }),
+        undefined
+      );
       await h.dispatchTurnStopping({ agent: next.agent, turn: 1, signal: h.sig });
       assert.equal(next.steers.length, 0);
-    } finally { await h.dispose(); }
+    } finally {
+      await h.dispose();
+    }
   });
 });
 
@@ -431,23 +577,53 @@ test("Integration I5: ReadHandoff pagination/symlink safety and real Git CLI Rec
     const root = h.registerRoot("root-git");
 
     try {
-      const started = await h.transition(root.agent, { tag: "StartImplUnit", slotDir: ".wave/git-slot", fileName: ".01.impl", unitId: "U1", verificationTier: "pbt_fuzz" });
+      const started = await h.transition(root.agent, {
+        tag: "StartImplUnit",
+        slotDir: ".wave/git-slot",
+        fileName: ".01.impl",
+        unitId: "U1",
+        verificationTier: "pbt_fuzz",
+      });
       assert.equal(started.ok, true, started.summary);
       const runId = started.data!.runId as string;
 
       seedHandoff(ws, "git-slot", ".02.impl", 3);
       fs.symlinkSync(outsideFile, path.join(slotDir, ".03.impl"));
-      const page = await h.transition(root.agent, { tag: "ReadHandoff", runId, slotDir: ".wave/git-slot", fileName: ".02.impl", limit: 2, offset: 1 });
+      const page = await h.transition(root.agent, {
+        tag: "ReadHandoff",
+        runId,
+        slotDir: ".wave/git-slot",
+        fileName: ".02.impl",
+        limit: 2,
+        offset: 1,
+      });
       assert.equal(page.ok, true, page.summary);
       assert.equal((page.data!.units as unknown[]).length, 2);
 
-      const symReject = await h.transition(root.agent, { tag: "ReadHandoff", runId, slotDir: ".wave/git-slot", fileName: ".03.impl" });
+      const symReject = await h.transition(root.agent, {
+        tag: "ReadHandoff",
+        runId,
+        slotDir: ".wave/git-slot",
+        fileName: ".03.impl",
+      });
       assert.equal(symReject.ok, false, "symlinked handoff outside workspace must be rejected");
       fs.rmSync(path.join(slotDir, ".02.impl"));
       fs.rmSync(path.join(slotDir, ".03.impl"));
 
-      const codePrep = await h.transition(root.agent, { tag: "PrepareWorker", runId, nodeId: "U1.code", role: "Ui.code", writeScope: { tag: "Prefixes", prefixes: ["src/u1.ts"] } });
-      const testPrep = await h.transition(root.agent, { tag: "PrepareWorker", runId, nodeId: "U1.tests", role: "Ui.tests", writeScope: { tag: "Prefixes", prefixes: ["tests/u1.conformance.test.ts"] } });
+      const codePrep = await h.transition(root.agent, {
+        tag: "PrepareWorker",
+        runId,
+        nodeId: "U1.code",
+        role: "Ui.code",
+        writeScope: { tag: "Prefixes", prefixes: ["src/u1.ts"] },
+      });
+      const testPrep = await h.transition(root.agent, {
+        tag: "PrepareWorker",
+        runId,
+        nodeId: "U1.tests",
+        role: "Ui.tests",
+        writeScope: { tag: "Prefixes", prefixes: ["tests/u1.conformance.test.ts"] },
+      });
 
       const cCode = h.registerChild("c-code", root.agent, codePrep.data!.name as string);
       const cTest = h.registerChild("c-test", root.agent, testPrep.data!.name as string);
@@ -459,13 +635,47 @@ test("Integration I5: ReadHandoff pagination/symlink safety and real Git CLI Rec
       fs.writeFileSync(path.join(ws, "src/u1.ts"), "export const u1 = 1;\n", "utf8");
       fs.writeFileSync(path.join(ws, "tests/u1.conformance.test.ts"), "export const t1 = true;\n", "utf8");
 
-      const okMsg = [{ type: "text" as const, text: "---RESULT---\nSTATUS: done\nVERDICT: PASS\nSUMMARY: ok\n---END---" }];
-      h.emit("subagent/end", { runId: "a1", id: cCode.agent.id, parentSessionId: root.agent.id, local: true, stopReason: "completed", lastAssistantMessage: okMsg });
-      h.emit("subagent/end", { runId: "a2", id: cTest.agent.id, parentSessionId: root.agent.id, local: true, stopReason: "completed", lastAssistantMessage: okMsg });
-      await h.transition(root.agent, { tag: "RecordWorkerResult", runId, attemptId: codePrep.data!.attemptId, status: "done" });
-      await h.transition(root.agent, { tag: "RecordWorkerResult", runId, attemptId: testPrep.data!.attemptId, status: "done" });
+      const okMsg = [
+        { type: "text" as const, text: "---RESULT---\nSTATUS: done\nVERDICT: PASS\nSUMMARY: ok\n---END---" },
+      ];
+      h.emit("subagent/end", {
+        runId: "a1",
+        id: cCode.agent.id,
+        parentSessionId: root.agent.id,
+        local: true,
+        stopReason: "completed",
+        lastAssistantMessage: okMsg,
+      });
+      h.emit("subagent/end", {
+        runId: "a2",
+        id: cTest.agent.id,
+        parentSessionId: root.agent.id,
+        local: true,
+        stopReason: "completed",
+        lastAssistantMessage: okMsg,
+      });
+      await h.transition(root.agent, {
+        tag: "RecordWorkerResult",
+        runId,
+        attemptId: codePrep.data!.attemptId,
+        status: "done",
+      });
+      await h.transition(root.agent, {
+        tag: "RecordWorkerResult",
+        runId,
+        attemptId: testPrep.data!.attemptId,
+        status: "done",
+      });
 
-      const gPrep = await h.transition(root.agent, { tag: "PrepareWorker", runId, nodeId: "U1.gate.beh", role: "GATE_BEH", unitId: "U1", epoch: 1, writeScope: { tag: "ReadOnly" } });
+      const gPrep = await h.transition(root.agent, {
+        tag: "PrepareWorker",
+        runId,
+        nodeId: "U1.gate.beh",
+        role: "GATE_BEH",
+        unitId: "U1",
+        epoch: 1,
+        writeScope: { tag: "ReadOnly" },
+      });
       const cGate = h.registerChild("c-gate", root.agent, gPrep.data!.name as string);
       h.emit("subagent/start", { runId: "a3", id: cGate.agent.id, parentSessionId: root.agent.id, local: true });
       h.emit("subagent/end", {
@@ -474,12 +684,26 @@ test("Integration I5: ReadHandoff pagination/symlink safety and real Git CLI Rec
         parentSessionId: root.agent.id,
         local: true,
         stopReason: "completed",
-        lastAssistantMessage: [{
-          type: "text",
-          text: '---RESULT---\nSTATUS: done\nOBSERVE: {"exitStatuses":[0],"diagnostics":[],"TEST_PASSED":1,"TEST_FAILED":0,"TEST_IGNORED":0,"REGRESSIONS":0,"LINT_WARNS":0,"RACE_DETECTED":0,"DEAD_COMMENTS":0,"LINT_SUPPRESSIONS":0}\nVERDICT: PASS\nSUMMARY: green\n---END---',
-        }],
+        lastAssistantMessage: [
+          {
+            type: "text",
+            text: '---RESULT---\nSTATUS: done\nOBSERVE: {"exitStatuses":[0],"diagnostics":[],"TEST_PASSED":1,"TEST_FAILED":0,"TEST_IGNORED":0,"REGRESSIONS":0,"LINT_WARNS":0,"RACE_DETECTED":0,"DEAD_COMMENTS":0,"LINT_SUPPRESSIONS":0}\nVERDICT: PASS\nSUMMARY: green\n---END---',
+          },
+        ],
       });
-      assert.equal((await h.transition(root.agent, { tag: "RecordGatePass", runId, unitId: "U1", gate: "GATE_BEH", epoch: 1, attemptId: gPrep.data!.attemptId })).ok, true);
+      assert.equal(
+        (
+          await h.transition(root.agent, {
+            tag: "RecordGatePass",
+            runId,
+            unitId: "U1",
+            gate: "GATE_BEH",
+            epoch: 1,
+            attemptId: gPrep.data!.attemptId,
+          })
+        ).ok,
+        true
+      );
 
       // RecordCommit fails while tree is dirty / HEAD unchanged
       assert.equal((await h.transition(root.agent, { tag: "RecordCommit", runId })).ok, false);
@@ -490,7 +714,8 @@ test("Integration I5: ReadHandoff pagination/symlink safety and real Git CLI Rec
 
       const scratch = path.join(slotDir, "scratchs");
       fs.mkdirSync(scratch);
-      const cleanup = (target: string) => h.checkGuard({ name: "bash", arguments: { command: `rm -rf -- '${target}'` }, agent: root.agent });
+      const cleanup = (target: string) =>
+        h.checkGuard({ name: "bash", arguments: { command: `rm -rf -- '${target}'` }, agent: root.agent });
       assert.ok(cleanup(".wave/git-slot"));
       assert.equal(cleanup(".wave/git-slot/scratchs"), undefined);
       await h.dispatchTurnStopping({ agent: root.agent, turn: 2, signal: h.sig });
@@ -521,42 +746,69 @@ test("Integration I6: UI remote HTTP endpoint enforces admission, owner-only acc
         ws: wsA,
         withUi: true,
         withConnection: true,
-        admit: () =>
-          peerMode === "unauth"
-            ? { rejection: 401 }
-            : { peer: { principal: { kind: peerMode } } },
+        admit: () => (peerMode === "unauth" ? { rejection: 401 } : { peer: { principal: { kind: peerMode } } }),
       });
 
       try {
         const rootA = h.registerRoot("sess-a", wsA);
         h.registerRoot("sess-b", wsB);
-        await h.transition(rootA.agent, { tag: "StartImplUnit", slotDir: ".wave/ui-a", fileName: ".01.impl", unitId: "U1", verificationTier: "pbt_fuzz" });
+        await h.transition(rootA.agent, {
+          tag: "StartImplUnit",
+          slotDir: ".wave/ui-a",
+          fileName: ".01.impl",
+          unitId: "U1",
+          verificationTier: "pbt_fuzz",
+        });
 
         const route = h.httpRoutes.get("/api/software-engineer/snapshot")!;
         assert.ok(route);
 
         // 401 unauthenticated & 403 non-owner
         peerMode = "unauth";
-        assert.equal((await route(new Request("http://localhost/api/software-engineer/snapshot?sessionId=sess-a"))).status, 401);
+        assert.equal(
+          (await route(new Request("http://localhost/api/software-engineer/snapshot?sessionId=sess-a"))).status,
+          401
+        );
         peerMode = "guest";
-        assert.equal((await route(new Request("http://localhost/api/software-engineer/snapshot?sessionId=sess-a"))).status, 403);
+        assert.equal(
+          (await route(new Request("http://localhost/api/software-engineer/snapshot?sessionId=sess-a"))).status,
+          403
+        );
         peerMode = "owner";
 
         // 400 invalid sessionId
         assert.equal((await route(new Request("http://localhost/api/software-engineer/snapshot"))).status, 400);
-        assert.equal((await route(new Request(`http://localhost/api/software-engineer/snapshot?sessionId=${"a".repeat(513)}`))).status, 400);
-        assert.equal((await route(new Request("http://localhost/api/software-engineer/snapshot?sessionId=bad%00id"))).status, 400);
+        assert.equal(
+          (await route(new Request(`http://localhost/api/software-engineer/snapshot?sessionId=${"a".repeat(513)}`)))
+            .status,
+          400
+        );
+        assert.equal(
+          (await route(new Request("http://localhost/api/software-engineer/snapshot?sessionId=bad%00id"))).status,
+          400
+        );
 
         // 200 owner on sess-a: includes real core.md, omits symlinked escape.md, sets Cache-Control: no-store
         const resA = await route(new Request("http://localhost/api/software-engineer/snapshot?sessionId=sess-a"));
         assert.equal(resA.status, 200);
         assert.equal(resA.headers.get("cache-control"), "no-store");
-        const bodyA = (await resA.json()) as { stateTag: string; readOnly?: boolean; artifacts: Array<{ path: string; exists: boolean }> };
+        const bodyA = (await resA.json()) as {
+          stateTag: string;
+          readOnly?: boolean;
+          artifacts: Array<{ path: string; exists: boolean }>;
+        };
         assert.equal(bodyA.stateTag, "Impl");
-        assert.equal((h.ctx.get("workflowUiObserver") as WorkflowUiObserverService).readOnly, true, "WorkflowUiObserverService must declare readOnly: true");
+        assert.equal(
+          (h.ctx.get("workflowUiObserver") as WorkflowUiObserverService).readOnly,
+          true,
+          "WorkflowUiObserverService must declare readOnly: true"
+        );
         const coreArt = bodyA.artifacts.find((a) => a.path === ".wave/ui-a/designs/core.md");
         assert.ok(coreArt && coreArt.exists === true, "real design file must be indexed with exists: true");
-        assert.ok(!bodyA.artifacts.some((a) => a.path.includes("escape.md")), "symlinked design file must not be indexed");
+        assert.ok(
+          !bodyA.artifacts.some((a) => a.path.includes("escape.md")),
+          "symlinked design file must not be indexed"
+        );
 
         // 200 owner on sess-b / unknown session: returns Idle with zero leakage from sess-a
         const resB = await route(new Request("http://localhost/api/software-engineer/snapshot?sessionId=sess-b"));
@@ -649,7 +901,10 @@ test("Integration I8: SQLite-style fault injection — truncated journal crash, 
     const sessionDir = fs.readdirSync(journalsRoot)[0];
     assert.ok(sessionDir, "journal session directory must exist");
     const frameDir = path.join(journalsRoot, sessionDir);
-    const frames = fs.readdirSync(frameDir).filter((f) => !f.startsWith(".")).sort();
+    const frames = fs
+      .readdirSync(frameDir)
+      .filter((f) => !f.startsWith("."))
+      .sort();
     assert.ok(frames.length > 0, "at least one journal frame must exist");
     const latestFrame = path.join(frameDir, frames.at(-1)!);
     const rawBytes = fs.readFileSync(latestFrame);
@@ -665,12 +920,17 @@ test("Integration I8: SQLite-style fault injection — truncated journal crash, 
       agent: root3.agent,
     });
     assert.ok(writeBlocked, "truncated journal frame must fail closed and block unguarded writes");
-    const guardRecovery = (agent: AgentLike, tag = "GetRun") => h3.checkGuard({ name: "workflow_transition", arguments: { tag }, agent });
+    const guardRecovery = (agent: AgentLike, tag = "GetRun") =>
+      h3.checkGuard({ name: "workflow_transition", arguments: { tag }, agent });
     assert.equal(guardRecovery(root3.agent), undefined);
     assert.ok(guardRecovery(h3.registerChild("child-fault", root3.agent, "child").agent));
     assert.ok(guardRecovery(root3.agent, "Reset"));
     const getAfterTruncate = await h3.transition(root3.agent, { tag: "GetRun" });
-    assert.equal(getAfterTruncate.ok, false, "GetRun on truncated journal must fail closed rather than fabricating Idle");
+    assert.equal(
+      getAfterTruncate.ok,
+      false,
+      "GetRun on truncated journal must fail closed rather than fabricating Idle"
+    );
     fs.writeFileSync(latestFrame, rawBytes);
     assert.equal(guardRecovery(root3.agent), undefined);
     assert.equal((await h3.transition(root3.agent, { tag: "GetRun" })).data?.runId, runId);
@@ -703,7 +963,11 @@ test("Integration I8: SQLite-style fault injection — truncated journal crash, 
     const h5 = await mountCordisHarness({ ws });
     const root5 = h5.registerRoot("root-fault");
     const getAfterOrphans = await h5.transition(root5.agent, { tag: "GetRun" });
-    assert.equal(getAfterOrphans.ok, true, "reload must cleanly ignore orphaned .pending-* files from simulated N-th crashes");
+    assert.equal(
+      getAfterOrphans.ok,
+      true,
+      "reload must cleanly ignore orphaned .pending-* files from simulated N-th crashes"
+    );
     await h5.dispose();
   });
 });
@@ -713,7 +977,6 @@ test("Integration I9: Real host anti-fabrication (forged RecordGatePass on FAIL 
     seedHandoff(ws, "sec-slot");
     const extTarget = path.join(os.tmpdir(), `dsh-symlink-ext-${Date.now()}.ts`);
     fs.writeFileSync(extTarget, "export const secret = 1;\n", "utf8");
-
 
     const h = await mountCordisHarness({ ws });
     try {
@@ -749,10 +1012,34 @@ test("Integration I9: Real host anti-fabrication (forged RecordGatePass on FAIL 
       fs.writeFileSync(path.join(ws, "src", "u1.ts"), "export const u1 = 1;\n", "utf8");
       fs.mkdirSync(path.join(ws, "tests"), { recursive: true });
       fs.writeFileSync(path.join(ws, "tests", "u1.conformance.test.ts"), "export const t1 = true;\n", "utf8");
-      const okBlock = [{ type: "text" as const, text: "---RESULT---\nSTATUS: done\nVERDICT: PASS\nSUMMARY: ok\n---END---" }];
-      h.emit("subagent/start", { runId: "s-code", id: childCode.agent.id, parentSessionId: root.agent.id, local: true });
-      h.emit("subagent/end", { runId: "s-code", id: childCode.agent.id, parentSessionId: root.agent.id, local: true, stopReason: "completed", lastAssistantMessage: okBlock });
-      assert.equal((await h.transition(root.agent, { tag: "RecordWorkerResult", runId, attemptId: prepCode.data!.attemptId, status: "done" })).ok, true);
+      const okBlock = [
+        { type: "text" as const, text: "---RESULT---\nSTATUS: done\nVERDICT: PASS\nSUMMARY: ok\n---END---" },
+      ];
+      h.emit("subagent/start", {
+        runId: "s-code",
+        id: childCode.agent.id,
+        parentSessionId: root.agent.id,
+        local: true,
+      });
+      h.emit("subagent/end", {
+        runId: "s-code",
+        id: childCode.agent.id,
+        parentSessionId: root.agent.id,
+        local: true,
+        stopReason: "completed",
+        lastAssistantMessage: okBlock,
+      });
+      assert.equal(
+        (
+          await h.transition(root.agent, {
+            tag: "RecordWorkerResult",
+            runId,
+            attemptId: prepCode.data!.attemptId,
+            status: "done",
+          })
+        ).ok,
+        true
+      );
 
       const prepTests = await h.transition(root.agent, {
         tag: "PrepareWorker",
@@ -763,9 +1050,31 @@ test("Integration I9: Real host anti-fabrication (forged RecordGatePass on FAIL 
       });
       assert.equal(prepTests.ok, true);
       const childTests = h.registerChild("child-tests", root.agent, prepTests.data!.name as string);
-      h.emit("subagent/start", { runId: "s-tests", id: childTests.agent.id, parentSessionId: root.agent.id, local: true });
-      h.emit("subagent/end", { runId: "s-tests", id: childTests.agent.id, parentSessionId: root.agent.id, local: true, stopReason: "completed", lastAssistantMessage: okBlock });
-      assert.equal((await h.transition(root.agent, { tag: "RecordWorkerResult", runId, attemptId: prepTests.data!.attemptId, status: "done" })).ok, true);
+      h.emit("subagent/start", {
+        runId: "s-tests",
+        id: childTests.agent.id,
+        parentSessionId: root.agent.id,
+        local: true,
+      });
+      h.emit("subagent/end", {
+        runId: "s-tests",
+        id: childTests.agent.id,
+        parentSessionId: root.agent.id,
+        local: true,
+        stopReason: "completed",
+        lastAssistantMessage: okBlock,
+      });
+      assert.equal(
+        (
+          await h.transition(root.agent, {
+            tag: "RecordWorkerResult",
+            runId,
+            attemptId: prepTests.data!.attemptId,
+            status: "done",
+          })
+        ).ok,
+        true
+      );
 
       // 2. Host anti-fabrication: RecordGatePass on a FAIL-verdict gate worker must be rejected
       const prepGate = await h.transition(root.agent, {
@@ -790,11 +1099,10 @@ test("Integration I9: Real host anti-fabrication (forged RecordGatePass on FAIL 
         lastAssistantMessage: [
           {
             type: "text",
-            text: "---RESULT---\nSTATUS: failed\nOBSERVE: {\"exitStatuses\":[1],\"TEST_PASSED\":0,\"TEST_FAILED\":1}\nVERDICT: FAIL\nSUMMARY: test failed\nERROR_SIG: E_FAIL\n---END---",
+            text: '---RESULT---\nSTATUS: failed\nOBSERVE: {"exitStatuses":[1],"TEST_PASSED":0,"TEST_FAILED":1}\nVERDICT: FAIL\nSUMMARY: test failed\nERROR_SIG: E_FAIL\n---END---',
           },
         ],
       });
-
 
       const forgedPass = await h.transition(root.agent, {
         tag: "RecordGatePass",
@@ -822,41 +1130,70 @@ test("Idle CONTEXT, EXECUTE, IMPL, and MIGRATION_MAP turns enforce pre-activatio
       // Turn 1, Step 0: user explicitly runs CONTEXT
       await h.dispatchPreStep({
         agent: root.agent,
-        messages: [{ id: "m1", role: "user", content: [{ type: "text", text: "CONTEXT auth-fix fix login timeout" }], source: { kind: "user" } }],
+        messages: [
+          {
+            id: "m1",
+            role: "user",
+            content: [{ type: "text", text: "CONTEXT auth-fix fix login timeout" }],
+            source: { kind: "user" },
+          },
+        ],
         turn: 1,
         step: 0,
         signal: h.sig,
         modelSelection: sel,
       });
 
-      const validAuthContext = [
-        "CURRENT_NAME: auth-fix",
-        "PROJECT_REPO: repo",
-        "PROJECT_TYPE: existing",
-        "GUI_PRESENT: false",
-        "TOOLCHAIN: npm",
-        "VERIFICATION_TIER: pbt_fuzz",
-        "PROBLEM: Fix login timeout",
-        "IN_SCOPE: []",
-        "OUT_OF_SCOPE: []",
-        "CONSTRAINTS: []",
-        "FACTS: []",
-        "ASSUMPTIONS: []",
-        "OPEN_QUESTIONS: []",
-        "REQUIREMENTS: []",
-      ].join("\n") + "\n";
+      const validAuthContext =
+        [
+          "CURRENT_NAME: auth-fix",
+          "PROJECT_REPO: repo",
+          "PROJECT_TYPE: existing",
+          "GUI_PRESENT: false",
+          "TOOLCHAIN: npm",
+          "VERIFICATION_TIER: pbt_fuzz",
+          "PROBLEM: Fix login timeout",
+          "IN_SCOPE: []",
+          "OUT_OF_SCOPE: []",
+          "CONSTRAINTS: []",
+          "FACTS: []",
+          "ASSUMPTIONS: []",
+          "OPEN_QUESTIONS: []",
+          "REQUIREMENTS: []",
+        ].join("\n") + "\n";
       // Allowed during CONTEXT turn: mkdir .wave/<slug>, valid structured .wave/<slug>/.context, read-only GetRun
-      assert.equal(h.checkGuard({ name: "bash", arguments: { command: "mkdir -p .wave/auth-fix" }, agent: root.agent }), undefined);
-      assert.equal(h.checkGuard({ name: "write", arguments: { file_path: ".wave/auth-fix/.context", content: validAuthContext }, agent: root.agent }), undefined);
-      assert.equal(h.checkGuard({ name: "workflow_transition", arguments: { tag: "GetRun" }, agent: root.agent }), undefined);
+      assert.equal(
+        h.checkGuard({ name: "bash", arguments: { command: "mkdir -p .wave/auth-fix" }, agent: root.agent }),
+        undefined
+      );
+      assert.equal(
+        h.checkGuard({
+          name: "write",
+          arguments: { file_path: ".wave/auth-fix/.context", content: validAuthContext },
+          agent: root.agent,
+        }),
+        undefined
+      );
+      assert.equal(
+        h.checkGuard({ name: "workflow_transition", arguments: { tag: "GetRun" }, agent: root.agent }),
+        undefined
+      );
 
       // Denied during CONTEXT turn: StartPipeline, StartImplUnit, subagents, repo writes, mutating shell
       assert.match(
-        h.checkGuard({ name: "workflow_transition", arguments: { tag: "StartPipeline", slotDir: ".wave/auth-fix", verificationTier: "pbt_fuzz" }, agent: root.agent })?.reason ?? "",
+        h.checkGuard({
+          name: "workflow_transition",
+          arguments: { tag: "StartPipeline", slotDir: ".wave/auth-fix", verificationTier: "pbt_fuzz" },
+          agent: root.agent,
+        })?.reason ?? "",
         /CONTEXT only prepares \.wave\/<slot>\/\.context/
       );
       assert.match(
-        h.checkGuard({ name: "workflow_transition", arguments: { tag: "StartImplUnit", slotDir: ".wave/auth-fix", fileName: ".01.impl", unitId: "U1" }, agent: root.agent })?.reason ?? "",
+        h.checkGuard({
+          name: "workflow_transition",
+          arguments: { tag: "StartImplUnit", slotDir: ".wave/auth-fix", fileName: ".01.impl", unitId: "U1" },
+          agent: root.agent,
+        })?.reason ?? "",
         /CONTEXT only prepares \.wave\/<slot>\/\.context/
       );
       for (const tool of ["subagent", "subagent_fork", "workflow", "run_code"]) {
@@ -866,7 +1203,11 @@ test("Idle CONTEXT, EXECUTE, IMPL, and MIGRATION_MAP turns enforce pre-activatio
         );
       }
       assert.match(
-        h.checkGuard({ name: "write", arguments: { file_path: "src/app.ts", content: "export const x = 1;\n" }, agent: root.agent })?.reason ?? "",
+        h.checkGuard({
+          name: "write",
+          arguments: { file_path: "src/app.ts", content: "export const x = 1;\n" },
+          agent: root.agent,
+        })?.reason ?? "",
         /only writes \.wave\/<slot>\/\.context/
       );
       assert.match(
@@ -875,9 +1216,24 @@ test("Idle CONTEXT, EXECUTE, IMPL, and MIGRATION_MAP turns enforce pre-activatio
       );
 
       // Turn 1, Step 1 (continuation step with no new user messages): boundary persists
-      await h.dispatchPreStep({ agent: root.agent, messages: [], turn: 1, step: 1, signal: h.sig, modelSelection: sel });
-      assert.ok(h.checkGuard({ name: "workflow_transition", arguments: { tag: "StartPipeline", slotDir: ".wave/auth-fix", verificationTier: "pbt_fuzz" }, agent: root.agent }));
-      assert.ok(h.checkGuard({ name: "write", arguments: { file_path: "src/app.ts", content: "x" }, agent: root.agent }));
+      await h.dispatchPreStep({
+        agent: root.agent,
+        messages: [],
+        turn: 1,
+        step: 1,
+        signal: h.sig,
+        modelSelection: sel,
+      });
+      assert.ok(
+        h.checkGuard({
+          name: "workflow_transition",
+          arguments: { tag: "StartPipeline", slotDir: ".wave/auth-fix", verificationTier: "pbt_fuzz" },
+          agent: root.agent,
+        })
+      );
+      assert.ok(
+        h.checkGuard({ name: "write", arguments: { file_path: "src/app.ts", content: "x" }, agent: root.agent })
+      );
 
       // End Turn 1 -> boundary clears
       await h.dispatchTurnStopping({ agent: root.agent, turn: 1, signal: h.sig });
@@ -885,29 +1241,53 @@ test("Idle CONTEXT, EXECUTE, IMPL, and MIGRATION_MAP turns enforce pre-activatio
       // Turn 2: ordinary lowercase message starting with "context" does not trigger CONTEXT lock
       await h.dispatchPreStep({
         agent: root.agent,
-        messages: [{ id: "m2", role: "user", content: [{ type: "text", text: "context window looks fine, edit src/app.ts" }], source: { kind: "user" } }],
+        messages: [
+          {
+            id: "m2",
+            role: "user",
+            content: [{ type: "text", text: "context window looks fine, edit src/app.ts" }],
+            source: { kind: "user" },
+          },
+        ],
         turn: 2,
         step: 0,
         signal: h.sig,
         modelSelection: sel,
       });
-      assert.equal(h.checkGuard({ name: "write", arguments: { file_path: "src/app.ts", content: "export const x = 1;\n" }, agent: root.agent }), undefined);
+      assert.equal(
+        h.checkGuard({
+          name: "write",
+          arguments: { file_path: "src/app.ts", content: "export const x = 1;\n" },
+          agent: root.agent,
+        }),
+        undefined
+      );
 
       // Turn 3: explicit EXECUTE allows StartPipeline, denies writes/subagents/other starts before activation
       await h.dispatchPreStep({
         agent: root.agent,
-        messages: [{ id: "m3", role: "user", content: [{ type: "text", text: "EXECUTE auth-fix" }], source: { kind: "user" } }],
+        messages: [
+          { id: "m3", role: "user", content: [{ type: "text", text: "EXECUTE auth-fix" }], source: { kind: "user" } },
+        ],
         turn: 3,
         step: 0,
         signal: h.sig,
         modelSelection: sel,
       });
       assert.equal(
-        h.checkGuard({ name: "workflow_transition", arguments: { tag: "StartPipeline", slotDir: ".wave/auth-fix", verificationTier: "pbt_fuzz" }, agent: root.agent }),
+        h.checkGuard({
+          name: "workflow_transition",
+          arguments: { tag: "StartPipeline", slotDir: ".wave/auth-fix", verificationTier: "pbt_fuzz" },
+          agent: root.agent,
+        }),
         undefined
       );
       assert.match(
-        h.checkGuard({ name: "write", arguments: { file_path: "src/app.ts", content: "export const x = 1;\n" }, agent: root.agent })?.reason ?? "",
+        h.checkGuard({
+          name: "write",
+          arguments: { file_path: "src/app.ts", content: "export const x = 1;\n" },
+          agent: root.agent,
+        })?.reason ?? "",
         /EXECUTE must activate the workflow via StartPipeline/
       );
       assert.match(
@@ -922,15 +1302,28 @@ test("Idle CONTEXT, EXECUTE, IMPL, and MIGRATION_MAP turns enforce pre-activatio
       // Turn 4: explicit IMPL in trigger stage allows ordinary edits, denies StartPipeline/StartImplUnit
       await h.dispatchPreStep({
         agent: root.agent,
-        messages: [{ id: "m4", role: "user", content: [{ type: "text", text: "IMPL auth-fix" }], source: { kind: "user" } }],
+        messages: [
+          { id: "m4", role: "user", content: [{ type: "text", text: "IMPL auth-fix" }], source: { kind: "user" } },
+        ],
         turn: 4,
         step: 0,
         signal: h.sig,
         modelSelection: sel,
       });
-      assert.equal(h.checkGuard({ name: "write", arguments: { file_path: "src/app.ts", content: "export const x = 1;\n" }, agent: root.agent }), undefined);
+      assert.equal(
+        h.checkGuard({
+          name: "write",
+          arguments: { file_path: "src/app.ts", content: "export const x = 1;\n" },
+          agent: root.agent,
+        }),
+        undefined
+      );
       assert.match(
-        h.checkGuard({ name: "workflow_transition", arguments: { tag: "StartPipeline", slotDir: ".wave/auth-fix", verificationTier: "pbt_fuzz" }, agent: root.agent })?.reason ?? "",
+        h.checkGuard({
+          name: "workflow_transition",
+          arguments: { tag: "StartPipeline", slotDir: ".wave/auth-fix", verificationTier: "pbt_fuzz" },
+          agent: root.agent,
+        })?.reason ?? "",
         /treats IMPL as ordinary implementation/
       );
     } finally {
@@ -945,22 +1338,36 @@ test("Idle CONTEXT, EXECUTE, IMPL, and MIGRATION_MAP turns enforce pre-activatio
 
       await hAll.dispatchPreStep({
         agent: root.agent,
-        messages: [{ id: "a1", role: "user", content: [{ type: "text", text: "IMPL auth-fix" }], source: { kind: "user" } }],
+        messages: [
+          { id: "a1", role: "user", content: [{ type: "text", text: "IMPL auth-fix" }], source: { kind: "user" } },
+        ],
         turn: 1,
         step: 0,
         signal: hAll.sig,
         modelSelection: sel,
       });
       assert.equal(
-        hAll.checkGuard({ name: "workflow_transition", arguments: { tag: "StartImplUnit", slotDir: ".wave/auth-fix", fileName: ".01.impl", unitId: "U1" }, agent: root.agent }),
+        hAll.checkGuard({
+          name: "workflow_transition",
+          arguments: { tag: "StartImplUnit", slotDir: ".wave/auth-fix", fileName: ".01.impl", unitId: "U1" },
+          agent: root.agent,
+        }),
         undefined
       );
       assert.match(
-        hAll.checkGuard({ name: "workflow_transition", arguments: { tag: "StartPipeline", slotDir: ".wave/auth-fix", verificationTier: "pbt_fuzz" }, agent: root.agent })?.reason ?? "",
+        hAll.checkGuard({
+          name: "workflow_transition",
+          arguments: { tag: "StartPipeline", slotDir: ".wave/auth-fix", verificationTier: "pbt_fuzz" },
+          agent: root.agent,
+        })?.reason ?? "",
         /IMPL must activate the workflow via StartImplUnit/
       );
       assert.match(
-        hAll.checkGuard({ name: "write", arguments: { file_path: "src/app.ts", content: "export const x = 1;\n" }, agent: root.agent })?.reason ?? "",
+        hAll.checkGuard({
+          name: "write",
+          arguments: { file_path: "src/app.ts", content: "export const x = 1;\n" },
+          agent: root.agent,
+        })?.reason ?? "",
         /IMPL must activate the workflow via StartImplUnit/
       );
       assert.match(
@@ -970,22 +1377,43 @@ test("Idle CONTEXT, EXECUTE, IMPL, and MIGRATION_MAP turns enforce pre-activatio
 
       await hAll.dispatchPreStep({
         agent: root.agent,
-        messages: [{ id: "a2", role: "user", content: [{ type: "text", text: "MIGRATION_MAP: move a -> b" }], source: { kind: "user" } }],
+        messages: [
+          {
+            id: "a2",
+            role: "user",
+            content: [{ type: "text", text: "MIGRATION_MAP: move a -> b" }],
+            source: { kind: "user" },
+          },
+        ],
         turn: 2,
         step: 0,
         signal: hAll.sig,
         modelSelection: sel,
       });
       assert.equal(
-        hAll.checkGuard({ name: "workflow_transition", arguments: { tag: "StartMigration", slotDir: ".wave/auth-fix", allowedTargets: ["src/a.ts"], targetsToDelete: [] }, agent: root.agent }),
+        hAll.checkGuard({
+          name: "workflow_transition",
+          arguments: {
+            tag: "StartMigration",
+            slotDir: ".wave/auth-fix",
+            allowedTargets: ["src/a.ts"],
+            targetsToDelete: [],
+          },
+          agent: root.agent,
+        }),
         undefined
       );
       assert.match(
-        hAll.checkGuard({ name: "workflow_transition", arguments: { tag: "StartImplUnit", slotDir: ".wave/auth-fix", fileName: ".01.impl", unitId: "U1" }, agent: root.agent })?.reason ?? "",
+        hAll.checkGuard({
+          name: "workflow_transition",
+          arguments: { tag: "StartImplUnit", slotDir: ".wave/auth-fix", fileName: ".01.impl", unitId: "U1" },
+          agent: root.agent,
+        })?.reason ?? "",
         /MIGRATION_MAP must activate the workflow via StartMigration/
       );
       assert.match(
-        hAll.checkGuard({ name: "write", arguments: { file_path: "src/a.ts", content: "x" }, agent: root.agent })?.reason ?? "",
+        hAll.checkGuard({ name: "write", arguments: { file_path: "src/a.ts", content: "x" }, agent: root.agent })
+          ?.reason ?? "",
         /MIGRATION_MAP must activate the workflow via StartMigration/
       );
     } finally {
@@ -1004,9 +1432,26 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
       const preStep1 = await h.dispatchPreStep({
         agent: root.agent,
         messages: [
-          { id: "sys-1", role: "user", content: [{ type: "text", text: "<system-reminder>\nWorkspace info\n</system-reminder>" }], source: { kind: "system-reminder" } },
-          { id: "time-1", role: "user", content: [{ type: "text", text: "Time sampled: 2026-12-18" }], source: { kind: "time-context" } },
-          { id: "u1", role: "user", content: [{ type: "text", text: "CONTEXT \n## DOMAIN\nLinux 802.11 telemetry\n## DELIVERABLES\nWorking CLI" }], source: { kind: "user" } },
+          {
+            id: "sys-1",
+            role: "user",
+            content: [{ type: "text", text: "<system-reminder>\nWorkspace info\n</system-reminder>" }],
+            source: { kind: "system-reminder" },
+          },
+          {
+            id: "time-1",
+            role: "user",
+            content: [{ type: "text", text: "Time sampled: 2026-12-18" }],
+            source: { kind: "time-context" },
+          },
+          {
+            id: "u1",
+            role: "user",
+            content: [
+              { type: "text", text: "CONTEXT \n## DOMAIN\nLinux 802.11 telemetry\n## DELIVERABLES\nWorking CLI" },
+            ],
+            source: { kind: "user" },
+          },
         ],
         turn: 1,
         step: 1,
@@ -1014,10 +1459,13 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
         modelSelection: sel,
       });
       assert.equal(preStep1.kind, "enter");
-      const injected = preStep1.messages?.filter(m => m.source?.kind === "dsh-software-engineer-guard") ?? [];
+      const injected = preStep1.messages?.filter((m) => m.source?.kind === "dsh-software-engineer-guard") ?? [];
       assert.equal(injected.length, 1);
       const directiveText = typeof injected[0]?.content[0]?.text === "string" ? injected[0].content[0].text : "";
-      assert.match(directiveText, /ONLY permitted output in this turn is creating or updating `\.wave\/<slug>\/\.context`/);
+      assert.match(
+        directiveText,
+        /ONLY permitted output in this turn is creating or updating `\.wave\/<slug>\/\.context`/
+      );
 
       // Second step in the same turn does not duplicate the injected directive
       const preStep2 = await h.dispatchPreStep({
@@ -1028,62 +1476,110 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
         signal: h.sig,
         modelSelection: sel,
       });
-      assert.equal(preStep2.messages?.filter(m => m.source?.kind === "dsh-software-engineer-guard").length, 1);
+      assert.equal(preStep2.messages?.filter((m) => m.source?.kind === "dsh-software-engineer-guard").length, 1);
 
       // agy_tool write_file outside .wave/<slug>/.context is denied
       assert.match(
-        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: "Makefile", Content: "all:\n" } }, agent: root.agent })?.reason ?? "",
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: { tool: "write_file", input: { Path: "Makefile", Content: "all:\n" } },
+          agent: root.agent,
+        })?.reason ?? "",
         /only writes \.wave\/<slot>\/\.context/
       );
       // agy_tool run_command building code is denied
       assert.match(
-        h.checkGuard({ name: "agy_tool", arguments: { tool: "run_command", input: { CommandLine: "odin build src -out:wifi-scan" } }, agent: root.agent })?.reason ?? "",
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: { tool: "run_command", input: { CommandLine: "odin build src -out:wifi-scan" } },
+          agent: root.agent,
+        })?.reason ?? "",
         /Worktree stage 'context'|read-only/i
       );
       // agy_tool invoke_subagent is denied
       assert.match(
-        h.checkGuard({ name: "agy_tool", arguments: { tool: "invoke_subagent", input: { TypeName: "self", Role: "Builder", Prompt: "build" } }, agent: root.agent })?.reason ?? "",
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: { tool: "invoke_subagent", input: { TypeName: "self", Role: "Builder", Prompt: "build" } },
+          agent: root.agent,
+        })?.reason ?? "",
         /CONTEXT only prepares \.wave\/<slot>\/\.context directly/
       );
       // Raw markdown dump or incomplete .context is denied
       assert.match(
-        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: "## DOMAIN\nLinux 802.11 telemetry\n" } }, agent: root.agent })?.reason ?? "",
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: {
+            tool: "write_file",
+            input: { Path: ".wave/wifi-scan/.context", Content: "## DOMAIN\nLinux 802.11 telemetry\n" },
+          },
+          agent: root.agent,
+        })?.reason ?? "",
         /Invalid \.context format: do not copy raw markdown headings/
       );
       assert.match(
-        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: "CURRENT_NAME: wifi-scan\n" } }, agent: root.agent })?.reason ?? "",
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: {
+            tool: "write_file",
+            input: { Path: ".wave/wifi-scan/.context", Content: "CURRENT_NAME: wifi-scan\n" },
+          },
+          agent: root.agent,
+        })?.reason ?? "",
         /Invalid \.context format: missing required KEY: value line\(s\)/
       );
       // agy_tool write_file to .wave/wifi-scan/.context with valid template is allowed
-      const validWifiContext = [
-        "CURRENT_NAME: wifi-scan",
-        "PROJECT_REPO: wifi-scan",
-        "PROJECT_TYPE: greenfield",
-        "GUI_PRESENT: true",
-        "TOOLCHAIN: unknown",
-        "VERIFICATION_TIER: pbt_fuzz",
-        "PROBLEM: Linux 802.11 MAC/PHY telemetry acquisition and dual-hop latency probing",
-        'IN_SCOPE: ["nl80211 RF sampler", "IPv4 dual-hop prober"]',
-        'OUT_OF_SCOPE: ["classification logic"]',
-        'CONSTRAINTS: ["CLOCK_MONOTONIC for all RTTs/ticks"]',
-        'FACTS: ["Odin implementation with libnl-3 FFI"]',
-        "ASSUMPTIONS: []",
-        "OPEN_QUESTIONS: []",
-        'REQUIREMENTS: [{"id":"FR-001","domain":"Rf","object":"RfSampler","statement":"Sample station counters","source":"user","acceptance":["[Rf.RfSampler] In: Tick -> Idle -> Sampled"]}]',
-      ].join("\n") + "\n";
+      const validWifiContext =
+        [
+          "CURRENT_NAME: wifi-scan",
+          "PROJECT_REPO: wifi-scan",
+          "PROJECT_TYPE: greenfield",
+          "GUI_PRESENT: true",
+          "TOOLCHAIN: unknown",
+          "VERIFICATION_TIER: pbt_fuzz",
+          "PROBLEM: Linux 802.11 MAC/PHY telemetry acquisition and dual-hop latency probing",
+          'IN_SCOPE: ["nl80211 RF sampler", "IPv4 dual-hop prober"]',
+          'OUT_OF_SCOPE: ["classification logic"]',
+          'CONSTRAINTS: ["CLOCK_MONOTONIC for all RTTs/ticks"]',
+          'FACTS: ["Odin implementation with libnl-3 FFI"]',
+          "ASSUMPTIONS: []",
+          "OPEN_QUESTIONS: []",
+          'REQUIREMENTS: [{"id":"FR-001","domain":"Rf","object":"RfSampler","statement":"Sample station counters","source":"user","acceptance":["[Rf.RfSampler] In: Tick -> Idle -> Sampled"]}]',
+        ].join("\n") + "\n";
       assert.equal(
-        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: validWifiContext } }, agent: root.agent }),
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: validWifiContext } },
+          agent: root.agent,
+        }),
         undefined
       );
       // Overwriting an existing .context with invalid content is still denied
       fs.mkdirSync(path.join(ws, ".wave", "wifi-scan"), { recursive: true });
       fs.writeFileSync(path.join(ws, ".wave", "wifi-scan", ".context"), validWifiContext, "utf8");
       assert.match(
-        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: "CURRENT_NAME: wifi-scan\n" } }, agent: root.agent })?.reason ?? "",
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: {
+            tool: "write_file",
+            input: { Path: ".wave/wifi-scan/.context", Content: "CURRENT_NAME: wifi-scan\n" },
+          },
+          agent: root.agent,
+        })?.reason ?? "",
         /Invalid \.context format: missing required KEY: value line\(s\)/
       );
       assert.match(
-        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: ".wave/wifi-scan/.context", Content: validWifiContext.replace("PROJECT_TYPE: greenfield", "PROJECT_TYPE: custom") } }, agent: root.agent })?.reason ?? "",
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: {
+            tool: "write_file",
+            input: {
+              Path: ".wave/wifi-scan/.context",
+              Content: validWifiContext.replace("PROJECT_TYPE: greenfield", "PROJECT_TYPE: custom"),
+            },
+          },
+          agent: root.agent,
+        })?.reason ?? "",
         /PROJECT_TYPE must be 'existing' or 'greenfield'/
       );
       // Optional DOMAIN_OBJECTS is accepted when well-formed and rejected when malformed
@@ -1119,30 +1615,56 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
       // EXECUTE turn: injects directive and blocks agy_tool write/build/subagent before StartPipeline
       const execStep = await h.dispatchPreStep({
         agent: root.agent,
-        messages: [{ id: "u2", role: "user", content: [{ type: "text", text: "EXECUTE wifi-scan\n## DELIVERABLES\nWorking CLI" }], source: { kind: "user" } }],
+        messages: [
+          {
+            id: "u2",
+            role: "user",
+            content: [{ type: "text", text: "EXECUTE wifi-scan\n## DELIVERABLES\nWorking CLI" }],
+            source: { kind: "user" },
+          },
+        ],
         turn: 2,
         step: 1,
         signal: h.sig,
         modelSelection: sel,
       });
-      const execInjected = execStep.messages?.filter(m => m.source?.kind === "dsh-software-engineer-guard") ?? [];
+      const execInjected = execStep.messages?.filter((m) => m.source?.kind === "dsh-software-engineer-guard") ?? [];
       assert.equal(execInjected.length, 1);
-      assert.match(typeof execInjected[0]?.content[0]?.text === "string" ? execInjected[0].content[0].text : "", /StartPipeline/);
       assert.match(
-        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: "src/main.odin", Content: "package main\n" } }, agent: root.agent })?.reason ?? "",
+        typeof execInjected[0]?.content[0]?.text === "string" ? execInjected[0].content[0].text : "",
+        /StartPipeline/
+      );
+      assert.match(
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: { tool: "write_file", input: { Path: "src/main.odin", Content: "package main\n" } },
+          agent: root.agent,
+        })?.reason ?? "",
         /EXECUTE must activate the workflow via StartPipeline/
       );
       assert.match(
-        h.checkGuard({ name: "agy_tool", arguments: { tool: "run_command", input: { CommandLine: "make" } }, agent: root.agent })?.reason ?? "",
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: { tool: "run_command", input: { CommandLine: "make" } },
+          agent: root.agent,
+        })?.reason ?? "",
         /read-only/i
       );
       assert.match(
-        h.checkGuard({ name: "agy_tool", arguments: { tool: "invoke_subagent", input: { TypeName: "self", Role: "Builder", Prompt: "build" } }, agent: root.agent })?.reason ?? "",
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: { tool: "invoke_subagent", input: { TypeName: "self", Role: "Builder", Prompt: "build" } },
+          agent: root.agent,
+        })?.reason ?? "",
         /EXECUTE must call StartPipeline first/
       );
 
       // Active Pipeline: injects Coordinator directive and blocks agy_tool write/unreserved subagent
-      const started = await h.transition(root.agent, { tag: "StartPipeline", slotDir: ".wave/wifi-scan", verificationTier: "pbt_fuzz" });
+      const started = await h.transition(root.agent, {
+        tag: "StartPipeline",
+        slotDir: ".wave/wifi-scan",
+        verificationTier: "pbt_fuzz",
+      });
       assert.equal(started.ok, true);
       const activeStep = await h.dispatchPreStep({
         agent: root.agent,
@@ -1152,15 +1674,26 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
         signal: h.sig,
         modelSelection: sel,
       });
-      const activeInjected = activeStep.messages?.filter(m => m.source?.kind === "dsh-software-engineer-guard") ?? [];
+      const activeInjected = activeStep.messages?.filter((m) => m.source?.kind === "dsh-software-engineer-guard") ?? [];
       assert.equal(activeInjected.length, 1);
-      assert.match(typeof activeInjected[0]?.content[0]?.text === "string" ? activeInjected[0].content[0].text : "", /active Pipeline Coordinator/);
       assert.match(
-        h.checkGuard({ name: "agy_tool", arguments: { tool: "invoke_subagent", input: { TypeName: "self", Role: "Builder", Prompt: "build" } }, agent: root.agent })?.reason ?? "",
+        typeof activeInjected[0]?.content[0]?.text === "string" ? activeInjected[0].content[0].text : "",
+        /active Pipeline Coordinator/
+      );
+      assert.match(
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: { tool: "invoke_subagent", input: { TypeName: "self", Role: "Builder", Prompt: "build" } },
+          agent: root.agent,
+        })?.reason ?? "",
         /Use reserved native worker attempts/
       );
       assert.match(
-        h.checkGuard({ name: "agy_tool", arguments: { tool: "write_file", input: { Path: "src/main.odin", Content: "package main\n" } }, agent: root.agent })?.reason ?? "",
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: { tool: "write_file", input: { Path: "src/main.odin", Content: "package main\n" } },
+          agent: root.agent,
+        })?.reason ?? "",
         /WRITE_SCOPE violation/
       );
     } finally {
@@ -1175,33 +1708,56 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
 
       const implStep = await hAll.dispatchPreStep({
         agent: root.agent,
-        messages: [{ id: "u4", role: "user", content: [{ type: "text", text: "IMPL wifi-scan" }], source: { kind: "user" } }],
+        messages: [
+          { id: "u4", role: "user", content: [{ type: "text", text: "IMPL wifi-scan" }], source: { kind: "user" } },
+        ],
         turn: 1,
         step: 1,
         signal: hAll.sig,
         modelSelection: sel,
       });
-      const implInjected = implStep.messages?.filter(m => m.source?.kind === "dsh-software-engineer-guard") ?? [];
+      const implInjected = implStep.messages?.filter((m) => m.source?.kind === "dsh-software-engineer-guard") ?? [];
       assert.equal(implInjected.length, 1);
-      assert.match(typeof implInjected[0]?.content[0]?.text === "string" ? implInjected[0].content[0].text : "", /StartImplUnit/);
       assert.match(
-        hAll.checkGuard({ name: "agy_tool", arguments: { tool: "edit_file", input: { Path: "src/main.odin", Target: "a", Replacement: "b" } }, agent: root.agent })?.reason ?? "",
+        typeof implInjected[0]?.content[0]?.text === "string" ? implInjected[0].content[0].text : "",
+        /StartImplUnit/
+      );
+      assert.match(
+        hAll.checkGuard({
+          name: "agy_tool",
+          arguments: { tool: "edit_file", input: { Path: "src/main.odin", Target: "a", Replacement: "b" } },
+          agent: root.agent,
+        })?.reason ?? "",
         /IMPL must activate the workflow via StartImplUnit/
       );
 
       const migStep = await hAll.dispatchPreStep({
         agent: root.agent,
-        messages: [{ id: "u5", role: "user", content: [{ type: "text", text: "MIGRATION_MAP: move a -> b" }], source: { kind: "user" } }],
+        messages: [
+          {
+            id: "u5",
+            role: "user",
+            content: [{ type: "text", text: "MIGRATION_MAP: move a -> b" }],
+            source: { kind: "user" },
+          },
+        ],
         turn: 2,
         step: 1,
         signal: hAll.sig,
         modelSelection: sel,
       });
-      const migInjected = migStep.messages?.filter(m => m.source?.kind === "dsh-software-engineer-guard") ?? [];
+      const migInjected = migStep.messages?.filter((m) => m.source?.kind === "dsh-software-engineer-guard") ?? [];
       assert.equal(migInjected.length, 1);
-      assert.match(typeof migInjected[0]?.content[0]?.text === "string" ? migInjected[0].content[0].text : "", /StartMigration/);
       assert.match(
-        hAll.checkGuard({ name: "agy_tool", arguments: { tool: "delete_file", input: { Path: "src/old.odin" } }, agent: root.agent })?.reason ?? "",
+        typeof migInjected[0]?.content[0]?.text === "string" ? migInjected[0].content[0].text : "",
+        /StartMigration/
+      );
+      assert.match(
+        hAll.checkGuard({
+          name: "agy_tool",
+          arguments: { tool: "delete_file", input: { Path: "src/old.odin" } },
+          agent: root.agent,
+        })?.reason ?? "",
         /MIGRATION_MAP must activate the workflow via StartMigration/
       );
     } finally {

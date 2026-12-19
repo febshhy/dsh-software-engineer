@@ -46,9 +46,14 @@ export interface ResultBlock {
 
 export function parseResultBlock(text: string): ResultBlock | null {
   const block = text.trim();
-  if (Buffer.byteLength(block) > MAX_RESULT_BYTES ||
-      !block.startsWith(`${OPEN}\n`) || !block.endsWith(`\n${CLOSE}`) ||
-      block.lastIndexOf(OPEN) !== 0 || block.indexOf(CLOSE) !== block.length - CLOSE.length) return null;
+  if (
+    Buffer.byteLength(block) > MAX_RESULT_BYTES ||
+    !block.startsWith(`${OPEN}\n`) ||
+    !block.endsWith(`\n${CLOSE}`) ||
+    block.lastIndexOf(OPEN) !== 0 ||
+    block.indexOf(CLOSE) !== block.length - CLOSE.length
+  )
+    return null;
 
   const fields: Record<string, string> = {};
   const body = block.slice(OPEN.length + 1, -CLOSE.length - 1).trim();

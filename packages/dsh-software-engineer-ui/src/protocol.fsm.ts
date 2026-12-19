@@ -1,9 +1,4 @@
-import {
-  parseProtocolAst,
-  type ProtocolAst,
-  type ProtocolAstNode,
-  type ProtocolFlag,
-} from "./protocol.syntax.js";
+import { parseProtocolAst, type ProtocolAst, type ProtocolAstNode, type ProtocolFlag } from "./protocol.syntax.js";
 
 // Pure 2-layer Message Protocol extractor: Per-Node Extended FSM + Inter-Node Causal Effect Graph (Zero DOM, Zero I/O).
 
@@ -60,7 +55,8 @@ export interface ProtocolEffectLink {
   readonly flags?: readonly ProtocolFlag[];
 }
 
-export type ProtocolStepKind = "node" | "input" | "query" | "transition" | "error" | "effect" | "port" | "return" | "view" | "sub";
+export type ProtocolStepKind =
+  "node" | "input" | "query" | "transition" | "error" | "effect" | "port" | "return" | "view" | "sub";
 
 export interface ProtocolStep {
   readonly depth: number;
@@ -185,7 +181,9 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
   const isPlainState = (n: ProtocolAstNode): boolean =>
     n.kind === "Plain" && isKnownName(n.body) && !n.raw.startsWith("[");
 
-  const extractEffectTarget = (fxNode: ProtocolAstNode): {
+  const extractEffectTarget = (
+    fxNode: ProtocolAstNode
+  ): {
     port?: string;
     portMode?: "live" | "fake";
     portAnnotations?: readonly string[];
@@ -267,7 +265,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
     curMachine: MutableMachine | undefined,
     curTrigger: string,
     curTriggerFlags: readonly ProtocolFlag[],
-    scopeBox: { lastTx?: MutableTransition; state: string },
+    scopeBox: { lastTx?: MutableTransition; state: string }
   ): void => {
     let machine = curMachine;
     let trigger = curTrigger;
@@ -341,9 +339,17 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
         });
         if (scopeBox.lastTx) {
           scopeBox.lastTx.effectIds.push(fxId);
-          if (fxLabel) scopeBox.lastTx.output = scopeBox.lastTx.output ? `${scopeBox.lastTx.output}, ${fxLabel}` : fxLabel;
+          if (fxLabel)
+            scopeBox.lastTx.output = scopeBox.lastTx.output ? `${scopeBox.lastTx.output}, ${fxLabel}` : fxLabel;
         }
-        steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: "effect", ...(node.key ? { key: node.key } : {}), ...flagProp });
+        steps.push({
+          depth: d++,
+          subsystem: machine.name,
+          label: node.raw,
+          kind: "effect",
+          ...(node.key ? { key: node.key } : {}),
+          ...flagProp,
+        });
       } else if (node.kind === "View" || node.kind === "Sub") {
         if (scopeBox.state) {
           const detail = ensureState(machine, scopeBox.state);
@@ -353,9 +359,19 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
             addUnique(detail.subs, subLabel);
           }
         }
-        steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: node.kind === "View" ? "view" : "sub", ...flagProp });
+        steps.push({
+          depth: d++,
+          subsystem: machine.name,
+          label: node.raw,
+          kind: node.kind === "View" ? "view" : "sub",
+          ...flagProp,
+        });
       } else if (isPlainState(node) && node.children.some((ch) => !ch.node && isPlainState(ch))) {
-        const emitChain = (cur: ProtocolAstNode, curDepth: number, activeBox: { lastTx?: MutableTransition; state: string }): void => {
+        const emitChain = (
+          cur: ProtocolAstNode,
+          curDepth: number,
+          activeBox: { lastTx?: MutableTransition; state: string }
+        ): void => {
           const plainChildren = cur.children.filter((ch) => !ch.node && isPlainState(ch));
           const otherChildren = cur.children.filter((ch) => ch.node || !isPlainState(ch));
           const fromDetail = ensureState(machine!, cur.body);
@@ -398,7 +414,13 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
         emitChain(node, d, scopeBox);
         return;
       } else {
-        steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: node.kind === "Port" ? "port" : "return", ...flagProp });
+        steps.push({
+          depth: d++,
+          subsystem: machine.name,
+          label: node.raw,
+          kind: node.kind === "Port" ? "port" : "return",
+          ...flagProp,
+        });
       }
     }
 
@@ -431,10 +453,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
 }
 
 export type ProtocolDiagnosticCode =
-  | "unreachable-state"
-  | "dangling-effect"
-  | "idempotency-violation"
-  | "live-port-in-test";
+  "unreachable-state" | "dangling-effect" | "idempotency-violation" | "live-port-in-test";
 
 export interface ProtocolDiagnostic {
   readonly code: ProtocolDiagnosticCode;
@@ -482,7 +501,11 @@ export function mergeParsedProtocols(protocols: readonly ParsedProtocol[]): Pars
       }
       for (const tr of m.transitions) {
         const dup = target.transitions.some(
-          (et) => et.from === tr.from && et.to === tr.to && (et.trigger ?? "") === (tr.trigger ?? "") && (et.error ?? "") === (tr.error ?? ""),
+          (et) =>
+            et.from === tr.from &&
+            et.to === tr.to &&
+            (et.trigger ?? "") === (tr.trigger ?? "") &&
+            (et.error ?? "") === (tr.error ?? "")
         );
         if (!dup) {
           target.transitions.push({
@@ -533,7 +556,7 @@ export function mergeParsedProtocols(protocols: readonly ParsedProtocol[]): Pars
 /** Static protocol linter: checks reachability, idempotency, dangling effects, and test port hygiene. */
 export function lintParsedProtocol(
   parsed: ParsedProtocol,
-  options?: { readonly isTestTrace?: boolean },
+  options?: { readonly isTestTrace?: boolean }
 ): readonly ProtocolDiagnostic[] {
   const diags: ProtocolDiagnostic[] = [];
   for (const m of parsed.machines) {
@@ -607,8 +630,10 @@ export function computeProtocolCoverage(expected: ParsedProtocol, observed: Pars
   }
   const obsFx = new Set(observed.effects.map((fx) => `${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`));
 
-  let visitedStates = 0, totalStates = 0;
-  let matchedTransitions = 0, totalTransitions = 0;
+  let visitedStates = 0,
+    totalStates = 0;
+  let matchedTransitions = 0,
+    totalTransitions = 0;
   for (const m of expected.machines) {
     for (const s of m.states) {
       totalStates += 1;

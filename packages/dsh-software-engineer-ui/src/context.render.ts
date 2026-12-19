@@ -48,7 +48,11 @@ function mergeMachines(scopes: Map<string, MutableScope>, machines: readonly Pro
     if (m.initialState && !target.initialState) target.initialState = m.initialState;
     for (const state of m.states) addUniqueState(target.states, state);
     for (const tr of m.transitions) {
-      if (!target.transitions.some((t) => t.from === tr.from && t.to === tr.to && (t.trigger ?? "") === (tr.trigger ?? ""))) {
+      if (
+        !target.transitions.some(
+          (t) => t.from === tr.from && t.to === tr.to && (t.trigger ?? "") === (tr.trigger ?? "")
+        )
+      ) {
         target.transitions.push(tr);
       }
     }
@@ -78,7 +82,10 @@ export function renderContextMachines(
       mergeMachines(scopes, parsed.machines);
       for (const m of parsed.machines) {
         const labels = notes.get(m.name) ?? new Set<string>();
-        const trace = parsed.steps.filter((s) => s.subsystem === m.name && s.kind !== "node").map((s) => s.label).join(" → ");
+        const trace = parsed.steps
+          .filter((s) => s.subsystem === m.name && s.kind !== "node")
+          .map((s) => s.label)
+          .join(" → ");
         if (trace) labels.add(`${id} · ${trace}`);
         notes.set(m.name, labels);
       }
@@ -97,7 +104,12 @@ export function renderContextMachines(
       const parsed = parseMessageProtocol(normalizeDomainBehaviourTrace(scopeName, beh));
       if ((budget -= parsed.steps.length) < 0) return `<p class="graphHint">${escapeHtml(msg("protocolFallback"))}</p>`;
       mergeMachines(scopes, parsed.machines);
-      if (parsed.effects.length) pushCfsm(`context-obj:${escapeHtml(scopeName)}:${objIdx}:${behIdx}`, parsed.effects, `${msg("objectLinks")} · ${scopeName}`);
+      if (parsed.effects.length)
+        pushCfsm(
+          `context-obj:${escapeHtml(scopeName)}:${objIdx}:${behIdx}`,
+          parsed.effects,
+          `${msg("objectLinks")} · ${scopeName}`
+        );
       labels.add(`Behaviour · ${beh}`);
     }
     for (const [fxIdx, fx] of obj.sideEffects.entries()) {
@@ -106,7 +118,11 @@ export function renderContextMachines(
       if (!fxTrace) continue;
       const parsed = parseMessageProtocol(fxTrace);
       if ((budget -= parsed.steps.length) < 0) return `<p class="graphHint">${escapeHtml(msg("protocolFallback"))}</p>`;
-      pushCfsm(`context-fx:${escapeHtml(scopeName)}:${objIdx}:${fxIdx}`, parsed.effects, `${msg("objectLinks")} · ${scopeName} Fx`);
+      pushCfsm(
+        `context-fx:${escapeHtml(scopeName)}:${objIdx}:${fxIdx}`,
+        parsed.effects,
+        `${msg("objectLinks")} · ${scopeName} Fx`
+      );
     }
     if (labels.size > 0 || scope.states.length > 0) notes.set(scopeName, labels);
   }
@@ -121,15 +137,20 @@ export function renderContextMachines(
     const cards = domains.get(domain) ?? [];
     const traces = [...(scopeNotes ?? [])].map((note) => `<li>${escapeHtml(note)}</li>`).join("");
     const svg = renderStateDiagramSvg(scope, `${heading} · ${scope.name}`);
-    cards.push(`<div class="protocolMachine"><div class="protocolMachineName">${escapeHtml(object)}</div>${svg}${traces ? `<ul class="contextTraces">${traces}</ul>` : ""}</div>`);
+    cards.push(
+      `<div class="protocolMachine"><div class="protocolMachineName">${escapeHtml(object)}</div>${svg}${traces ? `<ul class="contextTraces">${traces}</ul>` : ""}</div>`
+    );
     domains.set(domain, cards);
   }
   if (!domains.size) return "";
   const domainTone = (name: string): string => {
     let h = 0;
-    for (let i = 0; i < name.length; i += 1) h = ((h * 31) + name.charCodeAt(i)) >>> 0;
+    for (let i = 0; i < name.length; i += 1) h = (h * 31 + name.charCodeAt(i)) >>> 0;
     return `protocolTone-${h % 4}`;
   };
-  const groups = [...domains].map(([name, cards]) => `<section class="protocolMachines"><div class="domainGroupHeader ${domainTone(name)}"><strong class="sectionTitle">${escapeHtml(name)}</strong></div>${cards.join("")}</section>`);
+  const groups = [...domains].map(
+    ([name, cards]) =>
+      `<section class="protocolMachines"><div class="domainGroupHeader ${domainTone(name)}"><strong class="sectionTitle">${escapeHtml(name)}</strong></div>${cards.join("")}</section>`
+  );
   return `<div class="protocolList"><span class="graphHint">${escapeHtml(heading)}</span>${groups.join("")}${cfsmGraphs.join("")}</div>`;
 }

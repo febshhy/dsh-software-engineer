@@ -43,13 +43,23 @@ export interface UiResearchSummary {
   readonly disputedClaims: number;
   readonly coverageGaps: number;
   readonly refCounts?: { readonly repo: number; readonly ref: number; readonly doc: number };
-  readonly threads: readonly { readonly slug: string; readonly synopsis?: string; readonly gapCount: number; readonly questionCount: number }[];
+  readonly threads: readonly {
+    readonly slug: string;
+    readonly synopsis?: string;
+    readonly gapCount: number;
+    readonly questionCount: number;
+  }[];
 }
 
 export interface UiOverviewDigest {
   readonly modules: readonly { readonly name: string; readonly action: string; readonly summary?: string }[];
   readonly frs: readonly { readonly id: string; readonly statement: string; readonly status: "addressed" | "gap" }[];
-  readonly invariants: readonly { readonly name: string; readonly derivation?: string; readonly sec?: boolean; readonly fvRequired?: boolean }[];
+  readonly invariants: readonly {
+    readonly name: string;
+    readonly derivation?: string;
+    readonly sec?: boolean;
+    readonly fvRequired?: boolean;
+  }[];
 }
 
 export interface UiArchitectureModule {
@@ -72,7 +82,12 @@ export interface UiSurfaceDigest {
   readonly type: string;
   readonly job?: string;
   readonly surfaces: readonly string[];
-  readonly voidStates: { readonly loading: boolean; readonly empty: boolean; readonly error: boolean; readonly denied: boolean };
+  readonly voidStates: {
+    readonly loading: boolean;
+    readonly empty: boolean;
+    readonly error: boolean;
+    readonly denied: boolean;
+  };
 }
 
 export interface UiReviewDigest {
@@ -81,7 +96,12 @@ export interface UiReviewDigest {
   readonly gaps: readonly string[];
   readonly weakCount: number;
   readonly backArcTarget?: string;
-  readonly passFindings: readonly { readonly area: string; readonly verdict: string; readonly blockers: number; readonly gaps: number }[];
+  readonly passFindings: readonly {
+    readonly area: string;
+    readonly verdict: string;
+    readonly blockers: number;
+    readonly gaps: number;
+  }[];
 }
 
 export interface UiObservedTrace {
@@ -114,9 +134,21 @@ export interface PrecomputedGraphLayout {
   readonly engine: "elk";
   readonly width: number;
   readonly height: number;
-  readonly nodes: readonly { readonly label: string; readonly x: number; readonly y: number; readonly w: number; readonly h: number }[];
+  readonly nodes: readonly {
+    readonly label: string;
+    readonly x: number;
+    readonly y: number;
+    readonly w: number;
+    readonly h: number;
+  }[];
   readonly edges: readonly PrecomputedEdgeRoute[];
-  readonly clusters?: readonly { readonly name: string; readonly x: number; readonly y: number; readonly w: number; readonly h: number }[];
+  readonly clusters?: readonly {
+    readonly name: string;
+    readonly x: number;
+    readonly y: number;
+    readonly w: number;
+    readonly h: number;
+  }[];
 }
 
 export interface UiSnapshotExtras {
@@ -156,7 +188,11 @@ function strArr(v: unknown, maxItems = 24, maxLen = 160): string[] {
 
 function safeJsonParse(raw: string | undefined): unknown {
   if (!raw) return undefined;
-  try { return JSON.parse(raw); } catch { return undefined; }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
 }
 
 // ── Phase 0: .context ───────────────────────────────────────────────────────
@@ -194,7 +230,9 @@ export function parseContextDocument(text: string): UiContextSummary {
       const source = str(r.source, 64);
       const acceptanceCount = Array.isArray(r.acceptance) ? r.acceptance.length : 0;
       requirements.push({
-        id, statement, acceptanceCount,
+        id,
+        statement,
+        acceptanceCount,
         ...(domain ? { domain } : {}),
         ...(object ? { object } : {}),
         ...(source ? { source } : {}),
@@ -207,21 +245,44 @@ export function parseContextDocument(text: string): UiContextSummary {
     ...(guiPresent !== undefined ? { guiPresent } : {}),
     ...(toolchain ? { toolchain } : {}),
     ...(verificationTier ? { verificationTier } : {}),
-    inScope, outOfScope, constraints, boundaries, facts, assumptions, openQuestions,
-    requirements, examples, domainObjects,
+    inScope,
+    outOfScope,
+    constraints,
+    boundaries,
+    facts,
+    assumptions,
+    openQuestions,
+    requirements,
+    examples,
+    domainObjects,
   };
 }
 
 // ── Wave 5: Gate OBSERVE telemetry ──────────────────────────────────────────
 
 const METRIC_KEYS = [
-  "TEST_PASSED", "TEST_FAILED", "TEST_IGNORED", "REGRESSIONS", "LINT_WARNS",
-  "SIZE_DELTA", "PEAK_RSS", "COMPILE_TIME", "BENCH_PASS_FAIL",
-  "STARTUP_MS", "FUZZ_CRASHES", "AUDIT_VULNS", "LEAKAGE_HITS",
+  "TEST_PASSED",
+  "TEST_FAILED",
+  "TEST_IGNORED",
+  "REGRESSIONS",
+  "LINT_WARNS",
+  "SIZE_DELTA",
+  "PEAK_RSS",
+  "COMPILE_TIME",
+  "BENCH_PASS_FAIL",
+  "STARTUP_MS",
+  "FUZZ_CRASHES",
+  "AUDIT_VULNS",
+  "LEAKAGE_HITS",
 ] as const;
 
 export function parseGateObserveMetrics(
-  attempts: readonly { readonly role: string; readonly verdict?: string; readonly summary?: string; readonly invalidated?: boolean }[]
+  attempts: readonly {
+    readonly role: string;
+    readonly verdict?: string;
+    readonly summary?: string;
+    readonly invalidated?: boolean;
+  }[]
 ): readonly UiGateMetric[] {
   const byGate = new Map<string, UiGateMetric>();
   for (const a of attempts) {
@@ -256,12 +317,31 @@ function parsePrecomputedLayouts(raw: unknown): Readonly<Record<string, Precompu
   let count = 0;
   for (const [k, v] of Object.entries(raw)) {
     if (count >= 24 || !k || !isRec(v) || v.engine !== "elk") continue;
-    if (typeof v.width !== "number" || typeof v.height !== "number" || !Array.isArray(v.nodes) || !Array.isArray(v.edges)) continue;
+    if (
+      typeof v.width !== "number" ||
+      typeof v.height !== "number" ||
+      !Array.isArray(v.nodes) ||
+      !Array.isArray(v.edges)
+    )
+      continue;
     const nodes = v.nodes
       .filter(isRec)
-      .filter((n) => typeof n.label === "string" && typeof n.x === "number" && typeof n.y === "number" && typeof n.w === "number" && typeof n.h === "number")
+      .filter(
+        (n) =>
+          typeof n.label === "string" &&
+          typeof n.x === "number" &&
+          typeof n.y === "number" &&
+          typeof n.w === "number" &&
+          typeof n.h === "number"
+      )
       .slice(0, 64)
-      .map((n) => ({ label: n.label as string, x: n.x as number, y: n.y as number, w: n.w as number, h: n.h as number }));
+      .map((n) => ({
+        label: n.label as string,
+        x: n.x as number,
+        y: n.y as number,
+        w: n.w as number,
+        h: n.h as number,
+      }));
     const edges = v.edges
       .filter(isRec)
       .filter((e) => typeof e.from === "number" && typeof e.to === "number" && Array.isArray(e.points))
@@ -269,16 +349,39 @@ function parsePrecomputedLayouts(raw: unknown): Readonly<Record<string, Precompu
       .map((e) => ({
         from: e.from as number,
         to: e.to as number,
-        points: (e.points as unknown[]).filter(isRec).filter((p) => typeof p.x === "number" && typeof p.y === "number").map((p) => ({ x: p.x as number, y: p.y as number })),
+        points: (e.points as unknown[])
+          .filter(isRec)
+          .filter((p) => typeof p.x === "number" && typeof p.y === "number")
+          .map((p) => ({ x: p.x as number, y: p.y as number })),
       }));
     const clusters = Array.isArray(v.clusters)
       ? v.clusters
           .filter(isRec)
-          .filter((c) => typeof c.name === "string" && typeof c.x === "number" && typeof c.y === "number" && typeof c.w === "number" && typeof c.h === "number")
+          .filter(
+            (c) =>
+              typeof c.name === "string" &&
+              typeof c.x === "number" &&
+              typeof c.y === "number" &&
+              typeof c.w === "number" &&
+              typeof c.h === "number"
+          )
           .slice(0, 16)
-          .map((c) => ({ name: c.name as string, x: c.x as number, y: c.y as number, w: c.w as number, h: c.h as number }))
+          .map((c) => ({
+            name: c.name as string,
+            x: c.x as number,
+            y: c.y as number,
+            w: c.w as number,
+            h: c.h as number,
+          }))
       : undefined;
-    out[k] = { engine: "elk", width: v.width, height: v.height, nodes, edges, ...(clusters && clusters.length > 0 ? { clusters } : {}) };
+    out[k] = {
+      engine: "elk",
+      width: v.width,
+      height: v.height,
+      nodes,
+      edges,
+      ...(clusters && clusters.length > 0 ? { clusters } : {}),
+    };
     count += 1;
   }
   return count > 0 ? out : undefined;
@@ -303,13 +406,18 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
   if (isRec(raw.contextSummary)) {
     const c = raw.contextSummary;
     const reqs: ContextRequirement[] = Array.isArray(c.requirements)
-      ? c.requirements.filter(isRec).filter((r) => str(r.id, 32) && str(r.statement, 160)).slice(0, 48).map((r) => ({
-          id: str(r.id, 32)!, statement: str(r.statement, 160)!,
-          acceptanceCount: typeof r.acceptanceCount === "number" ? Math.max(0, Math.floor(r.acceptanceCount)) : 0,
-          ...(str(r.domain, 48) ? { domain: str(r.domain, 48)! } : {}),
-          ...(str(r.object, 48) ? { object: str(r.object, 48)! } : {}),
-          ...(str(r.source, 64) ? { source: str(r.source, 64)! } : {}),
-        }))
+      ? c.requirements
+          .filter(isRec)
+          .filter((r) => str(r.id, 32) && str(r.statement, 160))
+          .slice(0, 48)
+          .map((r) => ({
+            id: str(r.id, 32)!,
+            statement: str(r.statement, 160)!,
+            acceptanceCount: typeof r.acceptanceCount === "number" ? Math.max(0, Math.floor(r.acceptanceCount)) : 0,
+            ...(str(r.domain, 48) ? { domain: str(r.domain, 48)! } : {}),
+            ...(str(r.object, 48) ? { object: str(r.object, 48)! } : {}),
+            ...(str(r.source, 64) ? { source: str(r.source, 64)! } : {}),
+          }))
       : [];
     out.contextSummary = {
       ...(str(c.problem, 240) ? { problem: str(c.problem, 240)! } : {}),
@@ -317,27 +425,46 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
       ...(typeof c.guiPresent === "boolean" ? { guiPresent: c.guiPresent } : {}),
       ...(str(c.toolchain, 32) ? { toolchain: str(c.toolchain, 32)! } : {}),
       ...(str(c.verificationTier, 32) ? { verificationTier: str(c.verificationTier, 32)! } : {}),
-      inScope: strArr(c.inScope), outOfScope: strArr(c.outOfScope), constraints: strArr(c.constraints),
-      boundaries: strArr(c.boundaries), facts: strArr(c.facts), assumptions: strArr(c.assumptions),
-      openQuestions: strArr(c.openQuestions), requirements: reqs,
-      examples: contextExamples(c.examples), domainObjects: contextDomainObjects(c.domainObjects),
+      inScope: strArr(c.inScope),
+      outOfScope: strArr(c.outOfScope),
+      constraints: strArr(c.constraints),
+      boundaries: strArr(c.boundaries),
+      facts: strArr(c.facts),
+      assumptions: strArr(c.assumptions),
+      openQuestions: strArr(c.openQuestions),
+      requirements: reqs,
+      examples: contextExamples(c.examples),
+      domainObjects: contextDomainObjects(c.domainObjects),
     };
   }
 
   if (isRec(raw.research)) {
     const r = raw.research;
     const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
-    const rc = isRec(r.refCounts) ? { repo: num(r.refCounts.repo), ref: num(r.refCounts.ref), doc: num(r.refCounts.doc) } : undefined;
+    const rc = isRec(r.refCounts)
+      ? { repo: num(r.refCounts.repo), ref: num(r.refCounts.ref), doc: num(r.refCounts.doc) }
+      : undefined;
     const threads = Array.isArray(r.threads)
-      ? r.threads.filter(isRec).filter((t) => str(t.slug, 64)).slice(0, 12).map((t) => ({
-          slug: str(t.slug, 64)!, ...(str(t.synopsis, 160) ? { synopsis: str(t.synopsis, 160)! } : {}),
-          gapCount: num(t.gapCount), questionCount: num(t.questionCount),
-        }))
+      ? r.threads
+          .filter(isRec)
+          .filter((t) => str(t.slug, 64))
+          .slice(0, 12)
+          .map((t) => ({
+            slug: str(t.slug, 64)!,
+            ...(str(t.synopsis, 160) ? { synopsis: str(t.synopsis, 160)! } : {}),
+            gapCount: num(t.gapCount),
+            questionCount: num(t.questionCount),
+          }))
       : [];
     out.research = {
-      knownCount: num(r.knownCount), unknownCount: num(r.unknownCount), contestedCount: num(r.contestedCount),
-      verifiedClaims: num(r.verifiedClaims), disputedClaims: num(r.disputedClaims), coverageGaps: num(r.coverageGaps),
-      ...(rc ? { refCounts: rc } : {}), threads,
+      knownCount: num(r.knownCount),
+      unknownCount: num(r.unknownCount),
+      contestedCount: num(r.contestedCount),
+      verifiedClaims: num(r.verifiedClaims),
+      disputedClaims: num(r.disputedClaims),
+      coverageGaps: num(r.coverageGaps),
+      ...(rc ? { refCounts: rc } : {}),
+      threads,
     };
   }
 
@@ -345,20 +472,38 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
     const o = raw.overview;
     out.overview = {
       modules: Array.isArray(o.modules)
-        ? o.modules.filter(isRec).filter((m) => str(m.name, 64)).slice(0, 24).map((m) => ({
-            name: str(m.name, 64)!, action: str(m.action, 16) ?? "create", ...(str(m.summary, 120) ? { summary: str(m.summary, 120)! } : {}),
-          }))
+        ? o.modules
+            .filter(isRec)
+            .filter((m) => str(m.name, 64))
+            .slice(0, 24)
+            .map((m) => ({
+              name: str(m.name, 64)!,
+              action: str(m.action, 16) ?? "create",
+              ...(str(m.summary, 120) ? { summary: str(m.summary, 120)! } : {}),
+            }))
         : [],
       frs: Array.isArray(o.frs)
-        ? o.frs.filter(isRec).filter((f) => str(f.id, 32)).slice(0, 48).map((f) => ({
-            id: str(f.id, 32)!, statement: str(f.statement, 140) ?? "", status: f.status === "gap" ? "gap" : "addressed",
-          }))
+        ? o.frs
+            .filter(isRec)
+            .filter((f) => str(f.id, 32))
+            .slice(0, 48)
+            .map((f) => ({
+              id: str(f.id, 32)!,
+              statement: str(f.statement, 140) ?? "",
+              status: f.status === "gap" ? "gap" : "addressed",
+            }))
         : [],
       invariants: Array.isArray(o.invariants)
-        ? o.invariants.filter(isRec).filter((inv) => str(inv.name, 64)).slice(0, 16).map((inv) => ({
-            name: str(inv.name, 64)!, ...(str(inv.derivation, 32) ? { derivation: str(inv.derivation, 32)! } : {}),
-            ...(inv.sec === true ? { sec: true } : {}), ...(inv.fvRequired === true ? { fvRequired: true } : {}),
-          }))
+        ? o.invariants
+            .filter(isRec)
+            .filter((inv) => str(inv.name, 64))
+            .slice(0, 16)
+            .map((inv) => ({
+              name: str(inv.name, 64)!,
+              ...(str(inv.derivation, 32) ? { derivation: str(inv.derivation, 32)! } : {}),
+              ...(inv.sec === true ? { sec: true } : {}),
+              ...(inv.fvRequired === true ? { fvRequired: true } : {}),
+            }))
         : [],
     };
   }
@@ -369,30 +514,59 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
     const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
     out.architecture = {
       modules: Array.isArray(a.modules)
-        ? a.modules.filter(isRec).filter((m) => str(m.name, 64)).slice(0, 24).map((m) => ({
-            name: str(m.name, 64)!, action: str(m.action, 16) ?? "create",
-            types: strArr(m.types, 8, 64), errors: strArr(m.errors, 8, 64), ports: strArr(m.ports, 8, 64),
-          }))
+        ? a.modules
+            .filter(isRec)
+            .filter((m) => str(m.name, 64))
+            .slice(0, 24)
+            .map((m) => ({
+              name: str(m.name, 64)!,
+              action: str(m.action, 16) ?? "create",
+              types: strArr(m.types, 8, 64),
+              errors: strArr(m.errors, 8, 64),
+              ports: strArr(m.ports, 8, 64),
+            }))
         : [],
-      errorBuckets: { ParseError: num(eb.ParseError), DomainError: num(eb.DomainError), InfraError: num(eb.InfraError), Defect: num(eb.Defect) },
+      errorBuckets: {
+        ParseError: num(eb.ParseError),
+        DomainError: num(eb.DomainError),
+        InfraError: num(eb.InfraError),
+        Defect: num(eb.Defect),
+      },
       surfaces: Array.isArray(a.surfaces)
-        ? a.surfaces.filter(isRec).filter((s) => str(s.name, 48)).slice(0, 16).map((s) => ({
-            name: str(s.name, 48)!, type: str(s.type, 24) ?? "derived", ...(str(s.consumer, 48) ? { consumer: str(s.consumer, 48)! } : {}),
-          }))
+        ? a.surfaces
+            .filter(isRec)
+            .filter((s) => str(s.name, 48))
+            .slice(0, 16)
+            .map((s) => ({
+              name: str(s.name, 48)!,
+              type: str(s.type, 24) ?? "derived",
+              ...(str(s.consumer, 48) ? { consumer: str(s.consumer, 48)! } : {}),
+            }))
         : [],
       securityFindings: strArr(a.securityFindings, 12, 140),
     };
   }
 
   if (Array.isArray(raw.surfaces)) {
-    const surfaces = raw.surfaces.filter(isRec).filter((s) => str(s.file, 80) && str(s.type, 24)).slice(0, 12).map((s) => {
-      const vs = isRec(s.voidStates) ? s.voidStates : {};
-      return {
-        file: str(s.file, 80)!, type: str(s.type, 24)!, ...(str(s.job, 140) ? { job: str(s.job, 140)! } : {}),
-        surfaces: strArr(s.surfaces, 12, 80),
-        voidStates: { loading: vs.loading === true, empty: vs.empty === true, error: vs.error === true, denied: vs.denied === true },
-      };
-    });
+    const surfaces = raw.surfaces
+      .filter(isRec)
+      .filter((s) => str(s.file, 80) && str(s.type, 24))
+      .slice(0, 12)
+      .map((s) => {
+        const vs = isRec(s.voidStates) ? s.voidStates : {};
+        return {
+          file: str(s.file, 80)!,
+          type: str(s.type, 24)!,
+          ...(str(s.job, 140) ? { job: str(s.job, 140)! } : {}),
+          surfaces: strArr(s.surfaces, 12, 80),
+          voidStates: {
+            loading: vs.loading === true,
+            empty: vs.empty === true,
+            error: vs.error === true,
+            denied: vs.denied === true,
+          },
+        };
+      });
     if (surfaces.length > 0) out.surfaces = surfaces;
   }
 
@@ -400,15 +574,21 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
     const rv = raw.review;
     out.review = {
       verdict: rv.verdict === "PASS" || rv.verdict === "FAIL" ? rv.verdict : "UNKNOWN",
-      blockers: strArr(rv.blockers, 12, 160), gaps: strArr(rv.gaps, 12, 160),
+      blockers: strArr(rv.blockers, 12, 160),
+      gaps: strArr(rv.gaps, 12, 160),
       weakCount: typeof rv.weakCount === "number" && rv.weakCount >= 0 ? Math.floor(rv.weakCount) : 0,
       ...(str(rv.backArcTarget, 120) ? { backArcTarget: str(rv.backArcTarget, 120)! } : {}),
       passFindings: Array.isArray(rv.passFindings)
-        ? rv.passFindings.filter(isRec).filter((p) => str(p.area, 48)).slice(0, 12).map((p) => ({
-            area: str(p.area, 48)!, verdict: str(p.verdict, 16) ?? "UNKNOWN",
-            blockers: typeof p.blockers === "number" ? Math.max(0, Math.floor(p.blockers)) : 0,
-            gaps: typeof p.gaps === "number" ? Math.max(0, Math.floor(p.gaps)) : 0,
-          }))
+        ? rv.passFindings
+            .filter(isRec)
+            .filter((p) => str(p.area, 48))
+            .slice(0, 12)
+            .map((p) => ({
+              area: str(p.area, 48)!,
+              verdict: str(p.verdict, 16) ?? "UNKNOWN",
+              blockers: typeof p.blockers === "number" ? Math.max(0, Math.floor(p.blockers)) : 0,
+              gaps: typeof p.gaps === "number" ? Math.max(0, Math.floor(p.gaps)) : 0,
+            }))
         : [],
     };
   }
@@ -416,18 +596,31 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
   if (Array.isArray(raw.observedTraces)) {
     const traces = raw.observedTraces
       .filter(isRec)
-      .filter((t) => str(t.flowId, 64) && typeof t.trace === "string" && t.trace.length > 0 && t.trace.length <= 16_384 && str(t.sourcePath, 160))
+      .filter(
+        (t) =>
+          str(t.flowId, 64) &&
+          typeof t.trace === "string" &&
+          t.trace.length > 0 &&
+          t.trace.length <= 16_384 &&
+          str(t.sourcePath, 160)
+      )
       .slice(0, 32)
       .map((t) => ({ flowId: str(t.flowId, 64)!, trace: t.trace as string, sourcePath: str(t.sourcePath, 160)! }));
     if (traces.length > 0) out.observedTraces = traces;
   }
 
   if (Array.isArray(raw.gateMetrics)) {
-    const gms = raw.gateMetrics.filter(isRec).filter((g) => str(g.gate, 32)).slice(0, 8).map((g) => {
-      const metrics: Record<string, string | number> = {};
-      if (isRec(g.metrics)) for (const [k, v] of Object.entries(g.metrics)) if (typeof v === "number" || typeof v === "string") metrics[k] = v;
-      return { gate: str(g.gate, 32)!, ...(str(g.verdict, 16) ? { verdict: str(g.verdict, 16)! } : {}), metrics };
-    });
+    const gms = raw.gateMetrics
+      .filter(isRec)
+      .filter((g) => str(g.gate, 32))
+      .slice(0, 8)
+      .map((g) => {
+        const metrics: Record<string, string | number> = {};
+        if (isRec(g.metrics))
+          for (const [k, v] of Object.entries(g.metrics))
+            if (typeof v === "number" || typeof v === "string") metrics[k] = v;
+        return { gate: str(g.gate, 32)!, ...(str(g.verdict, 16) ? { verdict: str(g.verdict, 16)! } : {}), metrics };
+      });
     if (gms.length > 0) out.gateMetrics = gms;
   }
 
@@ -435,10 +628,14 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
     const validKinds = new Set(["wave", "rewind", "attempt", "gate", "signoff", "commit"]);
     const tl = raw.timeline
       .filter(isRec)
-      .filter((e) => typeof e.seq === "number" && str(e.label, 80) && typeof e.kind === "string" && validKinds.has(e.kind))
+      .filter(
+        (e) => typeof e.seq === "number" && str(e.label, 80) && typeof e.kind === "string" && validKinds.has(e.kind)
+      )
       .slice(0, 48)
       .map((e) => ({
-        seq: Math.floor(e.seq as number), label: str(e.label, 80)!, kind: e.kind as UiTimelineEvent["kind"],
+        seq: Math.floor(e.seq as number),
+        label: str(e.label, 80)!,
+        kind: e.kind as UiTimelineEvent["kind"],
         ...(str(e.status, 24) ? { status: str(e.status, 24)! } : {}),
         ...(typeof e.wave === "number" ? { wave: Math.floor(e.wave) } : {}),
       }));

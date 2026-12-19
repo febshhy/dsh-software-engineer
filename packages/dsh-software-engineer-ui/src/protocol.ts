@@ -63,7 +63,7 @@ function transitionSignature(sub: string, tr: ProtocolTransition): string {
 
 function annotateObservedMachines(
   machines: readonly ProtocolMachine[],
-  observed: ParsedProtocol | undefined,
+  observed: ParsedProtocol | undefined
 ): { readonly machines: readonly ProtocolMachine[]; readonly matched: number; readonly total: number } {
   if (!observed) return { machines, matched: 0, total: 0 };
   const obsSet = new Set<string>();
@@ -84,7 +84,8 @@ function annotateObservedMachines(
   return { machines: annotated, matched, total };
 }
 
-const TERMINAL_STATE_RE = /(?:done|complet|clos|cancel|fail|reject|expir|archiv|delet|refund|paid|captur|settl|final|terminat|stop|abort)/i;
+const TERMINAL_STATE_RE =
+  /(?:done|complet|clos|cancel|fail|reject|expir|archiv|delet|refund|paid|captur|settl|final|terminat|stop|abort)/i;
 
 function renderDirectedGraphSvg(
   labels: readonly string[],
@@ -94,7 +95,7 @@ function renderDirectedGraphSvg(
   initialState?: string,
   extraMeta?: string,
   precomputed?: PrecomputedGraphLayout,
-  stateDetails?: readonly ProtocolState[],
+  stateDetails?: readonly ProtocolState[]
 ): string {
   if (!labels.length) return "";
   const baseLayout = computeSugiyamaLayout(labels, transitions, mode);
@@ -109,9 +110,10 @@ function renderDirectedGraphSvg(
       }))
     : baseLayout.nodes;
   const edges = baseLayout.edges;
-  const clusters = useElk && precomputed?.clusters?.length
-    ? precomputed.clusters.map((c) => ({ ...c, tone: domainToneClass(c.name) }))
-    : baseLayout.clusters;
+  const clusters =
+    useElk && precomputed?.clusters?.length
+      ? precomputed.clusters.map((c) => ({ ...c, tone: domainToneClass(c.name) }))
+      : baseLayout.clusters;
   const outNonSelf = baseLayout.outNonSelf;
   const elkRoutes = new Map<string, readonly { readonly x: number; readonly y: number }[]>();
   if (useElk && precomputed) {
@@ -153,8 +155,11 @@ function renderDirectedGraphSvg(
       const yTop = src.y - src.h / 2;
       const spread = 14 + k * 6;
       const loopH = 38 + k * 24;
-      const x1 = src.x - spread, x2 = src.x + spread;
-      const cx1 = x1 - 14, cx2 = x2 + 14, cy = yTop - loopH;
+      const x1 = src.x - spread,
+        x2 = src.x + spread;
+      const cx1 = x1 - 14,
+        cx2 = x2 + 14,
+        cy = yTop - loopH;
       const d = `M ${round1(x1)} ${round1(yTop)} C ${round1(cx1)} ${round1(cy)}, ${round1(cx2)} ${round1(cy)}, ${round1(x2)} ${round1(yTop - 1)}`;
       const head = arrowHeadPoints(x2, yTop - 1, cx2, cy);
       const mid = cubicPoint(x1, yTop, cx1, cy, cx2, cy, x2, yTop - 1, 0.5);
@@ -177,7 +182,8 @@ function renderDirectedGraphSvg(
       let bestMid = { x: (elkPts[0]!.x + last.x) / 2, y: (elkPts[0]!.y + last.y) / 2 };
       let bestLen = -1;
       for (let i = 0; i < elkPts.length - 1; i++) {
-        const a = elkPts[i]!, b = elkPts[i + 1]!;
+        const a = elkPts[i]!,
+          b = elkPts[i + 1]!;
         const segLen = Math.hypot(b.x - a.x, b.y - a.y);
         if (segLen > bestLen) {
           bestLen = segLen;
@@ -201,12 +207,16 @@ function renderDirectedGraphSvg(
     const isForwardRank = dst.rank > src.rank;
 
     if (isForwardRank && edge.waypoints.length === 0) {
-      const x1 = src.x + src.w / 2, y1 = edge.srcPortY;
-      const x2 = dst.x - dst.w / 2, y2 = edge.dstPortY;
+      const x1 = src.x + src.w / 2,
+        y1 = edge.srcPortY;
+      const x2 = dst.x - dst.w / 2,
+        y2 = edge.dstPortY;
       const span = Math.max(28, x2 - x1);
       const offset = sibCount > 1 ? (sibIdx - (sibCount - 1) / 2) * 28 : 0;
-      const cx1 = x1 + span * 0.45, cx2 = x2 - span * 0.45;
-      const cy1 = y1 + offset, cy2 = y2 + offset;
+      const cx1 = x1 + span * 0.45,
+        cx2 = x2 - span * 0.45;
+      const cy1 = y1 + offset,
+        cy2 = y2 + offset;
       const straight = Math.abs(y1 - y2) < 1 && offset === 0;
       const d = straight
         ? `M ${round1(x1)} ${round1(y1)} L ${round1(x2 - 1)} ${round1(y2)}`
@@ -219,8 +229,14 @@ function renderDirectedGraphSvg(
       minY = Math.min(minY, p50.y + yLift - 16, cy1, cy2);
       maxY = Math.max(maxY, p50.y + yLift + 16, cy1, cy2);
       edgeSpecs.push({
-        edge, d, head,
-        candidates: [{ x: p50.x, y: p50.y + yLift }, { x: p35.x, y: p35.y + yLift }, { x: p65.x, y: p65.y + yLift }],
+        edge,
+        d,
+        head,
+        candidates: [
+          { x: p50.x, y: p50.y + yLift },
+          { x: p35.x, y: p35.y + yLift },
+          { x: p65.x, y: p65.y + yLift },
+        ],
       });
       return;
     }
@@ -248,8 +264,10 @@ function renderDirectedGraphSvg(
 
     if (src.rank === dst.rank) {
       const dir = dst.y > src.y ? 1 : -1;
-      const x1 = src.x + src.w / 2, y1 = src.y + dir * 4;
-      const x2 = dst.x + dst.w / 2, y2 = dst.y - dir * 4;
+      const x1 = src.x + src.w / 2,
+        y1 = src.y + dir * 4;
+      const x2 = dst.x + dst.w / 2,
+        y2 = dst.y - dir * 4;
       const bulge = Math.max(src.x + src.w / 2, dst.x + dst.w / 2) + 34 + sibIdx * 20;
       const d = `M ${round1(x1)} ${round1(y1)} C ${round1(bulge)} ${round1(y1)}, ${round1(bulge)} ${round1(y2)}, ${round1(x2 + 1)} ${round1(y2)}`;
       const head = arrowHeadPoints(x2 + 1, y2, bulge, y2);
@@ -260,11 +278,14 @@ function renderDirectedGraphSvg(
     }
 
     const k = backLane++;
-    const x1 = src.x, y1 = src.y + src.h / 2;
-    const x2 = dst.x, y2 = dst.y + dst.h / 2;
+    const x1 = src.x,
+      y1 = src.y + src.h / 2;
+    const x2 = dst.x,
+      y2 = dst.y + dst.h / 2;
     const bottomMost = Math.max(maxY, y1, y2);
     const arcY = bottomMost + 32 + k * 26;
-    const cx1 = x1 - (x1 - x2) * 0.15, cx2 = x2 + (x1 - x2) * 0.15;
+    const cx1 = x1 - (x1 - x2) * 0.15,
+      cx2 = x2 + (x1 - x2) * 0.15;
     const d = `M ${round1(x1)} ${round1(y1)} C ${round1(cx1)} ${round1(arcY)}, ${round1(cx2)} ${round1(arcY)}, ${round1(x2)} ${round1(y2 + 1)}`;
     const head = arrowHeadPoints(x2, y2 + 1, cx2, arcY);
     const mid = cubicPoint(x1, y1, cx1, arcY, cx2, arcY, x2, y2 + 1, 0.5);
@@ -272,11 +293,16 @@ function renderDirectedGraphSvg(
     edgeSpecs.push({ edge, d, head, candidates: [mid] });
   });
 
-  const padX = 20, padY = 20, shiftX = padX - minX, shiftY = padY - minY;
-  const width = Math.ceil(maxX - minX + padX * 2), height = Math.ceil(maxY - minY + padY * 2);
+  const padX = 20,
+    padY = 20,
+    shiftX = padX - minX,
+    shiftY = padY - minY;
+  const width = Math.ceil(maxX - minX + padX * 2),
+    height = Math.ceil(maxY - minY + padY * 2);
 
   const translatePath = (d: string): string =>
-    d.replace(/([MLCQ])\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)(?:(?:\s*,\s*|\s+)(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)(?:(?:\s*,\s*|\s+)(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?))?)?/g,
+    d.replace(
+      /([MLCQ])\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)(?:(?:\s*,\s*|\s+)(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)(?:(?:\s*,\s*|\s+)(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?))?)?/g,
       (_, cmd: string, a: string, b: string, c?: string, e?: string, f?: string, g?: string) => {
         const p1 = `${round1(Number(a) + shiftX)} ${round1(Number(b) + shiftY)}`;
         if (cmd === "C" && c !== undefined && e !== undefined && f !== undefined && g !== undefined) {
@@ -286,13 +312,17 @@ function renderDirectedGraphSvg(
           return `Q ${p1} ${round1(Number(c) + shiftX)} ${round1(Number(e) + shiftY)}`;
         }
         return `${cmd} ${p1}`;
-      });
+      }
+    );
 
   const translatePoints = (pts: string): string =>
-    pts.split(" ").map((pair) => {
-      const [px, py] = pair.split(",");
-      return `${round1(Number(px) + shiftX)},${round1(Number(py) + shiftY)}`;
-    }).join(" ");
+    pts
+      .split(" ")
+      .map((pair) => {
+        const [px, py] = pair.split(",");
+        return `${round1(Number(px) + shiftX)},${round1(Number(py) + shiftY)}`;
+      })
+      .join(" ");
 
   const nodeBoxes: RectBox[] = nodes.map((nd) => ({
     x: nd.x + shiftX - nd.w / 2,
@@ -301,10 +331,13 @@ function renderDirectedGraphSvg(
     h: nd.h,
   }));
 
-  const clusterMarkup = clusters.map((c) => {
-    const cx = round1(c.x + shiftX), cy = round1(c.y + shiftY);
-    return `<g class="protocolCluster ${c.tone}"><rect x="${cx}" y="${cy}" width="${round1(c.w)}" height="${round1(c.h)}" rx="10" /><text class="protocolClusterLabel" x="${round1(cx + 10)}" y="${round1(cy + 14)}">${diagramLabel(c.name, 26)}</text></g>`;
-  }).join("");
+  const clusterMarkup = clusters
+    .map((c) => {
+      const cx = round1(c.x + shiftX),
+        cy = round1(c.y + shiftY);
+      return `<g class="protocolCluster ${c.tone}"><rect x="${cx}" y="${cy}" width="${round1(c.w)}" height="${round1(c.h)}" rx="10" /><text class="protocolClusterLabel" x="${round1(cx + 10)}" y="${round1(cy + 14)}">${diagramLabel(c.name, 26)}</text></g>`;
+    })
+    .join("");
 
   const paths: string[] = [];
   const edgeLabels: string[] = [];
@@ -313,18 +346,32 @@ function renderDirectedGraphSvg(
   for (const spec of edgeSpecs) {
     const { from, to, trigger, triggerLine1, triggerLine2, isBack, status } = spec.edge;
     const loop = from === to;
-    const statusCls = status === "observed" ? " protocolEdgeObserved" : status === "expected" ? " protocolEdgeExpected" : status === "mismatch" ? " protocolEdgeMismatch" : "";
+    const statusCls =
+      status === "observed"
+        ? " protocolEdgeObserved"
+        : status === "expected"
+          ? " protocolEdgeExpected"
+          : status === "mismatch"
+            ? " protocolEdgeMismatch"
+            : "";
     const edgeMod = `${loop ? " protocolEdgeSelf" : isBack ? " protocolEdgeBack" : ""}${statusCls}`;
     const headMod = `${loop ? " protocolEdgeHeadSelf" : isBack ? " protocolEdgeHeadBack" : ""}${statusCls}`;
     const description = `${labels[from]} → ${labels[to]}${trigger ? `: ${trigger}` : ""}${status ? ` [${status}]` : ""}`;
     const translatedD = translatePath(spec.d);
-    paths.push(`<g><title>${escapeHtml(description)}</title><path class="edgeHitTarget" data-graph-edge data-edge-from="${from}" data-edge-to="${to}" d="${translatedD}" fill="none" /><path class="protocolEdge${edgeMod}" d="${translatedD}" fill="none" stroke-linejoin="round" stroke-linecap="round" /><polygon class="protocolEdgeHead${headMod}" points="${translatePoints(spec.head)}" /></g>`);
+    paths.push(
+      `<g><title>${escapeHtml(description)}</title><path class="edgeHitTarget" data-graph-edge data-edge-from="${from}" data-edge-to="${to}" d="${translatedD}" fill="none" /><path class="protocolEdge${edgeMod}" d="${translatedD}" fill="none" stroke-linejoin="round" stroke-linecap="round" /><polygon class="protocolEdgeHead${headMod}" points="${translatePoints(spec.head)}" /></g>`
+    );
     if (triggerLine1) {
       const shiftedCandidates = spec.candidates.map((c) => ({ x: c.x + shiftX, y: c.y + shiftY }));
-      const lw = Math.max(40, Math.min(216, Math.max(textWidth(triggerLine1, 26), triggerLine2 ? textWidth(triggerLine2, 26) : 0)));
+      const lw = Math.max(
+        40,
+        Math.min(216, Math.max(textWidth(triggerLine1, 26), triggerLine2 ? textWidth(triggerLine2, 26) : 0))
+      );
       const lh = triggerLine2 ? 30 : 18;
       const pos = placeEdgeLabel(shiftedCandidates, lw, lh, nodeBoxes, placedLabels);
-      edgeLabels.push(`<g data-graph-edge-label data-edge-from="${from}" data-edge-to="${to}">${renderEdgeLabelPill(pos.x, pos.y, triggerLine1, triggerLine2)}</g>`);
+      edgeLabels.push(
+        `<g data-graph-edge-label data-edge-from="${from}" data-edge-to="${to}">${renderEdgeLabelPill(pos.x, pos.y, triggerLine1, triggerLine2)}</g>`
+      );
     }
   }
 
@@ -333,24 +380,30 @@ function renderDirectedGraphSvg(
   if (mode === "state") {
     const explicit = initialState ? nodes.find((nd) => nd.label === initialState) : undefined;
     const roots = nodes.filter((nd) => nd.rank === 0);
-    const chosen = explicit ? [explicit] : (edges.length > 0 && roots.length === 1 ? roots : []);
+    const chosen = explicit ? [explicit] : edges.length > 0 && roots.length === 1 ? roots : [];
     for (const st of chosen) {
       startSet.add(st.index);
-      const dotX = round1(st.x + shiftX - st.w / 2 - 22), dotY = round1(st.y + shiftY);
+      const dotX = round1(st.x + shiftX - st.w / 2 - 22),
+        dotY = round1(st.y + shiftY);
       const targetX = round1(st.x + shiftX - st.w / 2 - 1);
-      initMarkers.push(`<g class="protocolInitMarker" aria-hidden="true"><circle class="protocolInitDot" cx="${dotX}" cy="${dotY}" r="4.5" /><path class="protocolInitEdge" d="M ${round1(dotX + 4.5)} ${dotY} L ${targetX} ${dotY}" fill="none" /><polygon class="protocolInitHead" points="${arrowHeadPoints(targetX, dotY, dotX, dotY, 6)}" /></g>`);
+      initMarkers.push(
+        `<g class="protocolInitMarker" aria-hidden="true"><circle class="protocolInitDot" cx="${dotX}" cy="${dotY}" r="4.5" /><path class="protocolInitEdge" d="M ${round1(dotX + 4.5)} ${dotY} L ${targetX} ${dotY}" fill="none" /><polygon class="protocolInitHead" points="${arrowHeadPoints(targetX, dotY, dotX, dotY, 6)}" /></g>`
+      );
     }
   }
 
   const nodeMarkup = nodes.map((nd) => {
-    const cx = round1(nd.x + shiftX), cy = round1(nd.y + shiftY);
-    const left = round1(cx - nd.w / 2), top = round1(cy - nd.h / 2);
+    const cx = round1(nd.x + shiftX),
+      cy = round1(nd.y + shiftY);
+    const left = round1(cx - nd.w / 2),
+      top = round1(cy - nd.h / 2);
 
     if (mode === "relation") {
       const tone = domainToneClass(nd.label);
       const dot = nd.label.indexOf(".");
       if (dot > 0 && dot < nd.label.length - 1) {
-        const dom = nd.label.slice(0, dot), obj = nd.label.slice(dot + 1);
+        const dom = nd.label.slice(0, dot),
+          obj = nd.label.slice(dot + 1);
         return `<g class="protocolSvgNode protocolRelationNode ${tone}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeDomain" x="${round1(cx + 2)}" y="${round1(cy - 4)}" text-anchor="middle">${diagramLabel(dom, 20)}</text><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 12)}" text-anchor="middle">${diagramLabel(obj, 22)}</text></g>`;
       }
       return `<g class="protocolSvgNode protocolRelationNode ${tone}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 22)}</text></g>`;
@@ -358,7 +411,13 @@ function renderDirectedGraphSvg(
 
     const isFinal = edges.length > 0 && outNonSelf[nd.index] === 0 && TERMINAL_STATE_RE.test(nd.label);
     const isErrState = /(?:error|fail|reject|cancel|abort|timeout|invalid|denied)/i.test(nd.label);
-    const stateCls = isErrState ? " protocolStateError" : isFinal ? " protocolStateTerminal" : startSet.has(nd.index) ? " protocolStateStart" : "";
+    const stateCls = isErrState
+      ? " protocolStateError"
+      : isFinal
+        ? " protocolStateTerminal"
+        : startSet.has(nd.index)
+          ? " protocolStateStart"
+          : "";
     const outerRing = isFinal
       ? `<rect class="protocolStateFinal" x="${round1(left - 3.5)}" y="${round1(top - 3.5)}" width="${round1(nd.w + 7)}" height="${round1(nd.h + 7)}" rx="${round1(nd.h / 2 + 3.5)}" fill="none" />`
       : "";
@@ -374,8 +433,22 @@ function renderDirectedGraphSvg(
   return wrapDiagramFrame(title, `svg:${title}`, svg, meta);
 }
 
-export function renderStateDiagramSvg(machine: ProtocolMachine, title = `${machine.name} state diagram`, extraMeta?: string, precomputed?: PrecomputedGraphLayout): string {
-  return renderDirectedGraphSvg(machine.states, machine.transitions, title, "state", machine.initialState, extraMeta, precomputed, machine.stateDetails);
+export function renderStateDiagramSvg(
+  machine: ProtocolMachine,
+  title = `${machine.name} state diagram`,
+  extraMeta?: string,
+  precomputed?: PrecomputedGraphLayout
+): string {
+  return renderDirectedGraphSvg(
+    machine.states,
+    machine.transitions,
+    title,
+    "state",
+    machine.initialState,
+    extraMeta,
+    precomputed,
+    machine.stateDetails
+  );
 }
 
 /** Render a CFSM Causal Effect Graph (machines clustered by domain + leaf ports + directed Fx edges). */
@@ -383,14 +456,17 @@ export function renderCausalEffectGraphSvg(
   key: string,
   effects: readonly ProtocolEffectLink[],
   title: string,
-  precomputed?: PrecomputedGraphLayout,
+  precomputed?: PrecomputedGraphLayout
 ): string {
   const transitions: LayoutTransition[] = [];
   for (const fx of effects) {
     const target = fx.toNode ?? fx.port;
     if (!target) continue;
     const trigger = fx.key ? `Fx(${fx.key}): ${fx.intent}` : fx.intent;
-    const portHint = fx.toNode && fx.port ? `via ${fx.port}${fx.portAnnotations?.length ? ` (${fx.portAnnotations.join(", ")})` : ""}` : undefined;
+    const portHint =
+      fx.toNode && fx.port
+        ? `via ${fx.port}${fx.portAnnotations?.length ? ` (${fx.portAnnotations.join(", ")})` : ""}`
+        : undefined;
     transitions.push({
       from: fx.fromNode,
       to: target,
@@ -400,11 +476,24 @@ export function renderCausalEffectGraphSvg(
   }
   if (transitions.length === 0) return "";
   const labels = [...new Set(transitions.flatMap((edge) => [edge.from, edge.to]))];
-  const svg = renderDirectedGraphSvg(labels, transitions, title, "relation", undefined, `${labels.length} nodes · ${transitions.length} fx`, precomputed);
+  const svg = renderDirectedGraphSvg(
+    labels,
+    transitions,
+    title,
+    "relation",
+    undefined,
+    `${labels.length} nodes · ${transitions.length} fx`,
+    precomputed
+  );
   return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="cfsm:${key}">${escapeHtml(title)}</summary>${svg}</details>`;
 }
 
-function renderMachineCard(machine: ProtocolMachine, key: string, observedMeta?: string, precomputed?: PrecomputedGraphLayout): string {
+function renderMachineCard(
+  machine: ProtocolMachine,
+  key: string,
+  observedMeta?: string,
+  precomputed?: PrecomputedGraphLayout
+): string {
   const mooreChips = machine.stateDetails.flatMap((s) => [
     ...s.views.map((v) => `<span class="badge">${escapeHtml(s.name)} · View: ${escapeHtml(v)}</span>`),
     ...s.subs.map((sub) => `<span class="badge">${escapeHtml(s.name)} · Sub: ${escapeHtml(sub)}</span>`),
@@ -446,7 +535,7 @@ export function renderProtocolVisualizer(
   msg: MsgFn,
   prefix: string,
   observedTraces?: readonly UiObservedTrace[],
-  precomputedLayouts?: Readonly<Record<string, PrecomputedGraphLayout>>,
+  precomputedLayouts?: Readonly<Record<string, PrecomputedGraphLayout>>
 ): string {
   if (protocols.length === 0) return "";
   const observedByFlow = new Map<string, ParsedProtocol>();
@@ -454,45 +543,65 @@ export function renderProtocolVisualizer(
     const parsedObs = parseMessageProtocol(ot.trace);
     if (parsedObs.machines.length > 0) observedByFlow.set(ot.flowId, parsedObs);
   }
-  const parsedBlocks: { readonly block: UiProtocolBlock; readonly parsed: ParsedProtocol | undefined }[] = protocols.map((block) => {
-    const limit = block.sourcePath.endsWith(".impl") ? 16_384 : 4_000;
-    const parsed = block.text.length <= limit ? parseMessageProtocol(block.text) : undefined;
-    return { block, parsed };
-  });
+  const parsedBlocks: { readonly block: UiProtocolBlock; readonly parsed: ParsedProtocol | undefined }[] =
+    protocols.map((block) => {
+      const limit = block.sourcePath.endsWith(".impl") ? 16_384 : 4_000;
+      const parsed = block.text.length <= limit ? parseMessageProtocol(block.text) : undefined;
+      return { block, parsed };
+    });
 
-  const validParsed = parsedBlocks.map((b) => b.parsed).filter((p): p is ParsedProtocol => Boolean(p && p.machines.length > 0 && p.steps.length <= 256));
+  const validParsed = parsedBlocks
+    .map((b) => b.parsed)
+    .filter((p): p is ParsedProtocol => Boolean(p && p.machines.length > 0 && p.steps.length <= 256));
   const mergedSystem = validParsed.length > 1 ? mergeParsedProtocols(validParsed) : undefined;
-  const mergedGraphHtml = mergedSystem && mergedSystem.effects.length > 0
-    ? renderCausalEffectGraphSvg(`merged:${escapeHtml(prefix)}`, mergedSystem.effects, `System CFSM · ${msg("objectLinks")}`, precomputedLayouts?.[`cfsm:merged`])
-    : "";
+  const mergedGraphHtml =
+    mergedSystem && mergedSystem.effects.length > 0
+      ? renderCausalEffectGraphSvg(
+          `merged:${escapeHtml(prefix)}`,
+          mergedSystem.effects,
+          `System CFSM · ${msg("objectLinks")}`,
+          precomputedLayouts?.[`cfsm:merged`]
+        )
+      : "";
 
-  const items = parsedBlocks.map(({ block, parsed }, index) => {
-    const key = escapeHtml(JSON.stringify([block.sourcePath, block.label]));
-    const limit = block.sourcePath.endsWith(".impl") ? 16_384 : 4_000;
-    if (!parsed?.machines.length || parsed.steps.length > 256) {
-      const source = block.text.length > limit ? block.sourcePath : block.text;
-      return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}">${escapeHtml(block.label)}</summary><div class="protocolBody"><p>${escapeHtml(msg("protocolFallback"))}</p><pre class="protocolFlow">${escapeHtml(source)}</pre><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div></details>`;
-    }
-    const flowId = block.label.split(" · ").at(-1)?.trim();
-    const obsParsed = flowId ? observedByFlow.get(flowId) : undefined;
-    const overlay = annotateObservedMachines(parsed.machines, obsParsed);
-    const cov = obsParsed ? computeProtocolCoverage(parsed, obsParsed) : undefined;
-    const observedBadge = cov
-      ? `<span class="badge ${cov.matchedTransitions === cov.totalTransitions && cov.totalTransitions > 0 ? "badgeSuccess" : "badgeWarning"}">${escapeHtml(msg("observedMatch", { matched: cov.matchedTransitions, total: cov.totalTransitions }))} · ${cov.visitedStates}/${cov.totalStates}S</span>`
-      : "";
-    const observedMeta = cov ? `${cov.matchedTransitions}/${cov.totalTransitions} observed` : undefined;
-    const transitionCount = overlay.machines.reduce((sum, s) => sum + s.transitions.length, 0);
-    const machines = overlay.machines.filter((s) => s.states.length || s.errors.length || s.queries.length);
-    const machinesHtml = machines.length > 0
-      ? `<div class="protocolMachines">${machines.map((m) => renderMachineCard(m, key, observedMeta, precomputedLayouts?.[`${m.name} state diagram`])).join("")}</div>`
-      : "";
-    const cfsmHtml = renderCausalEffectGraphSvg(key, parsed.effects, msg("objectLinks"), precomputedLayouts?.[`cfsm:${key}`]);
-    const diagsHtml = renderDiagnosticsHtml(lintParsedProtocol(parsed, { isTestTrace: block.sourcePath.endsWith(".impl") }));
-    const flowHtml = parsed.steps.length > 0
-      ? `<details><summary data-focus-key="trace:${key}">${escapeHtml(msg("protocolTrace"))}</summary><ul class="protocolFlow">${parsed.steps.map(renderProtocolStep).join("")}</ul></details>`
-      : "";
-    const meta = msg("protocolMeta", { subsystems: overlay.machines.length, transitions: transitionCount });
-    return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${observedBadge}${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${diagsHtml}${machinesHtml}${cfsmHtml}${flowHtml}</div></details>`;
-  }).join("");
+  const items = parsedBlocks
+    .map(({ block, parsed }, index) => {
+      const key = escapeHtml(JSON.stringify([block.sourcePath, block.label]));
+      const limit = block.sourcePath.endsWith(".impl") ? 16_384 : 4_000;
+      if (!parsed?.machines.length || parsed.steps.length > 256) {
+        const source = block.text.length > limit ? block.sourcePath : block.text;
+        return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}">${escapeHtml(block.label)}</summary><div class="protocolBody"><p>${escapeHtml(msg("protocolFallback"))}</p><pre class="protocolFlow">${escapeHtml(source)}</pre><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div></details>`;
+      }
+      const flowId = block.label.split(" · ").at(-1)?.trim();
+      const obsParsed = flowId ? observedByFlow.get(flowId) : undefined;
+      const overlay = annotateObservedMachines(parsed.machines, obsParsed);
+      const cov = obsParsed ? computeProtocolCoverage(parsed, obsParsed) : undefined;
+      const observedBadge = cov
+        ? `<span class="badge ${cov.matchedTransitions === cov.totalTransitions && cov.totalTransitions > 0 ? "badgeSuccess" : "badgeWarning"}">${escapeHtml(msg("observedMatch", { matched: cov.matchedTransitions, total: cov.totalTransitions }))} · ${cov.visitedStates}/${cov.totalStates}S</span>`
+        : "";
+      const observedMeta = cov ? `${cov.matchedTransitions}/${cov.totalTransitions} observed` : undefined;
+      const transitionCount = overlay.machines.reduce((sum, s) => sum + s.transitions.length, 0);
+      const machines = overlay.machines.filter((s) => s.states.length || s.errors.length || s.queries.length);
+      const machinesHtml =
+        machines.length > 0
+          ? `<div class="protocolMachines">${machines.map((m) => renderMachineCard(m, key, observedMeta, precomputedLayouts?.[`${m.name} state diagram`])).join("")}</div>`
+          : "";
+      const cfsmHtml = renderCausalEffectGraphSvg(
+        key,
+        parsed.effects,
+        msg("objectLinks"),
+        precomputedLayouts?.[`cfsm:${key}`]
+      );
+      const diagsHtml = renderDiagnosticsHtml(
+        lintParsedProtocol(parsed, { isTestTrace: block.sourcePath.endsWith(".impl") })
+      );
+      const flowHtml =
+        parsed.steps.length > 0
+          ? `<details><summary data-focus-key="trace:${key}">${escapeHtml(msg("protocolTrace"))}</summary><ul class="protocolFlow">${parsed.steps.map(renderProtocolStep).join("")}</ul></details>`
+          : "";
+      const meta = msg("protocolMeta", { subsystems: overlay.machines.length, transitions: transitionCount });
+      return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${observedBadge}${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${diagsHtml}${machinesHtml}${cfsmHtml}${flowHtml}</div></details>`;
+    })
+    .join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-protocol-title"><div class="sectionHeader"><h3 id="${prefix}-protocol-title" class="sectionTitle">${escapeHtml(msg("protocolVisualizer"))}</h3><span class="sectionMeta">${protocols.length}</span></div><p class="graphHint">${escapeHtml(msg("protocolHint"))}</p>${mergedGraphHtml}<div class="protocolList">${items}</div></section>`;
 }

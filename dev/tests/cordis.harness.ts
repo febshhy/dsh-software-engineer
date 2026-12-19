@@ -41,7 +41,9 @@ export interface CordisHarnessOptions {
   deferTools?: boolean;
   mainPlugin?: unknown;
   uiPlugin?: unknown;
-  admit?: (req: { readonly headers: Headers }) => { readonly rejection: 401 | 403 } | { readonly peer: { readonly principal: { readonly kind: string } } };
+  admit?: (req: {
+    readonly headers: Headers;
+  }) => { readonly rejection: 401 | 403 } | { readonly peer: { readonly principal: { readonly kind: string } } };
 }
 
 export async function mountCordisHarness(opts: CordisHarnessOptions) {
@@ -58,7 +60,9 @@ export async function mountCordisHarness(opts: CordisHarnessOptions) {
     ctx.provide("tools", {
       register(def: ToolDefinitionLike) {
         tools.set(def.name, def);
-        return () => { tools.delete(def.name); };
+        return () => {
+          tools.delete(def.name);
+        };
       },
       guard(fn: (exec: Readonly<ToolExecutionLike>) => ToolGuardDenialLike | undefined) {
         guards.push(fn);
@@ -91,7 +95,9 @@ export async function mountCordisHarness(opts: CordisHarnessOptions) {
       fetch: {
         register(route: { path: string; fetch: (req: Request) => Promise<Response> }) {
           httpRoutes.set(route.path, route.fetch);
-          return async () => { httpRoutes.delete(route.path); };
+          return async () => {
+            httpRoutes.delete(route.path);
+          };
         },
       },
     });
@@ -100,7 +106,10 @@ export async function mountCordisHarness(opts: CordisHarnessOptions) {
 
   const mainMod = opts.mainPlugin ?? defaultMainPlugin;
   const uiMod = opts.uiPlugin ?? defaultUiPlugin;
-  const mainFiber = ctx.plugin(mainMod as unknown as Parameters<Context["plugin"]>[0], opts.config ?? { worktreeStage: "all" });
+  const mainFiber = ctx.plugin(
+    mainMod as unknown as Parameters<Context["plugin"]>[0],
+    opts.config ?? { worktreeStage: "all" }
+  );
   const uiFiber = opts.withUi ? ctx.plugin(uiMod as unknown as Parameters<Context["plugin"]>[0]) : undefined;
   await new Promise((r) => setTimeout(r, 15));
 
@@ -137,7 +146,9 @@ export async function mountCordisHarness(opts: CordisHarnessOptions) {
   };
 
   const transition = async (agent: AgentLike, args: Record<string, unknown>) =>
-    (await tools.get("workflow_transition")!.execute(args, { name: "workflow_transition", arguments: args, agent, signal: sig })) as {
+    (await tools
+      .get("workflow_transition")!
+      .execute(args, { name: "workflow_transition", arguments: args, agent, signal: sig })) as {
       ok: boolean;
       summary?: string;
       data?: Record<string, unknown>;
@@ -164,14 +175,22 @@ export async function mountCordisHarness(opts: CordisHarnessOptions) {
     signal: AbortSignal;
     modelSelection: Record<string, unknown>;
   }) =>
-    (ctx as unknown as {
-      waterfall: (e: string, p: unknown, fallback: () => Promise<{ kind: string; messages?: UserMessageLike[] }>) => Promise<{ kind: string; messages?: UserMessageLike[] }>;
-    }).waterfall("agent/pre-step", payload, async () => ({ kind: "enter", messages: payload.messages }));
+    (
+      ctx as unknown as {
+        waterfall: (
+          e: string,
+          p: unknown,
+          fallback: () => Promise<{ kind: string; messages?: UserMessageLike[] }>
+        ) => Promise<{ kind: string; messages?: UserMessageLike[] }>;
+      }
+    ).waterfall("agent/pre-step", payload, async () => ({ kind: "enter", messages: payload.messages }));
 
   const dispatchLlmStream = (options: Record<string, unknown>, chunks: unknown[]) =>
-    (ctx as unknown as {
-      waterfall: (e: string, o: unknown, fallback: () => AsyncIterable<unknown>) => AsyncIterable<unknown>;
-    }).waterfall("llm/stream", options, async function* () {
+    (
+      ctx as unknown as {
+        waterfall: (e: string, o: unknown, fallback: () => AsyncIterable<unknown>) => AsyncIterable<unknown>;
+      }
+    ).waterfall("llm/stream", options, async function* () {
       for (const c of chunks) yield c;
     });
 

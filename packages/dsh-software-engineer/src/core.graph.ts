@@ -40,13 +40,8 @@ export function summarizeFailures(
   currentPhase?: string
 ): FailureSummary {
   const consecutiveFailureCount =
-    state.tag === "Pipeline" || state.tag === "Impl"
-      ? (state.consecutiveFailureCount ?? 0)
-      : 0;
-  const lastErrorSig =
-    state.tag === "Pipeline" || state.tag === "Impl"
-      ? state.lastErrorSig
-      : null;
+    state.tag === "Pipeline" || state.tag === "Impl" ? (state.consecutiveFailureCount ?? 0) : 0;
+  const lastErrorSig = state.tag === "Pipeline" || state.tag === "Impl" ? state.lastErrorSig : null;
 
   const failurePayloads: FailurePayloadEntry[] = [];
   for (const [attemptId, attempt] of Object.entries(attempts)) {

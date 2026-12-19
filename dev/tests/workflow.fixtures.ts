@@ -18,17 +18,17 @@ export function stepOk(
   worktreeStage?: WorktreeStageArg
 ): PluginState {
   const parsed = parsePluginInput(raw);
-  assert.equal(parsed.ok, true, `parsePluginInput(${String(raw.tag)}) failed: ${parsed.ok ? "" : parsed.error.message}`);
+  assert.equal(
+    parsed.ok,
+    true,
+    `parsePluginInput(${String(raw.tag)}) failed: ${parsed.ok ? "" : parsed.error.message}`
+  );
   const res = stepPlugin(state, parsed.value as PluginInput, worktreeStage ? { worktreeStage } : undefined);
   assert.equal(res.ok, true, `stepPlugin(${String(raw.tag)}) failed: ${res.ok ? "" : JSON.stringify(res.error)}`);
   return res.value.state;
 }
 
-export function stepErr(
-  state: PluginState,
-  raw: Record<string, unknown>,
-  worktreeStage?: WorktreeStageArg
-): void {
+export function stepErr(state: PluginState, raw: Record<string, unknown>, worktreeStage?: WorktreeStageArg): void {
   const parsed = parsePluginInput(raw);
   if (!parsed.ok) return;
   const res = stepPlugin(state, parsed.value as PluginInput, worktreeStage ? { worktreeStage } : undefined);
@@ -94,7 +94,9 @@ export function makeHandoffBytes(overrides?: HandoffFixtureOptions): Buffer {
     errorTypes: ["InvalidInput"],
     portDeps: [],
     ...(overrides && "protocolTraces" in overrides
-      ? (overrides.protocolTraces !== undefined ? { protocolTraces: overrides.protocolTraces } : {})
+      ? overrides.protocolTraces !== undefined
+        ? { protocolTraces: overrides.protocolTraces }
+        : {}
       : { protocolTraces: { tag: "None", reason: "fixture" } }),
     roleInputs: {
       code: { writePaths: ["src/core.ts"], requirements: ["Implement core"] },

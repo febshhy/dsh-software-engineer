@@ -9,7 +9,9 @@ export interface UiRemoteContext {
 }
 
 interface SnapshotConnection {
-  admit(request: { readonly headers: Headers }): { readonly rejection: 401 | 403 } | { readonly peer: { readonly principal: { readonly kind: string } } };
+  admit(request: {
+    readonly headers: Headers;
+  }): { readonly rejection: 401 | 403 } | { readonly peer: { readonly principal: { readonly kind: string } } };
   readonly fetch: {
     register(route: {
       readonly path: string;
@@ -59,7 +61,7 @@ export function idleSnapshot(): WorkflowUiSnapshot {
 /** This browser-only endpoint deliberately denies non-owner API peers. */
 export function registerUiRemote(
   ctx: UiRemoteContext,
-  observer: { getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null },
+  observer: { getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null }
 ): void {
   // Connection may become ready after this observer, or be replaced on reload.
   // The injected child owns the route so either dependency or observer teardown
@@ -67,25 +69,27 @@ export function registerUiRemote(
   ctx.inject?.(["connection"], (remoteCtx) => {
     const connection = remoteCtx.get?.("connection") as SnapshotConnection | undefined;
     if (!connection) return;
-    remoteCtx.effect(() => connection.fetch.register({
-      path: SNAPSHOT_PATH,
-      methods: ["GET"],
-      requestBody: "buffered",
-      fetch: async (request) => {
-        const admission = connection.admit(request);
-        if ("rejection" in admission) return new Response(null, { status: admission.rejection });
-        if (admission.peer.principal.kind !== "owner") return new Response(null, { status: 403 });
-        const sessionId = new URL(request.url).searchParams.get("sessionId");
-        if (!sessionId || sessionId.length > 512 || /[\u0000-\u001f]/.test(sessionId)) {
-          return Response.json({ error: "A valid sessionId is required." }, { status: 400 });
-        }
-        // Resolve only the requested live Session, after admission and validation.
-        // Never accept a client filesystem root or fall back to another workspace.
-        const workspace = sessionWorkspace(remoteCtx, sessionId);
-        return Response.json(observer.getLatestSnapshot(sessionId, workspace) ?? idleSnapshot(), {
-          headers: { "Cache-Control": "no-store" },
-        });
-      },
-    }));
+    remoteCtx.effect(() =>
+      connection.fetch.register({
+        path: SNAPSHOT_PATH,
+        methods: ["GET"],
+        requestBody: "buffered",
+        fetch: async (request) => {
+          const admission = connection.admit(request);
+          if ("rejection" in admission) return new Response(null, { status: admission.rejection });
+          if (admission.peer.principal.kind !== "owner") return new Response(null, { status: 403 });
+          const sessionId = new URL(request.url).searchParams.get("sessionId");
+          if (!sessionId || sessionId.length > 512 || /[\u0000-\u001f]/.test(sessionId)) {
+            return Response.json({ error: "A valid sessionId is required." }, { status: 400 });
+          }
+          // Resolve only the requested live Session, after admission and validation.
+          // Never accept a client filesystem root or fall back to another workspace.
+          const workspace = sessionWorkspace(remoteCtx, sessionId);
+          return Response.json(observer.getLatestSnapshot(sessionId, workspace) ?? idleSnapshot(), {
+            headers: { "Cache-Control": "no-store" },
+          });
+        },
+      })
+    );
   });
 }

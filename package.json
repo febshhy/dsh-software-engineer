@@ -57,7 +57,7 @@
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint:biome": "biome lint .",
-    "lint": "biome lint . && node dev/scripts/lint.ts",
+    "lint": "biome format . && biome lint . && node dev/scripts/lint.ts",
     "prepublishOnly": "npm run lint && npm run typecheck && npm test"
   },
   "engines": {

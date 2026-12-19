@@ -27,11 +27,17 @@ test("Strict document JSON distinguishes scopes, escaped keys and quoted punctua
 });
 
 test("Gate observations reject ambiguous metrics and require evidence before the verdict", () => {
-  const gate = (fields: string) => parseClosingResult("completed", [
-    { type: "text", text: "---RESULT---\nSTATUS: done" },
-    { type: "text", text: `${fields}\n---END---` },
-  ], "GATE_DOCS").verdict;
-  const evidence = 'OBSERVE: {"exitStatuses":[0],"diagnostics":[],"DOCS_DIFF_STAT":"1 file","FILE_SIZES":{"README.md":10},"LEAKAGE_HITS":0}';
+  const gate = (fields: string) =>
+    parseClosingResult(
+      "completed",
+      [
+        { type: "text", text: "---RESULT---\nSTATUS: done" },
+        { type: "text", text: `${fields}\n---END---` },
+      ],
+      "GATE_DOCS"
+    ).verdict;
+  const evidence =
+    'OBSERVE: {"exitStatuses":[0],"diagnostics":[],"DOCS_DIFF_STAT":"1 file","FILE_SIZES":{"README.md":10},"LEAKAGE_HITS":0}';
   assert.equal(gate(`${evidence}\nVERDICT: PASS`), "PASS");
   assert.equal(gate(`VERDICT: PASS\n${evidence}`), "FAIL");
   const duplicate = evidence.replace('{"exitStatuses"', '{"exitStatuses":[1],"exitStatuses"');

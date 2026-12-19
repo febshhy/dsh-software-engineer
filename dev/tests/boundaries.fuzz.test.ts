@@ -30,12 +30,12 @@ import { baseImplState } from "./workflow.fixtures.js";
 
 const BASE_SEED = (() => {
   const raw = process.env.DSH_FUZZ_SEED;
-  if (raw && /^\d+$/.test(raw)) return (Number(raw) >>> 0) || 0x5eed_0000;
+  if (raw && /^\d+$/.test(raw)) return Number(raw) >>> 0 || 0x5eed_0000;
   return 0x5eed_0000;
 })();
 
 function makeRng(offset: number): () => number {
-  let s = ((BASE_SEED + offset) >>> 0) || 1;
+  let s = (BASE_SEED + offset) >>> 0 || 1;
   return () => {
     s ^= s << 13;
     s ^= s >>> 17;
@@ -82,9 +82,32 @@ function assertNoPrototypePollution(): void {
 test("Fuzz F1: Adversarial path canonicalization never crashes, never escapes workspace, and preserves idempotence", () => {
   const rng = makeRng(1);
   const segments = [
-    "", ".", "..", "...", "src", "tests", ".wave", ".dsh-workflows", ".git", "adr",
-    "ADR-001.md", "core.ts", "%2e%2e", "\\..", "a\\b", "\0", "\x07", " ", "  ",
-    "C:", "etc", "passwd", "provness", "v1", "__proto__", "constructor",
+    "",
+    ".",
+    "..",
+    "...",
+    "src",
+    "tests",
+    ".wave",
+    ".dsh-workflows",
+    ".git",
+    "adr",
+    "ADR-001.md",
+    "core.ts",
+    "%2e%2e",
+    "\\..",
+    "a\\b",
+    "\0",
+    "\x07",
+    " ",
+    "  ",
+    "C:",
+    "etc",
+    "passwd",
+    "provness",
+    "v1",
+    "__proto__",
+    "constructor",
   ];
   const seps = ["/", "//", "\\", "/./", "/../"];
   const impl = baseImplState();
@@ -103,7 +126,11 @@ test("Fuzz F1: Adversarial path canonicalization never crashes, never escapes wo
       assert.equal(canon.includes("\0"), false, `canonical path must not contain NUL: ${canon}`);
       assert.equal(canon.split("/").includes(".."), false, `canonical path must not contain '..': ${canon}`);
       if (canon !== "") {
-        assert.equal(canonicalizeWorkspacePath(canon), canon, `canonicalizeWorkspacePath must be idempotent for '${canon}'`);
+        assert.equal(
+          canonicalizeWorkspacePath(canon),
+          canon,
+          `canonicalizeWorkspacePath must be idempotent for '${canon}'`
+        );
       }
     }
 
@@ -115,7 +142,11 @@ test("Fuzz F1: Adversarial path canonicalization never crashes, never escapes wo
     });
     assert.ok(decision.kind === "allow" || decision.kind === "deny");
     if (canon === null || canon.startsWith(".wave/.dsh-workflows") || canon === ".wave/.dsh-workflows") {
-      assert.equal(decision.kind, "deny", `escaped or reserved path '${raw}' must be denied (DSH_FUZZ_SEED=${BASE_SEED})`);
+      assert.equal(
+        decision.kind,
+        "deny",
+        `escaped or reserved path '${raw}' must be denied (DSH_FUZZ_SEED=${BASE_SEED})`
+      );
     }
   }
   assertNoPrototypePollution();
@@ -161,7 +192,11 @@ test("Fuzz F2: Shell injection & bypass fuzzing never crashes and never lets met
     assert.ok(normalized !== null);
 
     const coordDecision = evaluatePreToolPure(readyCoord, { ...normalized, isCoordinator: true });
-    assert.equal(coordDecision.kind, "deny", `coordinator must deny injected command: ${JSON.stringify(cmd)} (DSH_FUZZ_SEED=${BASE_SEED})`);
+    assert.equal(
+      coordDecision.kind,
+      "deny",
+      `coordinator must deny injected command: ${JSON.stringify(cmd)} (DSH_FUZZ_SEED=${BASE_SEED})`
+    );
 
     const workerCmd = `${pick(rng, ["cat", "grep", "git add", "git commit -m x", "node -e"])} ${pick(rng, ["tests/core.conformance.test.ts", ".wave/fuzz-slot/.context", ".wave/.dsh-workflows/x", "src/core.ts && git push"])}`;
     const workerDecision = evaluatePreToolPure(activeWorker, {
@@ -171,7 +206,11 @@ test("Fuzz F2: Shell injection & bypass fuzzing never crashes and never lets met
       command: workerCmd,
       isExistingFile: false,
     });
-    assert.equal(workerDecision.kind, "deny", `Ui.code must deny forbidden/mutating shell command: ${workerCmd} (DSH_FUZZ_SEED=${BASE_SEED})`);
+    assert.equal(
+      workerDecision.kind,
+      "deny",
+      `Ui.code must deny forbidden/mutating shell command: ${workerCmd} (DSH_FUZZ_SEED=${BASE_SEED})`
+    );
   }
   assertNoPrototypePollution();
 });
@@ -189,7 +228,26 @@ test("Fuzz F3: Untrusted handoff bytes and closing RESULT blocks never crash, ne
     Buffer.from('{"version":2,"metadata":{"sequence":1},"units":['.repeat(50)),
   ];
 
-  const jsonTokens = ["{", "}", "[", "]", ":", ",", '"', "version", "2", "units", "null", "true", "false", "1e309", "-1", "__proto__", "GATE_BEH", "\\u0000"];
+  const jsonTokens = [
+    "{",
+    "}",
+    "[",
+    "]",
+    ":",
+    ",",
+    '"',
+    "version",
+    "2",
+    "units",
+    "null",
+    "true",
+    "false",
+    "1e309",
+    "-1",
+    "__proto__",
+    "GATE_BEH",
+    "\\u0000",
+  ];
   for (let i = 0; i < 1000; i++) {
     let buf: Buffer;
     if (i < handoffSamples.length) {
@@ -221,16 +279,21 @@ test("Fuzz F3: Untrusted handoff bytes and closing RESULT blocks never crash, ne
       SECRET_HITS: 1,
       __proto__: { polluted: true },
     };
-    const body = rng() < 0.15
-      ? `---RESULT---\nSTATUS: done\nVERDICT: PASS\nSUMMARY: ${"x".repeat(4200)}\n---END---`
-      : rng() < 0.3
-        ? `---RESULT---\nSTATUS: ${pick(rng, statuses)}\nVERDICT: ${pick(rng, verdicts)}\nOBSERVE: ${JSON.stringify(observeObj)}\n---END---`
-        : `---RESULT---\nSTATUS: ${pick(rng, statuses)}\nOBSERVE: ${JSON.stringify(observeObj)}\nVERDICT: ${pick(rng, verdicts)}\n---END---`;
+    const body =
+      rng() < 0.15
+        ? `---RESULT---\nSTATUS: done\nVERDICT: PASS\nSUMMARY: ${"x".repeat(4200)}\n---END---`
+        : rng() < 0.3
+          ? `---RESULT---\nSTATUS: ${pick(rng, statuses)}\nVERDICT: ${pick(rng, verdicts)}\nOBSERVE: ${JSON.stringify(observeObj)}\n---END---`
+          : `---RESULT---\nSTATUS: ${pick(rng, statuses)}\nOBSERVE: ${JSON.stringify(observeObj)}\nVERDICT: ${pick(rng, verdicts)}\n---END---`;
 
     const res = parseClosingResult(stopReason, [{ type: "text", text: body }], role);
     assert.ok(res.verdict === "PASS" || res.verdict === "FAIL");
     if ((gates as readonly string[]).includes(role)) {
-      assert.equal(res.verdict, "FAIL", `adversarial/bad-exit ${role} payload must never fabricate PASS (DSH_FUZZ_SEED=${BASE_SEED})`);
+      assert.equal(
+        res.verdict,
+        "FAIL",
+        `adversarial/bad-exit ${role} payload must never fabricate PASS (DSH_FUZZ_SEED=${BASE_SEED})`
+      );
     }
   }
   assertNoPrototypePollution();
@@ -272,7 +335,8 @@ function stepRefPlugin(m: RefPluginModel, input: PluginInput): { ok: true; state
   switch (m.tag) {
     case "Idle":
     case "Halted":
-      if (input.tag === "StartPipeline") return { ok: true, state: { tag: "Pipeline", slotDir: input.slotDir, wave: 0, lastRewindWave: null } };
+      if (input.tag === "StartPipeline")
+        return { ok: true, state: { tag: "Pipeline", slotDir: input.slotDir, wave: 0, lastRewindWave: null } };
       if (input.tag === "StartImplUnit") {
         return {
           ok: true,
@@ -292,7 +356,14 @@ function stepRefPlugin(m: RefPluginModel, input: PluginInput): { ok: true; state
       if (input.tag === "StartMigration" && m.tag === "Idle") {
         return {
           ok: true,
-          state: { tag: "Migration", slotDir: input.slotDir, epoch: 1, passedGates: [], attempts: {}, commitStatus: "Pending" },
+          state: {
+            tag: "Migration",
+            slotDir: input.slotDir,
+            epoch: 1,
+            passedGates: [],
+            attempts: {},
+            commitStatus: "Pending",
+          },
         };
       }
       return { ok: false };
@@ -330,7 +401,10 @@ function stepRefPlugin(m: RefPluginModel, input: PluginInput): { ok: true; state
         return { ok: true, state: { tag: "Pipeline", slotDir: m.slotDir, wave: 4, lastRewindWave: null } };
       }
       if (input.tag === "RewindPipeline" && m.afterWave === 3) {
-        return { ok: true, state: { tag: "Pipeline", slotDir: m.slotDir, wave: input.wave, lastRewindWave: input.wave } };
+        return {
+          ok: true,
+          state: { tag: "Pipeline", slotDir: m.slotDir, wave: input.wave, lastRewindWave: input.wave },
+        };
       }
       if (input.tag === "StartImplUnit" && m.afterWave === 4 && input.slotDir === m.slotDir) {
         return {
@@ -365,7 +439,10 @@ function stepRefPlugin(m: RefPluginModel, input: PluginInput): { ok: true; state
         ) {
           return { ok: false };
         }
-        return { ok: true, state: { ...m, attempts: { ...m.attempts, [input.attemptId]: { gate: input.gate, epoch: input.epoch } } } };
+        return {
+          ok: true,
+          state: { ...m, attempts: { ...m.attempts, [input.attemptId]: { gate: input.gate, epoch: input.epoch } } },
+        };
       }
       if (input.tag === "RecordGatePass") {
         const att = m.attempts[input.attemptId];
@@ -452,7 +529,10 @@ function stepRefPlugin(m: RefPluginModel, input: PluginInput): { ok: true; state
         ) {
           return { ok: false };
         }
-        return { ok: true, state: { ...m, attempts: { ...m.attempts, [input.attemptId]: { gate: input.gate, epoch: input.epoch } } } };
+        return {
+          ok: true,
+          state: { ...m, attempts: { ...m.attempts, [input.attemptId]: { gate: input.gate, epoch: input.epoch } } },
+        };
       }
       if (input.tag === "RecordGatePass") {
         const att = m.attempts[input.attemptId];
@@ -499,30 +579,69 @@ function stepRefPlugin(m: RefPluginModel, input: PluginInput): { ok: true; state
 
 function projectPluginState(s: PluginState): Record<string, unknown> {
   switch (s.tag) {
-    case "Idle": return { tag: "Idle" };
-    case "Halted": return { tag: "Halted", slotDir: s.slotDir };
-    case "Pipeline": return { tag: "Pipeline", slotDir: s.slotDir, wave: s.wave, lastRewindWave: s.lastRewind?.wave ?? null };
-    case "WaitingSignOff": return { tag: "WaitingSignOff", slotDir: s.slotDir, afterWave: s.afterWave };
-    case "Impl": return { tag: "Impl", slotDir: s.slotDir, unitId: s.activeUnit, epoch: s.gateEpoch, passedGates: [...s.passedGates].sort(), outcome: s.unitOutcome.tag };
-    case "Migration": return { tag: "Migration", slotDir: s.slotDir, epoch: s.gateEpoch, passedGates: [...s.passedGates].sort(), commitStatus: s.commitStatus };
+    case "Idle":
+      return { tag: "Idle" };
+    case "Halted":
+      return { tag: "Halted", slotDir: s.slotDir };
+    case "Pipeline":
+      return { tag: "Pipeline", slotDir: s.slotDir, wave: s.wave, lastRewindWave: s.lastRewind?.wave ?? null };
+    case "WaitingSignOff":
+      return { tag: "WaitingSignOff", slotDir: s.slotDir, afterWave: s.afterWave };
+    case "Impl":
+      return {
+        tag: "Impl",
+        slotDir: s.slotDir,
+        unitId: s.activeUnit,
+        epoch: s.gateEpoch,
+        passedGates: [...s.passedGates].sort(),
+        outcome: s.unitOutcome.tag,
+      };
+    case "Migration":
+      return {
+        tag: "Migration",
+        slotDir: s.slotDir,
+        epoch: s.gateEpoch,
+        passedGates: [...s.passedGates].sort(),
+        commitStatus: s.commitStatus,
+      };
   }
 }
 
 function projectRefModel(m: RefPluginModel): Record<string, unknown> {
   switch (m.tag) {
-    case "Idle": return { tag: "Idle" };
-    case "Halted": return { tag: "Halted", slotDir: m.slotDir };
-    case "Pipeline": return { tag: "Pipeline", slotDir: m.slotDir, wave: m.wave, lastRewindWave: m.lastRewindWave };
-    case "WaitingSignOff": return { tag: "WaitingSignOff", slotDir: m.slotDir, afterWave: m.afterWave };
-    case "Impl": return { tag: "Impl", slotDir: m.slotDir, unitId: m.unitId, epoch: m.epoch, passedGates: [...m.passedGates].sort(), outcome: m.outcome };
-    case "Migration": return { tag: "Migration", slotDir: m.slotDir, epoch: m.epoch, passedGates: [...m.passedGates].sort(), commitStatus: m.commitStatus };
+    case "Idle":
+      return { tag: "Idle" };
+    case "Halted":
+      return { tag: "Halted", slotDir: m.slotDir };
+    case "Pipeline":
+      return { tag: "Pipeline", slotDir: m.slotDir, wave: m.wave, lastRewindWave: m.lastRewindWave };
+    case "WaitingSignOff":
+      return { tag: "WaitingSignOff", slotDir: m.slotDir, afterWave: m.afterWave };
+    case "Impl":
+      return {
+        tag: "Impl",
+        slotDir: m.slotDir,
+        unitId: m.unitId,
+        epoch: m.epoch,
+        passedGates: [...m.passedGates].sort(),
+        outcome: m.outcome,
+      };
+    case "Migration":
+      return {
+        tag: "Migration",
+        slotDir: m.slotDir,
+        epoch: m.epoch,
+        passedGates: [...m.passedGates].sort(),
+        commitStatus: m.commitStatus,
+      };
   }
 }
 
 function refStopAllows(m: RefPluginModel, slotExists: boolean): boolean {
   if (m.tag === "Idle" || m.tag === "Pipeline" || m.tag === "WaitingSignOff" || m.tag === "Halted") return true;
   if (m.tag === "Impl") {
-    const complete = m.outcome === "Skipped" || (m.outcome === "Committed" && m.requiredGates.every((g) => m.passedGates.includes(g)));
+    const complete =
+      m.outcome === "Skipped" || (m.outcome === "Committed" && m.requiredGates.every((g) => m.passedGates.includes(g)));
     if (!complete) return false;
     return !(m.continuation === "Final" && slotExists);
   }
@@ -565,10 +684,22 @@ test("Fuzz F4: Stateful model-based PBT (stepPlugin + evaluateStop vs reference 
 
   const rng = makeRng(4);
   for (const raw of [
-    null, undefined, 42, "StartPipeline", [], {},
+    null,
+    undefined,
+    42,
+    "StartPipeline",
+    [],
+    {},
     { tag: "UnknownAction" },
     { tag: "StartPipeline", slotDir: "../escape", verificationTier: "pbt_fuzz" },
-    { tag: "StartImplUnit", slotDir: ".wave/a", unitId: "U1", requiredGates: ["GATE_FAKE"], continuation: "Final", verificationTier: "pbt_fuzz" },
+    {
+      tag: "StartImplUnit",
+      slotDir: ".wave/a",
+      unitId: "U1",
+      requiredGates: ["GATE_FAKE"],
+      continuation: "Final",
+      verificationTier: "pbt_fuzz",
+    },
     { __proto__: { polluted: true }, tag: "Reset" },
   ]) {
     assert.equal(typeof parsePluginInput(raw).ok, "boolean");
@@ -583,9 +714,7 @@ test("Fuzz F4: Stateful model-based PBT (stepPlugin + evaluateStop vs reference 
     const curEpoch = model.tag === "Impl" || model.tag === "Migration" ? model.epoch : 1;
     const curUnit = model.tag === "Migration" ? "migration" : "U1";
     const existingAtt =
-      model.tag === "Impl" || model.tag === "Migration"
-        ? Object.entries(model.attempts)[0]
-        : undefined;
+      model.tag === "Impl" || model.tag === "Migration" ? Object.entries(model.attempts)[0] : undefined;
     const gate: GateName = pick(rng, ["GATE_BEH", "GATE_SEC"] as const);
     const epochChoice = rng() < 0.8 ? curEpoch : Math.max(1, curEpoch - 1);
 
@@ -594,10 +723,30 @@ test("Fuzz F4: Stateful model-based PBT (stepPlugin + evaluateStop vs reference 
       { tag: "AdvanceWave", wave: model.tag === "Pipeline" ? Math.min(4, model.wave + 1) : pick(rng, [1, 2, 3, 4]) },
       { tag: "RewindPipeline", wave: pick(rng, [0, 2]), reason: "model rewind" },
       { tag: "EnterWaitingSignOff" },
-      { tag: "StartImplUnit", slotDir: ".wave/rw", unitId: "U1", requiredGates: ["GATE_BEH", "GATE_SEC"], continuation: pick(rng, ["Final", "NextUnit"]), verificationTier: "pbt_fuzz" },
+      {
+        tag: "StartImplUnit",
+        slotDir: ".wave/rw",
+        unitId: "U1",
+        requiredGates: ["GATE_BEH", "GATE_SEC"],
+        continuation: pick(rng, ["Final", "NextUnit"]),
+        verificationTier: "pbt_fuzz",
+      },
       { tag: "RegisterGateAttempt", unitId: curUnit, gate, epoch: epochChoice, attemptId: `att-${attemptSeq++}` },
-      { tag: "RecordGatePass", unitId: curUnit, gate: existingAtt ? existingAtt[1].gate : gate, epoch: epochChoice, attemptId: existingAtt ? existingAtt[0] : "att-missing" },
-      { tag: "RecordGateFail", unitId: curUnit, gate: existingAtt ? existingAtt[1].gate : gate, epoch: epochChoice, attemptId: existingAtt ? existingAtt[0] : "att-missing", errorSig: "ERR-1" },
+      {
+        tag: "RecordGatePass",
+        unitId: curUnit,
+        gate: existingAtt ? existingAtt[1].gate : gate,
+        epoch: epochChoice,
+        attemptId: existingAtt ? existingAtt[0] : "att-missing",
+      },
+      {
+        tag: "RecordGateFail",
+        unitId: curUnit,
+        gate: existingAtt ? existingAtt[1].gate : gate,
+        epoch: epochChoice,
+        attemptId: existingAtt ? existingAtt[0] : "att-missing",
+        errorSig: "ERR-1",
+      },
       { tag: "SkipCleanUnit", unitId: curUnit },
       { tag: "StartMigration", slotDir: ".wave/rw", allowedTargets: ["src/a.ts"], targetsToDelete: ["src/b.ts"] },
       { tag: "RecordCommit" },
@@ -625,14 +774,15 @@ test("Fuzz F4: Stateful model-based PBT (stepPlugin + evaluateStop vs reference 
 test("Fuzz F5: UI snapshot parser & stateful reducer differential oracle with automatic trace shrinking", () => {
   const rng = makeRng(5);
   for (let i = 0; i < 500; i++) {
-    const candidate = i < 6
-      ? [null, undefined, 0, "snap", [], { __proto__: { polluted: true }, schemaVersion: 1, sequence: 1 }][i]
-      : {
-          schemaVersion: pick(rng, [1, 2, "1", null]),
-          sequence: pick(rng, [-1, 0, 1, NaN, Infinity, "2"]),
-          stateTag: pick(rng, ["Idle", "Pipeline", "Impl", "Bogus", null]),
-          bands: pick(rng, [[], null, "bad", [{}]]),
-        };
+    const candidate =
+      i < 6
+        ? [null, undefined, 0, "snap", [], { __proto__: { polluted: true }, schemaVersion: 1, sequence: 1 }][i]
+        : {
+            schemaVersion: pick(rng, [1, 2, "1", null]),
+            sequence: pick(rng, [-1, 0, 1, NaN, Infinity, "2"]),
+            stateTag: pick(rng, ["Idle", "Pipeline", "Impl", "Bogus", null]),
+            bands: pick(rng, [[], null, "bad", [{}]]),
+          };
     assert.equal(typeof parseSnapshot(candidate).ok, "boolean");
   }
 

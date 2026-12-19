@@ -72,6 +72,7 @@ function reportNode(rel: string, sf: ts.SourceFile, pos: number, rule: string, m
 
 const UI_PURE_MODULES = new Set([
   "core.ts",
+  "core.types.ts",
   "viewmodel.ts",
   "layout.ts",
   "extract.ts",

@@ -24,11 +24,30 @@ test("literal parsing fails as a whole on unsupported syntax", () => {
     assert.deepEqual(parseLiteralCommand(source), { ok: false, error: "unterminated-quote" });
   }
   for (const source of [
-    "git status\n", "\rgit status", "git 'a\0b'", "git 'a\nb'", "git st'atus'", "git 'st'atus",
-    "git status; true", "git status && true", "git status | cat", "git status # comment",
-    "git $verb", "git $(pwd)", "git `pwd`", 'git "$verb"', 'git "!"', 'git "a\\b"',
-    "git status *", "git status \\x", "git status > out", "git status2>&1", "git status 2>&1 x",
-    "git status 2>/dev/null 2>&1", "git status 2>out", "git status 2>&1; true",
+    "git status\n",
+    "\rgit status",
+    "git 'a\0b'",
+    "git 'a\nb'",
+    "git st'atus'",
+    "git 'st'atus",
+    "git status; true",
+    "git status && true",
+    "git status | cat",
+    "git status # comment",
+    "git $verb",
+    "git $(pwd)",
+    "git `pwd`",
+    'git "$verb"',
+    'git "!"',
+    'git "a\\b"',
+    "git status *",
+    "git status \\x",
+    "git status > out",
+    "git status2>&1",
+    "git status 2>&1 x",
+    "git status 2>/dev/null 2>&1",
+    "git status 2>out",
+    "git status 2>&1; true",
   ]) {
     assert.deepEqual(parseLiteralCommand(source), { ok: false, error: "unsupported" }, source);
   }
@@ -36,20 +55,37 @@ test("literal parsing fails as a whole on unsupported syntax", () => {
 
 test("only worker probes can use an exact trailing stderr redirect", () => {
   const state: PluginState = {
-    tag: "Pipeline", wave: 0, slotDir: ".wave/example" as SlotDir, verificationTier: "pbt_fuzz",
+    tag: "Pipeline",
+    wave: 0,
+    slotDir: ".wave/example" as SlotDir,
+    verificationTier: "pbt_fuzz",
     workerScopes: { worker: { role: "W0.Ci", writeScope: { tag: "ReadOnly" } } },
-    failureCounts: {}, lastErrorSig: null,
+    failureCounts: {},
+    lastErrorSig: null,
   };
-  const check = (command: string, isCoordinator = false) => evaluateExecCommand(state, {
-    command, operation: "exec", sessionId: isCoordinator ? "root" : "worker", isCoordinator,
-    targetPath: "", isExistingFile: false,
-  }, NOOP_PATH_ORACLE).kind;
+  const check = (command: string, isCoordinator = false) =>
+    evaluateExecCommand(
+      state,
+      {
+        command,
+        operation: "exec",
+        sessionId: isCoordinator ? "root" : "worker",
+        isCoordinator,
+        targetPath: "",
+        isExistingFile: false,
+      },
+      NOOP_PATH_ORACLE
+    ).kind;
   assert.equal(check("pwd", true), "allow");
   assert.equal(check("pwd\n", true), "deny");
-  for (const [suffix, stderr] of [["2>&1", "stdout"], ["2>/dev/null", "discard"]] as const) {
+  for (const [suffix, stderr] of [
+    ["2>&1", "stdout"],
+    ["2>/dev/null", "discard"],
+  ] as const) {
     const command = `command -v ast-grep\t${suffix} `;
     assert.deepEqual(parseLiteralCommand(command), {
-      ok: true, value: { words: ["command", "-v", "ast-grep"], stderr },
+      ok: true,
+      value: { words: ["command", "-v", "ast-grep"], stderr },
     });
     assert.equal(check(command), "allow");
     assert.equal(check(`pwd ${suffix}`, true), "deny");

@@ -64,16 +64,25 @@ function traceStep(segment: ProtocolSegment, line: number, mode: TraceMode): Res
     return failAt(line, "an address must be followed by 'State:', 'In:' or 'Query:'");
   }
   switch (kind) {
-    case "State": return node ? ok({ kind, node, state: body }) : failAt(line, "'State:' must follow a [Subsystem.Node] address");
-    case "In": return ok({ kind, node, input: body });
-    case "Query": return ok({ kind, node, query: body });
-    case "View": case "Sub": return ok({ kind, text: body });
-    case "Err": return ok({ kind, reason: body });
-    case "Fx": return key === "" ? failAt(line, "'Fx()' key must not be empty") : ok({ kind, key, intent: body });
-    case "Port": return mode === "tests" && body.endsWith(".live")
-      ? failAt(line, `test traces must use fake ports, found '${body}'`)
-      : ok({ kind, port: body });
-    case "Plain": return ok({ kind: "Return", value: body });
+    case "State":
+      return node ? ok({ kind, node, state: body }) : failAt(line, "'State:' must follow a [Subsystem.Node] address");
+    case "In":
+      return ok({ kind, node, input: body });
+    case "Query":
+      return ok({ kind, node, query: body });
+    case "View":
+    case "Sub":
+      return ok({ kind, text: body });
+    case "Err":
+      return ok({ kind, reason: body });
+    case "Fx":
+      return key === "" ? failAt(line, "'Fx()' key must not be empty") : ok({ kind, key, intent: body });
+    case "Port":
+      return mode === "tests" && body.endsWith(".live")
+        ? failAt(line, `test traces must use fake ports, found '${body}'`)
+        : ok({ kind, port: body });
+    case "Plain":
+      return ok({ kind: "Return", value: body });
   }
 }
 
@@ -86,7 +95,8 @@ interface MutableNode {
 /** Smart constructor: text -> Ok(Trace) | Err(TraceParseError). */
 export function parseTrace(source: string, mode: TraceMode = "any"): Result<Trace, TraceParseError> {
   if (typeof source !== "string" || !source.trim()) return failAt(0, "trace must be non-blank text");
-  if (new TextEncoder().encode(source).byteLength > MAX_TRACE_BYTES) return failAt(0, `trace exceeds ${MAX_TRACE_BYTES} bytes`);
+  if (new TextEncoder().encode(source).byteLength > MAX_TRACE_BYTES)
+    return failAt(0, `trace exceeds ${MAX_TRACE_BYTES} bytes`);
   const lines = source.replace(/\r\n/g, "\n").split("\n");
   if (lines.length > MAX_TRACE_LINES) return failAt(0, `trace exceeds ${MAX_TRACE_LINES} lines`);
   const roots: MutableNode[] = [];
@@ -146,18 +156,40 @@ export function renderStep(node: TraceNode): string {
   const s = node.step;
   let text: string;
   switch (s.kind) {
-    case "State": text = `[${s.node}] State: ${s.state}`; break;
-    case "In": text = `${s.node ? `[${s.node}] ` : ""}In: ${s.input}`; break;
-    case "Query": text = `${s.node ? `[${s.node}] ` : ""}Query: ${s.query}`; break;
-    case "Transition": text = `${s.from} -> ${s.to}`; break;
-    case "Err": text = `Err: ${s.reason}`; break;
-    case "Fx": text = `Fx${s.key ? `(${s.key})` : ""}: ${s.intent}`; break;
-    case "Port": text = s.port; break;
-    case "View": text = `View: ${s.text}`; break;
-    case "Sub": text = `Sub: ${s.text}`; break;
-    case "Return": text = s.value; break;
+    case "State":
+      text = `[${s.node}] State: ${s.state}`;
+      break;
+    case "In":
+      text = `${s.node ? `[${s.node}] ` : ""}In: ${s.input}`;
+      break;
+    case "Query":
+      text = `${s.node ? `[${s.node}] ` : ""}Query: ${s.query}`;
+      break;
+    case "Transition":
+      text = `${s.from} -> ${s.to}`;
+      break;
+    case "Err":
+      text = `Err: ${s.reason}`;
+      break;
+    case "Fx":
+      text = `Fx${s.key ? `(${s.key})` : ""}: ${s.intent}`;
+      break;
+    case "Port":
+      text = s.port;
+      break;
+    case "View":
+      text = `View: ${s.text}`;
+      break;
+    case "Sub":
+      text = `Sub: ${s.text}`;
+      break;
+    case "Return":
+      text = s.value;
+      break;
   }
-  const flags = node.flags.map((f) => ({ fact: "Fact", duplicate: "duplicate", unchanged: "S unchanged", noFx: "Fx = []" })[f]);
+  const flags = node.flags.map(
+    (f) => ({ fact: "Fact", duplicate: "duplicate", unchanged: "S unchanged", noFx: "Fx = []" })[f]
+  );
   return flags.length > 0 ? `${text.replace(/\s+/g, " ")} (${flags.join(", ")})` : text.replace(/\s+/g, " ");
 }
 
