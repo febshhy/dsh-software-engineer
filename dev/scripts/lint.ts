@@ -659,6 +659,34 @@ for (const file of allFiles) {
           "Avoid the JS comma operator; use separate statements."
         );
       }
+      if (ts.isRegularExpressionLiteral(node)) {
+        const len = node.getText(sf).length;
+        if (len > 160) {
+          reportNode(
+            rel,
+            sf,
+            node.getStart(sf),
+            "no-regex-soup",
+            `Regex literal is ${len} chars (> 160); decompose into small named patterns, a Set lookup, or a proper lexer/parser.`
+          );
+        }
+      }
+      if (
+        ts.isNewExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "RegExp" &&
+        node.arguments &&
+        node.arguments.length > 0 &&
+        !ts.isStringLiteral(node.arguments[0]!)
+      ) {
+        reportNode(
+          rel,
+          sf,
+          node.getStart(sf),
+          "no-regex-soup",
+          "Dynamic `new RegExp(...)` is forbidden in production src/ (shotgun parsing / injection risk); parse once into a Map/Set or use a static pattern."
+        );
+      }
       if (ts.isConditionalExpression(node)) {
         let parent: ts.Node = node.parent;
         while (ts.isParenthesizedExpression(parent)) parent = parent.parent;

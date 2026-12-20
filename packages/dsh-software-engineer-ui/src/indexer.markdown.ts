@@ -331,13 +331,11 @@ export function parseArchitectureMarkdown(text: string): UiArchitectureDigest | 
       ports: splitChips(r[5], 6),
     }));
   const errSec = plainTextFromTokens(findSection(sections, /Error Topology/i)?.tokens ?? []);
-  const countBucket = (name: string): number => (errSec.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length;
-  const errorBuckets = {
-    ParseError: countBucket("ParseError"),
-    DomainError: countBucket("DomainError"),
-    InfraError: countBucket("InfraError"),
-    Defect: countBucket("Defect"),
-  };
+  const errorBuckets = { ParseError: 0, DomainError: 0, InfraError: 0, Defect: 0 };
+  for (const m of errSec.matchAll(/\b(ParseError|DomainError|InfraError|Defect)\b/g)) {
+    const bucket = m[1] as keyof typeof errorBuckets;
+    errorBuckets[bucket] += 1;
+  }
   const surfRows = tableRowsFromTokens(findSection(sections, /Surface Inventory/i)?.tokens ?? [], 16);
   const surfaces = surfRows
     .filter((r) => Boolean(r[0]))

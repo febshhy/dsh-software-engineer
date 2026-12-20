@@ -179,10 +179,25 @@ function renderDirectedGraphSvg(
   let minX = Math.min(...nodes.map((nd) => nd.x - nd.w / 2), ...clusters.map((c) => c.x)) - (mode === "state" ? 30 : 0);
   let maxX = Math.max(...nodes.map((nd) => nd.x + nd.w / 2), ...clusters.map((c) => c.x + c.w));
 
+  type EdgeGeometry =
+    | {
+        readonly kind: "self";
+        readonly x1: number;
+        readonly y1: number;
+        readonly cx1: number;
+        readonly cx2: number;
+        readonly cy: number;
+        readonly x2: number;
+        readonly y2: number;
+      }
+    | {
+        readonly kind: "poly";
+        readonly pts: readonly { readonly x: number; readonly y: number }[];
+      };
+
   const edgeSpecs: {
     readonly edge: ResolvedEdge;
-    readonly d: string;
-    readonly head: string;
+    readonly geom: EdgeGeometry;
     readonly candidates: readonly { readonly x: number; readonly y: number }[];
   }[] = [];
 
@@ -202,8 +217,6 @@ function renderDirectedGraphSvg(
       const cx1 = x1 - 14;
       const cx2 = x2 + 14;
       const cy = yTop - loopH;
-      const d = `M ${round1(x1)} ${round1(yTop)} C ${round1(cx1)} ${round1(cy)}, ${round1(cx2)} ${round1(cy)}, ${round1(x2)} ${round1(yTop - 1)}`;
-      const head = arrowHeadPoints(x2, yTop - 1, cx2, cy);
       const mid = cubicPoint(x1, yTop, cx1, cy, cx2, cy, x2, yTop - 1, 0.5);
       minY = Math.min(minY, mid.y - 20, cy);
       if (edge.triggerLine1) {
@@ -211,17 +224,18 @@ function renderDirectedGraphSvg(
         minX = Math.min(minX, mid.x - hw);
         maxX = Math.max(maxX, mid.x + hw);
       }
-      edgeSpecs.push({ edge, d, head, candidates: [{ x: mid.x, y: mid.y - 8 }] });
+      edgeSpecs.push({
+        edge,
+        geom: { kind: "self", x1, y1: yTop, cx1, cx2, cy, x2, y2: yTop - 1 },
+        candidates: [{ x: mid.x, y: mid.y - 8 }],
+      });
       continue;
     }
 
     const elkRoute = elkRoutes.get(`${edge.from}:${edge.to}`)?.shift();
     const elkPts = elkRoute?.points;
     if (!elkPts || elkPts.length < 2) continue;
-    const d = roundedOrthogonalPath(elkPts, 6);
-    const prev = elkPts[elkPts.length - 2]!;
     const last = elkPts[elkPts.length - 1]!;
-    const head = arrowHeadPoints(last.x, last.y, prev.x, prev.y);
     let bestMid = { x: (elkPts[0]!.x + last.x) / 2, y: (elkPts[0]!.y + last.y) / 2 };
     let bestLen = -1;
     for (let i = 0; i < elkPts.length - 1; i++) {
@@ -246,7 +260,7 @@ function renderDirectedGraphSvg(
       minY = Math.min(minY, elkRoute.labelPos.y - 18);
       maxY = Math.max(maxY, elkRoute.labelPos.y + 18);
     }
-    edgeSpecs.push({ edge, d, head, candidates });
+    edgeSpecs.push({ edge, geom: { kind: "poly", pts: elkPts }, candidates });
   }
 
   const padX = 20;
@@ -258,30 +272,27 @@ function renderDirectedGraphSvg(
   let viewMaxX = Math.ceil(maxX - minX + padX * 2);
   let viewMaxY = Math.ceil(maxY - minY + padY * 2);
 
-  function translatePath(d: string): string {
-    return d.replace(
-      /([MLCQ])\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)(?:(?:\s*,\s*|\s+)(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)(?:(?:\s*,\s*|\s+)(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?))?)?/g,
-      (_, cmd: string, a: string, b: string, c?: string, e?: string, f?: string, g?: string) => {
-        const p1 = `${round1(Number(a) + shiftX)} ${round1(Number(b) + shiftY)}`;
-        if (cmd === "C" && c !== undefined && e !== undefined && f !== undefined && g !== undefined) {
-          return `C ${p1}, ${round1(Number(c) + shiftX)} ${round1(Number(e) + shiftY)}, ${round1(Number(f) + shiftX)} ${round1(Number(g) + shiftY)}`;
-        }
-        if (cmd === "Q" && c !== undefined && e !== undefined) {
-          return `Q ${p1} ${round1(Number(c) + shiftX)} ${round1(Number(e) + shiftY)}`;
-        }
-        return `${cmd} ${p1}`;
-      }
-    );
-  }
-
-  function translatePoints(pts: string): string {
-    return pts
-      .split(" ")
-      .map((pair) => {
-        const [px, py] = pair.split(",");
-        return `${round1(Number(px) + shiftX)},${round1(Number(py) + shiftY)}`;
-      })
-      .join(" ");
+  function renderShiftedEdgeGeometry(geom: EdgeGeometry): { readonly d: string; readonly head: string } {
+    if (geom.kind === "self") {
+      const sx1 = geom.x1 + shiftX;
+      const sy1 = geom.y1 + shiftY;
+      const scx1 = geom.cx1 + shiftX;
+      const scx2 = geom.cx2 + shiftX;
+      const scy = geom.cy + shiftY;
+      const sx2 = geom.x2 + shiftX;
+      const sy2 = geom.y2 + shiftY;
+      return {
+        d: `M ${round1(sx1)} ${round1(sy1)} C ${round1(scx1)} ${round1(scy)}, ${round1(scx2)} ${round1(scy)}, ${round1(sx2)} ${round1(sy2)}`,
+        head: arrowHeadPoints(sx2, sy2, scx2, scy),
+      };
+    }
+    const shifted = geom.pts.map((p) => ({ x: p.x + shiftX, y: p.y + shiftY }));
+    const prev = shifted[shifted.length - 2]!;
+    const tip = shifted[shifted.length - 1]!;
+    return {
+      d: roundedOrthogonalPath(shifted, 6),
+      head: arrowHeadPoints(tip.x, tip.y, prev.x, prev.y),
+    };
   }
 
   const nodeBoxes: RectBox[] = nodes.map((nd) => ({
@@ -327,9 +338,9 @@ function renderDirectedGraphSvg(
     const edgeMod = `${loop ? " protocolEdgeSelf" : isBack ? " protocolEdgeBack" : ""}${kindCls}${statusCls}`;
     const headMod = `${loop ? " protocolEdgeHeadSelf" : isBack ? " protocolEdgeHeadBack" : ""}${isErrEdge ? " protocolEdgeHeadError" : ""}${statusCls}`;
     const description = `${labels[from]} → ${labels[to]}${trigger ? `: ${trigger}` : ""}${status ? ` [${status}]` : ""}`;
-    const translatedD = translatePath(spec.d);
+    const { d: translatedD, head } = renderShiftedEdgeGeometry(spec.geom);
     paths.push(
-      `<g><title>${escapeHtml(description)}</title><path class="edgeHitTarget" data-graph-edge data-edge-from="${from}" data-edge-to="${to}" d="${translatedD}" fill="none" /><path class="protocolEdge${edgeMod}" d="${translatedD}" fill="none" stroke-linejoin="round" stroke-linecap="round" /><polygon class="protocolEdgeHead${headMod}" points="${translatePoints(spec.head)}" /></g>`
+      `<g><title>${escapeHtml(description)}</title><path class="edgeHitTarget" data-graph-edge data-edge-from="${from}" data-edge-to="${to}" d="${translatedD}" fill="none" /><path class="protocolEdge${edgeMod}" d="${translatedD}" fill="none" stroke-linejoin="round" stroke-linecap="round" /><polygon class="protocolEdgeHead${headMod}" points="${head}" /></g>`
     );
     if (triggerLine1) {
       const shiftedCandidates = spec.candidates.map((c) => ({ x: c.x + shiftX, y: c.y + shiftY }));

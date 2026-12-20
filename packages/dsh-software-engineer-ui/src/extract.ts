@@ -195,11 +195,22 @@ function safeJsonParse(raw: string | undefined): unknown {
 
 // ── Phase 0: .context ───────────────────────────────────────────────────────
 
+function parseContextFields(text: string): ReadonlyMap<string, string> {
+  const fields = new Map<string, string>();
+  for (const line of text.split(/\r?\n/)) {
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    const key = line.slice(0, colon);
+    if (!/^[A-Z][A-Z0-9_]*$/.test(key) || fields.has(key)) continue;
+    const val = line.slice(colon + 1).trim();
+    if (val) fields.set(key, val);
+  }
+  return fields;
+}
+
 export function parseContextDocument(text: string): UiContextSummary {
-  const field = (name: string): string | undefined => {
-    const m = new RegExp(`^${name}:[ \\t]*(.+)$`, "m").exec(text);
-    return m?.[1]?.trim();
-  };
+  const fields = parseContextFields(text);
+  const field = (name: string): string | undefined => fields.get(name);
   const problem = str(field("PROBLEM"), 240);
   const projectType = str(field("PROJECT_TYPE"), 32);
   const guiRaw = field("GUI_PRESENT");
@@ -297,9 +308,11 @@ export function parseGateObserveMetrics(
         if (typeof v === "number" || typeof v === "string") metrics[k] = v;
       }
     } else {
-      for (const k of METRIC_KEYS) {
-        const m = new RegExp(`\\b${k}\\s*[:=]\\s*(-?\\d+(?:\\.\\d+)?|PASS|FAIL)\\b`, "i").exec(summary);
-        if (m) metrics[k] = /^-?\d/.test(m[1]!) ? Number(m[1]!) : m[1]!.toUpperCase();
+      const allowed = new Set<string>(METRIC_KEYS);
+      for (const m of summary.matchAll(/\b([A-Z][A-Z0-9_]{2,32})\s*[:=]\s*(-?\d+(?:\.\d+)?|PASS|FAIL)\b/gi)) {
+        const key = m[1]!.toUpperCase();
+        if (!allowed.has(key) || key in metrics) continue;
+        metrics[key] = /^-?\d/.test(m[2]!) ? Number(m[2]!) : m[2]!.toUpperCase();
       }
     }
     if (Object.keys(metrics).length > 0 || a.verdict) {
