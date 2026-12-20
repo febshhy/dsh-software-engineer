@@ -140,54 +140,58 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
     ? raw.handoffUnits
         .filter(isRecord)
         .filter((u) => typeof u.id === "string")
-        .map((u) => ({
-          id: u.id as string,
-          ...(asString(u.slug) ? { slug: asString(u.slug)! } : {}),
-          ...(typeof u.waveGroup === "number" ? { waveGroup: u.waveGroup } : {}),
-          dependsOn: Array.isArray(u.dependsOn) ? u.dependsOn.filter((d): d is string => typeof d === "string") : [],
-          requiredGates: parseGates(u.requiredGates),
-          writePaths: Array.isArray(u.writePaths) ? u.writePaths.filter((p): p is string => typeof p === "string") : [],
-          ...(Array.isArray(u.frIds) && u.frIds.length
-            ? { frIds: u.frIds.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.invariantSlugs) && u.invariantSlugs.length
-            ? { invariantSlugs: u.invariantSlugs.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.domainShapes) && u.domainShapes.length
-            ? { domainShapes: u.domainShapes.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.errorTypes) && u.errorTypes.length
-            ? { errorTypes: u.errorTypes.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.portDeps) && u.portDeps.length
-            ? { portDeps: u.portDeps.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.codePaths) && u.codePaths.length
-            ? { codePaths: u.codePaths.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.testPaths) && u.testPaths.length
-            ? { testPaths: u.testPaths.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.requirements) && u.requirements.length
-            ? { requirements: u.requirements.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.testCases) && u.testCases.length
-            ? { testCases: u.testCases.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(isRecord(u.gateCriteria)
-            ? (function extractGateCriteria() {
-                const gc = Object.fromEntries(
-                  Object.entries(u.gateCriteria)
-                    .filter((e): e is [string, unknown[]] => isGateName(e[0]) && Array.isArray(e[1]))
-                    .map(([k, v]): [string, string[]] => [k, v.filter((x): x is string => typeof x === "string")])
-                    .filter(([, v]) => v.length > 0)
-                );
-                return Object.keys(gc).length ? { gateCriteria: gc } : {};
-              })()
-            : {}),
-          ...(asString(u.protocolReason) ? { protocolReason: asString(u.protocolReason)! } : {}),
-          ...(asString(u.handoffFile) ? { handoffFile: asString(u.handoffFile)! } : {}),
-        }))
+        .map(function mapHandoffUnit(u) {
+          return {
+            id: u.id as string,
+            ...(asString(u.slug) ? { slug: asString(u.slug)! } : {}),
+            ...(typeof u.waveGroup === "number" ? { waveGroup: u.waveGroup } : {}),
+            dependsOn: Array.isArray(u.dependsOn) ? u.dependsOn.filter((d): d is string => typeof d === "string") : [],
+            requiredGates: parseGates(u.requiredGates),
+            writePaths: Array.isArray(u.writePaths)
+              ? u.writePaths.filter((p): p is string => typeof p === "string")
+              : [],
+            ...(Array.isArray(u.frIds) && u.frIds.length
+              ? { frIds: u.frIds.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.invariantSlugs) && u.invariantSlugs.length
+              ? { invariantSlugs: u.invariantSlugs.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.domainShapes) && u.domainShapes.length
+              ? { domainShapes: u.domainShapes.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.errorTypes) && u.errorTypes.length
+              ? { errorTypes: u.errorTypes.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.portDeps) && u.portDeps.length
+              ? { portDeps: u.portDeps.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.codePaths) && u.codePaths.length
+              ? { codePaths: u.codePaths.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.testPaths) && u.testPaths.length
+              ? { testPaths: u.testPaths.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.requirements) && u.requirements.length
+              ? { requirements: u.requirements.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.testCases) && u.testCases.length
+              ? { testCases: u.testCases.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(isRecord(u.gateCriteria)
+              ? (function extractGateCriteria() {
+                  const gc = Object.fromEntries(
+                    Object.entries(u.gateCriteria)
+                      .filter((e): e is [string, unknown[]] => isGateName(e[0]) && Array.isArray(e[1]))
+                      .map(([k, v]): [string, string[]] => [k, v.filter((x): x is string => typeof x === "string")])
+                      .filter(([, v]) => v.length > 0)
+                  );
+                  return Object.keys(gc).length ? { gateCriteria: gc } : {};
+                })()
+              : {}),
+            ...(asString(u.protocolReason) ? { protocolReason: asString(u.protocolReason)! } : {}),
+            ...(asString(u.handoffFile) ? { handoffFile: asString(u.handoffFile)! } : {}),
+          };
+        })
     : [];
   const artifacts: UiArtifactLink[] = Array.isArray(raw.artifacts)
     ? raw.artifacts
@@ -212,17 +216,17 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
             : {}),
         }))
     : [];
-  const parseProtocols = (input: unknown): UiProtocolBlock[] | undefined =>
-    Array.isArray(input)
-      ? input
-          .filter(isRecord)
-          .filter((p) => asString(p.sourcePath) && asString(p.label) && asString(p.text))
-          .map((p) => ({
-            sourcePath: asString(p.sourcePath)!,
-            label: asString(p.label)!,
-            text: asString(p.text)!,
-          }))
-      : undefined;
+  function parseProtocols(input: unknown): UiProtocolBlock[] | undefined {
+    if (!Array.isArray(input)) return undefined;
+    return input
+      .filter(isRecord)
+      .filter((p) => asString(p.sourcePath) && asString(p.label) && asString(p.text))
+      .map((p) => ({
+        sourcePath: asString(p.sourcePath)!,
+        label: asString(p.label)!,
+        text: asString(p.text)!,
+      }));
+  }
   const tasks: UiWaveTask[] | undefined = Array.isArray(raw.tasks)
     ? raw.tasks
         .filter(isRecord)

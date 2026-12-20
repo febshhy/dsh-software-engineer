@@ -521,11 +521,26 @@ for (const file of allFiles) {
         }
       }
       // Language-agnostic readability rules (readable IIFEs, functions, callbacks, and expressions)
-      const nodeLineSpan = (n: ts.Node): number =>
-        sf.getLineAndCharacterOfPosition(n.getEnd()).line - sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+      function nodeLineSpan(n: ts.Node): number {
+        return (
+          sf.getLineAndCharacterOfPosition(n.getEnd()).line - sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+        );
+      }
+      function unwrapParens(expr: ts.Expression): ts.Expression {
+        let cur = expr;
+        while (ts.isParenthesizedExpression(cur)) cur = cur.expression;
+        return cur;
+      }
+      function ternaryDepth(expr: ts.Expression): number {
+        const inner = unwrapParens(expr);
+        if (!ts.isConditionalExpression(inner)) return 0;
+        return 1 + Math.max(ternaryDepth(inner.whenTrue), ternaryDepth(inner.whenFalse));
+      }
       if (ts.isCallExpression(node)) {
-        let callee: ts.Expression = node.expression;
-        while (ts.isParenthesizedExpression(callee)) callee = callee.expression;
+        let callee = unwrapParens(node.expression);
+        if (ts.isPropertyAccessExpression(callee) && (callee.name.text === "call" || callee.name.text === "apply")) {
+          callee = unwrapParens(callee.expression);
+        }
         if (
           (ts.isArrowFunction(callee) && ts.isBlock(callee.body)) ||
           (ts.isFunctionExpression(callee) && !callee.name)
@@ -539,35 +554,34 @@ for (const file of allFiles) {
           );
         }
       }
-      if (
-        ts.isVariableDeclaration(node) &&
-        ts.isIdentifier(node.name) &&
-        node.initializer &&
-        ts.isArrowFunction(node.initializer) &&
-        ts.isBlock(node.initializer.body) &&
-        nodeLineSpan(node.initializer) > 5
-      ) {
-        reportNode(
-          rel,
-          sf,
-          node.getStart(sf),
-          "prefer-named-function-for-blocks",
-          `Use a \`function ${node.name.text}(...)\` declaration instead of \`const ${node.name.text} = (...) => { ... }\` for multi-line block functions.`
-        );
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+        const init = unwrapParens(node.initializer);
+        const isLongArrow = ts.isArrowFunction(init) && nodeLineSpan(init) > 5;
+        const isAnonFnExpr = ts.isFunctionExpression(init) && !init.name;
+        if (isLongArrow || isAnonFnExpr) {
+          reportNode(
+            rel,
+            sf,
+            node.getStart(sf),
+            "prefer-named-function-for-blocks",
+            `Use a \`function ${node.name.text}(...)\` declaration instead of assigning an anonymous function to \`${node.name.text}\`.`
+          );
+        }
       }
-      if (
-        ((ts.isArrowFunction(node) && ts.isBlock(node.body)) || (ts.isFunctionExpression(node) && !node.name)) &&
-        ts.isCallExpression(node.parent) &&
-        node.parent.arguments.includes(node) &&
-        nodeLineSpan(node) > 35
-      ) {
-        reportNode(
-          rel,
-          sf,
-          node.getStart(sf),
-          "readable-anonymous-callback",
-          `Long anonymous callback (${nodeLineSpan(node)} lines); give it a descriptive \`function name(...)\` or extract a named helper function.`
-        );
+      if ((ts.isArrowFunction(node) || (ts.isFunctionExpression(node) && !node.name)) && nodeLineSpan(node) > 35) {
+        let parent: ts.Node = node.parent;
+        while (ts.isParenthesizedExpression(parent)) parent = parent.parent;
+        const isCallbackArg = ts.isCallExpression(parent) && parent.arguments.some((a) => unwrapParens(a) === node);
+        const isPropHandler = ts.isPropertyAssignment(parent) && unwrapParens(parent.initializer) === node;
+        if (isCallbackArg || isPropHandler) {
+          reportNode(
+            rel,
+            sf,
+            node.getStart(sf),
+            "readable-anonymous-callback",
+            `Long anonymous callback (${nodeLineSpan(node)} lines); give it a descriptive \`function name(...)\` or extract a named helper function.`
+          );
+        }
       }
       if (ts.isVariableDeclarationList(node) && node.declarations.length > 1 && !ts.isForStatement(node.parent)) {
         reportNode(
@@ -591,21 +605,20 @@ for (const file of allFiles) {
           "Avoid the JS comma operator; use separate statements."
         );
       }
-      if (ts.isConditionalExpression(node) && !ts.isConditionalExpression(node.parent)) {
-        let depth = 0;
-        let cur: ts.Expression = node;
-        while (ts.isConditionalExpression(cur)) {
-          depth += 1;
-          cur = cur.whenFalse;
-        }
-        if (depth >= 4) {
-          reportNode(
-            rel,
-            sf,
-            node.getStart(sf),
-            "no-deep-ternary-chain",
-            `Chained ${depth}-level ternary is hard to scan; use a lookup map, switch, or named function.`
-          );
+      if (ts.isConditionalExpression(node)) {
+        let parent: ts.Node = node.parent;
+        while (ts.isParenthesizedExpression(parent)) parent = parent.parent;
+        if (!ts.isConditionalExpression(parent)) {
+          const depth = ternaryDepth(node);
+          if (depth >= 4) {
+            reportNode(
+              rel,
+              sf,
+              node.getStart(sf),
+              "no-deep-ternary-chain",
+              `Chained ${depth}-level ternary is hard to scan; use a lookup map, switch, or named function.`
+            );
+          }
         }
       }
     }

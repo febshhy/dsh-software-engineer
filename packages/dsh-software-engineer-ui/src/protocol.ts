@@ -258,8 +258,8 @@ function renderDirectedGraphSvg(
   let viewMaxX = Math.ceil(maxX - minX + padX * 2);
   let viewMaxY = Math.ceil(maxY - minY + padY * 2);
 
-  const translatePath = (d: string): string =>
-    d.replace(
+  function translatePath(d: string): string {
+    return d.replace(
       /([MLCQ])\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)(?:(?:\s*,\s*|\s+)(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)(?:(?:\s*,\s*|\s+)(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?))?)?/g,
       (_, cmd: string, a: string, b: string, c?: string, e?: string, f?: string, g?: string) => {
         const p1 = `${round1(Number(a) + shiftX)} ${round1(Number(b) + shiftY)}`;
@@ -272,15 +272,17 @@ function renderDirectedGraphSvg(
         return `${cmd} ${p1}`;
       }
     );
+  }
 
-  const translatePoints = (pts: string): string =>
-    pts
+  function translatePoints(pts: string): string {
+    return pts
       .split(" ")
       .map((pair) => {
         const [px, py] = pair.split(",");
         return `${round1(Number(px) + shiftX)},${round1(Number(py) + shiftY)}`;
       })
       .join(" ");
+  }
 
   const nodeBoxes: RectBox[] = nodes.map((nd) => ({
     x: nd.x + shiftX - nd.w / 2,
@@ -350,17 +352,16 @@ function renderDirectedGraphSvg(
   const initMarkers: string[] = [];
   const startSet = new Set<number>();
   if (mode === "state") {
-    const explicit = initialState ? nodes.find((nd) => nd.label === initialState) : undefined;
-    const roots = nodes.filter((nd) => inDegree[nd.index] === 0);
-    const chosen = explicit
-      ? [explicit]
-      : edges.length > 0
-        ? roots.length === 1
-          ? roots
-          : roots.length === 0 && nodes[0]
-            ? [nodes[0]]
-            : []
-        : [];
+    function selectInitialNodes(): typeof nodes {
+      const explicit = initialState ? nodes.find((nd) => nd.label === initialState) : undefined;
+      if (explicit) return [explicit];
+      if (edges.length === 0) return [];
+      const roots = nodes.filter((nd) => inDegree[nd.index] === 0);
+      if (roots.length === 1) return roots;
+      if (roots.length === 0 && nodes[0]) return [nodes[0]];
+      return [];
+    }
+    const chosen = selectInitialNodes();
     for (const st of chosen) {
       startSet.add(st.index);
       const dotX = round1(st.x + shiftX - st.w / 2 - 22);

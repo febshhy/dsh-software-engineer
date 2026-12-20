@@ -125,13 +125,16 @@ function renderStageCoordinator({ preamble, sections }: PromptSections, stage: "
     const kept = sections.filter(({ heading }) => !drop(heading)).map((s) => s.body);
     return `${[preamble, banner, ...kept].filter(Boolean).join("\n\n")}\n`;
   }
-  const drop = (heading: string): boolean =>
-    heading === "Host-Configured Pipeline Bands" ||
-    heading.startsWith("W0 ") ||
-    heading.startsWith("W1 ") ||
-    heading.startsWith("W2 ") ||
-    heading.startsWith("W3 ") ||
-    heading.startsWith("W4 ");
+  function drop(heading: string): boolean {
+    return (
+      heading === "Host-Configured Pipeline Bands" ||
+      heading.startsWith("W0 ") ||
+      heading.startsWith("W1 ") ||
+      heading.startsWith("W2 ") ||
+      heading.startsWith("W3 ") ||
+      heading.startsWith("W4 ")
+    );
+  }
   const banner = [
     "## Active Worktree Stage: `impl`",
     "",

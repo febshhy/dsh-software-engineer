@@ -95,14 +95,15 @@ export function apply(ctx: HostCordisContext): void {
     return `${workspace}\0${slotDir ?? ""}\0${hash.digest("hex")}`;
   }
 
-  const hasLayoutWork = (input: SnapshotLayoutInput): boolean =>
-    Boolean(
+  function hasLayoutWork(input: SnapshotLayoutInput): boolean {
+    return Boolean(
       input.protocols?.length ||
         input.contextExamples?.length ||
         input.contextDomainObjects?.length ||
         input.handoffUnits?.length ||
         input.tasks?.some((t) => t.protocols?.length || t.examples?.length || t.domainObjects?.length)
     );
+  }
 
   function startElkLayouts(
     cacheKey: string,

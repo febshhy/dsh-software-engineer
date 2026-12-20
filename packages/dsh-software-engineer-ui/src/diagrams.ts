@@ -492,13 +492,13 @@ export function renderWaveInsightsSection(
         c.requirements.length
     );
     if (hasDetails) {
-      const list = (title: string, items: readonly string[], tone = "") =>
-        items.length
-          ? `<div class="insightBlock"><strong class="insightSubTitle ${tone}">${escapeHtml(title)} (${items.length})</strong><ul class="contextTraces">${items
-              .slice(0, 8)
-              .map((i) => `<li>${escapeHtml(i)}</li>`)
-              .join("")}</ul></div>`
-          : "";
+      function list(title: string, items: readonly string[], tone = ""): string {
+        if (!items.length) return "";
+        return `<div class="insightBlock"><strong class="insightSubTitle ${tone}">${escapeHtml(title)} (${items.length})</strong><ul class="contextTraces">${items
+          .slice(0, 8)
+          .map((i) => `<li>${escapeHtml(i)}</li>`)
+          .join("")}</ul></div>`;
+      }
       const reqList = c.requirements.length
         ? `<div class="insightBlock"><strong class="insightSubTitle">Requirements (${c.requirements.length})</strong><ul class="contextTraces">${c.requirements
             .slice(0, 12)
