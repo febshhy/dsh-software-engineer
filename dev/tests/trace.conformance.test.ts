@@ -23,6 +23,8 @@ import {
   verifyObservedTraces,
 } from "../../packages/dsh-software-engineer/src/host.trace.js";
 import { parseHandoffBytes } from "../../packages/dsh-software-engineer/src/store.handoff.js";
+import { validateContextTemplate } from "../../packages/dsh-software-engineer/src/guards.routes.js";
+import { validateRoleArtifact } from "../../packages/dsh-software-engineer/src/core.pipeline.js";
 import { makeHandoffBytes } from "./workflow.fixtures.js";
 
 const CHECKOUT_TESTS = `[Web.Checkout] In: Click(Submit)
@@ -80,10 +82,15 @@ test("Conformance TRACE-2: render is canonical and round-trips", () => {
   }
 });
 
-test("Conformance TRACE-3: inline chain equals the indented form", () => {
+test("Conformance TRACE-3: inline chain and tab indentation equal the space-indented form", () => {
   const inline = parsed("[Inventory.Stock] In: Reserve -> Available -> Reserved");
   const indented = parsed("[Inventory.Stock] In: Reserve\n  → Available -> Reserved");
+  const tabbed = parsed("[Inventory.Stock] In: Reserve\n\t→ Available -> Reserved");
   assert.ok(diffTrace(inline, indented).ok);
+  assert.ok(diffTrace(indented, tabbed).ok);
+
+  const checkoutTabbed = CHECKOUT_TESTS.replace(/^( +)/gm, (m) => "\t".repeat(m.length / 2));
+  assert.ok(diffTrace(parsed(CHECKOUT_TESTS, "tests"), parsed(checkoutTabbed, "tests")).ok);
 });
 
 test("Conformance TRACE-4: diff reports the first divergent step with its path", () => {
@@ -116,7 +123,9 @@ test("Conformance TRACE-6: malformed traces are rejected with a line number", ()
     ["", 0],
     ["→ Ready -> Done", 1],
     ["[A.B] In: X\nReady -> Done", 2],
-    ["[A.B] In: X\n\t→ Ready -> Done", 2],
+    ["[A.B] In: X\n \t→ Ready -> Done", 2],
+    ["[A.B] In: X\n\t→ Ready -> Pending\n  → Fx: Send", 3],
+    ["[A.B] State: Ready\n  → In: X\n    → Ready -> Done\n   → Fx: Misaligned", 4],
     ["Ready -> Done", 1],
     ["[A.B] View: Foreground", 1],
     ["[A.B] In: X\n  → [C.D] View: x", 2],
@@ -387,4 +396,124 @@ test("Conformance TRACE-12: shared protocol lexer, quote-aware line parser, and 
   assert.equal(root.children[0]?.children[0]?.body, "Paid");
   assert.equal(root.children[1]?.kind, "Fx");
   assert.equal(root.children[1]?.key, "charge");
+
+  // Indentation-sensitive offside-rule checks work in both strict and preview AST modes
+  const strictAst = parseProtocolAst(
+    "[Web.Checkout] State: Ready\n  → In: Click(Submit)\n    → Ready -> Submitting\n    → Fx(charge): ChargeCard",
+    "strict"
+  );
+  assert.equal(strictAst.diagnostics, undefined);
+  assert.equal(strictAst.roots.length, 1);
+  assert.equal(strictAst.roots[0]?.children[0]?.kind, "In");
+  assert.equal(strictAst.roots[0]?.children[0]?.children.length, 2);
+
+  const tabAst = parseProtocolAst("[Orders.Order] In: Submit\n\t→ Draft -> Paid\n\t→ Fx: Notify", "strict");
+  assert.equal(tabAst.diagnostics, undefined);
+  assert.equal(tabAst.roots[0]?.children.length, 2);
+
+  const mixedIndentAst = parseProtocolAst("[Orders.Order] In: Submit\n\t→ Draft -> Paid\n  → Fx: Notify", "preview");
+  assert.ok(mixedIndentAst.diagnostics?.some((d) => d.reason.includes("do not mix tabs and spaces")));
+
+  const badDedentAst = parseProtocolAst(
+    "[Web.Checkout] State: Ready\n  → In: Submit\n    → Ready -> Submitting\n   → Fx: Misaligned",
+    "preview"
+  );
+  assert.ok(badDedentAst.diagnostics?.some((d) => d.reason.includes("inconsistent indentation level")));
+
+  const missingArrowAst = parseProtocolAst("[Orders.Order] In: Submit\n  Draft -> Paid", "preview");
+  assert.ok(missingArrowAst.diagnostics?.some((d) => d.reason.includes("→ ")));
+  assert.equal(missingArrowAst.roots[0]?.children.length, 0);
+
+  const rootArrowAst = parseProtocolAst("→ [Orders.Order] In: Submit -> Draft -> Paid", "preview");
+  assert.ok(rootArrowAst.diagnostics?.some((d) => d.reason.includes("indented under a parent")));
+  assert.equal(rootArrowAst.roots.length, 0);
+
+  const orphanIndentAst = parseProtocolAst("  → Draft -> Paid", "preview");
+  assert.ok(orphanIndentAst.diagnostics?.some((d) => d.reason.includes("no parent")));
+  assert.equal(orphanIndentAst.roots.length, 0);
+});
+
+test("Conformance TRACE-13: host mechanically enforces message-protocol on .context and .md design deliverables", () => {
+  const baseContext = (reqs: unknown[], domainObjects?: unknown[]) =>
+    [
+      "CURRENT_NAME: checkout",
+      "PROJECT_REPO: demo",
+      "PROJECT_TYPE: existing",
+      "GUI_PRESENT: true",
+      "TOOLCHAIN: npm",
+      "VERIFICATION_TIER: pbt_fuzz",
+      "PROBLEM: Checkout flow",
+      "IN_SCOPE: []",
+      "OUT_OF_SCOPE: []",
+      "CONSTRAINTS: []",
+      "FACTS: []",
+      "ASSUMPTIONS: []",
+      "OPEN_QUESTIONS: []",
+      `REQUIREMENTS: ${JSON.stringify(reqs)}`,
+      ...(domainObjects ? [`DOMAIN_OBJECTS: ${JSON.stringify(domainObjects)}`] : []),
+    ].join("\n");
+
+  const validTabTrace = "[Orders.Order] State: Draft\n\t→ In: Submit\n\t\t→ Draft -> Paid";
+  assert.equal(
+    validateContextTemplate(
+      baseContext([
+        {
+          id: "FR-001",
+          domain: "Orders",
+          object: "Order",
+          statement: "Submit",
+          source: "user",
+          acceptance: [validTabTrace],
+        },
+      ])
+    ),
+    null
+  );
+
+  const badMixedContext = validateContextTemplate(
+    baseContext([
+      {
+        id: "FR-001",
+        domain: "Orders",
+        object: "Order",
+        statement: "Submit",
+        source: "user",
+        acceptance: ["[Orders.Order] In: Submit\n\t→ Draft -> Paid\n  → Fx: Mixed"],
+      },
+    ])
+  );
+  assert.match(badMixedContext ?? "", /REQUIREMENTS\[FR-001\]\.acceptance.*do not mix tabs and spaces/);
+
+  const badDomainObj = validateContextTemplate(
+    baseContext(
+      [],
+      [
+        {
+          domain: "Orders",
+          object: "Order",
+          states: ["Draft", "Paid"],
+          behaviour: ["[Orders.Order] In: Submit\n  Draft -> Paid"],
+          sideEffects: [],
+        },
+      ]
+    )
+  );
+  assert.match(badDomainObj ?? "", /DOMAIN_OBJECTS\[Orders\.Order\]\.behaviour.*indented lines must start with '→ '/);
+
+  // .md design artifacts: valid spaces and tabs pass; bad indentation and mermaid fail
+  const validDesign = `# Overview\n## Invariants\n- inv1\n\`\`\`text\n${CHECKOUT_PRODUCTION}\n\`\`\`\n`;
+  assert.equal(validateRoleArtifact("W1.DESIGN_CORE", validDesign).ok, true);
+
+  const validTabDesign = `# App\n\`\`\`text\n${CHECKOUT_TESTS.replace(/^( +)/gm, (m) => "\t".repeat(m.length / 2))}\n\`\`\`\n`;
+  assert.equal(validateRoleArtifact("W2.APP_DESIGN", validTabDesign).ok, true);
+
+  const badIndentDesign = `# App\n\`\`\`text\n[Orders.Order] State: Draft\n  → In: Submit\n    → Draft -> Paid\n   → Fx: Misaligned\n\`\`\`\n`;
+  const badIndentRes = validateRoleArtifact("W2.APP_DESIGN", badIndentDesign);
+  assert.equal(badIndentRes.ok, false);
+  if (!badIndentRes.ok) assert.match(badIndentRes.error, /line 6: inconsistent indentation level/);
+
+  const mermaidDesign = "# Surface\n```mermaid\ngraph TD\n  A --> B\n```\n";
+  const mermaidRes = validateRoleArtifact("W2.Si", mermaidDesign);
+  assert.equal(mermaidRes.ok, false);
+  if (!mermaidRes.ok) assert.match(mermaidRes.error, /forbidden 'mermaid' fence/);
 });

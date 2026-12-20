@@ -17,6 +17,7 @@ import {
   indexWorkspaceTasksReadOnly,
 } from "../src/index.js";
 import type { WorkflowUiObserverService } from "../src/index.js";
+import { normalizeDomainBehaviourTrace, normalizeDomainSideEffectTrace } from "../src/context.js";
 import { renderContextMachines } from "../src/context.render.js";
 import {
   computeProtocolCoverage,
@@ -27,7 +28,7 @@ import {
 } from "../src/protocol.js";
 import { parseProtocolLine } from "../src/protocol.syntax.js";
 import { parseGateObserveMetrics } from "../src/extract.js";
-import { lexMarkedSections } from "../src/indexer.markdown.js";
+import { extractProtocolBlocksFromMarkdown, lexMarkedSections } from "../src/indexer.markdown.js";
 import { computeElkGraphLayout, precomputeSnapshotLayouts } from "../src/indexer.elk.js";
 import { machineLayoutKey, protocolBlockKey } from "../src/layout.js";
 import { apply as applyUiPlugin } from "../src/index.js";
@@ -2846,4 +2847,100 @@ test("ELK-only renderer outputs full UML statechart compartments, edge semantics
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });
   }
+});
+
+test("indentation-sensitive protocol readers and formal EFSM/CFSM lint checks (reachability, determinism, unspecified reception)", () => {
+  // 1. Readers & normalizers preserve indentation and emit valid '→ ' children
+  const md = [
+    "### Checkout",
+    "Production:",
+    "```text",
+    "",
+    "  → [Orders.Order] In: Submit -> Draft -> Paid",
+    "```",
+    "```text",
+    "[Web.Checkout] State: Ready(tab = Payment)",
+    "  → In: Click(Submit)",
+    "    → Ready -> Submitting",
+    "```",
+  ].join("\n");
+  const blocks = extractProtocolBlocksFromMarkdown("designs/01.md", "01", md);
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[0]!.text, "  → [Orders.Order] In: Submit -> Draft -> Paid");
+  assert.ok(lintParsedProtocol(parseMessageProtocol(blocks[0]!.text)).some((d) => d.code === "indentation-error"));
+  assert.equal(lintParsedProtocol(parseMessageProtocol(blocks[1]!.text)).length, 0);
+
+  const fxNormalized = normalizeDomainSideEffectTrace("Orders.Order", "SendReceipt -> emailPort.live");
+  assert.equal(fxNormalized, "[Orders.Order]\n  → Fx: SendReceipt -> emailPort.live");
+  assert.equal(lintParsedProtocol(parseMessageProtocol(fxNormalized!)).length, 0);
+
+  const multiLineBeh = "[Orders.Order] State: Draft\n  → In: Submit\n    → Draft -> Paid";
+  assert.equal(normalizeDomainBehaviourTrace("Orders.Order", `\n${multiLineBeh}\n`), multiLineBeh);
+
+  // 2. Canonical Production & Tests blocks pass with zero false-positive diagnostics
+  const canonicalProd = [
+    "[Web.Checkout] State: Ready(tab = Payment)",
+    "  → View: Foreground(PaymentForm: enabled) | Hidden(ShippingForm)",
+    "  → Sub: BeforeUnload (while dirty)",
+    "  → In: Click(Submit)",
+    "    → Ready -> Submitting",
+    "    → View: Foreground(PaymentForm: disabled)",
+    "    → Fx(charge): POST /orders/:id/submit",
+    "      → [Orders.Order] In: Submit",
+    "        → Draft -> AwaitingPayment",
+    "        → Fx: ChargeCard",
+    "          → paymentPort.live (retry, timeout)",
+    "            → [Orders.Order] In: PaymentSucceeded (Fact)",
+    "              → AwaitingPayment -> Paid",
+    "              → Fx: SendReceipt -> emailPort.live",
+    "              → Fx: ReserveStock -> [Inventory.Stock] In: Reserve -> Available -> Reserved",
+    "              → Fx: NotifyPaid -> [Web.Checkout] In: ChargeOk(id)",
+    "                → Submitting -> Done",
+    "                → Fx: Navigate(/receipt/:id) -> routerPort.live",
+  ].join("\n");
+  assert.deepEqual(lintParsedProtocol(parseMessageProtocol(canonicalProd)), []);
+  const canonicalTabbed = canonicalProd.replace(/^( +)/gm, (m) => "\t".repeat(m.length / 2));
+  assert.deepEqual(lintParsedProtocol(parseMessageProtocol(canonicalTabbed)), []);
+  assert.deepEqual(
+    parseMessageProtocol(canonicalTabbed).machines.map((m) => m.name),
+    parseMessageProtocol(canonicalProd).machines.map((m) => m.name)
+  );
+
+  // .context deliverables enforce the same strict indentation hierarchy and surface diagnostics
+  const badContextHtml = renderContextMachines(
+    [{ id: "FR-BAD", acceptance: ["[Orders.Order] In: Submit\n\t→ Draft -> Paid\n  → Fx: Mixed"] }],
+    (k) => k
+  );
+  assert.match(badContextHtml, /indentation-error/);
+  assert.match(badContextHtml, /do not mix tabs and spaces/);
+
+  // 3. Formal BFS reachability detects disconnected cycles (X -> Y -> X unreachable from s0)
+  const disconnectedCycle = [
+    "[Orders.Order] State: Draft",
+    "  → In: Submit -> Draft -> Paid",
+    "[Orders.Order] In: LoopA -> GhostA -> GhostB",
+    "[Orders.Order] In: LoopB -> GhostB -> GhostA",
+  ].join("\n");
+  const cycleDiags = lintParsedProtocol(parseMessageProtocol(disconnectedCycle));
+  assert.ok(cycleDiags.some((d) => d.code === "unreachable-state" && d.message.includes("GhostA")));
+  assert.ok(cycleDiags.some((d) => d.code === "unreachable-state" && d.message.includes("GhostB")));
+
+  // 4. EFSM determinism detects δ(s, i) branching to distinct target states
+  const nonDet = [
+    "[Orders.Order] In: Submit -> Draft -> Pending",
+    "[Orders.Order] In: Submit -> Draft -> Cancelled",
+  ].join("\n");
+  assert.ok(lintParsedProtocol(parseMessageProtocol(nonDet)).some((d) => d.code === "non-deterministic-transition"));
+
+  // 5. Brand-Zafiropulo CFSM unspecified reception detects unhandled !M sent to modeled target
+  const unspecRec = [
+    "[Orders.Order] In: Submit -> Draft -> Paid",
+    "  → Fx: Ping -> [Billing.Ledger] In: UnknownEvent",
+    "[Billing.Ledger] In: Record -> Idle -> Recorded",
+  ].join("\n");
+  assert.ok(
+    lintParsedProtocol(parseMessageProtocol(unspecRec)).some(
+      (d) => d.code === "unspecified-reception" && d.node === "Billing.Ledger"
+    )
+  );
 });

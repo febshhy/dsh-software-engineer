@@ -1,4 +1,11 @@
-import { parseProtocolLine, type ProtocolFlag, type ProtocolSegment } from "./core.protocol.js";
+import {
+  measureProtocolIndent,
+  parseProtocolLine,
+  stripBlankEdgeLines,
+  type ProtocolFlag,
+  type ProtocolIndentStyle,
+  type ProtocolSegment,
+} from "./core.protocol.js";
 import { err, ok, type Result } from "./core.ids.js";
 
 // ── Message-Protocol Trace Core (pure, zero I/O) ────────────────────────────
@@ -101,22 +108,32 @@ export function parseTrace(source: string, mode: TraceMode = "any"): Result<Trac
   if (lines.length > MAX_TRACE_LINES) return failAt(0, `trace exceeds ${MAX_TRACE_LINES} lines`);
   const roots: MutableNode[] = [];
   const stack: { indent: number; depth: number; node: MutableNode }[] = [];
+  let indentStyle: ProtocolIndentStyle | null = null;
   for (let index = 0; index < lines.length; index++) {
     const raw = lines[index]!;
     const lineNo = index + 1;
     if (!raw.trim()) continue;
-    if (raw.includes("\t")) return failAt(lineNo, "tabs are not allowed; indent with spaces");
-    const indent = raw.length - raw.trimStart().length;
-    let content = raw.trim();
+    const measured = measureProtocolIndent(raw, indentStyle);
+    if (!measured.ok) return failAt(lineNo, measured.reason);
+    indentStyle = measured.style;
+    const indent = measured.indent;
+    let content = raw.slice(measured.rawLen).trimEnd();
+    const hasCausalArrow = content.startsWith("→");
     const isChild = content.startsWith(ARROW);
-    if (indent === 0 && isChild) return failAt(lineNo, "a '→' line must be indented under a parent");
+    if (indent === 0 && hasCausalArrow) return failAt(lineNo, "a '→' line must be indented under a parent");
     if (indent > 0 && !isChild) return failAt(lineNo, "indented lines must start with '→ '");
     if (isChild) content = content.slice(ARROW.length).trim();
     const chain = parseProtocolLine(content, "strict");
     if (!chain.ok) return failAt(lineNo, chain.reason);
     const { segments } = chain;
     if (!isChild && !segments[0]?.node) return failAt(lineNo, "a root line must start with a [Subsystem.Node] address");
-    while (stack.length && stack.at(-1)!.indent >= indent) stack.pop();
+    let lastPoppedIndent: number | undefined;
+    while (stack.length && stack.at(-1)!.indent >= indent) {
+      lastPoppedIndent = stack.pop()!.indent;
+    }
+    if (indent > 0 && lastPoppedIndent !== undefined && lastPoppedIndent !== indent) {
+      return failAt(lineNo, "inconsistent indentation level");
+    }
     const parent = stack.at(-1);
     if (isChild && !parent) return failAt(lineNo, "indented line has no parent");
     let depth = parent?.depth ?? 0;
@@ -221,4 +238,61 @@ export function diffTrace(expected: Trace, observed: Trace): Result<void, TraceM
   }
   const mismatch = compare(expected.roots, observed.roots, "");
   return mismatch ? err(mismatch) : ok(undefined);
+}
+
+const PROTOCOL_ADDRESS_RE = /\[[A-Z][A-Za-z0-9]*\.[A-Z][A-Za-z0-9]*\]/;
+
+/** Validate all fenced plain-text message-protocol blocks in a markdown design artifact (banning mermaid). */
+export function validateMarkdownProtocolBlocks(role: string, content: string): Result<void, string> {
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLen = 0;
+  let fenceLang = "";
+  let fenceOpenLine = 0;
+  let blockLines: string[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const lineNo = i + 1;
+    if (fenceChar === null) {
+      const open = /^\s*(`{3,}|~{3,})([^\s`~]*)\s*$/.exec(line);
+      if (!open) continue;
+      fenceChar = open[1]![0] as "`" | "~";
+      fenceLen = open[1]!.length;
+      fenceLang = (open[2] ?? "").toLowerCase();
+      fenceOpenLine = lineNo;
+      blockLines = [];
+      if (fenceLang === "mermaid") {
+        return err(
+          `Artifact for '${role}' uses forbidden 'mermaid' fence at line ${lineNo}; use plain-text message-protocol blocks instead.`
+        );
+      }
+      continue;
+    }
+    const close = /^\s*(`{3,}|~{3,})\s*$/.exec(line);
+    if (close && close[1]![0] === fenceChar && close[1]!.length >= fenceLen) {
+      if (fenceLang === "" || fenceLang === "text" || fenceLang === "txt" || fenceLang === "protocol") {
+        const firstNonBlankIdx = blockLines.findIndex((l) => l.trim().length > 0);
+        if (firstNonBlankIdx >= 0) {
+          const body = stripBlankEdgeLines(blockLines.join("\n"));
+          if (PROTOCOL_ADDRESS_RE.test(body) && /(?:->|→)/.test(body)) {
+            const parsed = parseTrace(body, "any");
+            if (!parsed.ok) {
+              const absLine = fenceOpenLine + 1 + firstNonBlankIdx + Math.max(0, parsed.error.line - 1);
+              return err(
+                `Artifact for '${role}' has invalid message-protocol at line ${absLine}: ${parsed.error.reason}`
+              );
+            }
+          }
+        }
+      }
+      fenceChar = null;
+      fenceLen = 0;
+      fenceLang = "";
+      blockLines = [];
+      continue;
+    }
+    blockLines.push(line);
+  }
+  return ok(undefined);
 }

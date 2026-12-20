@@ -237,6 +237,10 @@ export function evaluatePreToolPure(
     call.operation === "write" &&
     target === `${canonicalizeWorkspacePath(state.slotDir) ?? ""}/.context`
   ) {
+    if (call.content !== undefined && (!call.isPartialEdit || /^#{1,6}\s+/m.test(call.content))) {
+      const invalid = validateContextTemplate(call.content);
+      if (invalid) return { kind: "deny", reason: invalid };
+    }
     return { kind: "allow" };
   }
 

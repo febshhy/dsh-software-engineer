@@ -1,4 +1,10 @@
-import { parseProtocolAst, type ProtocolAst, type ProtocolAstNode, type ProtocolFlag } from "./protocol.syntax.js";
+import {
+  parseProtocolAst,
+  type ProtocolAst,
+  type ProtocolAstNode,
+  type ProtocolFlag,
+  type ProtocolSyntaxDiagnostic,
+} from "./protocol.syntax.js";
 
 // Pure 2-layer Message Protocol extractor: Per-Node Extended FSM + Inter-Node Causal Effect Graph (Zero DOM, Zero I/O).
 
@@ -458,7 +464,13 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
 }
 
 export type ProtocolDiagnosticCode =
-  "unreachable-state" | "dangling-effect" | "idempotency-violation" | "live-port-in-test";
+  | "indentation-error"
+  | "unreachable-state"
+  | "non-deterministic-transition"
+  | "unspecified-reception"
+  | "dangling-effect"
+  | "idempotency-violation"
+  | "live-port-in-test";
 
 export interface ProtocolDiagnostic {
   readonly code: ProtocolDiagnosticCode;
@@ -483,11 +495,13 @@ export function mergeParsedProtocols(protocols: readonly ParsedProtocol[]): Pars
   const effectKeys = new Set<string>();
   const steps: ProtocolStep[] = [];
   const roots: ProtocolAstNode[] = [];
+  const diagnostics: ProtocolSyntaxDiagnostic[] = [];
   let nextTxId = 1;
   let nextFxId = 1;
 
   for (const parsed of protocols) {
     roots.push(...parsed.ast.roots);
+    if (parsed.ast.diagnostics?.length) diagnostics.push(...parsed.ast.diagnostics);
     steps.push(...parsed.steps);
     for (const m of parsed.machines) {
       const target = getOrCreateMachine(machines, m.name);
@@ -555,34 +569,88 @@ export function mergeParsedProtocols(protocols: readonly ParsedProtocol[]): Pars
     errors: m.errors,
   }));
 
-  return { machines: mergedMachines, effects, steps, ast: { roots } };
+  return {
+    machines: mergedMachines,
+    effects,
+    steps,
+    ast: diagnostics.length > 0 ? { roots, diagnostics } : { roots },
+  };
 }
 
-/** Static protocol linter: checks reachability, idempotency, dangling effects, and test port hygiene. */
+function normalizeInputLabel(label: string): string {
+  return label
+    .replace(
+      /\s+\((?:Fact|duplicate|S unchanged|Fx = \[\])(?:\s*,\s*(?:Fact|duplicate|S unchanged|Fx = \[\]))*\)\s*$/,
+      ""
+    )
+    .trim();
+}
+
+/**
+ * Static EFSM + CFSM protocol linter grounded in formal automata theory:
+ * - Offside-rule indentation/syntax errors (AST diagnostics)
+ * - Reachability via BFS from initial state s0 (detects unreachable states & disconnected cycles)
+ * - EFSM determinism: δ(s, i) must not branch to distinct target states for the same non-error input
+ * - Brand-Zafiropulo (1983) CFSM unspecified reception: every !M sent to a modeled target must be handled
+ * - Idempotency for duplicate facts, dangling sends, and test port hygiene
+ */
 export function lintParsedProtocol(
   parsed: ParsedProtocol,
   options?: { readonly isTestTrace?: boolean }
 ): readonly ProtocolDiagnostic[] {
   const diags: ProtocolDiagnostic[] = [];
+
+  for (const syntaxErr of parsed.ast.diagnostics ?? []) {
+    diags.push({
+      code: "indentation-error",
+      severity: "error",
+      node: `line ${syntaxErr.line}`,
+      message: syntaxErr.reason,
+    });
+  }
+
+  const machineByName = new Map<string, ProtocolMachine>();
+  for (const m of parsed.machines) machineByName.set(m.name, m);
+
   for (const m of parsed.machines) {
+    // 1. Formal reachability: BFS from initial state s0 over concrete transitions
     if (m.states.length > 1 && m.transitions.length > 0) {
-      const incoming = new Set<string>();
-      const start = m.initialState ?? m.states[0]!;
-      incoming.add(start);
+      const adj = new Map<string, string[]>();
       for (const tr of m.transitions) {
-        if (tr.from !== "*" && tr.to !== "*" && tr.from !== tr.to) incoming.add(tr.to);
+        if (tr.from === "*" || tr.to === "*") continue;
+        const nexts = adj.get(tr.from) ?? [];
+        nexts.push(tr.to);
+        adj.set(tr.from, nexts);
+      }
+      const start = m.initialState ?? m.states[0]!;
+      const reachable = new Set<string>([start]);
+      const queue: string[] = [start];
+      for (let head = 0; head < queue.length; head++) {
+        const cur = queue[head]!;
+        for (const nxt of adj.get(cur) ?? []) {
+          if (!reachable.has(nxt)) {
+            reachable.add(nxt);
+            queue.push(nxt);
+          }
+        }
       }
       for (const s of m.states) {
-        if (!incoming.has(s)) {
+        if (!reachable.has(s)) {
           diags.push({
             code: "unreachable-state",
             severity: "warn",
             node: m.name,
-            message: `State '${s}' has no incoming transition`,
+            message: `State '${s}' is unreachable from initial state '${start}'`,
           });
         }
       }
     }
+
+    // 2. EFSM determinism: check δ(from, trigger, triggerKind) -> unique target state for non-error transitions
+    const detTargets = new Map<
+      string,
+      { readonly from: string; readonly trigger: string; readonly targets: Set<string> }
+    >();
     for (const tr of m.transitions) {
       if (tr.triggerKind === "duplicate") {
         if (tr.from !== tr.to) {
@@ -602,8 +670,27 @@ export function lintParsedProtocol(
           });
         }
       }
+      if (!tr.error && tr.from !== "*" && tr.to !== "*" && tr.trigger) {
+        const normTrigger = normalizeInputLabel(tr.trigger);
+        const detKey = `${tr.from}\0${normTrigger}\0${tr.triggerKind ?? "request"}`;
+        const entry = detTargets.get(detKey) ?? { from: tr.from, trigger: normTrigger, targets: new Set<string>() };
+        entry.targets.add(tr.to);
+        detTargets.set(detKey, entry);
+      }
+    }
+    for (const entry of detTargets.values()) {
+      if (entry.targets.size > 1) {
+        diags.push({
+          code: "non-deterministic-transition",
+          severity: "warn",
+          node: m.name,
+          message: `Non-deterministic transition from '${entry.from}' on '${entry.trigger}' -> {${[...entry.targets].join(", ")}}`,
+        });
+      }
     }
   }
+
+  // 3. CFSM checks: dangling send, Brand-Zafiropulo unspecified reception, test port hygiene
   for (const fx of parsed.effects) {
     if (!fx.port && !fx.toNode) {
       diags.push({
@@ -612,6 +699,23 @@ export function lintParsedProtocol(
         node: fx.fromNode,
         message: `Effect '${fx.intent}' has no target port or node`,
       });
+    }
+    if (fx.toNode && fx.toInput) {
+      const target = machineByName.get(fx.toNode);
+      if (target && (target.transitions.length > 0 || target.queries.length > 0)) {
+        const want = normalizeInputLabel(fx.toInput);
+        const handled =
+          target.transitions.some((tr) => tr.trigger && normalizeInputLabel(tr.trigger) === want) ||
+          target.queries.some((q) => normalizeInputLabel(q.query) === want);
+        if (!handled) {
+          diags.push({
+            code: "unspecified-reception",
+            severity: "warn",
+            node: fx.toNode,
+            message: `Unspecified reception: '${fx.fromNode}' sends '${want}' but '${fx.toNode}' defines no handler`,
+          });
+        }
+      }
     }
     if (options?.isTestTrace && fx.portMode === "live") {
       diags.push({

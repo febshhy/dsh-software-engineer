@@ -1,4 +1,5 @@
 import { parseDocumentJson, parseResultBlock } from "./core.documents.js";
+import { validateMarkdownProtocolBlocks } from "./core.trace.js";
 import {
   bandContractError,
   err,
@@ -747,6 +748,8 @@ export const ROLE_ARTIFACT_MARKERS: Readonly<Partial<Record<WorkerRole, readonly
   "W3.REVIEW": ["## Verdict:"],
 };
 
+const PROTOCOL_DESIGN_ROLES: ReadonlySet<WorkerRole> = new Set(["W1.DESIGN_CORE", "W2.APP_DESIGN", "W2.Si"]);
+
 export function validateRoleArtifact(
   role: WorkerRole,
   content: string,
@@ -765,6 +768,10 @@ export function validateRoleArtifact(
         return err(`Artifact for '${role}' is missing required section heading '${marker}'.`);
       }
     }
+  }
+  if (PROTOCOL_DESIGN_ROLES.has(role)) {
+    const protocolCheck = validateMarkdownProtocolBlocks(role, content);
+    if (!protocolCheck.ok) return protocolCheck;
   }
   if (expectedVerdict) {
     const match = ARTIFACT_VERDICT_LINE.exec(content);

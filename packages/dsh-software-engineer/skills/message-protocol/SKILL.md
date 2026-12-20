@@ -70,7 +70,7 @@ DomainError, Idempotency & Read:
 ```
 
 - Plain text only, no rendered diagrams
-- Indented `→` arrows for causal flow; `->` for transitions (`S -> S'`) and returns
+- Indentation-sensitive hierarchy in EVERY deliverable (`.context`, `.md` designs, `.NN.impl`, `.dsh-traces/*.trace`): indent causal children with consistent spaces or `\t` (never mix tabs and spaces in the same block), prefix every indented child line with `→ `, and use `->` for inline transitions (`S -> S'`) and returns
 - `[Subsystem.Node]` marks subsystem and entity/screen boundaries; cores never call each other directly
 - Omit `View:` and `Sub:` when a node has no UI projection or active listeners
 - Use `Fx(key)` when async work is cancellable, superseded, or scoped per `EntityId`

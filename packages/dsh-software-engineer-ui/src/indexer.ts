@@ -14,6 +14,7 @@ import {
   type WaveTaskStage,
 } from "./core.js";
 import { parseContextDocument, type UiObservedTrace, type UiSurfaceDigest } from "./extract.js";
+import { stripBlankEdgeLines } from "./protocol.syntax.js";
 import {
   extractProtocolBlocksFromMarkdown,
   parseAdrMetadata,
@@ -227,8 +228,13 @@ function readObservedTracesReadOnly(rootReal: string): readonly UiObservedTrace[
   const out: UiObservedTrace[] = [];
   for (const file of files) {
     const text = readSafeText(rootReal, path.join(tracesDir, file), 16_384);
-    if (text && text.trim())
-      out.push({ flowId: file.replace(/\.trace$/, ""), trace: text.trim(), sourcePath: `.dsh-traces/${file}` });
+    if (text && text.trim()) {
+      out.push({
+        flowId: file.replace(/\.trace$/, ""),
+        trace: stripBlankEdgeLines(text),
+        sourcePath: `.dsh-traces/${file}`,
+      });
+    }
   }
   return out;
 }
