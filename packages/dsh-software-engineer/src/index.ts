@@ -10,12 +10,12 @@ import {
   VARIANT_REGISTRY,
   WorkflowDomainError,
   isExpectedWorkflowError,
+  toJsonValue,
   type CordisContext,
   type CordisGuardAttemptView,
   type CordisGuardSnapshot,
   type IdleTurnCommand,
   type JsonSchemaNode,
-  type JsonValue,
   type PluginState,
   type ToolDefinitionLike,
   type ToolExecutionLike,
@@ -575,7 +575,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
             summary: isActivation
               ? "Workflow activated. Continue immediately as the active Coordinator."
               : "Workflow action accepted.",
-            data: JSON.parse(JSON.stringify(data)) as JsonValue,
+            data: toJsonValue(data),
           };
         } catch (error) {
           if (isExpectedWorkflowError(error)) return { ok: false, summary: errorText(error) };

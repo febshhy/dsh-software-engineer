@@ -27,15 +27,12 @@ import {
   type WorkerRole,
   type WorkflowStrategy,
   type WorkflowVariant,
+  isRecord,
   type WriteScope,
 } from "./core.types.js";
 
 export { checkWorktreeStage, parseGuardConfig, parseWorktreeStage } from "./core.config.js";
 export { ALL_WORKER_ROLES, normalizeSlotDir };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 // ── Deterministic Plugin State Machine ──────────────────────────────────────
 

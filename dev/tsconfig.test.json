@@ -3,7 +3,8 @@
   "compilerOptions": {
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "outDir": "../dist-test",
-    "rootDir": ".."
+    "rootDir": "..",
+    "rewriteRelativeImportExtensions": true
   },
   "include": [
     "../packages/dsh-software-engineer/src/**/*.ts",

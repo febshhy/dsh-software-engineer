@@ -11,6 +11,7 @@ import { parseGateObserveMetrics, type PrecomputedGraphLayout } from "./extract.
 import { createElkLayoutCache, precomputeSnapshotLayouts, type SnapshotLayoutInput } from "./indexer.elk.js";
 import {
   hydrateSnapshotFromJournalReadOnly,
+  hydrateSnapshotFromJournalReadOnlyAsync,
   indexSlotArtifactsReadOnly,
   indexWorkspaceTasksReadOnly,
   type SlotIndexResult,
@@ -72,6 +73,7 @@ export function apply(ctx: HostCordisContext): void {
   const elkGraphCache = createElkLayoutCache();
   const elkCache = new Map<string, Readonly<Record<string, PrecomputedGraphLayout>>>();
   const elkPending = new Map<string, Promise<Readonly<Record<string, PrecomputedGraphLayout>>>>();
+  const hydrationPending = new Map<string, Promise<WorkflowUiSnapshot | null>>();
   const lastGoodHandoff = new Map<string, { units: readonly UiHandoffUnit[]; summary?: UiHandoffSummary }>();
 
   function elkKeyFor(workspace: string, slotDir: string | undefined, input: SnapshotLayoutInput): string {
@@ -81,6 +83,7 @@ export function apply(ctx: HostCordisContext): void {
         p: input.protocols ?? [],
         ce: input.contextExamples ?? [],
         cd: input.contextDomainObjects ?? [],
+        u: (input.handoffUnits ?? []).map((u) => [u.id, u.dependsOn]),
         t: (input.tasks ?? []).map((t) => ({
           slug: t.slug,
           protocols: t.protocols ?? [],
@@ -97,6 +100,7 @@ export function apply(ctx: HostCordisContext): void {
       input.protocols?.length ||
         input.contextExamples?.length ||
         input.contextDomainObjects?.length ||
+        input.handoffUnits?.length ||
         input.tasks?.some((t) => t.protocols?.length || t.examples?.length || t.domainObjects?.length)
     );
 
@@ -113,13 +117,6 @@ export function apply(ctx: HostCordisContext): void {
       .then((layouts) => {
         if (alive && Object.keys(layouts).length > 0) {
           setLru(elkCache, cacheKey, layouts, 64);
-          if (sessionId) {
-            const subs = listenersBySession.get(sessionId);
-            if (subs && subs.size > 0) {
-              const refreshed = service.getLatestSnapshot(sessionId, workspace);
-              if (refreshed) for (const fn of subs) fn(refreshed);
-            }
-          }
         }
         return layouts;
       })
@@ -255,10 +252,12 @@ export function apply(ctx: HostCordisContext): void {
     const mergedProtocols =
       withMetrics.protocols && withMetrics.protocols.length > 0 ? withMetrics.protocols : (indexed?.protocols ?? []);
     const mergedContext = withMetrics.contextSummary ?? indexed?.contextSummary;
+    const mergedUnits = withMetrics.handoffUnits.length > 0 ? withMetrics.handoffUnits : (indexed?.handoffUnits ?? []);
     const elkInput: SnapshotLayoutInput = {
       ...(mergedProtocols.length > 0 ? { protocols: mergedProtocols } : {}),
       ...(mergedContext?.examples.length ? { contextExamples: mergedContext.examples } : {}),
       ...(mergedContext?.domainObjects?.length ? { contextDomainObjects: mergedContext.domainObjects } : {}),
+      ...(mergedUnits.length > 0 ? { handoffUnits: mergedUnits } : {}),
       ...(tasks && tasks.length > 0 ? { tasks } : {}),
     };
     const elkKey = elkKeyFor(workspace, withMetrics.slotDir, elkInput);
@@ -320,6 +319,25 @@ export function apply(ctx: HostCordisContext): void {
       return buildSnapshot(sessionId, workspace).snapshot;
     },
     async getLatestSnapshotAsync(sessionId: string, workspace?: string): Promise<WorkflowUiSnapshot | null> {
+      if (workspace && !latestBySession.has(sessionId)) {
+        const hKey = `${workspace}\0${sessionId}`;
+        const cached = getLru(hydrationCache, hKey);
+        if (!cached || Date.now() - cached.at >= HYDRATION_CACHE_TTL_MS) {
+          let inflight = hydrationPending.get(hKey);
+          if (!inflight) {
+            inflight = hydrateSnapshotFromJournalReadOnlyAsync(workspace, sessionId)
+              .then((snapshot) => {
+                if (alive) setLru(hydrationCache, hKey, { at: Date.now(), snapshot });
+                return snapshot;
+              })
+              .finally(() => {
+                hydrationPending.delete(hKey);
+              });
+            hydrationPending.set(hKey, inflight);
+          }
+          await inflight;
+        }
+      }
       const built = buildSnapshot(sessionId, workspace);
       if (!built.snapshot || built.snapshot.precomputedLayouts || !built.elkKey || !built.elkInput) {
         return built.snapshot;
@@ -406,6 +424,7 @@ export function apply(ctx: HostCordisContext): void {
       workspaceTasksCache.clear();
       elkCache.clear();
       elkPending.clear();
+      hydrationPending.clear();
       lastGoodHandoff.clear();
       elkGraphCache.clear();
     };

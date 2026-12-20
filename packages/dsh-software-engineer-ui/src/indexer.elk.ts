@@ -4,7 +4,7 @@ import ELKImport, { type ELK as ElkInstance, type ElkExtendedEdge, type ElkNode,
 import type { ContextDomainObject, ContextExample } from "./context.js";
 import { extractContextDiagrams } from "./context.render.js";
 import type { PrecomputedEdgeRoute, PrecomputedGraphLayout } from "./extract.js";
-import type { UiProtocolBlock, UiWaveTask } from "./core.js";
+import type { UiHandoffUnit, UiProtocolBlock, UiWaveTask } from "./core.js";
 import {
   cfsmLayoutKey,
   computeStateNodeSpec,
@@ -334,6 +334,7 @@ export interface SnapshotLayoutInput {
   readonly protocols?: readonly UiProtocolBlock[];
   readonly contextExamples?: readonly ContextExample[];
   readonly contextDomainObjects?: readonly ContextDomainObject[];
+  readonly handoffUnits?: readonly UiHandoffUnit[];
   readonly tasks?: readonly UiWaveTask[];
 }
 
@@ -420,6 +421,25 @@ export async function precomputeSnapshotLayouts(
   if (input.protocols?.length) await addProtocols(input.protocols);
   if (input.contextExamples?.length || input.contextDomainObjects?.length) {
     await addContext(input.contextExamples ?? [], input.contextDomainObjects ?? []);
+  }
+  if (input.handoffUnits?.length && budget > 0) {
+    const unitIds = input.handoffUnits.map((u) => u.id);
+    const idIdx = new Map(unitIds.map((id, i) => [id, i]));
+    const unitEdges: ElkEdgeSpec[] = [];
+    for (const u of input.handoffUnits) {
+      const to = idIdx.get(u.id);
+      if (to === undefined) continue;
+      for (const dep of u.dependsOn) {
+        const from = idIdx.get(dep);
+        if (from !== undefined) unitEdges.push({ from, to });
+      }
+    }
+    const unitSizes = unitIds.map(() => ({ w: 112, h: 44 }));
+    const unitLayout = await computeElkGraphLayout(unitIds, unitEdges, "state", cache, unitSizes);
+    if (unitLayout) {
+      layouts["unit-dag"] = unitLayout;
+      budget -= 1;
+    }
   }
   for (const task of input.tasks ?? []) {
     if (budget <= 0) break;

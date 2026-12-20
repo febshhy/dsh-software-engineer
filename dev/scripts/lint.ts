@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
+import { runRepoHygieneChecks } from "./lint.hygiene.ts";
 
 const ROOT = process.cwd();
 const SCAN_DIRS = [
@@ -965,71 +965,7 @@ for (const [action, loc] of uiHandledActions) {
   }
 }
 
-// CSS compliance checks for packages/dsh-software-engineer-ui/src/view.module.css
-const cssRel = "packages/dsh-software-engineer-ui/src/view.module.css";
-const cssPath = path.join(ROOT, cssRel);
-if (fs.existsSync(cssPath)) {
-  const css = fs.readFileSync(cssPath, "utf8");
-  const lines = css.split("\n");
-  lines.forEach((line, idx) => {
-    const stripped = line.replace(/\/\*.*?\*\//g, "");
-    if (/#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|\bhsla?\s*\(|:\s*(?:white|black)\b/i.test(stripped)) {
-      report(cssRel, idx + 1, 1, "no-literal-colors", `Literal color forbidden in view.module.css: ${line.trim()}`);
-    }
-  });
-  for (const required of [
-    "@container",
-    "@media (pointer: coarse)",
-    "@media (prefers-reduced-motion: reduce)",
-    "@media (forced-colors: active)",
-  ]) {
-    if (!css.includes(required)) {
-      report(cssRel, 1, 1, "require-a11y-css-guards", `Missing required DSH/WCAG CSS guard: ${required}`);
-    }
-  }
-}
-
-// Ban .mjs/.cjs everywhere (including dist/) and ban .js outside build outputs (dist/, dist-test/)
-{
-  const stack = [ROOT];
-  while (stack.length > 0) {
-    const dir = stack.pop();
-    if (!dir || !fs.existsSync(dir)) continue;
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === "node_modules" || entry.name === ".git") continue;
-      const full = path.join(dir, entry.name);
-      const rel = path.relative(ROOT, full).replace(/\\/g, "/");
-      const inDist =
-        rel === "dist" ||
-        rel === "dist-test" ||
-        rel.startsWith("dist/") ||
-        rel.startsWith("dist-test/") ||
-        rel.includes("/dist/");
-      if (entry.isDirectory()) {
-        stack.push(full);
-      } else if (/\.(?:mjs|cjs)$/.test(entry.name)) {
-        report(rel, 1, 1, "no-mjs-cjs", ".mjs and .cjs files are strictly banned; use .ts.");
-      } else if (!inDist && entry.name.endsWith(".js")) {
-        report(rel, 1, 1, "ts-first-class", "Use .ts instead of .js for workspace source, scripts, and tests.");
-      }
-    }
-  }
-}
-
-// Ban any git-tracked build outputs (dist/, dist-test/, packages/*/dist/)
-try {
-  const tracked = execFileSync("git", ["ls-files", "--", "dist", "dist-test", "packages/*/dist"], {
-    cwd: ROOT,
-    encoding: "utf8",
-  }).trim();
-  if (tracked) {
-    for (const file of tracked.split(/\r?\n/).filter(Boolean)) {
-      report(file, 1, 1, "no-tracked-dist", "Build artifacts (dist/, dist-test/) must never be committed to git.");
-    }
-  }
-} catch {
-  // Ignore when running outside a git worktree (e.g. extracted tarball)
-}
+runRepoHygieneChecks(ROOT, report);
 
 if (violations.length > 0) {
   console.error(`Lint failed with ${violations.length} violation(s):`);

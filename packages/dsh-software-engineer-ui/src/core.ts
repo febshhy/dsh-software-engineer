@@ -6,6 +6,7 @@ import { contextDomainObjects, contextExamples, contextStrings } from "./context
 import {
   err,
   type GateName,
+  isRecord,
   ok,
   type PhaseSelection,
   type RemoteData,
@@ -60,10 +61,6 @@ const VALID_TASK_STAGES: ReadonlySet<string> = new Set([
   "Handoff",
   "Implementing",
 ]);
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
-}
 
 function asString(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;

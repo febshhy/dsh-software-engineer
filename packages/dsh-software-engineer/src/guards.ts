@@ -2,6 +2,7 @@ import path from "node:path";
 import { cleanupTarget } from "./core.config.js";
 import {
   assertNever,
+  isRecord,
   type GuardConfig,
   type GuardDecision,
   HANDOFF_FILE_PATTERN,
@@ -431,10 +432,6 @@ export function evaluateStop(
     default:
       return assertNever(state);
   }
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 function evaluateNewAdrPolicy(content: string): GuardDecision {

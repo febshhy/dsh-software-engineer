@@ -1,5 +1,9 @@
 // Pure .context projection helpers (Zero DOM, Zero I/O).
 
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 export interface ContextExample {
   readonly id: string;
   readonly acceptance: readonly string[];

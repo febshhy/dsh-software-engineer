@@ -308,7 +308,33 @@ export function renderUnitDependencyGraph(
 ): { readonly html: string; readonly downstreamIds: readonly string[] } {
   if (snap.handoffUnits.length === 0) return { html: "", downstreamIds: [] };
 
-  const layout = computeUnitDagLayout(snap.handoffUnits);
+  const preUnit = snap.precomputedLayouts?.["unit-dag"];
+  const useElk = Boolean(preUnit && preUnit.nodes.length === snap.handoffUnits.length);
+  const baseLayout = computeUnitDagLayout(snap.handoffUnits);
+  const layout =
+    useElk && preUnit
+      ? {
+          positions: snap.handoffUnits.map((unit, i) => ({
+            unit,
+            col: 0,
+            row: 0,
+            x: Math.round(preUnit.nodes[i]!.x - preUnit.nodes[i]!.w / 2),
+            y: Math.round(preUnit.nodes[i]!.y - preUnit.nodes[i]!.h / 2),
+          })),
+          width: preUnit.width,
+          height: preUnit.height,
+          nodeW: baseLayout.nodeW,
+          nodeH: baseLayout.nodeH,
+        }
+      : baseLayout;
+  const elkEdgeMap = new Map<string, readonly { readonly x: number; readonly y: number }[]>();
+  if (useElk && preUnit) {
+    for (const e of preUnit.edges) {
+      const fromId = snap.handoffUnits[e.from]?.id;
+      const toId = snap.handoffUnits[e.to]?.id;
+      if (fromId && toId && e.points.length >= 2) elkEdgeMap.set(`${fromId}->${toId}`, e.points);
+    }
+  }
   const critical = computeCriticalPath(snap.handoffUnits);
   const posById = new Map<string, DagNodePos>();
   for (const p of layout.positions) posById.set(p.unit.id, p);
@@ -343,8 +369,11 @@ export function renderUnitDependencyGraph(
             ? "dagEdge dagEdgeCritical"
             : "dagEdge";
       const marker = isActiveEdge || (!selectedUnitId && isCritical) ? "active" : "base";
+      const elkPts = elkEdgeMap.get(`${source.unit.id}->${target.unit.id}`);
       let d: string;
-      if (target.col - source.col > 1) {
+      if (elkPts && elkPts.length >= 2) {
+        d = roundedOrthogonalPath(elkPts, 6);
+      } else if (target.col - source.col > 1) {
         const laneY = Math.max(4, Math.min(source.y, target.y) - 8 - (skipGutter++ % 3) * 6);
         d = roundedOrthogonalPath(
           [
@@ -387,7 +416,7 @@ export function renderUnitDependencyGraph(
     }
   }
 
-  const svgOverlay = `<svg class="dagEdges" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" aria-hidden="true" focusable="false"><defs><marker id="${prefix}-arrow-base" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 7 4 L 0 7 z" class="dagArrowBase"/></marker><marker id="${prefix}-arrow-active" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 7 4 L 0 7 z" class="dagArrowActive"/></marker></defs>${groupBoxes.join("")}${edgePaths.join("")}</svg>`;
+  const svgOverlay = `<svg class="dagEdges"${useElk ? ' data-layout-engine="elk"' : ""} width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" aria-hidden="true" focusable="false"><defs><marker id="${prefix}-arrow-base" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 7 4 L 0 7 z" class="dagArrowBase"/></marker><marker id="${prefix}-arrow-active" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 7 4 L 0 7 z" class="dagArrowActive"/></marker></defs>${groupBoxes.join("")}${edgePaths.join("")}</svg>`;
 
   function formatUnitNodeMeta(u: UiHandoffUnit, isActiveUnit: boolean, status: string | null): string {
     if (isActiveUnit && snap.requiredGates.length > 0) return `${snap.passedGates.length}/${snap.requiredGates.length}`;

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
-import { isGateName, parseSnapshot, type WorkflowUiSnapshot } from "./core.js";
+import { isGateName, isRecord, parseSnapshot, type WorkflowUiSnapshot } from "./core.js";
 import { parseGateObserveMetrics, type UiTimelineEvent } from "./extract.js";
 
 const MAX_JOURNAL_FRAME_BYTES = 1024 * 1024;
@@ -23,10 +24,6 @@ const BAND_WAVE_ORDER: readonly (readonly [string, number])[] = [
   ["ADR_WRITER", 4],
   ["IMPL_PROMPT", 4],
 ];
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
-}
 
 function asStringArray(v: unknown): readonly string[] {
   return Array.isArray(v) ? v.filter((item): item is string => typeof item === "string") : [];
@@ -58,6 +55,43 @@ function statSafeRegularFile(
   }
 }
 
+export function parseVerifiedJournalFrame(raw: string): Record<string, unknown> | null {
+  const nl = raw.indexOf("\n");
+  if (nl <= 0) return null;
+  const header = raw.slice(0, nl).split(" ");
+  if (header.length !== 2 || header[0] !== "v1") return null;
+  const data = raw.slice(nl + 1);
+  if (createHash("sha256").update(data, "utf8").digest("hex") !== header[1]) return null;
+  const frame = JSON.parse(data) as unknown;
+  return isRecord(frame) ? frame : null;
+}
+
+async function isSafeDirAsync(rootReal: string, fullPath: string): Promise<boolean> {
+  try {
+    const stat = await fsp.lstat(fullPath);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+    const real = await fsp.realpath(fullPath);
+    return real === rootReal || real.startsWith(`${rootReal}${path.sep}`);
+  } catch {
+    return false;
+  }
+}
+
+async function statSafeRegularFileAsync(
+  rootReal: string,
+  fullPath: string
+): Promise<{ readonly safe: true; readonly mtimeMs: number; readonly size: number } | { readonly safe: false }> {
+  try {
+    const stat = await fsp.lstat(fullPath);
+    if (!stat.isFile() || stat.isSymbolicLink()) return { safe: false };
+    const real = await fsp.realpath(fullPath);
+    if (real !== rootReal && !real.startsWith(`${rootReal}${path.sep}`)) return { safe: false };
+    return { safe: true, mtimeMs: Math.floor(stat.mtimeMs), size: stat.size };
+  } catch {
+    return { safe: false };
+  }
+}
+
 /** Strictly read-only cold-start hydration from RunJournal frames (SHA-256 verified). */
 export function hydrateSnapshotFromJournalReadOnly(workspace: string, sessionId: string): WorkflowUiSnapshot | null {
   try {
@@ -73,15 +107,8 @@ export function hydrateSnapshotFromJournalReadOnly(workspace: string, sessionId:
       const full = path.join(journalDir, fileName);
       const info = statSafeRegularFile(rootReal, full);
       if (!info.safe || info.size > MAX_JOURNAL_FRAME_BYTES) return null;
-      const raw = fs.readFileSync(full, "utf8");
-      const nl = raw.indexOf("\n");
-      if (nl <= 0) return null;
-      const header = raw.slice(0, nl).split(" ");
-      if (header.length !== 2 || header[0] !== "v1") return null;
-      const data = raw.slice(nl + 1);
-      if (createHash("sha256").update(data, "utf8").digest("hex") !== header[1]) return null;
-      const frame = JSON.parse(data) as unknown;
-      return isRecord(frame) ? { frame, mtimeMs: info.mtimeMs } : null;
+      const frame = parseVerifiedJournalFrame(fs.readFileSync(full, "utf8"));
+      return frame ? { frame, mtimeMs: info.mtimeMs } : null;
     }
     const frames = fs
       .readdirSync(journalDir)
@@ -269,6 +296,32 @@ export function hydrateSnapshotFromJournalReadOnly(workspace: string, sessionId:
         ...(gateMetrics.length > 0 ? { gateMetrics } : {}),
       });
       if (parsed.ok) return parsed.value;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Async read-only cold-start hydration from RunJournal frames (non-blocking fs/promises). */
+export async function hydrateSnapshotFromJournalReadOnlyAsync(
+  workspace: string,
+  sessionId: string
+): Promise<WorkflowUiSnapshot | null> {
+  try {
+    const rootReal = await fsp.realpath(workspace);
+    const scope = createHash("sha256")
+      .update(JSON.stringify([rootReal, sessionId]))
+      .digest("hex");
+    const journalDir = path.join(rootReal, ".wave", ".dsh-workflows", scope);
+    if (!(await isSafeDirAsync(rootReal, journalDir))) return null;
+    const names = (await fsp.readdir(journalDir)).filter((f) => /^\d{16}\.frame$/.test(f)).sort();
+    for (let i = names.length - 1; i >= 0; i -= 1) {
+      const full = path.join(journalDir, names[i]!);
+      const info = await statSafeRegularFileAsync(rootReal, full);
+      if (!info.safe || info.size > MAX_JOURNAL_FRAME_BYTES) continue;
+      const frame = parseVerifiedJournalFrame(await fsp.readFile(full, "utf8"));
+      if (frame) return hydrateSnapshotFromJournalReadOnly(workspace, sessionId);
     }
     return null;
   } catch {

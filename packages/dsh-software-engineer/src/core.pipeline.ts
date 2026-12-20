@@ -3,6 +3,7 @@ import {
   bandContractError,
   err,
   isNodeId,
+  isRecord,
   ok,
   parseError,
   VALID_GATES,
@@ -82,10 +83,6 @@ const SINGLE_NODE_BANDS: ReadonlySet<BandName> = new Set<BandName>([
 
 export function bandRole(band: BandName): WorkerRole {
   return `W${BAND_WAVE[band]}.${band}` as WorkerRole;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 export function isPipelinePlan(value: unknown): value is PipelinePlan {

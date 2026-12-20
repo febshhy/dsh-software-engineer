@@ -5,7 +5,7 @@ import {
   type ContextExample,
 } from "./context.js";
 import type { PrecomputedGraphLayout } from "./extract.js";
-import { contextCfsmLayoutKey, contextMachineLayoutKey } from "./layout.js";
+import { contextCfsmLayoutKey, contextMachineLayoutKey, domainToneClass } from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 import {
   parseMessageProtocol,
@@ -176,14 +176,9 @@ export function renderContextMachines(
     domains.set(domain, cards);
   }
   if (!domains.size) return "";
-  const domainTone = (name: string): string => {
-    let h = 0;
-    for (let i = 0; i < name.length; i += 1) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-    return `protocolTone-${h % 4}`;
-  };
   const groups = [...domains].map(
     ([name, cards]) =>
-      `<section class="protocolMachines"><div class="domainGroupHeader ${domainTone(name)}"><strong class="sectionTitle">${escapeHtml(name)}</strong></div>${cards.join("")}</section>`
+      `<section class="protocolMachines"><div class="domainGroupHeader ${domainToneClass(name)}"><strong class="sectionTitle">${escapeHtml(name)}</strong></div>${cards.join("")}</section>`
   );
   return `<div class="protocolList"><span class="graphHint">${escapeHtml(heading)}</span>${groups.join("")}${cfsmGraphs.join("")}</div>`;
 }

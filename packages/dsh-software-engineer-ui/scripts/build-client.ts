@@ -29,6 +29,7 @@ const modules = await Promise.all(
     return source
       .replace(/^import[\s\S]*?from\s+["'][^"']+["'];\s*/gm, "")
       .replace(/^export\s+\*\s+from\s+["'][^"']+["'];\s*/gm, "")
+      .replace(/^export\s+\{[\s\S]*?\}\s+from\s+["'][^"']+["'];\s*/gm, "")
       .replace(/^export\s+\{[^}]*\};\s*$/gm, "")
       .replace(/^export /gm, "");
   })

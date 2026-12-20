@@ -7,6 +7,7 @@ import {
   isExpectedWorkflowError,
   MIGRATION_GATES,
   MIGRATION_UNIT_ID,
+  isRecord,
   parseError,
   STRICT_KEBAB_SLOT_PATTERN,
   VALID_GATES,
@@ -85,9 +86,7 @@ export function textField(raw: unknown, field: string, maxBytes = 512): string {
   return raw;
 }
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
+export { isRecord };
 
 export function workspaceOf(ctx: CordisContext, agent: AgentLike, gitPort: GitPort = DEFAULT_GIT_PORT): string {
   const wd = ctx.get("workingDirectory");
