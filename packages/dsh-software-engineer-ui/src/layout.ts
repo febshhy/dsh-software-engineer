@@ -34,6 +34,34 @@ export function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+export function protocolTextLimit(sourcePath: string): number {
+  return sourcePath.endsWith(".impl") ? 16_384 : 4_000;
+}
+
+export function protocolBlockKey(sourcePath: string, label: string): string {
+  return escapeHtml(JSON.stringify([sourcePath, label]));
+}
+
+export function machineLayoutKey(blockKey: string, machineName: string): string {
+  return `machine:${blockKey}:${machineName}`;
+}
+
+export function cfsmLayoutKey(key: string): string {
+  return `cfsm:${key}`;
+}
+
+export function mergedCfsmLayoutKey(scope?: string): string {
+  return scope ? `cfsm:merged:${scope}` : "cfsm:merged";
+}
+
+export function contextMachineLayoutKey(scopeName: string, scope?: string): string {
+  return scope ? `ctx:${scope}:${scopeName}` : `ctx:${scopeName}`;
+}
+
+export function contextCfsmLayoutKey(entryKey: string, scope?: string): string {
+  return scope ? `cfsm:${scope}:${entryKey}` : `cfsm:${entryKey}`;
+}
+
 export function diagramLabel(value: string, columns = 28): string {
   let width = 0;
   let prefix = "";

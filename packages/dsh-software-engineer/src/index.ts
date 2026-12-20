@@ -590,6 +590,11 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
     disposers.push(ctx.tools.register(transitionTool));
     return () => {
       for (const dispose of disposers.reverse()) dispose();
+      idleTurnCommands.clear();
+      activeTurnDirectives.clear();
+      activatedPendingProgress.clear();
+      stopSteers.clear();
+      pollTimes.clear();
     };
   });
 }

@@ -19,12 +19,17 @@ import type { UiObservedTrace, UiProtocolBlock } from "./core.js";
 import type { PrecomputedEdgeRoute, PrecomputedGraphLayout } from "./extract.js";
 import {
   arrowHeadPoints,
+  cfsmLayoutKey,
   computeStateNodeSpec,
   cubicPoint,
   diagramLabel,
   domainToneClass,
   formatTransitionLabels,
+  machineLayoutKey,
+  mergedCfsmLayoutKey,
   placeEdgeLabel,
+  protocolBlockKey,
+  protocolTextLimit,
   renderEdgeLabelPill,
   round1,
   roundedOrthogonalPath,
@@ -248,8 +253,10 @@ function renderDirectedGraphSvg(
     padY = 20,
     shiftX = padX - minX,
     shiftY = padY - minY;
-  const width = Math.ceil(maxX - minX + padX * 2),
-    height = Math.ceil(maxY - minY + padY * 2);
+  let viewMinX = 0;
+  let viewMinY = 0;
+  let viewMaxX = Math.ceil(maxX - minX + padX * 2);
+  let viewMaxY = Math.ceil(maxY - minY + padY * 2);
 
   const translatePath = (d: string): string =>
     d.replace(
@@ -330,6 +337,10 @@ function renderDirectedGraphSvg(
       );
       const lh = triggerLine2 ? 30 : 18;
       const pos = placeEdgeLabel(shiftedCandidates, lw, lh, nodeBoxes, placedLabels);
+      viewMinX = Math.min(viewMinX, Math.floor(pos.x - lw / 2 - 12));
+      viewMaxX = Math.max(viewMaxX, Math.ceil(pos.x + lw / 2 + 12));
+      viewMinY = Math.min(viewMinY, Math.floor(pos.y - lh / 2 - 10));
+      viewMaxY = Math.max(viewMaxY, Math.ceil(pos.y + lh / 2 + 10));
       edgeLabels.push(
         `<g data-graph-edge-label data-edge-from="${from}" data-edge-to="${to}">${renderEdgeLabelPill(pos.x, pos.y, triggerLine1, triggerLine2)}</g>`
       );
@@ -411,8 +422,10 @@ function renderDirectedGraphSvg(
     return `<g class="protocolSvgNode${stateCls}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text></g>`;
   });
 
+  const width = Math.ceil(viewMaxX - viewMinX);
+  const height = Math.ceil(viewMaxY - viewMinY);
   const meta = ["ELK", extraMeta ?? ""].filter(Boolean).join(" · ");
-  const svg = `<svg class="protocolSvg" data-interactive-graph data-layout-engine="elk" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${clusterMarkup}${paths.join("")}${initMarkers.join("")}${nodeMarkup.join("")}<g class="protocolSvgNode">${edgeLabels.join("")}</g></svg>`;
+  const svg = `<svg class="protocolSvg" data-interactive-graph data-layout-engine="elk" viewBox="${viewMinX} ${viewMinY} ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${clusterMarkup}${paths.join("")}${initMarkers.join("")}${nodeMarkup.join("")}<g class="protocolSvgNode">${edgeLabels.join("")}</g></svg>`;
   return wrapDiagramFrame(title, `svg:${title}`, svg, meta);
 }
 
@@ -490,7 +503,9 @@ function renderMachineCard(
   const errorChips = machine.errors.map((e) => `<span class="badge badgeDanger">Err: ${escapeHtml(e)}</span>`);
   const allChips = [...mooreChips, ...queryChips, ...errorChips];
   const footerHtml = allChips.length > 0 ? `<div class="protocolErrors">${allChips.join("")}</div>` : "";
-  return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="machine:${key}:${escapeHtml(machine.name)}">${escapeHtml(machine.name)}</summary>${renderStateDiagramSvg(machine, `${machine.name} state diagram`, observedMeta, precomputed)}${footerHtml}</details>`;
+  const svg = renderStateDiagramSvg(machine, `${machine.name} state diagram`, observedMeta, precomputed);
+  if (!svg && !footerHtml) return "";
+  return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="machine:${key}:${escapeHtml(machine.name)}">${escapeHtml(machine.name)}</summary>${svg}${footerHtml}</details>`;
 }
 
 const PROTOCOL_FLAG_PILLS: Readonly<Partial<Record<ProtocolFlag, string>>> = {
@@ -524,7 +539,8 @@ export function renderProtocolVisualizer(
   msg: MsgFn,
   prefix: string,
   observedTraces?: readonly UiObservedTrace[],
-  precomputedLayouts?: Readonly<Record<string, PrecomputedGraphLayout>>
+  precomputedLayouts?: Readonly<Record<string, PrecomputedGraphLayout>>,
+  layoutScope?: string
 ): string {
   if (protocols.length === 0) return "";
   const observedByFlow = new Map<string, ParsedProtocol>();
@@ -534,8 +550,8 @@ export function renderProtocolVisualizer(
   }
   const parsedBlocks: { readonly block: UiProtocolBlock; readonly parsed: ParsedProtocol | undefined }[] =
     protocols.map((block) => {
-      const limit = block.sourcePath.endsWith(".impl") ? 16_384 : 4_000;
-      const parsed = block.text.length <= limit ? parseMessageProtocol(block.text) : undefined;
+      const parsed =
+        block.text.length <= protocolTextLimit(block.sourcePath) ? parseMessageProtocol(block.text) : undefined;
       return { block, parsed };
     });
 
@@ -549,14 +565,14 @@ export function renderProtocolVisualizer(
           `merged:${escapeHtml(prefix)}`,
           mergedSystem.effects,
           `System CFSM · ${msg("objectLinks")}`,
-          precomputedLayouts?.[`cfsm:merged`]
+          precomputedLayouts?.[mergedCfsmLayoutKey(layoutScope)]
         )
       : "";
 
   const items = parsedBlocks
     .map(({ block, parsed }, index) => {
-      const key = escapeHtml(JSON.stringify([block.sourcePath, block.label]));
-      const limit = block.sourcePath.endsWith(".impl") ? 16_384 : 4_000;
+      const key = protocolBlockKey(block.sourcePath, block.label);
+      const limit = protocolTextLimit(block.sourcePath);
       if (!parsed?.machines.length || parsed.steps.length > 256) {
         const source = block.text.length > limit ? block.sourcePath : block.text;
         return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}">${escapeHtml(block.label)}</summary><div class="protocolBody"><p>${escapeHtml(msg("protocolFallback"))}</p><pre class="protocolFlow">${escapeHtml(source)}</pre><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div></details>`;
@@ -573,13 +589,13 @@ export function renderProtocolVisualizer(
       const machines = overlay.machines.filter((s) => s.states.length || s.errors.length || s.queries.length);
       const machinesHtml =
         machines.length > 0
-          ? `<div class="protocolMachines">${machines.map((m) => renderMachineCard(m, key, observedMeta, precomputedLayouts?.[`${m.name} state diagram`])).join("")}</div>`
+          ? `<div class="protocolMachines">${machines.map((m) => renderMachineCard(m, key, observedMeta, precomputedLayouts?.[machineLayoutKey(key, m.name)])).join("")}</div>`
           : "";
       const cfsmHtml = renderCausalEffectGraphSvg(
         key,
         parsed.effects,
         msg("objectLinks"),
-        precomputedLayouts?.[`cfsm:${key}`]
+        precomputedLayouts?.[cfsmLayoutKey(key)]
       );
       const diagsHtml = renderDiagnosticsHtml(
         lintParsedProtocol(parsed, { isTestTrace: block.sourcePath.endsWith(".impl") })

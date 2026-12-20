@@ -29,6 +29,7 @@ import { parseProtocolLine } from "../src/protocol.syntax.js";
 import { parseGateObserveMetrics } from "../src/extract.js";
 import { lexMarkedSections } from "../src/indexer.markdown.js";
 import { computeElkGraphLayout, precomputeSnapshotLayouts } from "../src/indexer.elk.js";
+import { machineLayoutKey, protocolBlockKey } from "../src/layout.js";
 import { apply as applyUiPlugin } from "../src/index.js";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
@@ -2595,7 +2596,11 @@ test("Host marked GFM lexer, ELK orthogonal pre-layout, and Protocol AST preserv
   const precomputed = await precomputeSnapshotLayouts({
     protocols: [{ sourcePath: ".wave/demo/.01.impl", label: "Expected test · U1 · pay", text: traceText }],
   });
-  assert.ok(precomputed["Orders.Order state diagram"]);
+  const payOrderKey = machineLayoutKey(
+    protocolBlockKey(".wave/demo/.01.impl", "Expected test · U1 · pay"),
+    "Orders.Order"
+  );
+  assert.ok(precomputed[payOrderKey]);
   const msg = (k: keyof typeof VIEW_MESSAGES.en, v?: Readonly<Record<string, string | number>>) =>
     VIEW_MESSAGES.en[k].replace(/\{(\w+)\}/g, (_, n: string) => String(v?.[n] ?? ""));
   const html = renderProtocolVisualizer(
@@ -2750,6 +2755,8 @@ test("ELK-only renderer outputs full UML statechart compartments, edge semantics
     "  → Settled -> Archived",
     "  → Fx(audit): WriteAudit",
     "    → auditPort.live",
+    "[Orders.Order] In: Refund",
+    "  → Paid -> Refunded",
   ].join("\n");
   const protocols = [
     { sourcePath: ".wave/demo/.01.impl", label: "Flow A", text: fullTrace },
@@ -2769,11 +2776,16 @@ test("ELK-only renderer outputs full UML statechart compartments, edge semantics
     protocols,
     contextDomainObjects: domainObjects,
   });
-  assert.ok(layouts["Orders.Order state diagram"], "must precompute state machine ELK layout");
+  const flowAOrderKey = machineLayoutKey(protocolBlockKey(".wave/demo/.01.impl", "Flow A"), "Orders.Order");
+  const flowBOrderKey = machineLayoutKey(protocolBlockKey(".wave/demo/.01.impl", "Flow B"), "Orders.Order");
+  assert.ok(layouts[flowAOrderKey], "must precompute Flow A state machine ELK layout");
+  assert.ok(layouts[flowBOrderKey], "must precompute Flow B same-named machine without colliding with Flow A");
+  assert.equal(layouts[flowAOrderKey]!.nodes.length, 3);
+  assert.equal(layouts[flowBOrderKey]!.nodes.length, 2);
   assert.ok(layouts["cfsm:merged"], "must precompute merged System CFSM ELK layout");
   assert.ok(layouts["ctx:Orders.Cart"], "must precompute context domain object ELK layout");
   // Parallel transitions Pending -> Paid (Pay + RetryPay) must both have distinct ELK edge routes
-  const parallelRoutes = layouts["Orders.Order state diagram"]!.edges.filter((e) => e.from === 0 && e.to === 1);
+  const parallelRoutes = layouts[flowAOrderKey]!.edges.filter((e) => e.from === 0 && e.to === 1);
   assert.equal(parallelRoutes.length, 2, "parallel transitions must preserve distinct ELK routes");
   assert.ok(parallelRoutes[0]!.labelPos, "ELK must compute edge label position");
 
@@ -2825,8 +2837,11 @@ test("ELK-only renderer outputs full UML statechart compartments, edge semantics
       },
     });
     assert.ok(provided?.getLatestSnapshotAsync);
-    const snap = await provided!.getLatestSnapshotAsync!("sess-elk", ws);
-    assert.ok(snap?.precomputedLayouts?.["ctx:Orders.Cart"], "first async snapshot must include ELK layouts");
+    const snap = await provided!.getLatestSnapshotAsync("sess-elk", ws);
+    assert.ok(
+      snap?.precomputedLayouts?.["ctx:task:demo:Orders.Cart"],
+      "first async snapshot must include scoped task ELK layouts"
+    );
     for (const d of cleanups) d();
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });

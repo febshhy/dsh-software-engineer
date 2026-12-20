@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { idleSnapshot, registerUiRemote, type UiRemoteContext } from "./remote.js";
 import {
   parseSnapshot,
@@ -74,15 +75,21 @@ export function apply(ctx: HostCordisContext): void {
   const lastGoodHandoff = new Map<string, { units: readonly UiHandoffUnit[]; summary?: UiHandoffSummary }>();
 
   const elkKeyFor = (workspace: string, slotDir: string | undefined, input: SnapshotLayoutInput): string => {
-    const pKey = (input.protocols ?? []).map((p) => `${p.sourcePath}:${p.label}:${p.text.length}`).join("|");
-    const cKey = `${input.contextExamples?.length ?? 0}:${input.contextDomainObjects?.length ?? 0}`;
-    const tKey = (input.tasks ?? [])
-      .map(
-        (t) =>
-          `${t.slug}:${t.protocols?.length ?? 0}:${t.examples?.length ?? 0}:${t.domainObjects?.length ?? 0}:${t.artifactCount}`
-      )
-      .join(",");
-    return `${workspace}\0${slotDir ?? ""}\0${pKey}\0${cKey}\0${tKey}`;
+    const hash = crypto.createHash("sha256");
+    hash.update(
+      JSON.stringify({
+        p: input.protocols ?? [],
+        ce: input.contextExamples ?? [],
+        cd: input.contextDomainObjects ?? [],
+        t: (input.tasks ?? []).map((t) => ({
+          slug: t.slug,
+          protocols: t.protocols ?? [],
+          examples: t.examples ?? [],
+          domainObjects: t.domainObjects ?? [],
+        })),
+      })
+    );
+    return `${workspace}\0${slotDir ?? ""}\0${hash.digest("hex")}`;
   };
 
   const hasLayoutWork = (input: SnapshotLayoutInput): boolean =>
@@ -319,10 +326,19 @@ export function apply(ctx: HostCordisContext): void {
       }
       const pending = startElkLayouts(built.elkKey, built.elkInput, sessionId, workspace);
       if (!pending) return built.snapshot;
-      const layouts = await Promise.race([
-        pending,
-        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1_500)),
-      ]);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let layouts: Readonly<Record<string, PrecomputedGraphLayout>> | undefined;
+      try {
+        layouts = await Promise.race([
+          pending,
+          new Promise<undefined>((resolve) => {
+            timer = setTimeout(() => resolve(undefined), 1_500);
+            timer.unref?.();
+          }),
+        ]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
       if (!layouts || Object.keys(layouts).length === 0) return built.snapshot;
       return { ...built.snapshot, precomputedLayouts: layouts };
     },

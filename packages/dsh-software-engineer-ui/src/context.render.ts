@@ -5,6 +5,7 @@ import {
   type ContextExample,
 } from "./context.js";
 import type { PrecomputedGraphLayout } from "./extract.js";
+import { contextCfsmLayoutKey, contextMachineLayoutKey } from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 import {
   parseMessageProtocol,
@@ -138,7 +139,8 @@ export function renderContextMachines(
   examples: readonly ContextExample[],
   msg: MsgFn,
   domainObjects: readonly ContextDomainObject[] = [],
-  precomputedLayouts?: Readonly<Record<string, PrecomputedGraphLayout>>
+  precomputedLayouts?: Readonly<Record<string, PrecomputedGraphLayout>>,
+  layoutScope?: string
 ): string {
   const extracted = extractContextDiagrams(examples, domainObjects);
   if (extracted.overflow) return `<p class="graphHint">${escapeHtml(msg("protocolFallback"))}</p>`;
@@ -148,7 +150,7 @@ export function renderContextMachines(
       entry.key,
       entry.effects,
       `${msg("objectLinks")} · ${entry.labelSuffix}`,
-      precomputedLayouts?.[`cfsm:${entry.key}`]
+      precomputedLayouts?.[contextCfsmLayoutKey(entry.key, layoutScope)]
     );
     if (graph) cfsmGraphs.push(graph);
   }
@@ -158,15 +160,15 @@ export function renderContextMachines(
     const scopeNotes = extracted.notes.get(scope.name);
     if (!scopeNotes?.size && !scope.states.length) continue;
     const split = scope.name.indexOf(".");
-    const domain = scope.name.slice(0, split);
-    const object = scope.name.slice(split + 1);
+    const domain = split > 0 ? scope.name.slice(0, split) : "Domain";
+    const object = split > 0 ? scope.name.slice(split + 1) : scope.name;
     const cards = domains.get(domain) ?? [];
     const traces = [...(scopeNotes ?? [])].map((note) => `<li>${escapeHtml(note)}</li>`).join("");
     const svg = renderStateDiagramSvg(
       scope,
       `${heading} · ${scope.name}`,
       undefined,
-      precomputedLayouts?.[`ctx:${scope.name}`]
+      precomputedLayouts?.[contextMachineLayoutKey(scope.name, layoutScope)]
     );
     cards.push(
       `<div class="protocolMachine"><div class="protocolMachineName">${escapeHtml(object)}</div>${svg}${traces ? `<ul class="contextTraces">${traces}</ul>` : ""}</div>`

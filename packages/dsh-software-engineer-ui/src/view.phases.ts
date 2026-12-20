@@ -256,10 +256,11 @@ function renderWaveTasksSection(
       const hasContextDiagram =
         (task.examples && task.examples.length > 0) || (task.domainObjects && task.domainObjects.length > 0);
       const hasVerifiedProtocols = Boolean(task.protocols && task.protocols.length > 0);
+      const taskScope = `task:${task.slug}`;
       const contextDiagramsHtml = hasContextDiagram
         ? hasVerifiedProtocols
-          ? `<details class="protocolBlock contextUnverifiedBlock"><summary class="protocolSummary">${escapeHtml(ctx.message("contextExamples"))}</summary><div class="protocolBody">${renderContextMachines(task.examples ?? [], ctx.message, task.domainObjects, precomputedLayouts)}</div></details>`
-          : renderContextMachines(task.examples ?? [], ctx.message, task.domainObjects, precomputedLayouts)
+          ? `<details class="protocolBlock contextUnverifiedBlock"><summary class="protocolSummary">${escapeHtml(ctx.message("contextExamples"))}</summary><div class="protocolBody">${renderContextMachines(task.examples ?? [], ctx.message, task.domainObjects, precomputedLayouts, taskScope)}</div></details>`
+          : renderContextMachines(task.examples ?? [], ctx.message, task.domainObjects, precomputedLayouts, taskScope)
         : "";
       const openQuestionsHtml =
         task.openQuestions && task.openQuestions.length > 0
@@ -285,7 +286,7 @@ function renderWaveTasksSection(
             false
           )
         : "";
-      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}${openQuestionsHtml}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${contextDiagramsHtml}${taskTraceHtml}${taskArchHtml}${hasVerifiedProtocols ? renderProtocolVisualizer(task.protocols!, ctx.message, `${ctx.prefix}-task-${escapeHtml(task.slug)}`, task.observedTraces, precomputedLayouts) : ""}${taskInsightsHtml}${actionsHtml}</article>`;
+      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}${openQuestionsHtml}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${contextDiagramsHtml}${taskTraceHtml}${taskArchHtml}${hasVerifiedProtocols ? renderProtocolVisualizer(task.protocols!, ctx.message, `${ctx.prefix}-task-${escapeHtml(task.slug)}`, task.observedTraces, precomputedLayouts, taskScope) : ""}${taskInsightsHtml}${actionsHtml}</article>`;
     })
     .join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${ctx.prefix}-tasks-title"><div class="sectionHeader"><h3 id="${ctx.prefix}-tasks-title" class="sectionTitle">${ctx.label("projectTasks")}</h3><span class="sectionMeta">${tasks.length}</span></div><p class="graphHint">${ctx.label("projectTasksHint")}</p><div class="taskList">${cards}</div></section>`;
