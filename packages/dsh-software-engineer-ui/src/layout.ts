@@ -6,8 +6,21 @@ export interface LayoutTransition {
   readonly from: string;
   readonly to: string;
   readonly trigger?: string;
+  readonly triggerKind?: "request" | "fact" | "duplicate";
+  readonly error?: string;
   readonly output?: string;
+  readonly flags?: readonly string[];
   readonly status?: "observed" | "expected" | "mismatch";
+}
+
+export interface NodeSizeSpec {
+  readonly w: number;
+  readonly h: number;
+}
+
+export interface StateCompartmentLayout extends NodeSizeSpec {
+  readonly headerText: string;
+  readonly compartmentLines: readonly string[];
 }
 
 export interface LayoutNode {
@@ -27,6 +40,9 @@ export interface LayoutEdge {
   readonly trigger: string;
   readonly triggerLine1: string;
   readonly triggerLine2?: string;
+  readonly triggerKind?: "request" | "fact" | "duplicate";
+  readonly error?: string;
+  readonly flags?: readonly string[];
   readonly isBack: boolean;
   readonly status?: "observed" | "expected" | "mismatch";
   readonly waypoints: readonly { readonly x: number; readonly y: number }[];
@@ -73,6 +89,58 @@ function textColumns(value: string): number {
 
 export function textWidth(value: string, columns = 28): number {
   return Math.min(columns, textColumns(value)) * 8.2 + 28;
+}
+
+export function computeStateNodeSpec(
+  label: string,
+  detail?: { readonly params?: string; readonly views: readonly string[]; readonly subs: readonly string[] }
+): StateCompartmentLayout {
+  const headerText = detail?.params ? `${label}(${detail.params})` : label;
+  const lines: string[] = [];
+  if (detail) {
+    for (const v of detail.views.slice(0, 2)) lines.push(`entry / ${v}`);
+    if (detail.views.length > 2) lines.push(`entry / +${detail.views.length - 2} more`);
+    for (const s of detail.subs.slice(0, 2)) lines.push(`do / ${s}`);
+    if (detail.subs.length > 2) lines.push(`do / +${detail.subs.length - 2} more`);
+  }
+  if (lines.length === 0) {
+    return {
+      w: Math.max(116, Math.min(240, textWidth(headerText, 26))),
+      h: 38,
+      headerText,
+      compartmentLines: [],
+    };
+  }
+  const maxLineW = Math.max(
+    textWidth(headerText, 26),
+    ...lines.map((line) => Math.min(32, textColumns(line)) * 6.8 + 26)
+  );
+  return {
+    w: Math.max(148, Math.min(256, maxLineW)),
+    h: 30 + lines.length * 15 + 8,
+    headerText,
+    compartmentLines: lines,
+  };
+}
+
+export function formatTransitionLabels(t: LayoutTransition): {
+  readonly trigger: string;
+  readonly line1: string;
+  readonly line2?: string;
+} {
+  const tagParts: string[] = [];
+  if (t.triggerKind === "fact" || t.flags?.includes("fact")) tagParts.push("FACT");
+  if (t.triggerKind === "duplicate" || t.flags?.includes("duplicate")) tagParts.push("DUP");
+  if (t.flags?.includes("noFx")) tagParts.push("NO-FX");
+  const tagPrefix = tagParts.length > 0 ? `[${tagParts.join("·")}] ` : "";
+  const labeledTrigger = t.trigger ? `${tagPrefix}${t.trigger}` : tagParts.length > 0 ? `[${tagParts.join("·")}]` : "";
+  const second = t.error ? `/ Err: ${t.error}` : t.output ? `/ ${t.output}` : undefined;
+  const line1 = labeledTrigger || second || "";
+  const line2 = labeledTrigger && second ? second : undefined;
+  const plainLine1 = t.trigger ?? (t.output ? `/ ${t.output}` : t.error ? `/ Err: ${t.error}` : "");
+  const plainLine2 = t.trigger && second ? second : undefined;
+  const trigger = plainLine2 ? `${plainLine1} ${plainLine2}` : plainLine1;
+  return { trigger, line1, ...(line2 ? { line2 } : {}) };
 }
 
 export function domainToneClass(label: string): string {
@@ -260,7 +328,8 @@ function countPairCrossings(
 export function computeSugiyamaLayout(
   labels: readonly string[],
   transitions: readonly LayoutTransition[],
-  mode: "state" | "relation"
+  mode: "state" | "relation",
+  nodeSizes?: readonly NodeSizeSpec[]
 ): {
   readonly nodes: readonly LayoutNode[];
   readonly edges: readonly LayoutEdge[];
@@ -277,6 +346,9 @@ export function computeSugiyamaLayout(
     trigger: string;
     line1: string;
     line2?: string;
+    triggerKind?: "request" | "fact" | "duplicate";
+    error?: string;
+    flags?: readonly string[];
     status?: "observed" | "expected" | "mismatch";
   }[] = [];
   const adj: number[][] = Array.from({ length: n }, () => []);
@@ -287,13 +359,21 @@ export function computeSugiyamaLayout(
     const from = indices.get(t.from);
     const to = indices.get(t.to);
     if (from === undefined || to === undefined) continue;
-    const line1 = t.trigger ?? (t.output ? `/ ${t.output}` : "");
-    const line2 = t.trigger && t.output ? `/ ${t.output}` : undefined;
-    const trigger = line2 ? `${line1} ${line2}` : line1;
+    const { trigger, line1, line2 } = formatTransitionLabels(t);
     const key = JSON.stringify([from, to, trigger]);
     if (seen.has(key)) continue;
     seen.add(key);
-    rawEdges.push({ from, to, trigger, line1, ...(line2 ? { line2 } : {}), ...(t.status ? { status: t.status } : {}) });
+    rawEdges.push({
+      from,
+      to,
+      trigger,
+      line1,
+      ...(line2 ? { line2 } : {}),
+      ...(t.triggerKind ? { triggerKind: t.triggerKind } : {}),
+      ...(t.error ? { error: t.error } : {}),
+      ...(t.flags?.length ? { flags: t.flags } : {}),
+      ...(t.status ? { status: t.status } : {}),
+    });
     if (from !== to) {
       adj[from]!.push(to);
       inDegree[to]! += 1;
@@ -338,8 +418,9 @@ export function computeSugiyamaLayout(
   const maxRank = Math.max(0, ...rank);
 
   // 3. Insert virtual dummy nodes for skip-rank forward edges
-  const nodeH = mode === "relation" ? 48 : 40;
-  const realWidths = labels.map((label) => {
+  const nodeH = mode === "relation" ? 48 : 38;
+  const realWidths = labels.map((label, i) => {
+    if (nodeSizes?.[i]) return nodeSizes[i]!.w;
     const dot = mode === "relation" ? label.indexOf(".") : -1;
     if (dot > 0 && dot < label.length - 1) {
       return Math.max(132, Math.max(textWidth(label.slice(0, dot), 20), textWidth(label.slice(dot + 1), 24)) + 10);
@@ -352,7 +433,7 @@ export function computeSugiyamaLayout(
     isDummy: false,
     rank: rank[i]!,
     w: realWidths[i]!,
-    h: nodeH,
+    h: nodeSizes?.[i]?.h ?? nodeH,
     row: 0,
     y: 0,
   }));
@@ -551,6 +632,9 @@ export function computeSugiyamaLayout(
       trigger: e.trigger,
       triggerLine1: e.line1,
       ...(e.line2 ? { triggerLine2: e.line2 } : {}),
+      ...(e.triggerKind ? { triggerKind: e.triggerKind } : {}),
+      ...(e.error ? { error: e.error } : {}),
+      ...(e.flags?.length ? { flags: e.flags } : {}),
       isBack: e.from !== e.to && rank[e.to]! < rank[e.from]!,
       ...(e.status ? { status: e.status } : {}),
       waypoints,

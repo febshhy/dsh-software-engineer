@@ -61,7 +61,10 @@ export function idleSnapshot(): WorkflowUiSnapshot {
 /** This browser-only endpoint deliberately denies non-owner API peers. */
 export function registerUiRemote(
   ctx: UiRemoteContext,
-  observer: { getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null }
+  observer: {
+    getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null;
+    getLatestSnapshotAsync?(sessionId: string, workspace?: string): Promise<WorkflowUiSnapshot | null>;
+  }
 ): void {
   // Connection may become ready after this observer, or be replaced on reload.
   // The injected child owns the route so either dependency or observer teardown
@@ -85,7 +88,10 @@ export function registerUiRemote(
           // Resolve only the requested live Session, after admission and validation.
           // Never accept a client filesystem root or fall back to another workspace.
           const workspace = sessionWorkspace(remoteCtx, sessionId);
-          return Response.json(observer.getLatestSnapshot(sessionId, workspace) ?? idleSnapshot(), {
+          const snapshot = observer.getLatestSnapshotAsync
+            ? await observer.getLatestSnapshotAsync(sessionId, workspace)
+            : observer.getLatestSnapshot(sessionId, workspace);
+          return Response.json(snapshot ?? idleSnapshot(), {
             headers: { "Cache-Control": "no-store" },
           });
         },

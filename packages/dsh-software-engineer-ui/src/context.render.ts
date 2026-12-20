@@ -4,6 +4,7 @@ import {
   type ContextDomainObject,
   type ContextExample,
 } from "./context.js";
+import type { PrecomputedGraphLayout } from "./extract.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 import {
   parseMessageProtocol,
@@ -59,26 +60,37 @@ function mergeMachines(scopes: Map<string, MutableScope>, machines: readonly Pro
   }
 }
 
+export interface ContextCfsmEntry {
+  readonly key: string;
+  readonly effects: readonly ProtocolEffectLink[];
+  readonly labelSuffix: string;
+}
+
+export interface ExtractedContextDiagrams {
+  readonly scopes: readonly ProtocolMachine[];
+  readonly notes: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly cfsmEntries: readonly ContextCfsmEntry[];
+  readonly overflow: boolean;
+}
+
 // Context is evidence, not a design. Parse examples independently so an input or
 // effect can never leak from one requirement into another object's transitions.
-export function renderContextMachines(
+export function extractContextDiagrams(
   examples: readonly ContextExample[],
-  msg: MsgFn,
   domainObjects: readonly ContextDomainObject[] = []
-): string {
+): ExtractedContextDiagrams {
   const scopes = new Map<string, MutableScope>();
   const notes = new Map<string, Set<string>>();
-  const cfsmGraphs: string[] = [];
+  const cfsmEntries: ContextCfsmEntry[] = [];
   let budget = 256;
-  const pushCfsm = (key: string, effects: readonly ProtocolEffectLink[], title: string): void => {
-    const graph = renderCausalEffectGraphSvg(key, effects, title);
-    if (graph) cfsmGraphs.push(graph);
+  const pushCfsm = (key: string, effects: readonly ProtocolEffectLink[], labelSuffix: string): void => {
+    if (effects.length > 0) cfsmEntries.push({ key, effects, labelSuffix });
   };
   for (const { id, acceptance } of examples) {
     for (const [index, text] of [...new Set(acceptance)].entries()) {
       const parsed = parseMessageProtocol(text);
-      if ((budget -= parsed.steps.length) < 0) return `<p class="graphHint">${escapeHtml(msg("protocolFallback"))}</p>`;
-      pushCfsm(`context:${escapeHtml(id)}:${index}`, parsed.effects, `${msg("objectLinks")} · ${id} #${index + 1}`);
+      if ((budget -= parsed.steps.length) < 0) return { scopes: [], notes, cfsmEntries: [], overflow: true };
+      pushCfsm(`context:${escapeHtml(id)}:${index}`, parsed.effects, `${id} #${index + 1}`);
       mergeMachines(scopes, parsed.machines);
       for (const m of parsed.machines) {
         const labels = notes.get(m.name) ?? new Set<string>();
@@ -102,14 +114,11 @@ export function renderContextMachines(
     }
     for (const [behIdx, beh] of obj.behaviour.entries()) {
       const parsed = parseMessageProtocol(normalizeDomainBehaviourTrace(scopeName, beh));
-      if ((budget -= parsed.steps.length) < 0) return `<p class="graphHint">${escapeHtml(msg("protocolFallback"))}</p>`;
+      if ((budget -= parsed.steps.length) < 0) return { scopes: [], notes, cfsmEntries: [], overflow: true };
       mergeMachines(scopes, parsed.machines);
-      if (parsed.effects.length)
-        pushCfsm(
-          `context-obj:${escapeHtml(scopeName)}:${objIdx}:${behIdx}`,
-          parsed.effects,
-          `${msg("objectLinks")} · ${scopeName}`
-        );
+      if (parsed.effects.length) {
+        pushCfsm(`context-obj:${escapeHtml(scopeName)}:${objIdx}:${behIdx}`, parsed.effects, scopeName);
+      }
       labels.add(`Behaviour · ${beh}`);
     }
     for (const [fxIdx, fx] of obj.sideEffects.entries()) {
@@ -117,26 +126,48 @@ export function renderContextMachines(
       const fxTrace = normalizeDomainSideEffectTrace(scopeName, fx);
       if (!fxTrace) continue;
       const parsed = parseMessageProtocol(fxTrace);
-      if ((budget -= parsed.steps.length) < 0) return `<p class="graphHint">${escapeHtml(msg("protocolFallback"))}</p>`;
-      pushCfsm(
-        `context-fx:${escapeHtml(scopeName)}:${objIdx}:${fxIdx}`,
-        parsed.effects,
-        `${msg("objectLinks")} · ${scopeName} Fx`
-      );
+      if ((budget -= parsed.steps.length) < 0) return { scopes: [], notes, cfsmEntries: [], overflow: true };
+      pushCfsm(`context-fx:${escapeHtml(scopeName)}:${objIdx}:${fxIdx}`, parsed.effects, `${scopeName} Fx`);
     }
     if (labels.size > 0 || scope.states.length > 0) notes.set(scopeName, labels);
   }
+  return { scopes: [...scopes.values()], notes, cfsmEntries, overflow: false };
+}
+
+export function renderContextMachines(
+  examples: readonly ContextExample[],
+  msg: MsgFn,
+  domainObjects: readonly ContextDomainObject[] = [],
+  precomputedLayouts?: Readonly<Record<string, PrecomputedGraphLayout>>
+): string {
+  const extracted = extractContextDiagrams(examples, domainObjects);
+  if (extracted.overflow) return `<p class="graphHint">${escapeHtml(msg("protocolFallback"))}</p>`;
+  const cfsmGraphs: string[] = [];
+  for (const entry of extracted.cfsmEntries) {
+    const graph = renderCausalEffectGraphSvg(
+      entry.key,
+      entry.effects,
+      `${msg("objectLinks")} · ${entry.labelSuffix}`,
+      precomputedLayouts?.[`cfsm:${entry.key}`]
+    );
+    if (graph) cfsmGraphs.push(graph);
+  }
   const domains = new Map<string, string[]>();
   const heading = msg("contextExamples");
-  for (const scope of scopes.values()) {
-    const scopeNotes = notes.get(scope.name);
+  for (const scope of extracted.scopes) {
+    const scopeNotes = extracted.notes.get(scope.name);
     if (!scopeNotes?.size && !scope.states.length) continue;
     const split = scope.name.indexOf(".");
     const domain = scope.name.slice(0, split);
     const object = scope.name.slice(split + 1);
     const cards = domains.get(domain) ?? [];
     const traces = [...(scopeNotes ?? [])].map((note) => `<li>${escapeHtml(note)}</li>`).join("");
-    const svg = renderStateDiagramSvg(scope, `${heading} · ${scope.name}`);
+    const svg = renderStateDiagramSvg(
+      scope,
+      `${heading} · ${scope.name}`,
+      undefined,
+      precomputedLayouts?.[`ctx:${scope.name}`]
+    );
     cards.push(
       `<div class="protocolMachine"><div class="protocolMachineName">${escapeHtml(object)}</div>${svg}${traces ? `<ul class="contextTraces">${traces}</ul>` : ""}</div>`
     );

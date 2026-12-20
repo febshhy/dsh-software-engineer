@@ -29,7 +29,8 @@ import { parseProtocolLine } from "../src/protocol.syntax.js";
 import { computeSugiyamaLayout } from "../src/layout.js";
 import { parseGateObserveMetrics } from "../src/extract.js";
 import { lexMarkedSections } from "../src/indexer.markdown.js";
-import { computeElkGraphLayout, precomputeProtocolLayouts } from "../src/indexer.elk.js";
+import { computeElkGraphLayout, precomputeProtocolLayouts, precomputeSnapshotLayouts } from "../src/indexer.elk.js";
+import { apply as applyUiPlugin } from "../src/index.js";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import {
@@ -2711,4 +2712,111 @@ test("3-phase stepper rail reflects Context, Execute, and Impl with aria-current
   assert.match(implHtml, /data-phase="execute" data-phase-status="done"/);
   assert.match(implHtml, /aria-current="step"[^>]*data-phase="impl" data-phase-status="active"/);
   cImpl.dispose();
+});
+
+test("ELK and Sugiyama fallback both render full UML statechart compartments, edge semantics, merged CFSM, and context/task ELK layouts", async () => {
+  const fullTrace = [
+    "[Orders.Order] State: Pending(id = 42)",
+    "  → View: OrderCard(Pending)",
+    "  → Sub: PaymentWebhook",
+    "  → In: Pay",
+    "    → Pending -> Paid",
+    "    → Fx(charge): ChargeCard",
+    "      → paymentPort.live (retry)",
+    "        → [Orders.Ledger] In: Credit (Fact)",
+    "          → Open -> Settled",
+    "  → In: RetryPay (duplicate)",
+    "    → Pending -> Paid (Fx = [])",
+    "  → In: Expire",
+    "    → Pending -> Failed",
+    "    → Err: Timeout",
+  ].join("\n");
+  const secondTrace = [
+    "[Orders.Ledger] In: Reconcile",
+    "  → Settled -> Archived",
+    "  → Fx(audit): WriteAudit",
+    "    → auditPort.live",
+  ].join("\n");
+  const protocols = [
+    { sourcePath: ".wave/demo/.01.impl", label: "Flow A", text: fullTrace },
+    { sourcePath: ".wave/demo/.01.impl", label: "Flow B", text: secondTrace },
+  ];
+  const domainObjects = [
+    {
+      domain: "Orders",
+      object: "Cart",
+      states: ["Empty", "Active", "CheckedOut"],
+      behaviour: ["AddItem: Empty -> Active", "Checkout: Active -> CheckedOut"],
+      sideEffects: ["EmitCartUpdated"],
+    },
+  ];
+
+  const layouts = await precomputeSnapshotLayouts({
+    protocols,
+    contextDomainObjects: domainObjects,
+  });
+  assert.ok(layouts["Orders.Order state diagram"], "must precompute state machine ELK layout");
+  assert.ok(layouts["cfsm:merged"], "must precompute merged System CFSM ELK layout");
+  assert.ok(layouts["ctx:Orders.Cart"], "must precompute context domain object ELK layout");
+  // Parallel transitions Pending -> Paid (Pay + RetryPay) must both have distinct ELK edge routes
+  const parallelRoutes = layouts["Orders.Order state diagram"]!.edges.filter((e) => e.from === 0 && e.to === 1);
+  assert.equal(parallelRoutes.length, 2, "parallel transitions must preserve distinct ELK routes");
+  assert.ok(parallelRoutes[0]!.labelPos, "ELK must compute edge label position");
+
+  const msg = (k: keyof typeof VIEW_MESSAGES.en, v?: Readonly<Record<string, string | number>>) =>
+    VIEW_MESSAGES.en[k].replace(/\{(\w+)\}/g, (_, n: string) => String(v?.[n] ?? ""));
+
+  // Both ELK and Sugiyama fallback must render UML state compartments and rich transition semantics
+  for (const pre of [layouts, undefined]) {
+    const html = renderProtocolVisualizer(protocols, msg, "fsm-rich", undefined, pre);
+    assert.match(html, /protocolStateBox/);
+    assert.match(html, /protocolStateDivider/);
+    assert.match(html, /protocolStateCompartment/);
+    assert.match(html, /entry \/ OrderCard\(Pending\)/);
+    assert.match(html, /do \/ PaymentWebhook/);
+    assert.match(html, /protocolEdgeError/);
+    assert.match(html, /protocolEdgeDup/);
+    assert.match(html, /\[DUP·NO-FX\]/);
+    if (pre) {
+      assert.match(html, /data-layout-engine="elk"/);
+      assert.match(html, />ELK</);
+    }
+  }
+
+  // Context diagrams also render with ELK when precomputedLayouts are provided
+  const ctxHtml = renderContextMachines([], msg, domainObjects, layouts);
+  assert.match(ctxHtml, /data-layout-engine="elk"/);
+
+  // Host observer getLatestSnapshotAsync awaits ELK so first HTTP fetch returns ELK layouts immediately
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-ui-elk-async-"));
+  try {
+    fs.mkdirSync(path.join(ws, ".wave", "demo"), { recursive: true });
+    fs.writeFileSync(
+      path.join(ws, ".wave", "demo", ".context"),
+      [
+        "CURRENT_NAME: demo",
+        'DOMAIN_OBJECTS: [{"domain":"Orders","object":"Cart","states":["Empty","Active"],"behaviour":["AddItem: Empty -> Active"],"sideEffects":[]}]',
+      ].join("\n"),
+      "utf8"
+    );
+    let provided: WorkflowUiObserverService | undefined;
+    const cleanups: (() => void)[] = [];
+    applyUiPlugin({
+      on: () => () => {},
+      effect: (fn) => {
+        const d = fn();
+        if (d) cleanups.push(d);
+        return () => d?.();
+      },
+      provide: (_name, svc) => {
+        provided = svc as WorkflowUiObserverService;
+      },
+    });
+    assert.ok(provided?.getLatestSnapshotAsync);
+    const snap = await provided!.getLatestSnapshotAsync!("sess-elk", ws);
+    assert.ok(snap?.precomputedLayouts?.["ctx:Orders.Cart"], "first async snapshot must include ELK layouts");
+    for (const d of cleanups) d();
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
 });

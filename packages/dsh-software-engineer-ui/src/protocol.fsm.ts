@@ -89,7 +89,7 @@ interface MutableTransition {
   readonly to: string;
   readonly trigger?: string;
   readonly triggerKind?: "request" | "fact" | "duplicate";
-  readonly error?: string;
+  error?: string;
   output?: string;
   readonly effectIds: number[];
   readonly flags?: readonly ProtocolFlag[];
@@ -326,6 +326,8 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
             };
             scopeBox.lastTx = tx;
             machine.transitions.push(tx);
+          } else if (!scopeBox.lastTx.error) {
+            scopeBox.lastTx.error = message;
           }
           steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: "error", ...flagProp });
         },

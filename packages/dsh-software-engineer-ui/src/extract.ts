@@ -128,6 +128,7 @@ export interface PrecomputedEdgeRoute {
   readonly from: number;
   readonly to: number;
   readonly points: readonly { readonly x: number; readonly y: number }[];
+  readonly labelPos?: { readonly x: number; readonly y: number };
 }
 
 export interface PrecomputedGraphLayout {
@@ -316,7 +317,7 @@ function parsePrecomputedLayouts(raw: unknown): Readonly<Record<string, Precompu
   const out: Record<string, PrecomputedGraphLayout> = {};
   let count = 0;
   for (const [k, v] of Object.entries(raw)) {
-    if (count >= 24 || !k || !isRec(v) || v.engine !== "elk") continue;
+    if (count >= 96 || !k || !isRec(v) || v.engine !== "elk") continue;
     if (
       typeof v.width !== "number" ||
       typeof v.height !== "number" ||
@@ -346,14 +347,21 @@ function parsePrecomputedLayouts(raw: unknown): Readonly<Record<string, Precompu
       .filter(isRec)
       .filter((e) => typeof e.from === "number" && typeof e.to === "number" && Array.isArray(e.points))
       .slice(0, 128)
-      .map((e) => ({
-        from: e.from as number,
-        to: e.to as number,
-        points: (e.points as unknown[])
-          .filter(isRec)
-          .filter((p) => typeof p.x === "number" && typeof p.y === "number")
-          .map((p) => ({ x: p.x as number, y: p.y as number })),
-      }));
+      .map((e) => {
+        const lp =
+          isRec(e.labelPos) && typeof e.labelPos.x === "number" && typeof e.labelPos.y === "number"
+            ? { x: e.labelPos.x as number, y: e.labelPos.y as number }
+            : undefined;
+        return {
+          from: e.from as number,
+          to: e.to as number,
+          points: (e.points as unknown[])
+            .filter(isRec)
+            .filter((p) => typeof p.x === "number" && typeof p.y === "number")
+            .map((p) => ({ x: p.x as number, y: p.y as number })),
+          ...(lp ? { labelPos: lp } : {}),
+        };
+      });
     const clusters = Array.isArray(v.clusters)
       ? v.clusters
           .filter(isRec)

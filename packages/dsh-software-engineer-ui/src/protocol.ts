@@ -16,9 +16,10 @@ import {
   type ProtocolTransition,
 } from "./protocol.fsm.js";
 import type { UiObservedTrace, UiProtocolBlock } from "./core.js";
-import type { PrecomputedGraphLayout } from "./extract.js";
+import type { PrecomputedEdgeRoute, PrecomputedGraphLayout } from "./extract.js";
 import {
   arrowHeadPoints,
+  computeStateNodeSpec,
   computeSugiyamaLayout,
   cubicPoint,
   diagramLabel,
@@ -33,6 +34,7 @@ import {
   type LayoutEdge,
   type LayoutTransition,
   type RectBox,
+  type StateCompartmentLayout,
 } from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 
@@ -99,7 +101,16 @@ function renderDirectedGraphSvg(
   stateDetails?: readonly ProtocolState[]
 ): string {
   if (!labels.length) return "";
-  const baseLayout = computeSugiyamaLayout(labels, transitions, mode);
+  const stateSpecs: readonly StateCompartmentLayout[] | undefined =
+    mode === "state"
+      ? labels.map((lbl) =>
+          computeStateNodeSpec(
+            lbl,
+            stateDetails?.find((s) => s.name === lbl)
+          )
+        )
+      : undefined;
+  const baseLayout = computeSugiyamaLayout(labels, transitions, mode, stateSpecs);
   const useElk = Boolean(precomputed && precomputed.nodes.length === labels.length);
   const nodes = useElk
     ? baseLayout.nodes.map((nd, i) => ({
@@ -116,11 +127,12 @@ function renderDirectedGraphSvg(
       ? precomputed.clusters.map((c) => ({ ...c, tone: domainToneClass(c.name) }))
       : baseLayout.clusters;
   const outNonSelf = baseLayout.outNonSelf;
-  const elkRoutes = new Map<string, readonly { readonly x: number; readonly y: number }[]>();
+  const elkRoutes = new Map<string, PrecomputedEdgeRoute[]>();
   if (useElk && precomputed) {
     for (const r of precomputed.edges) {
+      if (r.points.length < 2) continue;
       const k = `${r.from}:${r.to}`;
-      if (!elkRoutes.has(k) && r.points.length >= 2) elkRoutes.set(k, r.points);
+      (elkRoutes.get(k) ?? elkRoutes.set(k, []).get(k)!).push(r);
     }
   }
 
@@ -174,7 +186,8 @@ function renderDirectedGraphSvg(
       return;
     }
 
-    const elkPts = useElk ? elkRoutes.get(`${edge.from}:${edge.to}`) : undefined;
+    const elkRoute = useElk ? elkRoutes.get(`${edge.from}:${edge.to}`)?.shift() : undefined;
+    const elkPts = elkRoute?.points;
     if (elkPts && elkPts.length >= 2) {
       const d = roundedOrthogonalPath(elkPts, 6);
       const prev = elkPts[elkPts.length - 2]!;
@@ -197,7 +210,14 @@ function renderDirectedGraphSvg(
         minY = Math.min(minY, p.y - 14);
         maxY = Math.max(maxY, p.y + 14);
       }
-      edgeSpecs.push({ edge, d, head, candidates: [bestMid] });
+      const candidates = elkRoute?.labelPos ? [elkRoute.labelPos, bestMid] : [bestMid];
+      if (elkRoute?.labelPos) {
+        minX = Math.min(minX, elkRoute.labelPos.x - 40);
+        maxX = Math.max(maxX, elkRoute.labelPos.x + 40);
+        minY = Math.min(minY, elkRoute.labelPos.y - 18);
+        maxY = Math.max(maxY, elkRoute.labelPos.y + 18);
+      }
+      edgeSpecs.push({ edge, d, head, candidates });
       return;
     }
 
@@ -345,8 +365,11 @@ function renderDirectedGraphSvg(
   const placedLabels: RectBox[] = [];
 
   for (const spec of edgeSpecs) {
-    const { from, to, trigger, triggerLine1, triggerLine2, isBack, status } = spec.edge;
+    const { from, to, trigger, triggerLine1, triggerLine2, triggerKind, error, flags, isBack, status } = spec.edge;
     const loop = from === to;
+    const isErrEdge = Boolean(error);
+    const isFactEdge = triggerKind === "fact" || Boolean(flags?.includes("fact"));
+    const isDupEdge = triggerKind === "duplicate" || Boolean(flags?.includes("duplicate"));
     const statusCls =
       status === "observed"
         ? " protocolEdgeObserved"
@@ -355,8 +378,15 @@ function renderDirectedGraphSvg(
           : status === "mismatch"
             ? " protocolEdgeMismatch"
             : "";
-    const edgeMod = `${loop ? " protocolEdgeSelf" : isBack ? " protocolEdgeBack" : ""}${statusCls}`;
-    const headMod = `${loop ? " protocolEdgeHeadSelf" : isBack ? " protocolEdgeHeadBack" : ""}${statusCls}`;
+    const kindCls = isErrEdge
+      ? " protocolEdgeError"
+      : isDupEdge
+        ? " protocolEdgeDup"
+        : isFactEdge
+          ? " protocolEdgeFact"
+          : "";
+    const edgeMod = `${loop ? " protocolEdgeSelf" : isBack ? " protocolEdgeBack" : ""}${kindCls}${statusCls}`;
+    const headMod = `${loop ? " protocolEdgeHeadSelf" : isBack ? " protocolEdgeHeadBack" : ""}${isErrEdge ? " protocolEdgeHeadError" : ""}${statusCls}`;
     const description = `${labels[from]} → ${labels[to]}${trigger ? `: ${trigger}` : ""}${status ? ` [${status}]` : ""}`;
     const translatedD = translatePath(spec.d);
     paths.push(
@@ -419,14 +449,28 @@ function renderDirectedGraphSvg(
         : startSet.has(nd.index)
           ? " protocolStateStart"
           : "";
+    const spec = stateSpecs?.[nd.index];
+    const hasCompartments = Boolean(spec && spec.compartmentLines.length > 0);
+    const rx = hasCompartments ? 10 : round1(nd.h / 2);
     const outerRing = isFinal
-      ? `<rect class="protocolStateFinal" x="${round1(left - 3.5)}" y="${round1(top - 3.5)}" width="${round1(nd.w + 7)}" height="${round1(nd.h + 7)}" rx="${round1(nd.h / 2 + 3.5)}" fill="none" />`
+      ? `<rect class="protocolStateFinal" x="${round1(left - 3.5)}" y="${round1(top - 3.5)}" width="${round1(nd.w + 7)}" height="${round1(nd.h + 7)}" rx="${round1(rx + 3.5)}" fill="none" />`
       : "";
     const detail = stateDetails?.find((s) => s.name === nd.label);
-    const titleLines = [detail?.params ? `${nd.label}(${detail.params})` : nd.label];
+    const headerText = spec?.headerText ?? (detail?.params ? `${nd.label}(${detail.params})` : nd.label);
+    const titleLines = [headerText];
     for (const v of detail?.views ?? []) titleLines.push(`entry / View: ${v}`);
     for (const s of detail?.subs ?? []) titleLines.push(`do / Sub: ${s}`);
-    return `<g class="protocolSvgNode${stateCls}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="${round1(nd.h / 2)}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 24)}</text></g>`;
+    if (hasCompartments && spec) {
+      const divY = round1(top + 26);
+      const compLines = spec.compartmentLines
+        .map(
+          (line, idx) =>
+            `<text class="protocolStateCompartment" x="${round1(left + 10)}" y="${round1(divY + 14 + idx * 15)}">${diagramLabel(line, 32)}</text>`
+        )
+        .join("");
+      return `<g class="protocolSvgNode protocolStateBox${stateCls}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text class="protocolStateHeader" x="${cx}" y="${round1(top + 17)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text><line class="protocolStateDivider" x1="${round1(left + 1)}" y1="${divY}" x2="${round1(left + nd.w - 1)}" y2="${divY}" />${compLines}</g>`;
+    }
+    return `<g class="protocolSvgNode${stateCls}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text></g>`;
   });
 
   const meta = [useElk ? "ELK" : "", extraMeta ?? ""].filter(Boolean).join(" · ") || undefined;
