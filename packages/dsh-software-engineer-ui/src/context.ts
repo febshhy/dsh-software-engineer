@@ -1,5 +1,7 @@
 // Pure .context projection helpers (Zero DOM, Zero I/O).
 
+import { stripBlankEdgeLines } from "./protocol.syntax.js";
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -38,10 +40,12 @@ export function contextExamples(raw: unknown): readonly ContextExample[] {
       continue;
     const acceptance: string[] = [];
     for (const text of entry.acceptance) {
-      if (typeof text !== "string" || text.length > 4000 || !/^\s*\[[\w.-]+\.[\w.-]+\]/.test(text)) continue;
-      budget -= entry.id.length + text.length;
+      if (typeof text !== "string" || text.length > 4000) continue;
+      const preserved = stripBlankEdgeLines(text);
+      if (!/^\[[\w.-]+\.[\w.-]+\]/.test(preserved)) continue;
+      budget -= entry.id.length + preserved.length;
       if (budget < 0) return [];
-      acceptance.push(text);
+      acceptance.push(preserved);
     }
     if (acceptance.length) examples.push({ id: entry.id, acceptance });
   }
@@ -58,11 +62,11 @@ export function contextDomainObjects(raw: unknown): readonly ContextDomainObject
     const out: string[] = [];
     for (const v of value) {
       if (typeof v !== "string" || v.length > 512) return null;
-      const trimmed = v.trim();
-      if (!trimmed) continue;
-      budget -= trimmed.length;
+      const normalized = v.includes("\n") ? stripBlankEdgeLines(v) : v.trim();
+      if (!normalized.trim()) continue;
+      budget -= normalized.length;
       if (budget < 0) return null;
-      out.push(trimmed);
+      out.push(normalized);
     }
     return out;
   }
@@ -83,8 +87,9 @@ export function contextDomainObjects(raw: unknown): readonly ContextDomainObject
 }
 
 export function normalizeDomainBehaviourTrace(scopeName: string, line: string): string {
-  const trimmed = line.trim();
-  if (/^\[[\w.-]+\.[\w.-]+\]/.test(trimmed)) return trimmed;
+  const preserved = stripBlankEdgeLines(line);
+  if (/^\[[\w.-]+\.[\w.-]+\]/.test(preserved)) return preserved;
+  const trimmed = preserved.trim();
   if (/^(?:In|Fx|Err|View|Sub|Note):/i.test(trimmed)) return `[${scopeName}] ${trimmed}`;
   const colonIdx = trimmed.indexOf(":");
   if (colonIdx > 0 && trimmed.includes("->")) {
@@ -113,5 +118,8 @@ export function contextStrings(raw: unknown, maxItems = 16, maxBytes = 2048): re
 
 export function normalizeDomainSideEffectTrace(scopeName: string, fx: string): string | null {
   if (!fx.includes("->")) return null;
-  return /^\[[\w.-]+\.[\w.-]+\]/.test(fx) ? fx : `[${scopeName}]\n  ${/^Fx:/i.test(fx) ? fx : `Fx: ${fx}`}`;
+  const preserved = stripBlankEdgeLines(fx);
+  if (/^\[[\w.-]+\.[\w.-]+\]/.test(preserved)) return preserved;
+  const trimmed = preserved.trim();
+  return `[${scopeName}]\n  → ${/^Fx:/i.test(trimmed) ? trimmed : `Fx: ${trimmed}`}`;
 }

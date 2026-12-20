@@ -2,6 +2,7 @@
 
 import { Lexer, type Token, type Tokens } from "marked";
 import type { UiProtocolBlock } from "./core.js";
+import { stripBlankEdgeLines } from "./protocol.syntax.js";
 import type {
   UiArchitectureDigest,
   UiArchitectureModule,
@@ -164,8 +165,8 @@ export function extractProtocolBlocksFromMarkdown(
         scan.lastLead = undefined;
         return;
       }
-      const body = code.text.trim();
-      if (!body || body.length > MAX_PROTOCOL_BLOCK_CHARS) {
+      const body = stripBlankEdgeLines(code.text);
+      if (!body.trim() || body.length > MAX_PROTOCOL_BLOCK_CHARS) {
         scan.lastLead = undefined;
         return;
       }

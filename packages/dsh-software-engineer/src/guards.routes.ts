@@ -1,4 +1,6 @@
 import path from "node:path";
+import { stripBlankEdgeLines } from "./core.protocol.js";
+import { parseTrace } from "./core.trace.js";
 import {
   assertNever,
   DEFAULT_MAX_OPENAI_PAYLOAD_BYTES,
@@ -199,6 +201,15 @@ export function validateContextTemplate(content: string): string | null {
         ) {
           return 'Invalid .context format: each REQUIREMENTS entry must be {"id":"FR-001","domain":string|null,"object":string|null,"statement":"...","source":"...","acceptance":["[Domain.Object] ..."]}.';
         }
+        for (const acc of rec.acceptance as string[]) {
+          const preserved = stripBlankEdgeLines(acc);
+          if (/^\s*(?:→|\[)/.test(preserved) || /\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\]/.test(preserved)) {
+            const parsedTrace = parseTrace(preserved, "any");
+            if (!parsedTrace.ok) {
+              return `Invalid .context message-protocol in REQUIREMENTS[${rec.id}].acceptance (line ${parsedTrace.error.line}): ${parsedTrace.error.reason}`;
+            }
+          }
+        }
       }
     }
   }
@@ -228,6 +239,17 @@ export function validateContextTemplate(content: string): string | null {
         !isStringArray(rec.sideEffects)
       ) {
         return 'Invalid .context format: each DOMAIN_OBJECTS entry must be {"domain":"...","object":"...","states":[...],"behaviour":[...],"sideEffects":[...]}.';
+      }
+      for (const fieldName of ["behaviour", "sideEffects"] as const) {
+        for (const traceText of rec[fieldName] as string[]) {
+          const preserved = stripBlankEdgeLines(traceText);
+          if (/^\s*(?:→|\[)/.test(preserved) || /\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\]/.test(preserved)) {
+            const parsedTrace = parseTrace(preserved, "any");
+            if (!parsedTrace.ok) {
+              return `Invalid .context message-protocol in DOMAIN_OBJECTS[${rec.domain}.${rec.object}].${fieldName} (line ${parsedTrace.error.line}): ${parsedTrace.error.reason}`;
+            }
+          }
+        }
       }
     }
   }

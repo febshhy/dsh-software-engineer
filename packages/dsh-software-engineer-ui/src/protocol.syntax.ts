@@ -40,8 +40,50 @@ export interface ProtocolAstNode {
   readonly children: readonly ProtocolAstNode[];
 }
 
+export type ProtocolIndentStyle = "spaces" | "tabs";
+
+export interface ProtocolSyntaxDiagnostic {
+  readonly line: number;
+  readonly reason: string;
+}
+
 export interface ProtocolAst {
   readonly roots: readonly ProtocolAstNode[];
+  readonly diagnostics?: readonly ProtocolSyntaxDiagnostic[];
+}
+
+/** Strip leading and trailing blank lines while preserving column indentation on every content line. */
+export function stripBlankEdgeLines(text: string): string {
+  return text.replace(/^(?:[ \t]*\r?\n)+/, "").replace(/(?:\r?\n[ \t]*)+$/, "");
+}
+
+/**
+ * Measure leading indentation on a protocol line.
+ * Supports consistent spaces or consistent tabs (`\t`), rejecting mixed styles.
+ */
+export function measureProtocolIndent(
+  line: string,
+  expectedStyle: ProtocolIndentStyle | null
+):
+  | { readonly ok: true; readonly indent: number; readonly rawLen: number; readonly style: ProtocolIndentStyle | null }
+  | { readonly ok: false; readonly reason: string } {
+  let rawLen = 0;
+  let hasSpace = false;
+  let hasTab = false;
+  while (rawLen < line.length) {
+    const ch = line[rawLen];
+    if (ch === " ") hasSpace = true;
+    else if (ch === "\t") hasTab = true;
+    else break;
+    rawLen += 1;
+  }
+  if (rawLen === 0) return { ok: true, indent: 0, rawLen: 0, style: expectedStyle };
+  if (hasSpace && hasTab) return { ok: false, reason: "mixed tabs and spaces in indentation" };
+  const style: ProtocolIndentStyle = hasTab ? "tabs" : "spaces";
+  if (expectedStyle !== null && expectedStyle !== style) {
+    return { ok: false, reason: "inconsistent indentation: do not mix tabs and spaces in the same block" };
+  }
+  return { ok: true, indent: rawLen, rawLen, style };
 }
 
 type ProtocolLine =
@@ -237,20 +279,62 @@ interface MutableAstNode {
   readonly children: MutableAstNode[];
 }
 
-/** Parse a multi-line message-protocol block into a typed, span-annotated AST. */
+const CAUSAL_ARROW = "→ ";
+
+/** Parse a multi-line message-protocol block into a typed, span-annotated AST (indentation-sensitive). */
 export function parseProtocolAst(text: string, mode: ProtocolSyntaxMode = "preview"): ProtocolAst {
   const roots: MutableAstNode[] = [];
+  const diagnostics: ProtocolSyntaxDiagnostic[] = [];
   const stack: { indent: number; tail: MutableAstNode }[] = [];
+  let indentStyle: ProtocolIndentStyle | null = null;
   const lines = text.split(/\r?\n/);
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx]!;
+    const lineNo = idx + 1;
     if (!line.trim()) continue;
-    const indent = line.length - line.trimStart().length;
-    while (stack.length && stack.at(-1)!.indent >= indent) stack.pop();
-    const parsed = parseProtocolLine(line, mode, idx + 1);
-    if (!parsed.ok || parsed.segments.length === 0) continue;
+    const measured = measureProtocolIndent(line, indentStyle);
+    if (!measured.ok) {
+      diagnostics.push({ line: lineNo, reason: measured.reason });
+      continue;
+    }
+    indentStyle = measured.style;
+    const indent = measured.indent;
+    const trimmed = line.slice(measured.rawLen);
+    const hasCausalArrow = trimmed.startsWith("→");
+    const isChild = trimmed.startsWith(CAUSAL_ARROW);
+    if (indent === 0 && hasCausalArrow) {
+      diagnostics.push({ line: lineNo, reason: "a '→' line must be indented under a parent" });
+      continue;
+    }
+    if (indent > 0 && !isChild) {
+      diagnostics.push({ line: lineNo, reason: "indented lines must start with '→ '" });
+      continue;
+    }
+    let lastPoppedIndent: number | undefined;
+    while (stack.length && stack.at(-1)!.indent >= indent) {
+      lastPoppedIndent = stack.pop()!.indent;
+    }
+    if (indent > 0 && lastPoppedIndent !== undefined && lastPoppedIndent !== indent) {
+      diagnostics.push({ line: lineNo, reason: "inconsistent indentation level" });
+      continue;
+    }
+    if (isChild && stack.length === 0) {
+      diagnostics.push({ line: lineNo, reason: "indented line has no parent" });
+      continue;
+    }
+    const contentOffset = measured.rawLen + (isChild ? CAUSAL_ARROW.length : 0);
+    const content = line.slice(contentOffset);
+    const parsed = parseProtocolLine(content, mode, lineNo);
+    if (!parsed.ok) {
+      diagnostics.push({ line: lineNo, reason: parsed.reason });
+      continue;
+    }
+    if (parsed.segments.length === 0) continue;
     let tail: MutableAstNode | undefined = stack.at(-1)?.tail;
     for (const seg of parsed.segments) {
+      const span = seg.span
+        ? { line: seg.span.line, col: seg.span.col + contentOffset, endCol: seg.span.endCol + contentOffset }
+        : { line: lineNo, col: contentOffset + 1, endCol: line.length + 1 };
       const astNode: MutableAstNode = {
         kind: seg.kind,
         node: seg.node,
@@ -259,7 +343,7 @@ export function parseProtocolAst(text: string, mode: ProtocolSyntaxMode = "previ
         body: seg.body,
         flags: seg.flags,
         annotations: seg.annotations,
-        span: seg.span ?? { line: idx + 1, col: indent + 1, endCol: line.length + 1 },
+        span,
         children: [],
       };
       (tail?.children ?? roots).push(astNode);
@@ -267,5 +351,5 @@ export function parseProtocolAst(text: string, mode: ProtocolSyntaxMode = "previ
     }
     if (tail) stack.push({ indent, tail });
   }
-  return { roots };
+  return diagnostics.length > 0 ? { roots, diagnostics } : { roots };
 }

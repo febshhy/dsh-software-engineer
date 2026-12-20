@@ -8,9 +8,11 @@ import type { PrecomputedGraphLayout } from "./extract.js";
 import { contextCfsmLayoutKey, contextMachineLayoutKey, domainToneClass } from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 import {
+  lintParsedProtocol,
   parseMessageProtocol,
   renderCausalEffectGraphSvg,
   renderStateDiagramSvg,
+  type ProtocolDiagnostic,
   type ProtocolEffectLink,
   type ProtocolMachine,
   type ProtocolTransition,
@@ -71,6 +73,7 @@ export interface ExtractedContextDiagrams {
   readonly scopes: readonly ProtocolMachine[];
   readonly notes: ReadonlyMap<string, ReadonlySet<string>>;
   readonly cfsmEntries: readonly ContextCfsmEntry[];
+  readonly diagnostics: readonly ProtocolDiagnostic[];
   readonly overflow: boolean;
 }
 
@@ -83,14 +86,33 @@ export function extractContextDiagrams(
   const scopes = new Map<string, MutableScope>();
   const notes = new Map<string, Set<string>>();
   const cfsmEntries: ContextCfsmEntry[] = [];
+  const diagnostics: ProtocolDiagnostic[] = [];
+  const seenDiag = new Set<string>();
   let budget = 256;
   const pushCfsm = (key: string, effects: readonly ProtocolEffectLink[], labelSuffix: string): void => {
     if (effects.length > 0) cfsmEntries.push({ key, effects, labelSuffix });
   };
+  function collectDiags(labelPrefix: string, diags: readonly ProtocolDiagnostic[]): void {
+    for (const d of diags) {
+      if (
+        d.code !== "indentation-error" &&
+        d.code !== "idempotency-violation" &&
+        d.code !== "non-deterministic-transition"
+      ) {
+        continue;
+      }
+      const key = `${labelPrefix}|${d.code}|${d.node}|${d.message}`;
+      if (seenDiag.has(key)) continue;
+      seenDiag.add(key);
+      diagnostics.push({ ...d, node: `${labelPrefix} · ${d.node}` });
+    }
+  }
   for (const { id, acceptance } of examples) {
     for (const [index, text] of [...new Set(acceptance)].entries()) {
       const parsed = parseMessageProtocol(text);
-      if ((budget -= parsed.steps.length) < 0) return { scopes: [], notes, cfsmEntries: [], overflow: true };
+      if ((budget -= parsed.steps.length) < 0)
+        return { scopes: [], notes, cfsmEntries: [], diagnostics: [], overflow: true };
+      collectDiags(id, lintParsedProtocol(parsed));
       pushCfsm(`context:${escapeHtml(id)}:${index}`, parsed.effects, `${id} #${index + 1}`);
       mergeMachines(scopes, parsed.machines);
       for (const m of parsed.machines) {
@@ -115,7 +137,9 @@ export function extractContextDiagrams(
     }
     for (const [behIdx, beh] of obj.behaviour.entries()) {
       const parsed = parseMessageProtocol(normalizeDomainBehaviourTrace(scopeName, beh));
-      if ((budget -= parsed.steps.length) < 0) return { scopes: [], notes, cfsmEntries: [], overflow: true };
+      if ((budget -= parsed.steps.length) < 0)
+        return { scopes: [], notes, cfsmEntries: [], diagnostics: [], overflow: true };
+      collectDiags(scopeName, lintParsedProtocol(parsed));
       mergeMachines(scopes, parsed.machines);
       if (parsed.effects.length) {
         pushCfsm(`context-obj:${escapeHtml(scopeName)}:${objIdx}:${behIdx}`, parsed.effects, scopeName);
@@ -127,12 +151,14 @@ export function extractContextDiagrams(
       const fxTrace = normalizeDomainSideEffectTrace(scopeName, fx);
       if (!fxTrace) continue;
       const parsed = parseMessageProtocol(fxTrace);
-      if ((budget -= parsed.steps.length) < 0) return { scopes: [], notes, cfsmEntries: [], overflow: true };
+      if ((budget -= parsed.steps.length) < 0)
+        return { scopes: [], notes, cfsmEntries: [], diagnostics: [], overflow: true };
+      collectDiags(scopeName, lintParsedProtocol(parsed));
       pushCfsm(`context-fx:${escapeHtml(scopeName)}:${objIdx}:${fxIdx}`, parsed.effects, `${scopeName} Fx`);
     }
     if (labels.size > 0 || scope.states.length > 0) notes.set(scopeName, labels);
   }
-  return { scopes: [...scopes.values()], notes, cfsmEntries, overflow: false };
+  return { scopes: [...scopes.values()], notes, cfsmEntries, diagnostics, overflow: false };
 }
 
 export function renderContextMachines(
@@ -175,10 +201,14 @@ export function renderContextMachines(
     );
     domains.set(domain, cards);
   }
-  if (!domains.size) return "";
+  const diagsHtml =
+    extracted.diagnostics.length > 0
+      ? `<div class="protocolErrors">${extracted.diagnostics.map((d) => `<span class="badge ${d.severity === "error" ? "badgeDanger" : "badgeWarning"}" title="${escapeHtml(d.code)}">${escapeHtml(d.node)}: ${escapeHtml(d.message)}</span>`).join("")}</div>`
+      : "";
+  if (!domains.size && !diagsHtml) return "";
   const groups = [...domains].map(
     ([name, cards]) =>
       `<section class="protocolMachines"><div class="domainGroupHeader ${domainToneClass(name)}"><strong class="sectionTitle">${escapeHtml(name)}</strong></div>${cards.join("")}</section>`
   );
-  return `<div class="protocolList"><span class="graphHint">${escapeHtml(heading)}</span>${groups.join("")}${cfsmGraphs.join("")}</div>`;
+  return `<div class="protocolList"><span class="graphHint">${escapeHtml(heading)}</span>${diagsHtml}${groups.join("")}${cfsmGraphs.join("")}</div>`;
 }
