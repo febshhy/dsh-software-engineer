@@ -192,17 +192,30 @@ function readOnlyCoordinatorCommand(words: readonly string[]): boolean {
   return (program === "pwd" && !verb) || (program === "true" && !verb);
 }
 
+type MigrationProbeHandler = (verb: string | undefined, third: string | undefined, words: readonly string[]) => boolean;
+
+const MIGRATION_PROBE_HANDLERS: Readonly<Record<string, MigrationProbeHandler>> = {
+  cargo: (verb) => verb === "test" || verb === "audit" || verb === "clippy",
+  go: (verb) => verb === "test" || verb === "vet",
+  npm: (verb) => verb === "test" || verb === "audit",
+  pnpm: (verb) => verb === "test" || verb === "audit",
+  npx: (verb, _third, words) => verb === "tsc" && words.includes("--noEmit"),
+  tsc: (_verb, _third, words) => words.includes("--noEmit"),
+  python: (verb, third) => verb === "-m" && third === "pytest",
+  python3: (verb, third) => verb === "-m" && third === "pytest",
+  ruff: (verb) => verb === "check",
+  pytest: () => true,
+  "pip-audit": () => true,
+  govulncheck: () => true,
+  grep: () => true,
+};
+
 function migrationProbe(words: readonly string[]): boolean {
   if (readOnlyCoordinatorCommand(words)) return true;
   const [program, verb, third] = words;
-  if (program === "cargo") return verb === "test" || verb === "audit" || verb === "clippy";
-  if (program === "go") return verb === "test" || verb === "vet";
-  if (program === "npm" || program === "pnpm") return verb === "test" || verb === "audit";
-  if (program === "npx") return verb === "tsc" && words.includes("--noEmit");
-  if (program === "tsc") return words.includes("--noEmit");
-  if (program === "python" || program === "python3") return verb === "-m" && third === "pytest";
-  if (program === "ruff") return verb === "check";
-  return program === "pytest" || program === "pip-audit" || program === "govulncheck" || program === "grep";
+  const handler =
+    program && Object.hasOwn(MIGRATION_PROBE_HANDLERS, program) ? MIGRATION_PROBE_HANDLERS[program] : undefined;
+  return handler ? handler(verb, third, words) : false;
 }
 
 function extractRciIndex(writeScope?: WriteScope): string | null {

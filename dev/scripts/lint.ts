@@ -489,9 +489,63 @@ for (const file of allFiles) {
             sf,
             node.getStart(sf),
             "no-if-else-dispatch-chain",
-            `Long ${branches}-branch if/else-if chain is forbidden in production src/; use a declarative handler map or matchTag() dictionary dispatch.`
+            `Long ${branches}-branch if/else-if chain is forbidden in production src/; use a Handler map (Record<Discriminant, Handler>) or Type class (generic trait interface with dictionary passing).`
           );
         }
+      }
+      if (ts.isBlock(node) || ts.isCaseClause(node) || ts.isDefaultClause(node)) {
+        function discriminantSubject(expr: ts.Expression): string | null {
+          let cur = expr;
+          while (ts.isParenthesizedExpression(cur)) cur = cur.expression;
+          if (!ts.isBinaryExpression(cur)) return null;
+          const op = cur.operatorToken.kind;
+          if (op === ts.SyntaxKind.EqualsEqualsEqualsToken) {
+            if (ts.isStringLiteral(cur.right)) return cur.left.getText(sf);
+            if (ts.isStringLiteral(cur.left)) return cur.right.getText(sf);
+            return null;
+          }
+          if (op === ts.SyntaxKind.BarBarToken) {
+            const left = discriminantSubject(cur.left);
+            const right = discriminantSubject(cur.right);
+            return left && left === right ? left : null;
+          }
+          return null;
+        }
+        let subject: string | null = null;
+        let run = 0;
+        let runStart: ts.IfStatement | null = null;
+        function flushDiscriminantRun(): void {
+          if (run >= 3 && runStart && subject) {
+            reportNode(
+              rel,
+              sf,
+              runStart.getStart(sf),
+              "no-discriminant-if-chain",
+              `${run} sequential \`if\` branches dispatch on \`${subject}\`; replace with a Handler map (Record<Discriminant, Handler>) or Type class (generic trait interface with dictionary passing).`
+            );
+          }
+          subject = null;
+          run = 0;
+          runStart = null;
+        }
+        for (const stmt of node.statements) {
+          if (ts.isIfStatement(stmt)) {
+            const nextSubject = discriminantSubject(stmt.expression);
+            if (nextSubject && nextSubject === subject) {
+              run += 1;
+            } else {
+              flushDiscriminantRun();
+              if (nextSubject) {
+                subject = nextSubject;
+                run = 1;
+                runStart = stmt;
+              }
+            }
+          } else {
+            flushDiscriminantRun();
+          }
+        }
+        flushDiscriminantRun();
       }
       if (ts.isInterfaceDeclaration(node) || ts.isClassDeclaration(node)) {
         const members = node.members;

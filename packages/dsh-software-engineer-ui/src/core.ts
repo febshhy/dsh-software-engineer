@@ -707,22 +707,30 @@ export function resolveViewPhase(state: UiState): ViewPhase {
     : deriveLivePhase(state.remote.tag === "Ready" ? state.remote.snapshot : null);
 }
 
+function shiftPhase(state: UiState, delta: number): UiInput {
+  const idx = PHASE_ORDER.indexOf(resolveViewPhase(state));
+  return { tag: "SelectPhase", phase: PHASE_ORDER[(idx + delta + PHASE_ORDER.length) % PHASE_ORDER.length]! };
+}
+
+const KEY_INPUT_HANDLERS: Readonly<Record<string, (state: UiState) => UiInput>> = {
+  "?": () => ({ tag: "OpenGuide" }),
+  "1": () => ({ tag: "SelectPhase", phase: PHASE_ORDER[0]! }),
+  "2": () => ({ tag: "SelectPhase", phase: PHASE_ORDER[1]! }),
+  "3": () => ({ tag: "SelectPhase", phase: PHASE_ORDER[2]! }),
+  f: (state) =>
+    resolveViewPhase(state) === "files" ? { tag: "FollowLivePhase" } : { tag: "SelectPhase", phase: "files" },
+  F: (state) =>
+    resolveViewPhase(state) === "files" ? { tag: "FollowLivePhase" } : { tag: "SelectPhase", phase: "files" },
+  ArrowRight: (state) => shiftPhase(state, 1),
+  ArrowLeft: (state) => shiftPhase(state, -1),
+  Home: () => ({ tag: "SelectPhase", phase: "context" }),
+  End: () => ({ tag: "SelectPhase", phase: "files" }),
+};
+
 export function mapKeyToInput(state: UiState, key: string): UiInput | null {
   if (state.guideModal === "Open") return key === "Escape" ? { tag: "CloseGuide" } : null;
-  if (key === "?") return { tag: "OpenGuide" };
-  if (key === "1" || key === "2" || key === "3") return { tag: "SelectPhase", phase: PHASE_ORDER[Number(key) - 1]! };
-  if (key === "f" || key === "F")
-    return resolveViewPhase(state) === "files" ? { tag: "FollowLivePhase" } : { tag: "SelectPhase", phase: "files" };
-  if (key === "ArrowRight" || key === "ArrowLeft") {
-    const idx = PHASE_ORDER.indexOf(resolveViewPhase(state));
-    return {
-      tag: "SelectPhase",
-      phase: PHASE_ORDER[(idx + (key === "ArrowRight" ? 1 : PHASE_ORDER.length - 1)) % PHASE_ORDER.length]!,
-    };
-  }
-  if (key === "Home") return { tag: "SelectPhase", phase: "context" };
-  if (key === "End") return { tag: "SelectPhase", phase: "files" };
-  return null;
+  const handler = Object.hasOwn(KEY_INPUT_HANDLERS, key) ? KEY_INPUT_HANDLERS[key] : undefined;
+  return handler ? handler(state) : null;
 }
 
 export function mapActionToInput(
