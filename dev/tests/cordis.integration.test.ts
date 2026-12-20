@@ -1800,3 +1800,76 @@ test("greenfield StartPipeline checks .wave/ gitignore before clean-worktree che
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("StartPipeline immediately injects active Coordinator directive on tool-result step 2 and steers if agent tries to stop", async () => {
+  await withTempGitRepo("dsh-int-no-wait-", async (ws) => {
+    const h = await mountCordisHarness({ ws, config: { worktreeStage: "all" } });
+    try {
+      const root = h.registerRoot("root-no-wait");
+      const sel = { provider: "antigravity", model: "gemini-4-neon", reasoningEffort: "medium" };
+
+      // Turn 1 Step 1 (Idle): EXECUTE directive must never instruct stopping to wait
+      const step1 = await h.dispatchPreStep({
+        agent: root.agent,
+        messages: [
+          { id: "u1", role: "user", content: [{ type: "text", text: "EXECUTE demo" }], source: { kind: "user" } },
+        ],
+        turn: 1,
+        step: 1,
+        signal: h.sig,
+        modelSelection: sel,
+      });
+      const step1Notice = step1.messages?.find((m) => m.source?.kind === "dsh-software-engineer-guard");
+      assert.ok(step1Notice);
+      const step1Text = typeof step1Notice.content[0]?.text === "string" ? step1Notice.content[0].text : "";
+      assert.doesNotMatch(step1Text, /stop and wait for active Coordinator instructions/i);
+      assert.match(step1Text, /continue immediately/i);
+
+      // StartPipeline returns immediate continuation summary
+      const started = await h.transition(root.agent, {
+        tag: "StartPipeline",
+        slotDir: ".wave/demo",
+        verificationTier: "pbt_fuzz",
+      });
+      assert.equal(started.ok, true);
+      assert.match(String(started.summary ?? ""), /Continue immediately as the active Coordinator/i);
+
+      // Turn 1 Step 2 (tool-result continuation, messages: []): injects active Pipeline Coordinator directive immediately
+      const step2 = await h.dispatchPreStep({
+        agent: root.agent,
+        messages: [],
+        turn: 1,
+        step: 2,
+        signal: h.sig,
+        modelSelection: sel,
+      });
+      const step2Notices = step2.messages?.filter((m) => m.source?.kind === "dsh-software-engineer-guard") ?? [];
+      assert.equal(step2Notices.length, 1);
+      assert.match(
+        typeof step2Notices[0]?.content[0]?.text === "string" ? step2Notices[0].content[0].text : "",
+        /active Pipeline Coordinator/
+      );
+
+      // Turn 1 Step 3: does not duplicate directive within same turn
+      const step3 = await h.dispatchPreStep({
+        agent: root.agent,
+        messages: [],
+        turn: 1,
+        step: 3,
+        signal: h.sig,
+        modelSelection: sel,
+      });
+      assert.equal(step3.messages?.filter((m) => m.source?.kind === "dsh-software-engineer-guard").length ?? 0, 0);
+
+      // If agent mistakenly tries to stop right after activation, turn-stopping steers once to continue
+      await h.dispatchTurnStopping({ agent: root.agent, turn: 1, signal: h.sig });
+      assert.equal(root.steers.length, 1);
+      assert.match(
+        typeof root.steers[0]?.content[0]?.text === "string" ? root.steers[0].content[0].text : "",
+        /Continue immediately as the active Pipeline Coordinator/i
+      );
+    } finally {
+      await h.dispose();
+    }
+  });
+});
