@@ -35,7 +35,7 @@ export interface HostCordisContext {
 export interface WorkflowUiObserverService {
   readonly readOnly: true;
   getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null;
-  getLatestSnapshotAsync?(sessionId: string, workspace?: string): Promise<WorkflowUiSnapshot | null>;
+  getLatestSnapshotAsync(sessionId: string, workspace?: string): Promise<WorkflowUiSnapshot | null>;
   subscribe(sessionId: string, listener: (snapshot: WorkflowUiSnapshot) => void): () => void;
 }
 

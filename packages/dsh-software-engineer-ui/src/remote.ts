@@ -62,8 +62,7 @@ export function idleSnapshot(): WorkflowUiSnapshot {
 export function registerUiRemote(
   ctx: UiRemoteContext,
   observer: {
-    getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null;
-    getLatestSnapshotAsync?(sessionId: string, workspace?: string): Promise<WorkflowUiSnapshot | null>;
+    getLatestSnapshotAsync(sessionId: string, workspace?: string): Promise<WorkflowUiSnapshot | null>;
   }
 ): void {
   // Connection may become ready after this observer, or be replaced on reload.
@@ -88,9 +87,7 @@ export function registerUiRemote(
           // Resolve only the requested live Session, after admission and validation.
           // Never accept a client filesystem root or fall back to another workspace.
           const workspace = sessionWorkspace(remoteCtx, sessionId);
-          const snapshot = observer.getLatestSnapshotAsync
-            ? await observer.getLatestSnapshotAsync(sessionId, workspace)
-            : observer.getLatestSnapshot(sessionId, workspace);
+          const snapshot = await observer.getLatestSnapshotAsync(sessionId, workspace);
           return Response.json(snapshot ?? idleSnapshot(), {
             headers: { "Cache-Control": "no-store" },
           });

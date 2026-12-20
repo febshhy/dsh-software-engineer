@@ -20,18 +20,16 @@ import type { PrecomputedEdgeRoute, PrecomputedGraphLayout } from "./extract.js"
 import {
   arrowHeadPoints,
   computeStateNodeSpec,
-  computeSugiyamaLayout,
   cubicPoint,
   diagramLabel,
   domainToneClass,
+  formatTransitionLabels,
   placeEdgeLabel,
   renderEdgeLabelPill,
   round1,
   roundedOrthogonalPath,
-  smoothPolylinePath,
   textWidth,
   wrapDiagramFrame,
-  type LayoutEdge,
   type LayoutTransition,
   type RectBox,
   type StateCompartmentLayout,
@@ -90,6 +88,19 @@ function annotateObservedMachines(
 const TERMINAL_STATE_RE =
   /(?:done|complet|clos|cancel|fail|reject|expir|archiv|delet|refund|paid|captur|settl|final|terminat|stop|abort)/i;
 
+interface ResolvedEdge {
+  readonly from: number;
+  readonly to: number;
+  readonly trigger: string;
+  readonly triggerLine1: string;
+  readonly triggerLine2?: string;
+  readonly triggerKind?: "request" | "fact" | "duplicate";
+  readonly error?: string;
+  readonly flags?: readonly string[];
+  readonly isBack: boolean;
+  readonly status?: "observed" | "expected" | "mismatch";
+}
+
 function renderDirectedGraphSvg(
   labels: readonly string[],
   transitions: readonly LayoutTransition[],
@@ -100,7 +111,7 @@ function renderDirectedGraphSvg(
   precomputed?: PrecomputedGraphLayout,
   stateDetails?: readonly ProtocolState[]
 ): string {
-  if (!labels.length) return "";
+  if (!labels.length || !precomputed || precomputed.nodes.length !== labels.length) return "";
   const stateSpecs: readonly StateCompartmentLayout[] | undefined =
     mode === "state"
       ? labels.map((lbl) =>
@@ -110,38 +121,53 @@ function renderDirectedGraphSvg(
           )
         )
       : undefined;
-  const baseLayout = computeSugiyamaLayout(labels, transitions, mode, stateSpecs);
-  const useElk = Boolean(precomputed && precomputed.nodes.length === labels.length);
-  const nodes = useElk
-    ? baseLayout.nodes.map((nd, i) => ({
-        ...nd,
-        x: precomputed!.nodes[i]!.x,
-        y: precomputed!.nodes[i]!.y,
-        w: precomputed!.nodes[i]!.w,
-        h: precomputed!.nodes[i]!.h,
-      }))
-    : baseLayout.nodes;
-  const edges = baseLayout.edges;
-  const clusters =
-    useElk && precomputed?.clusters?.length
-      ? precomputed.clusters.map((c) => ({ ...c, tone: domainToneClass(c.name) }))
-      : baseLayout.clusters;
-  const outNonSelf = baseLayout.outNonSelf;
-  const elkRoutes = new Map<string, PrecomputedEdgeRoute[]>();
-  if (useElk && precomputed) {
-    for (const r of precomputed.edges) {
-      if (r.points.length < 2) continue;
-      const k = `${r.from}:${r.to}`;
-      (elkRoutes.get(k) ?? elkRoutes.set(k, []).get(k)!).push(r);
+  const nodes = labels.map((label, index) => ({
+    index,
+    label,
+    x: precomputed.nodes[index]!.x,
+    y: precomputed.nodes[index]!.y,
+    w: precomputed.nodes[index]!.w,
+    h: precomputed.nodes[index]!.h,
+  }));
+  const clusters = (precomputed.clusters ?? []).map((c) => ({ ...c, tone: domainToneClass(c.name) }));
+
+  const indices = new Map(labels.map((label, i) => [label, i]));
+  const seen = new Set<string>();
+  const inDegree = new Array<number>(labels.length).fill(0);
+  const outNonSelf = new Array<number>(labels.length).fill(0);
+  const edges: ResolvedEdge[] = [];
+  for (const t of transitions) {
+    const from = indices.get(t.from);
+    const to = indices.get(t.to);
+    if (from === undefined || to === undefined) continue;
+    const { trigger, line1, line2 } = formatTransitionLabels(t);
+    const key = JSON.stringify([from, to, trigger]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (from !== to) {
+      inDegree[to]! += 1;
+      outNonSelf[from]! += 1;
     }
+    edges.push({
+      from,
+      to,
+      trigger,
+      triggerLine1: line1,
+      ...(line2 ? { triggerLine2: line2 } : {}),
+      ...(t.triggerKind ? { triggerKind: t.triggerKind } : {}),
+      ...(t.error ? { error: t.error } : {}),
+      ...(t.flags?.length ? { flags: t.flags } : {}),
+      isBack: from !== to && nodes[to]!.x < nodes[from]!.x,
+      ...(t.status ? { status: t.status } : {}),
+    });
   }
 
-  const pairGroups = new Map<string, number[]>();
-  edges.forEach((edge, idx) => {
-    if (edge.from === edge.to) return;
-    const key = edge.from < edge.to ? `${edge.from}:${edge.to}` : `${edge.to}:${edge.from}`;
-    (pairGroups.get(key) ?? pairGroups.set(key, []).get(key)!).push(idx);
-  });
+  const elkRoutes = new Map<string, PrecomputedEdgeRoute[]>();
+  for (const r of precomputed.edges) {
+    if (r.points.length < 2) continue;
+    const k = `${r.from}:${r.to}`;
+    (elkRoutes.get(k) ?? elkRoutes.set(k, []).get(k)!).push(r);
+  }
 
   let minY = Math.min(...nodes.map((nd) => nd.y - nd.h / 2), ...clusters.map((c) => c.y));
   let maxY = Math.max(...nodes.map((nd) => nd.y + nd.h / 2), ...clusters.map((c) => c.y + c.h));
@@ -149,18 +175,16 @@ function renderDirectedGraphSvg(
   let maxX = Math.max(...nodes.map((nd) => nd.x + nd.w / 2), ...clusters.map((c) => c.x + c.w));
 
   const edgeSpecs: {
-    readonly edge: LayoutEdge;
+    readonly edge: ResolvedEdge;
     readonly d: string;
     readonly head: string;
     readonly candidates: readonly { readonly x: number; readonly y: number }[];
   }[] = [];
 
   const selfSeen = new Map<number, number>();
-  let backLane = 0;
 
-  edges.forEach((edge, idx) => {
+  for (const edge of edges) {
     const src = nodes[edge.from]!;
-    const dst = nodes[edge.to]!;
 
     if (edge.from === edge.to) {
       const k = selfSeen.get(edge.from) ?? 0;
@@ -183,136 +207,42 @@ function renderDirectedGraphSvg(
         maxX = Math.max(maxX, mid.x + hw);
       }
       edgeSpecs.push({ edge, d, head, candidates: [{ x: mid.x, y: mid.y - 8 }] });
-      return;
+      continue;
     }
 
-    const elkRoute = useElk ? elkRoutes.get(`${edge.from}:${edge.to}`)?.shift() : undefined;
+    const elkRoute = elkRoutes.get(`${edge.from}:${edge.to}`)?.shift();
     const elkPts = elkRoute?.points;
-    if (elkPts && elkPts.length >= 2) {
-      const d = roundedOrthogonalPath(elkPts, 6);
-      const prev = elkPts[elkPts.length - 2]!;
-      const last = elkPts[elkPts.length - 1]!;
-      const head = arrowHeadPoints(last.x, last.y, prev.x, prev.y);
-      let bestMid = { x: (elkPts[0]!.x + last.x) / 2, y: (elkPts[0]!.y + last.y) / 2 };
-      let bestLen = -1;
-      for (let i = 0; i < elkPts.length - 1; i++) {
-        const a = elkPts[i]!,
-          b = elkPts[i + 1]!;
-        const segLen = Math.hypot(b.x - a.x, b.y - a.y);
-        if (segLen > bestLen) {
-          bestLen = segLen;
-          bestMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-        }
+    if (!elkPts || elkPts.length < 2) continue;
+    const d = roundedOrthogonalPath(elkPts, 6);
+    const prev = elkPts[elkPts.length - 2]!;
+    const last = elkPts[elkPts.length - 1]!;
+    const head = arrowHeadPoints(last.x, last.y, prev.x, prev.y);
+    let bestMid = { x: (elkPts[0]!.x + last.x) / 2, y: (elkPts[0]!.y + last.y) / 2 };
+    let bestLen = -1;
+    for (let i = 0; i < elkPts.length - 1; i++) {
+      const a = elkPts[i]!,
+        b = elkPts[i + 1]!;
+      const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+      if (segLen > bestLen) {
+        bestLen = segLen;
+        bestMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       }
-      for (const p of elkPts) {
-        minX = Math.min(minX, p.x - 10);
-        maxX = Math.max(maxX, p.x + 10);
-        minY = Math.min(minY, p.y - 14);
-        maxY = Math.max(maxY, p.y + 14);
-      }
-      const candidates = elkRoute?.labelPos ? [elkRoute.labelPos, bestMid] : [bestMid];
-      if (elkRoute?.labelPos) {
-        minX = Math.min(minX, elkRoute.labelPos.x - 40);
-        maxX = Math.max(maxX, elkRoute.labelPos.x + 40);
-        minY = Math.min(minY, elkRoute.labelPos.y - 18);
-        maxY = Math.max(maxY, elkRoute.labelPos.y + 18);
-      }
-      edgeSpecs.push({ edge, d, head, candidates });
-      return;
     }
-
-    const pairKey = edge.from < edge.to ? `${edge.from}:${edge.to}` : `${edge.to}:${edge.from}`;
-    const siblings = pairGroups.get(pairKey) ?? [idx];
-    const sibIdx = siblings.indexOf(idx);
-    const sibCount = siblings.length;
-    const isForwardRank = dst.rank > src.rank;
-
-    if (isForwardRank && edge.waypoints.length === 0) {
-      const x1 = src.x + src.w / 2,
-        y1 = edge.srcPortY;
-      const x2 = dst.x - dst.w / 2,
-        y2 = edge.dstPortY;
-      const span = Math.max(28, x2 - x1);
-      const offset = sibCount > 1 ? (sibIdx - (sibCount - 1) / 2) * 28 : 0;
-      const cx1 = x1 + span * 0.45,
-        cx2 = x2 - span * 0.45;
-      const cy1 = y1 + offset,
-        cy2 = y2 + offset;
-      const straight = Math.abs(y1 - y2) < 1 && offset === 0;
-      const d = straight
-        ? `M ${round1(x1)} ${round1(y1)} L ${round1(x2 - 1)} ${round1(y2)}`
-        : `M ${round1(x1)} ${round1(y1)} C ${round1(cx1)} ${round1(cy1)}, ${round1(cx2)} ${round1(cy2)}, ${round1(x2 - 1)} ${round1(y2)}`;
-      const head = arrowHeadPoints(x2 - 1, y2, straight ? x1 : cx2, straight ? y1 : cy2);
-      const p50 = cubicPoint(x1, y1, cx1, cy1, cx2, cy2, x2 - 1, y2, 0.5);
-      const p35 = cubicPoint(x1, y1, cx1, cy1, cx2, cy2, x2 - 1, y2, 0.35);
-      const p65 = cubicPoint(x1, y1, cx1, cy1, cx2, cy2, x2 - 1, y2, 0.65);
-      const yLift = straight ? -14 : 0;
-      minY = Math.min(minY, p50.y + yLift - 16, cy1, cy2);
-      maxY = Math.max(maxY, p50.y + yLift + 16, cy1, cy2);
-      edgeSpecs.push({
-        edge,
-        d,
-        head,
-        candidates: [
-          { x: p50.x, y: p50.y + yLift },
-          { x: p35.x, y: p35.y + yLift },
-          { x: p65.x, y: p65.y + yLift },
-        ],
-      });
-      return;
+    for (const p of elkPts) {
+      minX = Math.min(minX, p.x - 10);
+      maxX = Math.max(maxX, p.x + 10);
+      minY = Math.min(minY, p.y - 14);
+      maxY = Math.max(maxY, p.y + 14);
     }
-
-    if (isForwardRank && edge.waypoints.length > 0) {
-      // Routed cleanly through dummy-node channels (no blind overhead arcs).
-      const pts = [
-        { x: src.x + src.w / 2, y: edge.srcPortY },
-        ...edge.waypoints,
-        { x: dst.x - dst.w / 2 - 1, y: edge.dstPortY },
-      ];
-      const d = smoothPolylinePath(pts);
-      const prev = pts[pts.length - 2]!;
-      const last = pts[pts.length - 1]!;
-      const head = arrowHeadPoints(last.x, last.y, prev.x, prev.y);
-      const midPt = pts[Math.floor(pts.length / 2)]!;
-      const earlyPt = pts[1]!;
-      for (const p of pts) {
-        minY = Math.min(minY, p.y - 16);
-        maxY = Math.max(maxY, p.y + 16);
-      }
-      edgeSpecs.push({ edge, d, head, candidates: [midPt, earlyPt] });
-      return;
+    const candidates = elkRoute?.labelPos ? [elkRoute.labelPos, bestMid] : [bestMid];
+    if (elkRoute?.labelPos) {
+      minX = Math.min(minX, elkRoute.labelPos.x - 40);
+      maxX = Math.max(maxX, elkRoute.labelPos.x + 40);
+      minY = Math.min(minY, elkRoute.labelPos.y - 18);
+      maxY = Math.max(maxY, elkRoute.labelPos.y + 18);
     }
-
-    if (src.rank === dst.rank) {
-      const dir = dst.y > src.y ? 1 : -1;
-      const x1 = src.x + src.w / 2,
-        y1 = src.y + dir * 4;
-      const x2 = dst.x + dst.w / 2,
-        y2 = dst.y - dir * 4;
-      const bulge = Math.max(src.x + src.w / 2, dst.x + dst.w / 2) + 34 + sibIdx * 20;
-      const d = `M ${round1(x1)} ${round1(y1)} C ${round1(bulge)} ${round1(y1)}, ${round1(bulge)} ${round1(y2)}, ${round1(x2 + 1)} ${round1(y2)}`;
-      const head = arrowHeadPoints(x2 + 1, y2, bulge, y2);
-      const mid = cubicPoint(x1, y1, bulge, y1, bulge, y2, x2 + 1, y2, 0.5);
-      maxX = Math.max(maxX, bulge + 14, edge.triggerLine1 ? mid.x + textWidth(edge.triggerLine1, 26) / 2 : bulge);
-      edgeSpecs.push({ edge, d, head, candidates: [mid] });
-      return;
-    }
-
-    const k = backLane++;
-    const x1 = src.x,
-      y1 = src.y + src.h / 2;
-    const x2 = dst.x,
-      y2 = dst.y + dst.h / 2;
-    const bottomMost = Math.max(maxY, y1, y2);
-    const arcY = bottomMost + 32 + k * 26;
-    const cx1 = x1 - (x1 - x2) * 0.15,
-      cx2 = x2 + (x1 - x2) * 0.15;
-    const d = `M ${round1(x1)} ${round1(y1)} C ${round1(cx1)} ${round1(arcY)}, ${round1(cx2)} ${round1(arcY)}, ${round1(x2)} ${round1(y2 + 1)}`;
-    const head = arrowHeadPoints(x2, y2 + 1, cx2, arcY);
-    const mid = cubicPoint(x1, y1, cx1, arcY, cx2, arcY, x2, y2 + 1, 0.5);
-    maxY = Math.max(maxY, mid.y + 18, arcY);
-    edgeSpecs.push({ edge, d, head, candidates: [mid] });
-  });
+    edgeSpecs.push({ edge, d, head, candidates });
+  }
 
   const padX = 20,
     padY = 20,
@@ -410,8 +340,16 @@ function renderDirectedGraphSvg(
   const startSet = new Set<number>();
   if (mode === "state") {
     const explicit = initialState ? nodes.find((nd) => nd.label === initialState) : undefined;
-    const roots = nodes.filter((nd) => nd.rank === 0);
-    const chosen = explicit ? [explicit] : edges.length > 0 && roots.length === 1 ? roots : [];
+    const roots = nodes.filter((nd) => inDegree[nd.index] === 0);
+    const chosen = explicit
+      ? [explicit]
+      : edges.length > 0
+        ? roots.length === 1
+          ? roots
+          : roots.length === 0 && nodes[0]
+            ? [nodes[0]]
+            : []
+        : [];
     for (const st of chosen) {
       startSet.add(st.index);
       const dotX = round1(st.x + shiftX - st.w / 2 - 22),
@@ -473,8 +411,8 @@ function renderDirectedGraphSvg(
     return `<g class="protocolSvgNode${stateCls}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text></g>`;
   });
 
-  const meta = [useElk ? "ELK" : "", extraMeta ?? ""].filter(Boolean).join(" · ") || undefined;
-  const svg = `<svg class="protocolSvg" data-interactive-graph${useElk ? ' data-layout-engine="elk"' : ""} viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${clusterMarkup}${paths.join("")}${initMarkers.join("")}${nodeMarkup.join("")}<g class="protocolSvgNode">${edgeLabels.join("")}</g></svg>`;
+  const meta = ["ELK", extraMeta ?? ""].filter(Boolean).join(" · ");
+  const svg = `<svg class="protocolSvg" data-interactive-graph data-layout-engine="elk" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${clusterMarkup}${paths.join("")}${initMarkers.join("")}${nodeMarkup.join("")}<g class="protocolSvgNode">${edgeLabels.join("")}</g></svg>`;
   return wrapDiagramFrame(title, `svg:${title}`, svg, meta);
 }
 
@@ -530,6 +468,7 @@ export function renderCausalEffectGraphSvg(
     `${labels.length} nodes · ${transitions.length} fx`,
     precomputed
   );
+  if (!svg) return "";
   return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="cfsm:${key}">${escapeHtml(title)}</summary>${svg}</details>`;
 }
 

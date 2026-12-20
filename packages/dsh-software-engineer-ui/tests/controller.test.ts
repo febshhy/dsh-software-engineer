@@ -26,10 +26,9 @@ import {
   renderProtocolVisualizer,
 } from "../src/protocol.js";
 import { parseProtocolLine } from "../src/protocol.syntax.js";
-import { computeSugiyamaLayout } from "../src/layout.js";
 import { parseGateObserveMetrics } from "../src/extract.js";
 import { lexMarkedSections } from "../src/indexer.markdown.js";
-import { computeElkGraphLayout, precomputeProtocolLayouts, precomputeSnapshotLayouts } from "../src/indexer.elk.js";
+import { computeElkGraphLayout, precomputeSnapshotLayouts } from "../src/indexer.elk.js";
 import { apply as applyUiPlugin } from "../src/index.js";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
@@ -1364,10 +1363,19 @@ test("idle context SVG groups explicit examples by object without writes or work
     const source = `PROBLEM: Orders\nREQUIREMENTS: ${JSON.stringify(requirements)}\n`;
     fs.writeFileSync(file, source);
     const tasks = indexWorkspaceTasksReadOnly(tmp);
+    const precomputedLayouts = await precomputeSnapshotLayouts({ tasks });
     assert.doesNotMatch(JSON.stringify(tasks), /private source|Unspecified refund/);
     const c = createUiController("context", {
       rpc: {
-        fetchSnapshot: async () => ({ ...snapshot, stateTag: "Idle", runId: null, bands: [], attempts: [], tasks }),
+        fetchSnapshot: async () => ({
+          ...snapshot,
+          stateTag: "Idle",
+          runId: null,
+          bands: [],
+          attempts: [],
+          tasks,
+          precomputedLayouts,
+        }),
         subscribe: () => () => {},
       },
     });
@@ -1442,7 +1450,8 @@ test("indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
     assert.equal(flow.sourcePath, ".wave/euro-invoices/.02.impl");
     assert.equal(flow.text, trace);
     assert.deepEqual(parseMessageProtocol(flow.text).machines[0]?.states, ["Draft", "Paid"]);
-    const diagram = renderProtocolVisualizer([flow], (key) => key, "test");
+    const diagramLayouts = await precomputeSnapshotLayouts({ protocols: [flow] });
+    const diagram = renderProtocolVisualizer([flow], (key) => key, "test", undefined, diagramLayouts);
     assert.match(diagram, /Expected test · payments · pay-order/);
     assert.match(diagram, /protocolEdgeSelf/);
     assert.match(diagram, /Query: Get → read\.fake → OrderView/);
@@ -1455,6 +1464,7 @@ test("indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
     assert.deepEqual(parsed.machines[0]?.states, ["Draft", "AwaitingPayment"]);
     assert.deepEqual(parsed.machines[0]?.errors, ["EmptyOrder"]);
 
+    const precomputedLayouts = await precomputeSnapshotLayouts({ tasks });
     const c = createUiController("session-1", {
       rpc: {
         fetchSnapshot: async () => ({
@@ -1470,6 +1480,7 @@ test("indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
           handoffUnits: [],
           artifacts: [],
           tasks,
+          precomputedLayouts,
           activeScopes: [],
           failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
         }),
@@ -1506,23 +1517,22 @@ test("context keeps rejection, query and unresolved evidence without drawing inv
   assert.doesNotMatch(html, /<title>Draft →|contextExamples ·/);
 });
 
-test("placeholder Before/After states and single-participant traces do not draw fake diagrams", () => {
-  const html = renderContextMachines(
-    [
-      {
-        id: "FR-010",
-        acceptance: ["[Orders.Order] In: Event -> Before -> After", "[Orders.Order] In: Submit -> Draft -> Pending"],
-      },
-    ],
-    (key) => key
-  );
+test("placeholder Before/After states and single-participant traces do not draw fake diagrams", async () => {
+  const examples = [
+    {
+      id: "FR-010",
+      acceptance: ["[Orders.Order] In: Event -> Before -> After", "[Orders.Order] In: Submit -> Draft -> Pending"],
+    },
+  ];
+  const layouts = await precomputeSnapshotLayouts({ contextExamples: examples });
+  const html = renderContextMachines(examples, (key) => key, [], layouts);
   assert.doesNotMatch(html, /<title>Before<\/title>|<title>After<\/title>/);
   assert.doesNotMatch(html, /data-focus-key="cfsm:context:/);
   assert.match(html, /<title>Draft → Pending: Submit<\/title>/);
   assert.doesNotMatch(html, /protocolStateFinal/);
 });
 
-test("CFSM causal effect graph, static linter, and merged system view work end-to-end", () => {
+test("CFSM causal effect graph, static linter, and merged system view work end-to-end", async () => {
   const text = [
     "[Orders.Order] In: Submit -> Draft -> Pending -> Fx: Charge -> paymentPort.live",
     "[Orders.Order] In: Submit -> Err: EmptyOrder",
@@ -1549,18 +1559,22 @@ test("CFSM causal effect graph, static linter, and merged system view work end-t
   assert.equal(cov.totalStates, 5);
   assert.equal(cov.matchedTransitions, 1);
 
-  const html = renderProtocolVisualizer([{ sourcePath: "flow.impl", label: "Flow", text }], (key) => key, "cfsm");
+  const blocks = [{ sourcePath: "flow.impl", label: "Flow", text }];
+  const layouts = await precomputeSnapshotLayouts({ protocols: blocks });
+  const html = renderProtocolVisualizer(blocks, (key) => key, "cfsm", undefined, layouts);
   assert.match(html, /data-focus-key="cfsm:/);
   assert.match(html, /Orders\.Order → paymentPort\.live: Charge/);
   assert.match(html, /Err: EmptyOrder/);
   assert.match(html, /Test trace uses live port/);
 });
 
-test("context distinguishes qualified inputs, feedback scopes and repeated edges", () => {
+test("context distinguishes qualified inputs, feedback scopes and repeated edges", async () => {
   const trace = "[Orders.Order] State: Paid\n  → In: Confirm (duplicate)\n    → Paid -> Paid (Fx = [])";
   const flow =
     "[Orders.Order] In: Cancel -> Paid -> Cancelled -> Fx: Refund -> [Payments.Payment] In: Refund -> Captured -> Refunded";
-  const html = renderContextMachines([{ id: "FR-002", acceptance: [trace, trace, flow] }], (key) => key);
+  const examples = [{ id: "FR-002", acceptance: [trace, trace, flow] }];
+  const layouts = await precomputeSnapshotLayouts({ contextExamples: examples });
+  const html = renderContextMachines(examples, (key) => key, [], layouts);
   assert.equal(html.match(/<title>Paid → Paid: Confirm \(duplicate\)<\/title>/g)?.length, 1);
   assert.match(html, /<title>Paid → Cancelled: Cancel \/ Refund<\/title>/);
   assert.match(html, /<title>Captured → Refunded: Refund<\/title>/);
@@ -1571,13 +1585,14 @@ test("context distinguishes qualified inputs, feedback scopes and repeated edges
   assert.doesNotMatch(html, /Cancelled → Captured|Refunded → Paid/);
 });
 
-test("protocol SVG rebuilds deterministically and isolates invalid and oversized traces", () => {
+test("protocol SVG rebuilds deterministically and isolates invalid and oversized traces", async () => {
   const blocks = [
     "<script>bad</script>",
     "[Bad.Node] State: " + "x".repeat(4000),
     "[Orders.Order] In: Retry -> Paid -> Paid\n  → Fx: Send<script>",
   ].map((text) => ({ text, label: "Trace", sourcePath: "trace.md" }));
-  const render = () => renderProtocolVisualizer(blocks, (key) => key, "panel");
+  const layouts = await precomputeSnapshotLayouts({ protocols: blocks });
+  const render = () => renderProtocolVisualizer(blocks, (key) => key, "panel", undefined, layouts);
   const html = render();
   assert.equal(render(), html);
   assert.equal(html.match(/protocolFallback/g)?.length, 2);
@@ -1587,19 +1602,22 @@ test("protocol SVG rebuilds deterministically and isolates invalid and oversized
 });
 
 test("WaitingSignOff renders protocol visualizer without injecting command buttons", async () => {
+  const protocols = [
+    {
+      sourcePath: ".wave/feat/designs/02-state.md",
+      label: "02-state",
+      text: "[Web.Checkout] State: Ready\n  → In: Click(Submit)\n    → Ready -> Submitting\n    → Fx(charge): POST /orders -> paymentPort.live\n    → Fx: Submit -> [Orders.Order] In: Submit -> Draft -> Paid\n        → Fx: Notify -> [Web.Checkout] In: Done -> Submitting -> Ready",
+    },
+  ];
+  const precomputedLayouts = await precomputeSnapshotLayouts({ protocols });
   const c = createUiController("session-1", {
     rpc: {
       fetchSnapshot: async () => ({
         ...snapshot,
         stateTag: "WaitingSignOff",
         afterWave: 3,
-        protocols: [
-          {
-            sourcePath: ".wave/feat/designs/02-state.md",
-            label: "02-state",
-            text: "[Web.Checkout] State: Ready\n  → In: Click(Submit)\n    → Ready -> Submitting\n    → Fx(charge): POST /orders -> paymentPort.live\n    → Fx: Submit -> [Orders.Order] In: Submit -> Draft -> Paid\n        → Fx: Notify -> [Web.Checkout] In: Done -> Submitting -> Ready",
-          },
-        ],
+        protocols,
+        precomputedLayouts,
       }),
       subscribe: () => () => {},
     },
@@ -1857,6 +1875,7 @@ test("idle handoff task cards preserve CONTEXT diagrams and render completed des
     assert.equal(task.examples?.length, 1);
     assert.equal(task.protocols?.length, 2);
 
+    const precomputedLayouts = await precomputeSnapshotLayouts({ tasks });
     const c = createUiController("session-1", {
       rpc: {
         fetchSnapshot: async () => ({
@@ -1872,6 +1891,7 @@ test("idle handoff task cards preserve CONTEXT diagrams and render completed des
           handoffUnits: [],
           artifacts: [],
           tasks,
+          precomputedLayouts,
           activeScopes: [],
           failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
         }),
@@ -1890,18 +1910,16 @@ test("idle handoff task cards preserve CONTEXT diagrams and render completed des
   }
 });
 
-test("protocol diagrams distinguish forward, self-loop, and return edges with WCAG/forced-colors CSS", () => {
-  const html = renderProtocolVisualizer(
-    [
-      {
-        sourcePath: ".wave/orders/designs/02-flow.md",
-        label: "02-flow",
-        text: "[Orders.Order] In: Submit -> Draft -> Pending -> In: Retry -> Pending -> Pending -> In: Reopen -> Pending -> Draft",
-      },
-    ],
-    (key) => key,
-    "a11y"
-  );
+test("protocol diagrams distinguish forward, self-loop, and return edges with WCAG/forced-colors CSS", async () => {
+  const blocks = [
+    {
+      sourcePath: ".wave/orders/designs/02-flow.md",
+      label: "02-flow",
+      text: "[Orders.Order] In: Submit -> Draft -> Pending -> In: Retry -> Pending -> Pending -> In: Reopen -> Pending -> Draft",
+    },
+  ];
+  const layouts = await precomputeSnapshotLayouts({ protocols: blocks });
+  const html = renderProtocolVisualizer(blocks, (key) => key, "a11y", undefined, layouts);
   assert.match(html, /class="protocolEdge"/);
   assert.match(html, /class="protocolEdge protocolEdgeSelf"/);
   assert.match(html, /class="protocolEdgeHead protocolEdgeHeadSelf"/);
@@ -1914,25 +1932,23 @@ test("protocol diagrams distinguish forward, self-loop, and return edges with WC
   assert.match(css, /\.protocolSvgNode rect\s*\{\s*fill:\s*Canvas;\s*stroke:\s*CanvasText;/);
 });
 
-test("state, relation, and sequence diagrams render as 2D layered graphs and UML sequence diagrams", () => {
-  const html = renderProtocolVisualizer(
-    [
-      {
-        sourcePath: ".wave/orders/designs/03-lifecycle.md",
-        label: "03-lifecycle",
-        text: [
-          "[Orders.Order] In: Pay -> Draft -> Paid -> Fx: Charge -> [Payments.Gateway] In: Charge -> Pending -> Captured -> stripe.live -> Receipt",
-          "[Orders.Order] In: Cancel -> Draft -> Cancelled",
-          "[Orders.Order] In: Retry -> Paid -> Paid",
-          "[Orders.Order] In: Reopen -> Paid -> Draft",
-          "[Orders.Order] In: Fail -> Err: CardDeclined",
-          "[Web.Checkout] State: Ready\n  → View: Foreground(Form: enabled)\n  → Sub: BeforeUnload",
-        ].join("\n"),
-      },
-    ],
-    (key) => key,
-    "real-diagrams"
-  );
+test("state, relation, and sequence diagrams render as 2D layered graphs and UML sequence diagrams", async () => {
+  const blocks = [
+    {
+      sourcePath: ".wave/orders/designs/03-lifecycle.md",
+      label: "03-lifecycle",
+      text: [
+        "[Orders.Order] In: Pay -> Draft -> Paid -> Fx: Charge -> [Payments.Gateway] In: Charge -> Pending -> Captured -> stripe.live -> Receipt",
+        "[Orders.Order] In: Cancel -> Draft -> Cancelled",
+        "[Orders.Order] In: Retry -> Paid -> Paid",
+        "[Orders.Order] In: Reopen -> Paid -> Draft",
+        "[Orders.Order] In: Fail -> Err: CardDeclined",
+        "[Web.Checkout] State: Ready\n  → View: Foreground(Form: enabled)\n  → Sub: BeforeUnload",
+      ].join("\n"),
+    },
+  ];
+  const layouts = await precomputeSnapshotLayouts({ protocols: blocks });
+  const html = renderProtocolVisualizer(blocks, (key) => key, "real-diagrams", undefined, layouts);
 
   // 2D layered state machine: Draft branches into Paid and Cancelled on distinct Y coordinates
   const stateSection = html.slice(
@@ -1945,7 +1961,7 @@ test("state, relation, and sequence diagrams render as 2D layered graphs and UML
   assert.match(stateSection, /protocolStateError/);
   assert.match(stateSection, /protocolEdgeLabelBg/);
   assert.match(stateSection, /class="protocolEdge protocolEdgeSelf" d="M [^"]+ C /);
-  assert.match(stateSection, /class="protocolEdge protocolEdgeBack" d="M [^"]+ C /);
+  assert.match(stateSection, /class="protocolEdge protocolEdgeBack" d="M [^"]+ L /);
   const paidY = stateSection.match(/<title>Paid<\/title>[^]*?<rect[^>]*y="([^"]+)"/)?.[1];
   const cancelledY = stateSection.match(/<title>Cancelled<\/title>[^]*?<rect[^>]*y="([^"]+)"/)?.[1];
   assert.ok(
@@ -1989,6 +2005,7 @@ test("CONTEXT DOMAIN_OBJECTS feeds FSM state diagram and sequence diagram withou
     assert.equal(tasks.length, 1);
     assert.equal(tasks[0]!.domainObjects?.length, 1);
 
+    const precomputedLayouts = await precomputeSnapshotLayouts({ tasks });
     const c = createUiController("session-1", {
       rpc: {
         fetchSnapshot: async () => ({
@@ -2004,6 +2021,7 @@ test("CONTEXT DOMAIN_OBJECTS feeds FSM state diagram and sequence diagram withou
           handoffUnits: [],
           artifacts: [],
           tasks,
+          precomputedLayouts,
           activeScopes: [],
           failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
         }),
@@ -2175,50 +2193,45 @@ test("UX extractions surface design headings/modes, openQuestions, unit contract
   }
 });
 
-test("Sugiyama layout inserts dummy waypoints, distributes ports, groups domain clusters, and renders interactive toolbar + step numbers", () => {
-  const layout = computeSugiyamaLayout(
+test("ELK layout routes orthogonal edges, groups domain clusters, and renders interactive toolbar + observed overlays", async () => {
+  const layout = await computeElkGraphLayout(
     ["A", "B", "C", "D"],
     [
-      { from: "A", to: "B", trigger: "Start", output: "Fx: init" },
-      { from: "B", to: "C", trigger: "Step" },
-      { from: "C", to: "D", trigger: "Finish" },
-      { from: "A", to: "D", trigger: "FastTrack" },
+      { from: 0, to: 1, label: "Start", label2: "/ Fx: init" },
+      { from: 1, to: 2, label: "Step" },
+      { from: 2, to: 3, label: "Finish" },
+      { from: 0, to: 3, label: "FastTrack" },
     ],
     "state"
   );
+  assert.ok(layout && layout.engine === "elk");
   const skipEdge = layout.edges.find((e) => e.from === 0 && e.to === 3);
-  assert.ok(skipEdge, "expected skip-rank edge A -> D");
-  assert.equal(
-    skipEdge.waypoints.length,
-    2,
-    "skip-rank edge across 2 intermediate ranks should have 2 dummy waypoints"
-  );
-  const abEdge = layout.edges.find((e) => e.from === 0 && e.to === 1)!;
-  assert.notEqual(abEdge.srcPortY, skipEdge.srcPortY, "fan-out ports from A should be vertically separated");
-  assert.equal(abEdge.triggerLine1, "Start");
-  assert.equal(abEdge.triggerLine2, "/ Fx: init");
+  assert.ok(skipEdge && skipEdge.points.length >= 2, "expected orthogonal ELK route for A -> D");
+  assert.ok(skipEdge.labelPos, "ELK should compute edge label coordinates");
 
-  const relLayout = computeSugiyamaLayout(
+  const relLayout = await computeElkGraphLayout(
     ["Orders.Cart", "Orders.Checkout", "Payments.Gateway"],
     [
-      { from: "Orders.Cart", to: "Orders.Checkout" },
-      { from: "Orders.Checkout", to: "Payments.Gateway" },
+      { from: 0, to: 1 },
+      { from: 1, to: 2 },
     ],
     "relation"
   );
-  assert.equal(relLayout.clusters.length, 1);
+  assert.ok(relLayout?.clusters?.length === 1);
   assert.equal(relLayout.clusters[0]!.name, "Orders");
 
   const msg = (k: keyof typeof VIEW_MESSAGES.en, v?: Readonly<Record<string, string | number>>) =>
     VIEW_MESSAGES.en[k].replace(/\{(\w+)\}/g, (_, n: string) => String(v?.[n] ?? ""));
+  const blocks = [
+    {
+      sourcePath: ".wave/demo/.01.impl",
+      label: "Expected test · U1 · order-flow",
+      text: "[Orders.Cart] In: Checkout -> Open -> Paid\n  → Fx: Charge -> [Payments.Gateway] In: Authorize -> Pending -> Settled",
+    },
+  ];
+  const layouts = await precomputeSnapshotLayouts({ protocols: blocks });
   const html = renderProtocolVisualizer(
-    [
-      {
-        sourcePath: ".wave/demo/.01.impl",
-        label: "Expected test · U1 · order-flow",
-        text: "[Orders.Cart] In: Checkout -> Open -> Paid\n  → Fx: Charge -> [Payments.Gateway] In: Authorize -> Pending -> Settled",
-      },
-    ],
+    blocks,
     msg,
     "test",
     [
@@ -2227,7 +2240,8 @@ test("Sugiyama layout inserts dummy waypoints, distributes ports, groups domain 
         sourcePath: ".dsh-traces/order-flow.trace",
         trace: "[Orders.Cart] In: Checkout -> Open -> Paid",
       },
-    ]
+    ],
+    layouts
   );
   assert.match(html, /data-diagram-frame/);
   assert.match(html, /data-diagram-action="zoom-fit"/);
@@ -2578,9 +2592,9 @@ test("Host marked GFM lexer, ELK orthogonal pre-layout, and Protocol AST preserv
   assert.equal(elkLayout.nodes.length, 3);
   assert.equal(elkLayout.edges.length, 3);
 
-  const precomputed = await precomputeProtocolLayouts([
-    { sourcePath: ".wave/demo/.01.impl", label: "Expected test · U1 · pay", text: traceText },
-  ]);
+  const precomputed = await precomputeSnapshotLayouts({
+    protocols: [{ sourcePath: ".wave/demo/.01.impl", label: "Expected test · U1 · pay", text: traceText }],
+  });
   assert.ok(precomputed["Orders.Order state diagram"]);
   const msg = (k: keyof typeof VIEW_MESSAGES.en, v?: Readonly<Record<string, string | number>>) =>
     VIEW_MESSAGES.en[k].replace(/\{(\w+)\}/g, (_, n: string) => String(v?.[n] ?? ""));
@@ -2714,7 +2728,7 @@ test("3-phase stepper rail reflects Context, Execute, and Impl with aria-current
   cImpl.dispose();
 });
 
-test("ELK and Sugiyama fallback both render full UML statechart compartments, edge semantics, merged CFSM, and context/task ELK layouts", async () => {
+test("ELK-only renderer outputs full UML statechart compartments, edge semantics, merged CFSM, and context/task ELK layouts without legacy fallback", async () => {
   const fullTrace = [
     "[Orders.Order] State: Pending(id = 42)",
     "  → View: OrderCard(Pending)",
@@ -2766,22 +2780,20 @@ test("ELK and Sugiyama fallback both render full UML statechart compartments, ed
   const msg = (k: keyof typeof VIEW_MESSAGES.en, v?: Readonly<Record<string, string | number>>) =>
     VIEW_MESSAGES.en[k].replace(/\{(\w+)\}/g, (_, n: string) => String(v?.[n] ?? ""));
 
-  // Both ELK and Sugiyama fallback must render UML state compartments and rich transition semantics
-  for (const pre of [layouts, undefined]) {
-    const html = renderProtocolVisualizer(protocols, msg, "fsm-rich", undefined, pre);
-    assert.match(html, /protocolStateBox/);
-    assert.match(html, /protocolStateDivider/);
-    assert.match(html, /protocolStateCompartment/);
-    assert.match(html, /entry \/ OrderCard\(Pending\)/);
-    assert.match(html, /do \/ PaymentWebhook/);
-    assert.match(html, /protocolEdgeError/);
-    assert.match(html, /protocolEdgeDup/);
-    assert.match(html, /\[DUP·NO-FX\]/);
-    if (pre) {
-      assert.match(html, /data-layout-engine="elk"/);
-      assert.match(html, />ELK</);
-    }
-  }
+  // ELK renders full UML statechart compartments and rich transition semantics; missing ELK layout never falls back to legacy Sugiyama
+  const html = renderProtocolVisualizer(protocols, msg, "fsm-rich", undefined, layouts);
+  assert.match(html, /data-layout-engine="elk"/);
+  assert.match(html, />ELK</);
+  assert.match(html, /protocolStateBox/);
+  assert.match(html, /protocolStateDivider/);
+  assert.match(html, /protocolStateCompartment/);
+  assert.match(html, /entry \/ OrderCard\(Pending\)/);
+  assert.match(html, /do \/ PaymentWebhook/);
+  assert.match(html, /protocolEdgeError/);
+  assert.match(html, /protocolEdgeDup/);
+  assert.match(html, /\[DUP·NO-FX\]/);
+  const withoutElk = renderProtocolVisualizer(protocols, msg, "fsm-no-elk");
+  assert.doesNotMatch(withoutElk, /<svg\b/);
 
   // Context diagrams also render with ELK when precomputedLayouts are provided
   const ctxHtml = renderContextMachines([], msg, domainObjects, layouts);

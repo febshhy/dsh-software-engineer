@@ -54,10 +54,11 @@ export async function computeElkGraphLayout(
   edges: readonly ElkEdgeSpec[],
   mode: "state" | "relation",
   cache?: ElkLayoutCache,
-  nodeSizes?: readonly NodeSizeSpec[]
+  nodeSizes?: readonly NodeSizeSpec[],
+  initialIndex?: number
 ): Promise<PrecomputedGraphLayout | null> {
   if (labels.length === 0 || labels.length > MAX_ELK_NODES || edges.length > MAX_ELK_EDGES) return null;
-  const cacheKey = elkCacheKey(labels, edges, mode, nodeSizes);
+  const cacheKey = `${elkCacheKey(labels, edges, mode, nodeSizes)}|init=${initialIndex ?? ""}`;
   const cached = cache?.get(cacheKey);
   if (cached && cache) {
     cache.delete(cacheKey);
@@ -107,7 +108,16 @@ export async function computeElkGraphLayout(
     });
   }
   labels.forEach((_, i) => {
-    if (!clustered.has(i)) children.push({ id: `n${i}`, width: dims[i]!.w, height: dims[i]!.h });
+    if (!clustered.has(i)) {
+      children.push({
+        id: `n${i}`,
+        width: dims[i]!.w,
+        height: dims[i]!.h,
+        ...(mode === "state" && initialIndex === i
+          ? { layoutOptions: { "elk.layered.layering.layerConstraint": "FIRST" } }
+          : {}),
+      });
+    }
   });
 
   const elkEdges: ElkExtendedEdge[] = nonSelfEdges.map((e, i) => {
@@ -271,7 +281,9 @@ async function computeMachineElkLayout(
       m.stateDetails.find((d) => d.name === s)
     )
   );
-  return computeElkGraphLayout(m.states, edges, "state", cache, nodeSizes);
+  const explicitInit = m.initialState ? idxMap.get(m.initialState) : undefined;
+  const initialIndex = explicitInit ?? (edges.length > 0 ? 0 : undefined);
+  return computeElkGraphLayout(m.states, edges, "state", cache, nodeSizes, initialIndex);
 }
 
 async function computeEffectsElkLayout(
@@ -304,14 +316,6 @@ async function computeEffectsElkLayout(
     edges.push({ from, to, label: t.label, ...(t.label2 ? { label2: `/ ${t.label2}` } : {}) });
   }
   return computeElkGraphLayout(objLabels, edges, "relation", cache);
-}
-
-/** Pre-compute ELK orthogonal layouts for state machines and relation graphs in protocol blocks. */
-export async function precomputeProtocolLayouts(
-  protocols: readonly UiProtocolBlock[],
-  cache?: ElkLayoutCache
-): Promise<Readonly<Record<string, PrecomputedGraphLayout>>> {
-  return precomputeSnapshotLayouts({ protocols }, cache);
 }
 
 export interface SnapshotLayoutInput {
