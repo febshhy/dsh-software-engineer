@@ -205,7 +205,7 @@ export function renderTrace(trace: Trace): string {
 
 /** Deterministic structural diff: Ok when observed matches expected exactly (order-sensitive). */
 export function diffTrace(expected: Trace, observed: Trace): Result<void, TraceMismatch> {
-  const compare = (exp: readonly TraceNode[], obs: readonly TraceNode[], prefix: string): TraceMismatch | null => {
+  function compare(exp: readonly TraceNode[], obs: readonly TraceNode[], prefix: string): TraceMismatch | null {
     const length = Math.max(exp.length, obs.length);
     for (let i = 0; i < length; i++) {
       const path = prefix ? `${prefix}/${i}` : `${i}`;
@@ -218,7 +218,7 @@ export function diffTrace(expected: Trace, observed: Trace): Result<void, TraceM
       if (nested) return nested;
     }
     return null;
-  };
+  }
   const mismatch = compare(expected.roots, observed.roots, "");
   return mismatch ? err(mismatch) : ok(undefined);
 }

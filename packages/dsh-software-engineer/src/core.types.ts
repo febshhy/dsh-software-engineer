@@ -488,3 +488,21 @@ export interface CordisContext {
   emit?(event: string, ...args: unknown[]): void;
   effect(fn: () => (() => void) | void): () => void;
 }
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function toJsonValue(value: unknown): JsonValue {
+  if (value === null || typeof value === "boolean" || typeof value === "string") return value;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (Array.isArray(value)) return value.map((item) => (item === undefined ? null : toJsonValue(item)));
+  if (isRecord(value)) {
+    const out: Record<string, JsonValue> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (entry !== undefined) out[key] = toJsonValue(entry);
+    }
+    return out;
+  }
+  return null;
+}

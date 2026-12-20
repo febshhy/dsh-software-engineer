@@ -6,6 +6,7 @@ import {
   type RemoteData,
   type Selection,
   type UiState,
+  type UiStateTag,
   type ViewPhase,
   type WorkflowPhase,
   type WorkflowUiSnapshot,
@@ -109,33 +110,35 @@ function buildAlertBanner(snap: WorkflowUiSnapshot | null): AlertBannerView | nu
   return null;
 }
 
-function buildHeaderBadge(snap: WorkflowUiSnapshot | null): UiViewModel["headerBadge"] {
-  if (!snap || snap.stateTag === "Idle") {
-    return { glyph: "○", label: "Idle", tone: "neutral" };
-  }
-  if (snap.stateTag === "Halted") {
-    return { glyph: "✕", label: "Halted", tone: "danger" };
-  }
-  if (snap.stateTag === "WaitingSignOff") {
-    return { glyph: "⏸", label: "Sign-Off", tone: "warning" };
-  }
-  if (snap.stateTag === "Pipeline") {
+const HEADER_BADGE_HANDLERS: Readonly<Record<UiStateTag, (snap: WorkflowUiSnapshot) => UiViewModel["headerBadge"]>> = {
+  Idle: () => ({ glyph: "○", label: "Idle", tone: "neutral" }),
+  Halted: () => ({ glyph: "✕", label: "Halted", tone: "danger" }),
+  WaitingSignOff: () => ({ glyph: "⏸", label: "Sign-Off", tone: "warning" }),
+  Pipeline: function buildPipelineBadge(snap) {
     const running = snap.attempts.filter((a) => a.status === "running").length;
     return {
       glyph: running > 0 ? "◐" : "●",
       label: `${snap.wave === undefined ? "Pipeline" : `W${snap.wave}`}${running > 0 ? ` · ${running} running` : ""}`,
       tone: snap.failureSummary.consecutiveFailureCount > 0 ? "warning" : "active",
     };
-  }
-  const epoch = snap.epoch === undefined ? "" : ` · E${snap.epoch}`;
-  if (snap.stateTag === "Impl") {
+  },
+  Impl: function buildImplBadge(snap) {
+    const epoch = snap.epoch === undefined ? "" : ` · E${snap.epoch}`;
     return {
       glyph: snap.failureSummary.lastFailedGate ? "▲" : "◐",
       label: `${snap.unitId ?? "Implementation"}${epoch}`,
       tone: snap.failureSummary.lastFailedGate ? "danger" : "active",
     };
-  }
-  return { glyph: "◐", label: `Migration${epoch}`, tone: "active" };
+  },
+  Migration: function buildMigrationBadge(snap) {
+    const epoch = snap.epoch === undefined ? "" : ` · E${snap.epoch}`;
+    return { glyph: "◐", label: `Migration${epoch}`, tone: "active" };
+  },
+};
+
+function buildHeaderBadge(snap: WorkflowUiSnapshot | null): UiViewModel["headerBadge"] {
+  if (!snap) return { glyph: "○", label: "Idle", tone: "neutral" };
+  return HEADER_BADGE_HANDLERS[snap.stateTag](snap);
 }
 
 function formatNoticeAnnouncement(notice: CopyNotice): string | null {

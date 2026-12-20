@@ -91,14 +91,14 @@ export function createUiController(
     return cachedHtml;
   };
 
-  const notify = () => {
+  function notify() {
     for (const listener of viewListeners) listener(cachedVm);
     if (listeners.size === 0) return;
     const html = getHtml();
     for (const listener of listeners) listener(cachedVm, html);
-  };
+  }
 
-  const reconcileSubs = (nextSubs: readonly UiSubscription[]) => {
+  function reconcileSubs(nextSubs: readonly UiSubscription[]) {
     const wanted = new Map<string, UiSubscription>();
     for (const sub of nextSubs) wanted.set(`${sub.tag}\0${sub.sessionId}`, sub);
     for (const [key, entry] of activeSubs) {
@@ -129,9 +129,9 @@ export function createUiController(
         if (!isCurrent()) dispose();
       }
     }
-  };
+  }
 
-  const runEffect = (fx: UiEffect) => {
+  function runEffect(fx: UiEffect) {
     switch (fx.tag) {
       case "FetchSnapshot": {
         if (state.panelVisibility !== "Foreground" || state.remote.tag !== "Loading" || state.remote.reqId !== fx.reqId)
@@ -148,15 +148,15 @@ export function createUiController(
         const request = { reqId: fx.reqId, controller: new AbortController() };
         activeFetch = request;
         const isCurrent = () => !disposed && activeFetch === request;
-        const fail = (error: unknown) => {
+        function fail(error: unknown) {
           if (!isCurrent()) return;
           activeFetch = undefined;
           dispatch({
             tag: "SnapshotErr",
-            reqId: fx.reqId,
+            reqId: request.reqId,
             reason: error instanceof Error ? error.message : String(error),
           });
-        };
+        }
         try {
           ports.rpc.fetchSnapshot(fx.sessionId, request.controller.signal).then((raw) => {
             if (!isCurrent()) return;
@@ -189,7 +189,7 @@ export function createUiController(
         const ms = config?.copyNoticeDurationMs ?? 1500;
         const cancel = ports.setTimer
           ? ports.setTimer(ms, () => dispatch({ tag: "CopyNoticeExpired", noticeId: fx.noticeId }))
-          : (() => {
+          : (function scheduleDefaultTimer() {
               const handle = setTimeout(() => dispatch({ tag: "CopyNoticeExpired", noticeId: fx.noticeId }), ms);
               return () => clearTimeout(handle);
             })();
@@ -203,7 +203,7 @@ export function createUiController(
         ports.focusTarget?.(fx.target);
         break;
     }
-  };
+  }
 
   function drainQueue(): void {
     while (!disposed && queue.length > 0) {

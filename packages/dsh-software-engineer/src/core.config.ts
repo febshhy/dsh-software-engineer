@@ -12,14 +12,11 @@ import {
   type StageDeniedError,
   type WorkerRole,
   type WorktreeStage,
+  isRecord,
   type WriteScope,
 } from "./core.types.js";
 
 // ── Guard & Worktree Config Parsers ─────────────────────────────────────────
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 export function cleanupTarget(slot: string, preserveDesignCache = false): string {
   return preserveDesignCache ? `${slot}/scratchs` : slot;

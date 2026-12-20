@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
+import { runRepoHygieneChecks } from "./lint.hygiene.ts";
 
 const ROOT = process.cwd();
 const SCAN_DIRS = [
@@ -489,9 +489,63 @@ for (const file of allFiles) {
             sf,
             node.getStart(sf),
             "no-if-else-dispatch-chain",
-            `Long ${branches}-branch if/else-if chain is forbidden in production src/; use a declarative handler map or matchTag() dictionary dispatch.`
+            `Long ${branches}-branch if/else-if chain is forbidden in production src/; use a Handler map (Record<Discriminant, Handler>) or Type class (generic trait interface with dictionary passing).`
           );
         }
+      }
+      if (ts.isBlock(node) || ts.isCaseClause(node) || ts.isDefaultClause(node)) {
+        function discriminantSubject(expr: ts.Expression): string | null {
+          let cur = expr;
+          while (ts.isParenthesizedExpression(cur)) cur = cur.expression;
+          if (!ts.isBinaryExpression(cur)) return null;
+          const op = cur.operatorToken.kind;
+          if (op === ts.SyntaxKind.EqualsEqualsEqualsToken) {
+            if (ts.isStringLiteral(cur.right)) return cur.left.getText(sf);
+            if (ts.isStringLiteral(cur.left)) return cur.right.getText(sf);
+            return null;
+          }
+          if (op === ts.SyntaxKind.BarBarToken) {
+            const left = discriminantSubject(cur.left);
+            const right = discriminantSubject(cur.right);
+            return left && left === right ? left : null;
+          }
+          return null;
+        }
+        let subject: string | null = null;
+        let run = 0;
+        let runStart: ts.IfStatement | null = null;
+        function flushDiscriminantRun(): void {
+          if (run >= 3 && runStart && subject) {
+            reportNode(
+              rel,
+              sf,
+              runStart.getStart(sf),
+              "no-discriminant-if-chain",
+              `${run} sequential \`if\` branches dispatch on \`${subject}\`; replace with a Handler map (Record<Discriminant, Handler>) or Type class (generic trait interface with dictionary passing).`
+            );
+          }
+          subject = null;
+          run = 0;
+          runStart = null;
+        }
+        for (const stmt of node.statements) {
+          if (ts.isIfStatement(stmt)) {
+            const nextSubject = discriminantSubject(stmt.expression);
+            if (nextSubject && nextSubject === subject) {
+              run += 1;
+            } else {
+              flushDiscriminantRun();
+              if (nextSubject) {
+                subject = nextSubject;
+                run = 1;
+                runStart = stmt;
+              }
+            }
+          } else {
+            flushDiscriminantRun();
+          }
+        }
+        flushDiscriminantRun();
       }
       if (ts.isInterfaceDeclaration(node) || ts.isClassDeclaration(node)) {
         const members = node.members;
@@ -518,6 +572,135 @@ for (const file of allFiles) {
             "no-crud-facade",
             `'${name}' mixes CRUD read (${readMethods.join(", ")}) and write (${writeMethods.join(", ")}) methods on one facade; split read projections from versioned write capabilities (CQS).`
           );
+        }
+      }
+      // Language-agnostic readability rules (readable IIFEs, functions, callbacks, and expressions)
+      function nodeLineSpan(n: ts.Node): number {
+        return (
+          sf.getLineAndCharacterOfPosition(n.getEnd()).line - sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+        );
+      }
+      function unwrapParens(expr: ts.Expression): ts.Expression {
+        let cur = expr;
+        while (ts.isParenthesizedExpression(cur)) cur = cur.expression;
+        return cur;
+      }
+      function ternaryDepth(expr: ts.Expression): number {
+        const inner = unwrapParens(expr);
+        if (!ts.isConditionalExpression(inner)) return 0;
+        return 1 + Math.max(ternaryDepth(inner.whenTrue), ternaryDepth(inner.whenFalse));
+      }
+      if (ts.isCallExpression(node)) {
+        let callee = unwrapParens(node.expression);
+        if (ts.isPropertyAccessExpression(callee) && (callee.name.text === "call" || callee.name.text === "apply")) {
+          callee = unwrapParens(callee.expression);
+        }
+        if (
+          (ts.isArrowFunction(callee) && ts.isBlock(callee.body)) ||
+          (ts.isFunctionExpression(callee) && !callee.name)
+        ) {
+          reportNode(
+            rel,
+            sf,
+            node.getStart(sf),
+            "readable-iife",
+            "Anonymous multi-statement IIFE hurts readability; name it with `function descriptiveName() { ... }` or extract a named helper function."
+          );
+        }
+      }
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+        const init = unwrapParens(node.initializer);
+        const isLongArrow = ts.isArrowFunction(init) && nodeLineSpan(init) > 5;
+        const isAnonFnExpr = ts.isFunctionExpression(init) && !init.name;
+        if (isLongArrow || isAnonFnExpr) {
+          reportNode(
+            rel,
+            sf,
+            node.getStart(sf),
+            "prefer-named-function-for-blocks",
+            `Use a \`function ${node.name.text}(...)\` declaration instead of assigning an anonymous function to \`${node.name.text}\`.`
+          );
+        }
+      }
+      if ((ts.isArrowFunction(node) || (ts.isFunctionExpression(node) && !node.name)) && nodeLineSpan(node) > 35) {
+        let parent: ts.Node = node.parent;
+        while (ts.isParenthesizedExpression(parent)) parent = parent.parent;
+        const isCallbackArg = ts.isCallExpression(parent) && parent.arguments.some((a) => unwrapParens(a) === node);
+        const isPropHandler = ts.isPropertyAssignment(parent) && unwrapParens(parent.initializer) === node;
+        if (isCallbackArg || isPropHandler) {
+          reportNode(
+            rel,
+            sf,
+            node.getStart(sf),
+            "readable-anonymous-callback",
+            `Long anonymous callback (${nodeLineSpan(node)} lines); give it a descriptive \`function name(...)\` or extract a named helper function.`
+          );
+        }
+      }
+      if (ts.isVariableDeclarationList(node) && node.declarations.length > 1 && !ts.isForStatement(node.parent)) {
+        reportNode(
+          rel,
+          sf,
+          node.getStart(sf),
+          "no-multi-var-declaration",
+          "Declare one variable per statement instead of comma-chained declarations for cross-language readability."
+        );
+      }
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.CommaToken &&
+        !ts.isForStatement(node.parent)
+      ) {
+        reportNode(
+          rel,
+          sf,
+          node.operatorToken.getStart(sf),
+          "no-comma-operator",
+          "Avoid the JS comma operator; use separate statements."
+        );
+      }
+      if (ts.isRegularExpressionLiteral(node)) {
+        const len = node.getText(sf).length;
+        if (len > 160) {
+          reportNode(
+            rel,
+            sf,
+            node.getStart(sf),
+            "no-regex-soup",
+            `Regex literal is ${len} chars (> 160); decompose into small named patterns, a Set lookup, or a proper lexer/parser.`
+          );
+        }
+      }
+      if (
+        ts.isNewExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "RegExp" &&
+        node.arguments &&
+        node.arguments.length > 0 &&
+        !ts.isStringLiteral(node.arguments[0]!)
+      ) {
+        reportNode(
+          rel,
+          sf,
+          node.getStart(sf),
+          "no-regex-soup",
+          "Dynamic `new RegExp(...)` is forbidden in production src/ (shotgun parsing / injection risk); parse once into a Map/Set or use a static pattern."
+        );
+      }
+      if (ts.isConditionalExpression(node)) {
+        let parent: ts.Node = node.parent;
+        while (ts.isParenthesizedExpression(parent)) parent = parent.parent;
+        if (!ts.isConditionalExpression(parent)) {
+          const depth = ternaryDepth(node);
+          if (depth >= 4) {
+            reportNode(
+              rel,
+              sf,
+              node.getStart(sf),
+              "no-deep-ternary-chain",
+              `Chained ${depth}-level ternary is hard to scan; use a lookup map, switch, or named function.`
+            );
+          }
         }
       }
     }
@@ -877,71 +1060,7 @@ for (const [action, loc] of uiHandledActions) {
   }
 }
 
-// CSS compliance checks for packages/dsh-software-engineer-ui/src/view.module.css
-const cssRel = "packages/dsh-software-engineer-ui/src/view.module.css";
-const cssPath = path.join(ROOT, cssRel);
-if (fs.existsSync(cssPath)) {
-  const css = fs.readFileSync(cssPath, "utf8");
-  const lines = css.split("\n");
-  lines.forEach((line, idx) => {
-    const stripped = line.replace(/\/\*.*?\*\//g, "");
-    if (/#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|\bhsla?\s*\(|:\s*(?:white|black)\b/i.test(stripped)) {
-      report(cssRel, idx + 1, 1, "no-literal-colors", `Literal color forbidden in view.module.css: ${line.trim()}`);
-    }
-  });
-  for (const required of [
-    "@container",
-    "@media (pointer: coarse)",
-    "@media (prefers-reduced-motion: reduce)",
-    "@media (forced-colors: active)",
-  ]) {
-    if (!css.includes(required)) {
-      report(cssRel, 1, 1, "require-a11y-css-guards", `Missing required DSH/WCAG CSS guard: ${required}`);
-    }
-  }
-}
-
-// Ban .mjs/.cjs everywhere (including dist/) and ban .js outside build outputs (dist/, dist-test/)
-{
-  const stack = [ROOT];
-  while (stack.length > 0) {
-    const dir = stack.pop();
-    if (!dir || !fs.existsSync(dir)) continue;
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === "node_modules" || entry.name === ".git") continue;
-      const full = path.join(dir, entry.name);
-      const rel = path.relative(ROOT, full).replace(/\\/g, "/");
-      const inDist =
-        rel === "dist" ||
-        rel === "dist-test" ||
-        rel.startsWith("dist/") ||
-        rel.startsWith("dist-test/") ||
-        rel.includes("/dist/");
-      if (entry.isDirectory()) {
-        stack.push(full);
-      } else if (/\.(?:mjs|cjs)$/.test(entry.name)) {
-        report(rel, 1, 1, "no-mjs-cjs", ".mjs and .cjs files are strictly banned; use .ts.");
-      } else if (!inDist && entry.name.endsWith(".js")) {
-        report(rel, 1, 1, "ts-first-class", "Use .ts instead of .js for workspace source, scripts, and tests.");
-      }
-    }
-  }
-}
-
-// Ban any git-tracked build outputs (dist/, dist-test/, packages/*/dist/)
-try {
-  const tracked = execFileSync("git", ["ls-files", "--", "dist", "dist-test", "packages/*/dist"], {
-    cwd: ROOT,
-    encoding: "utf8",
-  }).trim();
-  if (tracked) {
-    for (const file of tracked.split(/\r?\n/).filter(Boolean)) {
-      report(file, 1, 1, "no-tracked-dist", "Build artifacts (dist/, dist-test/) must never be committed to git.");
-    }
-  }
-} catch {
-  // Ignore when running outside a git worktree (e.g. extracted tarball)
-}
+runRepoHygieneChecks(ROOT, report);
 
 if (violations.length > 0) {
   console.error(`Lint failed with ${violations.length} violation(s):`);

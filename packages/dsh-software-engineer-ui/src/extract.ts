@@ -4,6 +4,7 @@ import {
   contextDomainObjects,
   contextExamples,
   contextStrings,
+  isRecord,
   type ContextDomainObject,
   type ContextExample,
 } from "./context.js";
@@ -128,6 +129,7 @@ export interface PrecomputedEdgeRoute {
   readonly from: number;
   readonly to: number;
   readonly points: readonly { readonly x: number; readonly y: number }[];
+  readonly labelPos?: { readonly x: number; readonly y: number };
 }
 
 export interface PrecomputedGraphLayout {
@@ -164,10 +166,6 @@ export interface UiSnapshotExtras {
   readonly precomputedLayouts?: Readonly<Record<string, PrecomputedGraphLayout>>;
 }
 
-function isRec(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
-}
-
 function str(v: unknown, max = 160): string | undefined {
   if (typeof v !== "string") return undefined;
   const t = v.trim();
@@ -197,11 +195,22 @@ function safeJsonParse(raw: string | undefined): unknown {
 
 // ── Phase 0: .context ───────────────────────────────────────────────────────
 
+function parseContextFields(text: string): ReadonlyMap<string, string> {
+  const fields = new Map<string, string>();
+  for (const line of text.split(/\r?\n/)) {
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    const key = line.slice(0, colon);
+    if (!/^[A-Z][A-Z0-9_]*$/.test(key) || fields.has(key)) continue;
+    const val = line.slice(colon + 1).trim();
+    if (val) fields.set(key, val);
+  }
+  return fields;
+}
+
 export function parseContextDocument(text: string): UiContextSummary {
-  const field = (name: string): string | undefined => {
-    const m = new RegExp(`^${name}:[ \\t]*(.+)$`, "m").exec(text);
-    return m?.[1]?.trim();
-  };
+  const fields = parseContextFields(text);
+  const field = (name: string): string | undefined => fields.get(name);
   const problem = str(field("PROBLEM"), 240);
   const projectType = str(field("PROJECT_TYPE"), 32);
   const guiRaw = field("GUI_PRESENT");
@@ -221,7 +230,7 @@ export function parseContextDocument(text: string): UiContextSummary {
   const requirements: ContextRequirement[] = [];
   if (Array.isArray(rawReqs)) {
     for (const r of rawReqs.slice(0, 48)) {
-      if (!isRec(r)) continue;
+      if (!isRecord(r)) continue;
       const id = str(r.id, 32);
       const statement = str(r.statement, 160);
       if (!id || !statement) continue;
@@ -293,15 +302,17 @@ export function parseGateObserveMetrics(
     const summary = a.summary ?? "";
     const jsonMatch = /\{[^{}]{2,2048}\}/.exec(summary);
     const parsed = safeJsonParse(jsonMatch?.[0]);
-    if (isRec(parsed)) {
+    if (isRecord(parsed)) {
       for (const k of METRIC_KEYS) {
         const v = parsed[k];
         if (typeof v === "number" || typeof v === "string") metrics[k] = v;
       }
     } else {
-      for (const k of METRIC_KEYS) {
-        const m = new RegExp(`\\b${k}\\s*[:=]\\s*(-?\\d+(?:\\.\\d+)?|PASS|FAIL)\\b`, "i").exec(summary);
-        if (m) metrics[k] = /^-?\d/.test(m[1]!) ? Number(m[1]!) : m[1]!.toUpperCase();
+      const allowed = new Set<string>(METRIC_KEYS);
+      for (const m of summary.matchAll(/\b([A-Z][A-Z0-9_]{2,32})\s*[:=]\s*(-?\d+(?:\.\d+)?|PASS|FAIL)\b/gi)) {
+        const key = m[1]!.toUpperCase();
+        if (!allowed.has(key) || key in metrics) continue;
+        metrics[key] = /^-?\d/.test(m[2]!) ? Number(m[2]!) : m[2]!.toUpperCase();
       }
     }
     if (Object.keys(metrics).length > 0 || a.verdict) {
@@ -312,11 +323,11 @@ export function parseGateObserveMetrics(
 }
 
 function parsePrecomputedLayouts(raw: unknown): Readonly<Record<string, PrecomputedGraphLayout>> | undefined {
-  if (!isRec(raw)) return undefined;
+  if (!isRecord(raw)) return undefined;
   const out: Record<string, PrecomputedGraphLayout> = {};
   let count = 0;
   for (const [k, v] of Object.entries(raw)) {
-    if (count >= 24 || !k || !isRec(v) || v.engine !== "elk") continue;
+    if (count >= 96 || !k || !isRecord(v) || v.engine !== "elk") continue;
     if (
       typeof v.width !== "number" ||
       typeof v.height !== "number" ||
@@ -325,7 +336,7 @@ function parsePrecomputedLayouts(raw: unknown): Readonly<Record<string, Precompu
     )
       continue;
     const nodes = v.nodes
-      .filter(isRec)
+      .filter(isRecord)
       .filter(
         (n) =>
           typeof n.label === "string" &&
@@ -343,20 +354,27 @@ function parsePrecomputedLayouts(raw: unknown): Readonly<Record<string, Precompu
         h: n.h as number,
       }));
     const edges = v.edges
-      .filter(isRec)
+      .filter(isRecord)
       .filter((e) => typeof e.from === "number" && typeof e.to === "number" && Array.isArray(e.points))
       .slice(0, 128)
-      .map((e) => ({
-        from: e.from as number,
-        to: e.to as number,
-        points: (e.points as unknown[])
-          .filter(isRec)
-          .filter((p) => typeof p.x === "number" && typeof p.y === "number")
-          .map((p) => ({ x: p.x as number, y: p.y as number })),
-      }));
+      .map((e) => {
+        const lp =
+          isRecord(e.labelPos) && typeof e.labelPos.x === "number" && typeof e.labelPos.y === "number"
+            ? { x: e.labelPos.x as number, y: e.labelPos.y as number }
+            : undefined;
+        return {
+          from: e.from as number,
+          to: e.to as number,
+          points: (e.points as unknown[])
+            .filter(isRecord)
+            .filter((p) => typeof p.x === "number" && typeof p.y === "number")
+            .map((p) => ({ x: p.x as number, y: p.y as number })),
+          ...(lp ? { labelPos: lp } : {}),
+        };
+      });
     const clusters = Array.isArray(v.clusters)
       ? v.clusters
-          .filter(isRec)
+          .filter(isRecord)
           .filter(
             (c) =>
               typeof c.name === "string" &&
@@ -403,11 +421,11 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
     precomputedLayouts?: Readonly<Record<string, PrecomputedGraphLayout>>;
   } = {};
 
-  if (isRec(raw.contextSummary)) {
+  if (isRecord(raw.contextSummary)) {
     const c = raw.contextSummary;
     const reqs: ContextRequirement[] = Array.isArray(c.requirements)
       ? c.requirements
-          .filter(isRec)
+          .filter(isRecord)
           .filter((r) => str(r.id, 32) && str(r.statement, 160))
           .slice(0, 48)
           .map((r) => ({
@@ -438,15 +456,15 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
     };
   }
 
-  if (isRec(raw.research)) {
+  if (isRecord(raw.research)) {
     const r = raw.research;
     const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
-    const rc = isRec(r.refCounts)
+    const rc = isRecord(r.refCounts)
       ? { repo: num(r.refCounts.repo), ref: num(r.refCounts.ref), doc: num(r.refCounts.doc) }
       : undefined;
     const threads = Array.isArray(r.threads)
       ? r.threads
-          .filter(isRec)
+          .filter(isRecord)
           .filter((t) => str(t.slug, 64))
           .slice(0, 12)
           .map((t) => ({
@@ -468,12 +486,12 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
     };
   }
 
-  if (isRec(raw.overview)) {
+  if (isRecord(raw.overview)) {
     const o = raw.overview;
     out.overview = {
       modules: Array.isArray(o.modules)
         ? o.modules
-            .filter(isRec)
+            .filter(isRecord)
             .filter((m) => str(m.name, 64))
             .slice(0, 24)
             .map((m) => ({
@@ -484,7 +502,7 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
         : [],
       frs: Array.isArray(o.frs)
         ? o.frs
-            .filter(isRec)
+            .filter(isRecord)
             .filter((f) => str(f.id, 32))
             .slice(0, 48)
             .map((f) => ({
@@ -495,7 +513,7 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
         : [],
       invariants: Array.isArray(o.invariants)
         ? o.invariants
-            .filter(isRec)
+            .filter(isRecord)
             .filter((inv) => str(inv.name, 64))
             .slice(0, 16)
             .map((inv) => ({
@@ -508,14 +526,14 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
     };
   }
 
-  if (isRec(raw.architecture)) {
+  if (isRecord(raw.architecture)) {
     const a = raw.architecture;
-    const eb = isRec(a.errorBuckets) ? a.errorBuckets : {};
+    const eb = isRecord(a.errorBuckets) ? a.errorBuckets : {};
     const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
     out.architecture = {
       modules: Array.isArray(a.modules)
         ? a.modules
-            .filter(isRec)
+            .filter(isRecord)
             .filter((m) => str(m.name, 64))
             .slice(0, 24)
             .map((m) => ({
@@ -534,7 +552,7 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
       },
       surfaces: Array.isArray(a.surfaces)
         ? a.surfaces
-            .filter(isRec)
+            .filter(isRecord)
             .filter((s) => str(s.name, 48))
             .slice(0, 16)
             .map((s) => ({
@@ -549,11 +567,11 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
 
   if (Array.isArray(raw.surfaces)) {
     const surfaces = raw.surfaces
-      .filter(isRec)
+      .filter(isRecord)
       .filter((s) => str(s.file, 80) && str(s.type, 24))
       .slice(0, 12)
       .map((s) => {
-        const vs = isRec(s.voidStates) ? s.voidStates : {};
+        const vs = isRecord(s.voidStates) ? s.voidStates : {};
         return {
           file: str(s.file, 80)!,
           type: str(s.type, 24)!,
@@ -570,7 +588,7 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
     if (surfaces.length > 0) out.surfaces = surfaces;
   }
 
-  if (isRec(raw.review)) {
+  if (isRecord(raw.review)) {
     const rv = raw.review;
     out.review = {
       verdict: rv.verdict === "PASS" || rv.verdict === "FAIL" ? rv.verdict : "UNKNOWN",
@@ -580,7 +598,7 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
       ...(str(rv.backArcTarget, 120) ? { backArcTarget: str(rv.backArcTarget, 120)! } : {}),
       passFindings: Array.isArray(rv.passFindings)
         ? rv.passFindings
-            .filter(isRec)
+            .filter(isRecord)
             .filter((p) => str(p.area, 48))
             .slice(0, 12)
             .map((p) => ({
@@ -595,7 +613,7 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
 
   if (Array.isArray(raw.observedTraces)) {
     const traces = raw.observedTraces
-      .filter(isRec)
+      .filter(isRecord)
       .filter(
         (t) =>
           str(t.flowId, 64) &&
@@ -611,12 +629,12 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
 
   if (Array.isArray(raw.gateMetrics)) {
     const gms = raw.gateMetrics
-      .filter(isRec)
+      .filter(isRecord)
       .filter((g) => str(g.gate, 32))
       .slice(0, 8)
       .map((g) => {
         const metrics: Record<string, string | number> = {};
-        if (isRec(g.metrics))
+        if (isRecord(g.metrics))
           for (const [k, v] of Object.entries(g.metrics))
             if (typeof v === "number" || typeof v === "string") metrics[k] = v;
         return { gate: str(g.gate, 32)!, ...(str(g.verdict, 16) ? { verdict: str(g.verdict, 16)! } : {}), metrics };
@@ -627,7 +645,7 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
   if (Array.isArray(raw.timeline)) {
     const validKinds = new Set(["wave", "rewind", "attempt", "gate", "signoff", "commit"]);
     const tl = raw.timeline
-      .filter(isRec)
+      .filter(isRecord)
       .filter(
         (e) => typeof e.seq === "number" && str(e.label, 80) && typeof e.kind === "string" && validKinds.has(e.kind)
       )

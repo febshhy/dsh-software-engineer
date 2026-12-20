@@ -6,6 +6,7 @@ import { contextDomainObjects, contextExamples, contextStrings } from "./context
 import {
   err,
   type GateName,
+  isRecord,
   ok,
   type PhaseSelection,
   type RemoteData,
@@ -60,10 +61,6 @@ const VALID_TASK_STAGES: ReadonlySet<string> = new Set([
   "Handoff",
   "Implementing",
 ]);
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
-}
 
 function asString(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
@@ -143,54 +140,58 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
     ? raw.handoffUnits
         .filter(isRecord)
         .filter((u) => typeof u.id === "string")
-        .map((u) => ({
-          id: u.id as string,
-          ...(asString(u.slug) ? { slug: asString(u.slug)! } : {}),
-          ...(typeof u.waveGroup === "number" ? { waveGroup: u.waveGroup } : {}),
-          dependsOn: Array.isArray(u.dependsOn) ? u.dependsOn.filter((d): d is string => typeof d === "string") : [],
-          requiredGates: parseGates(u.requiredGates),
-          writePaths: Array.isArray(u.writePaths) ? u.writePaths.filter((p): p is string => typeof p === "string") : [],
-          ...(Array.isArray(u.frIds) && u.frIds.length
-            ? { frIds: u.frIds.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.invariantSlugs) && u.invariantSlugs.length
-            ? { invariantSlugs: u.invariantSlugs.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.domainShapes) && u.domainShapes.length
-            ? { domainShapes: u.domainShapes.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.errorTypes) && u.errorTypes.length
-            ? { errorTypes: u.errorTypes.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.portDeps) && u.portDeps.length
-            ? { portDeps: u.portDeps.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.codePaths) && u.codePaths.length
-            ? { codePaths: u.codePaths.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.testPaths) && u.testPaths.length
-            ? { testPaths: u.testPaths.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.requirements) && u.requirements.length
-            ? { requirements: u.requirements.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(Array.isArray(u.testCases) && u.testCases.length
-            ? { testCases: u.testCases.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(isRecord(u.gateCriteria)
-            ? (() => {
-                const gc = Object.fromEntries(
-                  Object.entries(u.gateCriteria)
-                    .filter((e): e is [string, unknown[]] => isGateName(e[0]) && Array.isArray(e[1]))
-                    .map(([k, v]): [string, string[]] => [k, v.filter((x): x is string => typeof x === "string")])
-                    .filter(([, v]) => v.length > 0)
-                );
-                return Object.keys(gc).length ? { gateCriteria: gc } : {};
-              })()
-            : {}),
-          ...(asString(u.protocolReason) ? { protocolReason: asString(u.protocolReason)! } : {}),
-          ...(asString(u.handoffFile) ? { handoffFile: asString(u.handoffFile)! } : {}),
-        }))
+        .map(function mapHandoffUnit(u) {
+          return {
+            id: u.id as string,
+            ...(asString(u.slug) ? { slug: asString(u.slug)! } : {}),
+            ...(typeof u.waveGroup === "number" ? { waveGroup: u.waveGroup } : {}),
+            dependsOn: Array.isArray(u.dependsOn) ? u.dependsOn.filter((d): d is string => typeof d === "string") : [],
+            requiredGates: parseGates(u.requiredGates),
+            writePaths: Array.isArray(u.writePaths)
+              ? u.writePaths.filter((p): p is string => typeof p === "string")
+              : [],
+            ...(Array.isArray(u.frIds) && u.frIds.length
+              ? { frIds: u.frIds.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.invariantSlugs) && u.invariantSlugs.length
+              ? { invariantSlugs: u.invariantSlugs.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.domainShapes) && u.domainShapes.length
+              ? { domainShapes: u.domainShapes.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.errorTypes) && u.errorTypes.length
+              ? { errorTypes: u.errorTypes.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.portDeps) && u.portDeps.length
+              ? { portDeps: u.portDeps.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.codePaths) && u.codePaths.length
+              ? { codePaths: u.codePaths.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.testPaths) && u.testPaths.length
+              ? { testPaths: u.testPaths.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.requirements) && u.requirements.length
+              ? { requirements: u.requirements.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(Array.isArray(u.testCases) && u.testCases.length
+              ? { testCases: u.testCases.filter((x): x is string => typeof x === "string") }
+              : {}),
+            ...(isRecord(u.gateCriteria)
+              ? (function extractGateCriteria() {
+                  const gc = Object.fromEntries(
+                    Object.entries(u.gateCriteria)
+                      .filter((e): e is [string, unknown[]] => isGateName(e[0]) && Array.isArray(e[1]))
+                      .map(([k, v]): [string, string[]] => [k, v.filter((x): x is string => typeof x === "string")])
+                      .filter(([, v]) => v.length > 0)
+                  );
+                  return Object.keys(gc).length ? { gateCriteria: gc } : {};
+                })()
+              : {}),
+            ...(asString(u.protocolReason) ? { protocolReason: asString(u.protocolReason)! } : {}),
+            ...(asString(u.handoffFile) ? { handoffFile: asString(u.handoffFile)! } : {}),
+          };
+        })
     : [];
   const artifacts: UiArtifactLink[] = Array.isArray(raw.artifacts)
     ? raw.artifacts
@@ -215,17 +216,17 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
             : {}),
         }))
     : [];
-  const parseProtocols = (input: unknown): UiProtocolBlock[] | undefined =>
-    Array.isArray(input)
-      ? input
-          .filter(isRecord)
-          .filter((p) => asString(p.sourcePath) && asString(p.label) && asString(p.text))
-          .map((p) => ({
-            sourcePath: asString(p.sourcePath)!,
-            label: asString(p.label)!,
-            text: asString(p.text)!,
-          }))
-      : undefined;
+  function parseProtocols(input: unknown): UiProtocolBlock[] | undefined {
+    if (!Array.isArray(input)) return undefined;
+    return input
+      .filter(isRecord)
+      .filter((p) => asString(p.sourcePath) && asString(p.label) && asString(p.text))
+      .map((p) => ({
+        sourcePath: asString(p.sourcePath)!,
+        label: asString(p.label)!,
+        text: asString(p.text)!,
+      }));
+  }
   const tasks: UiWaveTask[] | undefined = Array.isArray(raw.tasks)
     ? raw.tasks
         .filter(isRecord)
@@ -449,9 +450,9 @@ function dataEqual(a: unknown, b: unknown): boolean {
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   if (Array.isArray(a) || Array.isArray(b))
     return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => dataEqual(v, b[i]));
-  const ar = a as Record<string, unknown>,
-    br = b as Record<string, unknown>,
-    ak = Object.keys(ar);
+  const ar = a as Record<string, unknown>;
+  const br = b as Record<string, unknown>;
+  const ak = Object.keys(ar);
   return (
     ak.length === Object.keys(br).length &&
     ak.every((k) => Object.prototype.hasOwnProperty.call(br, k) && dataEqual(ar[k], br[k]))
@@ -706,22 +707,30 @@ export function resolveViewPhase(state: UiState): ViewPhase {
     : deriveLivePhase(state.remote.tag === "Ready" ? state.remote.snapshot : null);
 }
 
+function shiftPhase(state: UiState, delta: number): UiInput {
+  const idx = PHASE_ORDER.indexOf(resolveViewPhase(state));
+  return { tag: "SelectPhase", phase: PHASE_ORDER[(idx + delta + PHASE_ORDER.length) % PHASE_ORDER.length]! };
+}
+
+const KEY_INPUT_HANDLERS: Readonly<Record<string, (state: UiState) => UiInput>> = {
+  "?": () => ({ tag: "OpenGuide" }),
+  "1": () => ({ tag: "SelectPhase", phase: PHASE_ORDER[0]! }),
+  "2": () => ({ tag: "SelectPhase", phase: PHASE_ORDER[1]! }),
+  "3": () => ({ tag: "SelectPhase", phase: PHASE_ORDER[2]! }),
+  f: (state) =>
+    resolveViewPhase(state) === "files" ? { tag: "FollowLivePhase" } : { tag: "SelectPhase", phase: "files" },
+  F: (state) =>
+    resolveViewPhase(state) === "files" ? { tag: "FollowLivePhase" } : { tag: "SelectPhase", phase: "files" },
+  ArrowRight: (state) => shiftPhase(state, 1),
+  ArrowLeft: (state) => shiftPhase(state, -1),
+  Home: () => ({ tag: "SelectPhase", phase: "context" }),
+  End: () => ({ tag: "SelectPhase", phase: "files" }),
+};
+
 export function mapKeyToInput(state: UiState, key: string): UiInput | null {
   if (state.guideModal === "Open") return key === "Escape" ? { tag: "CloseGuide" } : null;
-  if (key === "?") return { tag: "OpenGuide" };
-  if (key === "1" || key === "2" || key === "3") return { tag: "SelectPhase", phase: PHASE_ORDER[Number(key) - 1]! };
-  if (key === "f" || key === "F")
-    return resolveViewPhase(state) === "files" ? { tag: "FollowLivePhase" } : { tag: "SelectPhase", phase: "files" };
-  if (key === "ArrowRight" || key === "ArrowLeft") {
-    const idx = PHASE_ORDER.indexOf(resolveViewPhase(state));
-    return {
-      tag: "SelectPhase",
-      phase: PHASE_ORDER[(idx + (key === "ArrowRight" ? 1 : PHASE_ORDER.length - 1)) % PHASE_ORDER.length]!,
-    };
-  }
-  if (key === "Home") return { tag: "SelectPhase", phase: "context" };
-  if (key === "End") return { tag: "SelectPhase", phase: "files" };
-  return null;
+  const handler = Object.hasOwn(KEY_INPUT_HANDLERS, key) ? KEY_INPUT_HANDLERS[key] : undefined;
+  return handler ? handler(state) : null;
 }
 
 export function mapActionToInput(

@@ -192,17 +192,75 @@ function readOnlyCoordinatorCommand(words: readonly string[]): boolean {
   return (program === "pwd" && !verb) || (program === "true" && !verb);
 }
 
+type MigrationProbeHandler = (verb: string | undefined, third: string | undefined, words: readonly string[]) => boolean;
+
+const MIGRATION_PROBE_HANDLERS: Readonly<Record<string, MigrationProbeHandler>> = {
+  cargo: (verb) => verb === "test" || verb === "audit" || verb === "clippy",
+  go: (verb) => verb === "test" || verb === "vet",
+  npm: (verb) => verb === "test" || verb === "audit",
+  pnpm: (verb) => verb === "test" || verb === "audit",
+  npx: (verb, _third, words) => verb === "tsc" && words.includes("--noEmit"),
+  tsc: (_verb, _third, words) => words.includes("--noEmit"),
+  python: (verb, third) => verb === "-m" && third === "pytest",
+  python3: (verb, third) => verb === "-m" && third === "pytest",
+  ruff: (verb) => verb === "check",
+  pytest: () => true,
+  "pip-audit": () => true,
+  govulncheck: () => true,
+  grep: () => true,
+};
+
+const MUTATING_GIT_SUBCOMMANDS = new Set([
+  "add",
+  "commit",
+  "reset",
+  "restore",
+  "checkout",
+  "switch",
+  "merge",
+  "rebase",
+  "stash",
+  "clean",
+  "apply",
+  "am",
+  "cherry-pick",
+  "revert",
+  "update-index",
+  "update-ref",
+  "read-tree",
+]);
+
+function hasMutatingGitSubcommand(scrubbed: string, words: readonly string[] | null): boolean {
+  if (words?.[0] === "git" && readOnlyCoordinatorCommand(words)) return false;
+  for (const seg of scrubbed.split(/[\n;|&]+/)) {
+    const tokens = seg.trim().split(/\s+/);
+    const gitIdx = tokens.findIndex((t) => t === "git" || t.endsWith("/git"));
+    if (gitIdx < 0) continue;
+    for (let i = gitIdx + 1; i < tokens.length; i++) {
+      if (MUTATING_GIT_SUBCOMMANDS.has(tokens[i]!)) return true;
+    }
+  }
+  return false;
+}
+
+const IDLE_SHELL_MUTATION_PATTERNS: readonly RegExp[] = [
+  /(?:^|[^\w.-])(?:rm|mv|cp|touch|mkdir|rmdir|unlink|truncate|ln|tee|chmod|chown|sed\s+-i|make)\b/,
+  />/,
+  /(?:^|[^\w.-])(?:odin|cargo|go)\s+(?:build|run|test|install)\b/,
+  /(?:^|[^\w.-])(?:npm|pnpm|yarn)\s+(?:install|add|build)\b/,
+];
+
+function hasIdleShellMutation(scrubbed: string): boolean {
+  const withoutStdErrRedirect = scrubbed.replace(/\b2>(?:&1|\/dev\/null)(?=$|[\s|;&])/g, "");
+  return IDLE_SHELL_MUTATION_PATTERNS.some((pattern) => pattern.test(withoutStdErrRedirect));
+}
+
 function migrationProbe(words: readonly string[]): boolean {
   if (readOnlyCoordinatorCommand(words)) return true;
   const [program, verb, third] = words;
-  if (program === "cargo") return verb === "test" || verb === "audit" || verb === "clippy";
-  if (program === "go") return verb === "test" || verb === "vet";
-  if (program === "npm" || program === "pnpm") return verb === "test" || verb === "audit";
-  if (program === "npx") return verb === "tsc" && words.includes("--noEmit");
-  if (program === "tsc") return words.includes("--noEmit");
-  if (program === "python" || program === "python3") return verb === "-m" && third === "pytest";
-  if (program === "ruff") return verb === "check";
-  return program === "pytest" || program === "pip-audit" || program === "govulncheck" || program === "grep";
+  const handler =
+    program && Object.hasOwn(MIGRATION_PROBE_HANDLERS, program) ? MIGRATION_PROBE_HANDLERS[program] : undefined;
+  return handler ? handler(verb, third, words) : false;
 }
 
 function extractRciIndex(writeScope?: WriteScope): string | null {
@@ -282,7 +340,7 @@ export function evaluatePipelineReadFirewall(
     case "W0.RCi": {
       const idx = extractRciIndex(writeScope);
       if (idx !== null) {
-        const assigned = new RegExp(`^scratchs\/(?:c|rc)${idx}_`).test(rel);
+        const assigned = rel.startsWith(`scratchs/c${idx}_`) || rel.startsWith(`scratchs/rc${idx}_`);
         return assigned
           ? { kind: "allow" }
           : deny(`W0.RCi reads only assigned scratchs/c${idx}_* and scratchs/rc${idx}_*`);
@@ -436,15 +494,8 @@ export function evaluateExecCommand(
           return { kind: "allow" };
         }
       }
-      const idleGitMutation =
-        !(idleWords?.[0] === "git" && readOnlyCoordinatorCommand(idleWords)) &&
-        /(?:^|[\s/;|&])git\b[^\n;|&]*\b(?:add|commit|reset|restore|checkout|switch|merge|rebase|stash|clean|apply|am|cherry-pick|revert|update-index|update-ref|read-tree)\b/.test(
-          scrubbed
-        );
-      const idleShellMutation =
-        /(?:^|[^\w.-])(?:rm|mv|cp|touch|mkdir|rmdir|unlink|truncate|ln|tee|chmod|chown|sed\s+-i|make)\b|>|(?:^|[^\w.-])(?:odin|cargo|go)\s+(?:build|run|test|install)\b|(?:^|[^\w.-])(?:npm|pnpm|yarn)\s+(?:install|add|build)\b/.test(
-          scrubbed.replace(/\b2>(?:&1|\/dev\/null)(?=$|[\s|;&])/g, "")
-        );
+      const idleGitMutation = hasMutatingGitSubcommand(scrubbed, idleWords);
+      const idleShellMutation = hasIdleShellMutation(scrubbed);
       if (idleGitMutation || idleShellMutation) {
         return {
           kind: "deny",
@@ -476,12 +527,12 @@ export function evaluateExecCommand(
   }
   if (state.tag === "Impl") {
     const cwd = canonicalizeWorkspacePath(call.targetPath || ".", oracle.workspaceRoot);
-    const resolvesIntoWave = (operand: string): boolean => {
+    function resolvesIntoWave(operand: string): boolean {
       const raw = cwd && !operand.startsWith("/") ? `${cwd}/${operand}` : operand;
       const target = canonicalizeWorkspacePath(raw, oracle.workspaceRoot);
       const real = target === null ? null : oracle.resolvePhysical(target);
       return real !== null && underPath(real, ".wave");
-    };
+    }
     const realCwd = cwd === null ? null : oracle.resolvePhysical(cwd);
     if (
       referencesWavePath(scrubbed) ||
@@ -498,17 +549,18 @@ export function evaluateExecCommand(
     if (worker && (worker.role === "Ui.tests" || worker.role === "Ui.code")) {
       const forbiddenPrefixes = worker.role === "Ui.tests" ? state.codeWritePaths : state.testWritePaths;
       if (forbiddenPrefixes && forbiddenPrefixes.length > 0) {
-        const referencesForbidden = (operand: string): boolean => {
+        const prefixes = forbiddenPrefixes;
+        function referencesForbidden(operand: string): boolean {
           if (!operand || operand.startsWith("-")) return false;
           const raw = cwd && !operand.startsWith("/") ? `${cwd}/${operand}` : operand;
           const target = canonicalizeWorkspacePath(raw, oracle.workspaceRoot);
           const real = target === null ? null : oracle.resolvePhysical(target);
-          return forbiddenPrefixes.some(
+          return prefixes.some(
             (prefix) =>
               (target !== null && (underPath(target, prefix) || prefix.startsWith(`${target}/`))) ||
               (real !== null && (underPath(real, prefix) || prefix.startsWith(`${real}/`)))
           );
-        };
+        }
         if ((words ?? scrubbed.split(/[ \t\r\n|;&<>]+/)).some(referencesForbidden)) {
           return {
             kind: "deny",
@@ -522,11 +574,7 @@ export function evaluateExecCommand(
     }
   }
 
-  const gitMutation =
-    !(words?.[0] === "git" && readOnlyCoordinatorCommand(words)) &&
-    /(?:^|[\s/;|&])git\b[^\n;|&]*\b(?:add|commit|reset|restore|checkout|switch|merge|rebase|stash|clean|apply|am|cherry-pick|revert|update-index|update-ref|read-tree)\b/.test(
-      scrubbed
-    );
+  const gitMutation = hasMutatingGitSubcommand(scrubbed, words);
   if (gitMutation) {
     if (!coordinator || !atRoot || !words || words[0] !== "git" || state.tag === "Pipeline") {
       return {

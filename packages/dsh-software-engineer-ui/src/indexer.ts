@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   isGateName,
+  isRecord,
   type UiAdrDigest,
   type UiArtifactLink,
   type UiHandoffSummary,
@@ -45,8 +46,9 @@ const BAND_WAVE_ORDER: ReadonlyArray<readonly [string, number]> = [
   ["IMPL_PROMPT", 4],
 ];
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
+function isFsMissingOrAccessError(err: unknown): boolean {
+  if (!isRecord(err) || typeof err.code !== "string") return false;
+  return err.code === "ENOENT" || err.code === "ENOTDIR" || err.code === "EACCES" || err.code === "ELOOP";
 }
 
 function asStringArray(v: unknown): string[] {
@@ -63,7 +65,8 @@ function statSafeRegularFile(
     const real = fs.realpathSync(fullPath);
     if (real !== rootReal && !real.startsWith(`${rootReal}${path.sep}`)) return { safe: false };
     return { safe: true, mtimeMs: Math.floor(stat.mtimeMs), size: stat.size };
-  } catch {
+  } catch (err) {
+    if (!isFsMissingOrAccessError(err)) throw err;
     return { safe: false };
   }
 }
@@ -78,7 +81,8 @@ function isSafeDir(rootReal: string, fullPath: string): boolean {
     if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
     const real = fs.realpathSync(fullPath);
     return real === rootReal || real.startsWith(`${rootReal}${path.sep}`);
-  } catch {
+  } catch (err) {
+    if (!isFsMissingOrAccessError(err)) throw err;
     return false;
   }
 }
@@ -387,16 +391,14 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
           protocols.push(...(parsed.protocols ?? []));
         }
       }
-      const stage: WaveTaskStage =
-        handoffFiles.length > 0
-          ? "Handoff"
-          : reviewInfo.safe
-            ? "Review"
-            : designFiles.length > 0
-              ? "Designing"
-              : contextInfo.safe
-                ? "Context"
-                : "Empty";
+      function resolveTaskStage(): WaveTaskStage {
+        if (handoffFiles.length > 0) return "Handoff";
+        if (reviewInfo.safe) return "Review";
+        if (designFiles.length > 0) return "Designing";
+        if (contextInfo.safe) return "Context";
+        return "Empty";
+      }
+      const stage = resolveTaskStage();
       const artifactCount =
         (contextInfo.safe ? 1 : 0) + designFiles.length + (reviewInfo.safe ? 1 : 0) + handoffFiles.length;
       let mtimeMs: number | undefined;
@@ -653,4 +655,8 @@ export function indexSlotArtifactsReadOnly(
   }
 }
 
-export { hydrateSnapshotFromJournalReadOnly } from "./indexer.journal.js";
+export {
+  hydrateSnapshotFromJournalReadOnly,
+  hydrateSnapshotFromJournalReadOnlyAsync,
+  parseVerifiedJournalFrame,
+} from "./indexer.journal.js";

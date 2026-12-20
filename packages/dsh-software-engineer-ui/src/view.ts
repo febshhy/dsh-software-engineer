@@ -23,13 +23,13 @@ const PHASE_LABEL_KEYS: Record<WorkflowPhase, { readonly title: MsgKey; readonly
 
 export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTranslator, idPrefix = "se"): string {
   const prefix = escapeHtml(idPrefix);
-  const message = (key: MsgKey, values: Readonly<Record<string, string | number>> = {}): string => {
+  function message(key: MsgKey, values: Readonly<Record<string, string | number>> = {}): string {
     const fallback = VIEW_MESSAGES.en[key];
     const template = translate?.(key, fallback) || fallback;
     return template.replace(/\{(\w+)\}/g, (token, name: string) =>
       Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : token
     );
-  };
+  }
   const label = (key: MsgKey, values?: Readonly<Record<string, string | number>>): string =>
     escapeHtml(message(key, values));
   const ctx: PhaseRenderContext = { prefix, message, label };

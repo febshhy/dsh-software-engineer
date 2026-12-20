@@ -1,5 +1,9 @@
 // Pure .context projection helpers (Zero DOM, Zero I/O).
 
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 export interface ContextExample {
   readonly id: string;
   readonly acceptance: readonly string[];
@@ -49,7 +53,7 @@ export function contextDomainObjects(raw: unknown): readonly ContextDomainObject
   if (!Array.isArray(raw) || raw.length > 64) return [];
   const items: ContextDomainObject[] = [];
   let budget = 8192;
-  const takeStrings = (value: unknown): string[] | null => {
+  function takeStrings(value: unknown): string[] | null {
     if (!Array.isArray(value) || value.length > 64) return null;
     const out: string[] = [];
     for (const v of value) {
@@ -61,7 +65,7 @@ export function contextDomainObjects(raw: unknown): readonly ContextDomainObject
       out.push(trimmed);
     }
     return out;
-  };
+  }
   for (const entry of raw) {
     if (!isContextRecord(entry) || typeof entry.domain !== "string" || typeof entry.object !== "string") continue;
     const domain = entry.domain.trim();

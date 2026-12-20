@@ -295,3 +295,5 @@ export interface UiStepOutcome {
   readonly state: UiState;
   readonly effects: readonly UiEffect[];
 }
+
+export { isRecord } from "./context.js";

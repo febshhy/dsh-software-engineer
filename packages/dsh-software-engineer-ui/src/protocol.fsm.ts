@@ -89,7 +89,7 @@ interface MutableTransition {
   readonly to: string;
   readonly trigger?: string;
   readonly triggerKind?: "request" | "fact" | "duplicate";
-  readonly error?: string;
+  error?: string;
   output?: string;
   readonly effectIds: number[];
   readonly flags?: readonly ProtocolFlag[];
@@ -181,16 +181,14 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
   const isPlainState = (n: ProtocolAstNode): boolean =>
     n.kind === "Plain" && isKnownName(n.body) && !n.raw.startsWith("[");
 
-  const extractEffectTarget = (
-    fxNode: ProtocolAstNode
-  ): {
+  function extractEffectTarget(fxNode: ProtocolAstNode): {
     port?: string;
     portMode?: "live" | "fake";
     portAnnotations?: readonly string[];
     toNode?: string;
     toInput?: string;
     toInputKind?: "request" | "fact" | "duplicate";
-  } => {
+  } {
     let port: string | undefined;
     let portMode: "live" | "fake" | undefined;
     let portAnnotations: readonly string[] | undefined;
@@ -198,7 +196,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
     let toInput: string | undefined;
     let toInputKind: "request" | "fact" | "duplicate" | undefined;
 
-    const inspect = (nodes: readonly ProtocolAstNode[]): void => {
+    function inspect(nodes: readonly ProtocolAstNode[]): void {
       for (const ch of nodes) {
         if (!port && ch.kind === "Port") {
           port = ch.body;
@@ -219,7 +217,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
           }
         }
       }
-    };
+    }
     inspect(fxNode.children);
     return {
       ...(port ? { port } : {}),
@@ -229,14 +227,14 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
       ...(toInput ? { toInput } : {}),
       ...(toInputKind ? { toInputKind } : {}),
     };
-  };
+  }
 
-  const extractQuery = (queryNode: ProtocolAstNode): ProtocolQuery => {
+  function extractQuery(queryNode: ProtocolAstNode): ProtocolQuery {
     let port: string | undefined;
     let portMode: "live" | "fake" | undefined;
     let annotations: readonly string[] | undefined;
     let returns: string | undefined;
-    const inspect = (nodes: readonly ProtocolAstNode[]): void => {
+    function inspect(nodes: readonly ProtocolAstNode[]): void {
       for (const ch of nodes) {
         if (ch.node) continue;
         if (!port && ch.kind === "Port") {
@@ -248,7 +246,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
           returns = ch.body;
         }
       }
-    };
+    }
     inspect(queryNode.children);
     return {
       query: queryNode.body,
@@ -257,16 +255,16 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
       ...(annotations ? { annotations } : {}),
       ...(returns ? { returns } : {}),
     };
-  };
+  }
 
-  const walk = (
+  function walk(
     node: ProtocolAstNode,
     depth: number,
     curMachine: MutableMachine | undefined,
     curTrigger: string,
     curTriggerFlags: readonly ProtocolFlag[],
     scopeBox: { lastTx?: MutableTransition; state: string }
-  ): void => {
+  ): void {
     let machine = curMachine;
     let trigger = curTrigger;
     let triggerFlags = curTriggerFlags;
@@ -326,6 +324,8 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
             };
             scopeBox.lastTx = tx;
             machine.transitions.push(tx);
+          } else if (!scopeBox.lastTx.error) {
+            scopeBox.lastTx.error = message;
           }
           steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: "error", ...flagProp });
         },
@@ -372,11 +372,11 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
       if (kindTrait) {
         kindTrait();
       } else if (isPlainState(node) && node.children.some((ch) => !ch.node && isPlainState(ch))) {
-        const emitChain = (
+        function emitChain(
           cur: ProtocolAstNode,
           curDepth: number,
           activeBox: { lastTx?: MutableTransition; state: string }
-        ): void => {
+        ): void {
           const plainChildren = cur.children.filter((ch) => !ch.node && isPlainState(ch));
           const otherChildren = cur.children.filter((ch) => ch.node || !isPlainState(ch));
           const fromDetail = ensureState(machine!, cur.body);
@@ -415,7 +415,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
           for (const other of otherChildren) {
             walk(other, curDepth + 1, machine, trigger, triggerFlags, activeBox);
           }
-        };
+        }
         emitChain(node, d, scopeBox);
         return;
       } else {
@@ -430,7 +430,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
     }
 
     for (const ch of node.children) walk(ch, d, machine, trigger, triggerFlags, scopeBox);
-  };
+  }
 
   for (const root of ast.roots) walk(root, 0, undefined, "", [], { state: "" });
 
@@ -635,10 +635,10 @@ export function computeProtocolCoverage(expected: ParsedProtocol, observed: Pars
   }
   const obsFx = new Set(observed.effects.map((fx) => `${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`));
 
-  let visitedStates = 0,
-    totalStates = 0;
-  let matchedTransitions = 0,
-    totalTransitions = 0;
+  let visitedStates = 0;
+  let totalStates = 0;
+  let matchedTransitions = 0;
+  let totalTransitions = 0;
   for (const m of expected.machines) {
     for (const s of m.states) {
       totalStates += 1;

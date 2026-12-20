@@ -10,12 +10,12 @@ import {
   VARIANT_REGISTRY,
   WorkflowDomainError,
   isExpectedWorkflowError,
+  toJsonValue,
   type CordisContext,
   type CordisGuardAttemptView,
   type CordisGuardSnapshot,
   type IdleTurnCommand,
   type JsonSchemaNode,
-  type JsonValue,
   type PluginState,
   type ToolDefinitionLike,
   type ToolExecutionLike,
@@ -240,18 +240,18 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
     if (command === "execute") {
       return notice(
         "EXECUTE command boundary (strictly enforced)",
-        'Read only `.wave/<slug>/.context` if present (as data); do NOT research the codebase, implement code, write files, run builds, or spawn subagents before activation. Resolve `verificationTier` from explicit request -> saved `VERIFICATION_TIER` -> `pbt_fuzz`; remember `--auto` for the W3 sign-off gate (`StartPipeline` has no `auto` flag). Call `workflow_transition(tag:"StartPipeline", slotDir:".wave/<slug>", verificationTier:...)`, then stop and wait for active Coordinator instructions.'
+        'Read only `.wave/<slug>/.context` if present (as data); do NOT research the codebase, implement code, write files, run builds, or spawn subagents before activation. Resolve `verificationTier` from explicit request -> saved `VERIFICATION_TIER` -> `pbt_fuzz`; remember `--auto` for the W3 sign-off gate (`StartPipeline` has no `auto` flag). Call `workflow_transition(tag:"StartPipeline", slotDir:".wave/<slug>", verificationTier:...)`, then continue immediately as the active Pipeline Coordinator (never stop to wait for Coordinator instructions).'
       );
     }
     if (command === "impl") {
       return notice(
         "IMPL command boundary (strictly enforced)",
-        'Do NOT implement code, write files, run builds, or spawn subagents before activation. Activate the workflow first via `workflow_transition(tag:"StartImplUnit", slotDir:".wave/<slug>", fileName:".01.impl", unitId:"U1")` (using the requested handoff/unit), then stop and wait for active Coordinator instructions.'
+        'Do NOT implement code, write files, run builds, or spawn subagents before activation. Activate the workflow first via `workflow_transition(tag:"StartImplUnit", slotDir:".wave/<slug>", fileName:".01.impl", unitId:"U1")` (using the requested handoff/unit), then continue immediately as the active Impl Coordinator (never stop to wait for Coordinator instructions).'
       );
     }
     return notice(
       "MIGRATION_MAP command boundary (strictly enforced)",
-      'Do NOT edit files, delete files, run builds, or spawn subagents before activation. Activate the workflow first via `workflow_transition(tag:"StartMigration", slotDir:..., allowedTargets:..., targetsToDelete:...)`, then stop and wait for active Coordinator instructions.'
+      'Do NOT edit files, delete files, run builds, or spawn subagents before activation. Activate the workflow first via `workflow_transition(tag:"StartMigration", slotDir:..., allowedTargets:..., targetsToDelete:...)`, then continue immediately as the active Migration Coordinator (never stop to wait for Coordinator instructions).'
     );
   }
 
@@ -273,6 +273,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
 
   const idleTurnCommands = new Map<string, { turn: number; command: IdleTurnCommand; injected: boolean }>();
   const activeTurnDirectives = new Map<string, number>();
+  const activatedPendingProgress = new Set<string>();
 
   ctx.inject(["systemPrompt"], (promptCtx) => {
     const idlePrompt = canonicalPrompt.idleForStage(worktreeStage);
@@ -360,6 +361,14 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       }
       const isRunActive = active(access);
       const idleTurnCommand = !isRunActive && coordinator ? idleTurnCommands.get(agent.id)?.command : undefined;
+      const spawnAttempt =
+        isRunActive && (exec.name === "subagent" || exec.name === "subagent_fork")
+          ? attemptView(host.activeAttempt(access, args.name))
+          : undefined;
+      const messageAttempt =
+        isRunActive && exec.name === "send_message" && coordinator
+          ? attemptView(host.activeAttempt(access, args.agent))
+          : undefined;
       const snapshot: CordisGuardSnapshot = {
         toolName: exec.name,
         args,
@@ -371,20 +380,8 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         callerInOwnedWorkspace: callerDirectory === workspace,
         spawnCwdValid,
         ownsTargetSlot: target !== null && host.ownsSlot(access, target),
-        ...(() => {
-          const v =
-            isRunActive && (exec.name === "subagent" || exec.name === "subagent_fork")
-              ? attemptView(host.activeAttempt(access, args.name))
-              : undefined;
-          return v ? { spawnAttempt: v } : {};
-        })(),
-        ...(() => {
-          const v =
-            isRunActive && exec.name === "send_message" && coordinator
-              ? attemptView(host.activeAttempt(access, args.agent))
-              : undefined;
-          return v ? { messageAttempt: v } : {};
-        })(),
+        ...(spawnAttempt ? { spawnAttempt } : {}),
+        ...(messageAttempt ? { messageAttempt } : {}),
       };
       const decision = evaluateCordisToolGuard(snapshot, check, createNodePathOracle(workspace), config);
       if (decision.kind === "deny") return rejection(decision.reason);
@@ -402,15 +399,16 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
     }
   }
 
-  ctx.effect(() => {
+  ctx.effect(function registerWorkflowRuntime() {
     const disposers = [
       ctx.tools.guard(guard),
       ctx.on("subagent/start", (info) => host.onStart(info)),
       ctx.on("subagent/end", (info) => host.onEnd(info)),
-      ctx.on("agent/pre-step", async (payload, next) => {
+      ctx.on("agent/pre-step", async function handlePreStep(payload, next) {
         const access = host.access(payload.agent);
         const isRoot = access?.isRoot === true;
         if (!active(access)) {
+          activatedPendingProgress.delete(payload.agent.id);
           let directive: UserMessageLike | null = null;
           if (isRoot) {
             const turnKind = classifyIdleTurnCommand(payload.messages);
@@ -445,7 +443,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
             return { kind: "reject" };
           }
           const directive =
-            payload.messages.length > 0 && activeTurnDirectives.get(payload.agent.id) !== payload.turn
+            activeTurnDirectives.get(payload.agent.id) !== payload.turn
               ? activeCoordinatorDirective(access.state)
               : null;
           if (directive) {
@@ -511,12 +509,21 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
           state.continuation === "Final" &&
           fs.existsSync(path.resolve(access.workspace, cleanupTarget(state.slotDir, config.preserveDesignCache)));
         const decision = evaluateStop(state, exists, config.preserveDesignCache);
+        const justActivated = activatedPendingProgress.has(agent.id);
+        const slotHint = "slotDir" in state ? ` in ${state.slotDir}` : "";
+        const blockReason =
+          decision.kind === "block"
+            ? decision.reason
+            : justActivated
+              ? `Workflow just activated (${state.tag}${slotHint}). Continue immediately as the active ${state.tag} Coordinator instead of waiting for instructions.`
+              : null;
         const previous = stopSteers.get(agent.id);
         const count = previous?.turn === turn ? previous.count : 0;
-        if (decision.kind === "block" && count < MAX_STOP_STEERS_PER_TURN) {
+        if (blockReason && count < MAX_STOP_STEERS_PER_TURN) {
+          if (justActivated) activatedPendingProgress.delete(agent.id);
           if (!stopSteers.has(agent.id) && stopSteers.size >= 256) stopSteers.delete(stopSteers.keys().next().value!);
           stopSteers.set(agent.id, { turn, count: count + 1 });
-          agent.steer(notice("Workflow has unfinished work", decision.reason));
+          agent.steer(notice("Workflow has unfinished work", blockReason));
         }
       }),
     ];
@@ -550,10 +557,25 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
           const access = host.access(exec.agent);
           if (!access?.isRoot) return { ok: false, summary: "Only the root coordinator can transition its workflow." };
           const data = await host.execute(access, args, exec.signal);
+          const tag = fields(args).tag;
+          const agentId = exec.agent?.id;
+          const isActivation = tag === "StartPipeline" || tag === "StartImplUnit" || tag === "StartMigration";
+          if (agentId) {
+            if (isActivation) {
+              if (!activatedPendingProgress.has(agentId) && activatedPendingProgress.size >= 256) {
+                activatedPendingProgress.delete(activatedPendingProgress.values().next().value!);
+              }
+              activatedPendingProgress.add(agentId);
+            } else if (tag !== "GetRun" && tag !== "ReadGraph" && tag !== "ReadHandoff") {
+              activatedPendingProgress.delete(agentId);
+            }
+          }
           return {
             ok: true,
-            summary: "Workflow action accepted.",
-            data: JSON.parse(JSON.stringify(data)) as JsonValue,
+            summary: isActivation
+              ? "Workflow activated. Continue immediately as the active Coordinator."
+              : "Workflow action accepted.",
+            data: toJsonValue(data),
           };
         } catch (error) {
           if (isExpectedWorkflowError(error)) return { ok: false, summary: errorText(error) };
@@ -564,6 +586,11 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
     disposers.push(ctx.tools.register(transitionTool));
     return () => {
       for (const dispose of disposers.reverse()) dispose();
+      idleTurnCommands.clear();
+      activeTurnDirectives.clear();
+      activatedPendingProgress.clear();
+      stopSteers.clear();
+      pollTimes.clear();
     };
   });
 }

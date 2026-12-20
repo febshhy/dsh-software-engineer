@@ -137,52 +137,63 @@ export function extractProtocolBlocksFromMarkdown(
 ): UiProtocolBlock[] {
   const blocks: UiProtocolBlock[] = [];
   const tokens = Lexer.lex(content, { gfm: true, breaks: false });
-  let lastHeading: string | undefined;
-  let lastLead: string | undefined;
-  let idx = 0;
-
-  for (const tok of tokens) {
-    if (tok.type === "space") continue;
-    if (tok.type === "heading") {
-      lastHeading = cleanText((tok as Tokens.Heading).text, 64);
-      lastLead = undefined;
-      continue;
-    }
-    if (tok.type === "paragraph" || tok.type === "text") {
+  interface ProtocolScanState {
+    lastHeading: string | undefined;
+    lastLead: string | undefined;
+    idx: number;
+  }
+  const scan: ProtocolScanState = { lastHeading: undefined, lastLead: undefined, idx: 0 };
+  const tokenHandlers: Readonly<Record<string, (tok: Token) => void>> = {
+    space: () => {},
+    heading: function onHeading(tok) {
+      scan.lastHeading = cleanText((tok as Tokens.Heading).text, 64);
+      scan.lastLead = undefined;
+    },
+    paragraph: function onParagraph(tok) {
       const lines = (tok as Tokens.Paragraph).text.trim().split(/\r?\n/);
-      lastLead = lines.at(-1)?.trim();
-      continue;
-    }
-    if (tok.type === "code") {
+      scan.lastLead = lines.at(-1)?.trim();
+    },
+    text: function onText(tok) {
+      const lines = (tok as Tokens.Paragraph).text.trim().split(/\r?\n/);
+      scan.lastLead = lines.at(-1)?.trim();
+    },
+    code: function onCode(tok) {
       const code = tok as Tokens.Code;
       const lang = (code.lang ?? "").trim().toLowerCase();
       if (lang && lang !== "text" && lang !== "txt" && lang !== "protocol") {
-        lastLead = undefined;
-        continue;
+        scan.lastLead = undefined;
+        return;
       }
       const body = code.text.trim();
       if (!body || body.length > MAX_PROTOCOL_BLOCK_CHARS) {
-        lastLead = undefined;
-        continue;
+        scan.lastLead = undefined;
+        return;
       }
       if (!/\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\]/.test(body) || !/(?:->|→)/.test(body)) {
-        lastLead = undefined;
-        continue;
+        scan.lastLead = undefined;
+        return;
       }
-      idx += 1;
-      const modeMatch = lastLead?.match(/^(?:\*\*)?(Production|Tests)(?:\*\*)?\s*:?$/i);
+      scan.idx += 1;
+      const modeMatch = scan.lastLead?.match(/^(?:\*\*)?(Production|Tests)(?:\*\*)?\s*:?$/i);
       const mode = modeMatch?.[1] ? ` (${modeMatch[1]})` : "";
-      const blockLabel = lastHeading
-        ? `${label} · ${lastHeading}${mode}`
-        : idx === 1
+      const blockLabel = scan.lastHeading
+        ? `${label} · ${scan.lastHeading}${mode}`
+        : scan.idx === 1
           ? `${label}${mode}`
-          : `${label}${mode} #${idx}`;
+          : `${label}${mode} #${scan.idx}`;
       blocks.push({ sourcePath, label: blockLabel, text: body });
-      lastLead = undefined;
+      scan.lastLead = undefined;
+    },
+  };
+
+  for (const tok of tokens) {
+    const handler = Object.hasOwn(tokenHandlers, tok.type) ? tokenHandlers[tok.type] : undefined;
+    if (handler) {
+      handler(tok);
       if (blocks.length >= MAX_PROTOCOL_BLOCKS) break;
-      continue;
+    } else {
+      scan.lastLead = undefined;
     }
-    lastLead = undefined;
   }
   return blocks;
 }
@@ -320,13 +331,11 @@ export function parseArchitectureMarkdown(text: string): UiArchitectureDigest | 
       ports: splitChips(r[5], 6),
     }));
   const errSec = plainTextFromTokens(findSection(sections, /Error Topology/i)?.tokens ?? []);
-  const countBucket = (name: string): number => (errSec.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length;
-  const errorBuckets = {
-    ParseError: countBucket("ParseError"),
-    DomainError: countBucket("DomainError"),
-    InfraError: countBucket("InfraError"),
-    Defect: countBucket("Defect"),
-  };
+  const errorBuckets = { ParseError: 0, DomainError: 0, InfraError: 0, Defect: 0 };
+  for (const m of errSec.matchAll(/\b(ParseError|DomainError|InfraError|Defect)\b/g)) {
+    const bucket = m[1] as keyof typeof errorBuckets;
+    errorBuckets[bucket] += 1;
+  }
   const surfRows = tableRowsFromTokens(findSection(sections, /Surface Inventory/i)?.tokens ?? [], 16);
   const surfaces = surfRows
     .filter((r) => Boolean(r[0]))
@@ -385,8 +394,8 @@ export function parseReviewMarkdown(
         ?.heading.match(/Verdict\s*:\s*(PASS|FAIL)/i)?.[1]
         ?.toUpperCase() ?? "UNKNOWN";
     const rows = tableRowsFromTokens(findSection(sections, /^Findings$/i)?.tokens ?? [], 32);
-    let b = 0,
-      g = 0;
+    let b = 0;
+    let g = 0;
     for (const row of rows) {
       const sev = (row[1] ?? "").toUpperCase();
       if (sev.includes("BLOCKER")) b += 1;

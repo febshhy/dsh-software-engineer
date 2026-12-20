@@ -2,6 +2,7 @@ import path from "node:path";
 import { cleanupTarget } from "./core.config.js";
 import {
   assertNever,
+  isRecord,
   type GuardConfig,
   type GuardDecision,
   HANDOFF_FILE_PATTERN,
@@ -68,28 +69,23 @@ export {
   routesForRole,
 };
 
-export function evaluatePreToolPure(
+type NonPathToolHandler = (
   state: PluginState,
   call: ToolCallCheck,
-  oracle: PathOraclePort = NOOP_PATH_ORACLE,
+  oracle: PathOraclePort,
   config?: GuardConfig
-): GuardDecision {
-  const reserved = evaluateReservedToolMutationPure(call, oracle);
-  if (reserved.kind === "deny") return reserved;
+) => GuardDecision;
 
-  if (call.operation === "poll") {
-    return call.poll ? evaluatePoll(call.poll, config) : { kind: "allow" };
-  }
-
-  if (call.operation === "spawn") {
+const NON_PATH_TOOL_HANDLERS: Readonly<Partial<Record<ToolCallCheck["operation"], NonPathToolHandler>>> = {
+  poll: (_state, call, _oracle, config) => (call.poll ? evaluatePoll(call.poll, config) : { kind: "allow" }),
+  spawn: function evaluateSpawnCall(state, call, _oracle, config) {
     if (!isActive(state)) return { kind: "allow" };
     if (!isCoordinator(state, call) || !call.spawn) {
       return { kind: "deny", reason: "Delegation guard: only the active coordinator can launch a registered worker." };
     }
     return evaluateSpawn(state, call.spawn, config);
-  }
-
-  if (call.operation === "message") {
+  },
+  message: function evaluateMessageCall(state, call) {
     if (!isActive(state)) return { kind: "allow" };
     if (state.tag !== "Impl") {
       return {
@@ -124,11 +120,21 @@ export function evaluatePreToolPure(
       };
     }
     return { kind: "allow" };
-  }
+  },
+  exec: (state, call, oracle, config) => evaluateExecCommand(state, call, oracle, config),
+};
 
-  if (call.operation === "exec") {
-    return evaluateExecCommand(state, call, oracle, config);
-  }
+export function evaluatePreToolPure(
+  state: PluginState,
+  call: ToolCallCheck,
+  oracle: PathOraclePort = NOOP_PATH_ORACLE,
+  config?: GuardConfig
+): GuardDecision {
+  const reserved = evaluateReservedToolMutationPure(call, oracle);
+  if (reserved.kind === "deny") return reserved;
+
+  const nonPathHandler = NON_PATH_TOOL_HANDLERS[call.operation];
+  if (nonPathHandler) return nonPathHandler(state, call, oracle, config);
 
   const target = canonicalizeWorkspacePath(call.targetPath, oracle.workspaceRoot);
   if (target === null) {
@@ -433,10 +439,6 @@ export function evaluateStop(
   }
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
 function evaluateNewAdrPolicy(content: string): GuardDecision {
   const statusLines = [...content.matchAll(/^[ \t]*(?:-[ \t]+)?Status:[ \t]*(.*)$/gim)];
   const hasAccepted = statusLines.some((m) => (m[1] ?? "").trim() === "Accepted");
@@ -534,8 +536,8 @@ export function normalizeToolExecution(
       };
     }
     case "agy_tool": {
-      const innerTool = asStringField(args, "tool"),
-        innerInput = args.input;
+      const innerTool = asStringField(args, "tool");
+      const innerInput = args.input;
       if (!innerTool || typeof innerInput !== "object" || innerInput === null || Array.isArray(innerInput)) return null;
       return normalizeToolExecution(
         { ...exec, name: innerTool, arguments: innerInput as Readonly<Record<string, unknown>> },

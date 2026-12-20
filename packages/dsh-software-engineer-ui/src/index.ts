@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { idleSnapshot, registerUiRemote, type UiRemoteContext } from "./remote.js";
 import {
   parseSnapshot,
@@ -7,9 +8,10 @@ import {
   type WorkflowUiSnapshot,
 } from "./core.js";
 import { parseGateObserveMetrics, type PrecomputedGraphLayout } from "./extract.js";
-import { createElkLayoutCache, precomputeProtocolLayouts } from "./indexer.elk.js";
+import { createElkLayoutCache, precomputeSnapshotLayouts, type SnapshotLayoutInput } from "./indexer.elk.js";
 import {
   hydrateSnapshotFromJournalReadOnly,
+  hydrateSnapshotFromJournalReadOnlyAsync,
   indexSlotArtifactsReadOnly,
   indexWorkspaceTasksReadOnly,
   type SlotIndexResult,
@@ -35,6 +37,7 @@ export interface HostCordisContext {
 export interface WorkflowUiObserverService {
   readonly readOnly: true;
   getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null;
+  getLatestSnapshotAsync(sessionId: string, workspace?: string): Promise<WorkflowUiSnapshot | null>;
   subscribe(sessionId: string, listener: (snapshot: WorkflowUiSnapshot) => void): () => void;
 }
 
@@ -69,37 +72,84 @@ export function apply(ctx: HostCordisContext): void {
   const workspaceTasksCache = new Map<string, { at: number; tasks: readonly UiWaveTask[] }>();
   const elkGraphCache = createElkLayoutCache();
   const elkCache = new Map<string, Readonly<Record<string, PrecomputedGraphLayout>>>();
-  const elkPending = new Set<string>();
+  const elkPending = new Map<string, Promise<Readonly<Record<string, PrecomputedGraphLayout>>>>();
+  const hydrationPending = new Map<string, Promise<WorkflowUiSnapshot | null>>();
   const lastGoodHandoff = new Map<string, { units: readonly UiHandoffUnit[]; summary?: UiHandoffSummary }>();
 
-  const warmElkLayouts = (
+  function elkKeyFor(workspace: string, slotDir: string | undefined, input: SnapshotLayoutInput): string {
+    const hash = crypto.createHash("sha256");
+    hash.update(
+      JSON.stringify({
+        p: input.protocols ?? [],
+        ce: input.contextExamples ?? [],
+        cd: input.contextDomainObjects ?? [],
+        u: (input.handoffUnits ?? []).map((u) => [u.id, u.dependsOn]),
+        t: (input.tasks ?? []).map((t) => ({
+          slug: t.slug,
+          protocols: t.protocols ?? [],
+          examples: t.examples ?? [],
+          domainObjects: t.domainObjects ?? [],
+        })),
+      })
+    );
+    return `${workspace}\0${slotDir ?? ""}\0${hash.digest("hex")}`;
+  }
+
+  function hasLayoutWork(input: SnapshotLayoutInput): boolean {
+    return Boolean(
+      input.protocols?.length ||
+        input.contextExamples?.length ||
+        input.contextDomainObjects?.length ||
+        input.handoffUnits?.length ||
+        input.tasks?.some((t) => t.protocols?.length || t.examples?.length || t.domainObjects?.length)
+    );
+  }
+
+  function startElkLayouts(
     cacheKey: string,
-    protocols: readonly { readonly sourcePath: string; readonly label: string; readonly text: string }[]
-  ): Readonly<Record<string, PrecomputedGraphLayout>> | undefined => {
-    const cached = getLru(elkCache, cacheKey);
-    if (cached) return cached;
-    if (!alive || protocols.length === 0 || elkPending.has(cacheKey)) return undefined;
-    elkPending.add(cacheKey);
-    void precomputeProtocolLayouts(protocols, elkGraphCache)
+    input: SnapshotLayoutInput,
+    sessionId?: string,
+    workspace?: string
+  ): Promise<Readonly<Record<string, PrecomputedGraphLayout>>> | undefined {
+    if (!alive || !hasLayoutWork(input)) return undefined;
+    const inflight = elkPending.get(cacheKey);
+    if (inflight) return inflight;
+    const promise = precomputeSnapshotLayouts(input, elkGraphCache)
       .then((layouts) => {
-        if (alive && Object.keys(layouts).length > 0) setLru(elkCache, cacheKey, layouts, 64);
+        if (alive && Object.keys(layouts).length > 0) {
+          setLru(elkCache, cacheKey, layouts, 64);
+        }
+        return layouts;
       })
       .finally(() => {
         elkPending.delete(cacheKey);
       });
-    return undefined;
-  };
+    elkPending.set(cacheKey, promise);
+    return promise;
+  }
 
-  const getCachedWorkspaceTasks = (workspace: string): readonly UiWaveTask[] => {
+  function warmElkLayouts(
+    cacheKey: string,
+    input: SnapshotLayoutInput,
+    sessionId?: string,
+    workspace?: string
+  ): Readonly<Record<string, PrecomputedGraphLayout>> | undefined {
+    const cached = getLru(elkCache, cacheKey);
+    if (cached) return cached;
+    void startElkLayouts(cacheKey, input, sessionId, workspace);
+    return undefined;
+  }
+
+  function getCachedWorkspaceTasks(workspace: string): readonly UiWaveTask[] {
     const now = Date.now();
     const cached = getLru(workspaceTasksCache, workspace);
     if (cached && now - cached.at < TASKS_CACHE_TTL_MS) return cached.tasks;
     const tasks = indexWorkspaceTasksReadOnly(workspace);
     setLru(workspaceTasksCache, workspace, { at: now, tasks }, 64);
     return tasks;
-  };
+  }
 
-  const getCachedHydration = (workspace: string, sessionId: string): WorkflowUiSnapshot | null => {
+  function getCachedHydration(workspace: string, sessionId: string): WorkflowUiSnapshot | null {
     const key = `${workspace}\0${sessionId}`;
     const now = Date.now();
     const cached = getLru(hydrationCache, key);
@@ -107,9 +157,9 @@ export function apply(ctx: HostCordisContext): void {
     const snapshot = hydrateSnapshotFromJournalReadOnly(workspace, sessionId);
     setLru(hydrationCache, key, { at: now, snapshot });
     return snapshot;
-  };
+  }
 
-  const getCachedSlotIndex = (workspace: string, slotDir: string, handoffFile?: string): SlotIndexResult => {
+  function getCachedSlotIndex(workspace: string, slotDir: string, handoffFile?: string): SlotIndexResult {
     const key = `${workspace}\0${slotDir}\0${handoffFile ?? ""}`;
     const now = Date.now();
     const cached = getLru(indexCache, key);
@@ -131,52 +181,101 @@ export function apply(ctx: HostCordisContext): void {
       : fresh;
     setLru(indexCache, key, { at: now, result });
     return result;
-  };
+  }
 
-  const service: WorkflowUiObserverService = {
-    readOnly: true,
-    getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null {
-      const base = getLru(latestBySession, sessionId) ?? (workspace ? getCachedHydration(workspace, sessionId) : null);
-      if (!base) {
-        if (!workspace) return null;
-        const tasks = getCachedWorkspaceTasks(workspace);
-        return tasks.length > 0 ? { ...idleSnapshot(), tasks } : null;
-      }
-      const rewindAt = base.lastSignOffRewindAtMs ?? lastRewindAtBySession.get(sessionId);
-      const snap: WorkflowUiSnapshot =
-        rewindAt !== undefined && base.lastSignOffRewindAtMs === undefined
-          ? { ...base, lastSignOffRewindAtMs: rewindAt }
-          : base;
-      const liveMetrics =
-        !snap.gateMetrics?.length && snap.attempts.length > 0 ? parseGateObserveMetrics(snap.attempts) : undefined;
-      const withMetrics: WorkflowUiSnapshot =
-        liveMetrics && liveMetrics.length > 0 ? { ...snap, gateMetrics: liveMetrics } : snap;
-      if (!workspace) return withMetrics;
-      const tasks =
-        withMetrics.stateTag === "Idle" && (!withMetrics.tasks || withMetrics.tasks.length === 0)
-          ? getCachedWorkspaceTasks(workspace)
-          : withMetrics.tasks;
-      if (!withMetrics.slotDir) {
-        return tasks && tasks.length > 0 ? { ...withMetrics, tasks } : withMetrics;
-      }
-      const needsSlotIndex =
-        withMetrics.artifacts.length === 0 ||
-        withMetrics.handoffUnits.length === 0 ||
-        !withMetrics.handoffSummary ||
-        !withMetrics.protocols ||
-        !withMetrics.invariants ||
-        !withMetrics.adrs ||
-        !withMetrics.contextSummary ||
-        !withMetrics.architecture;
-      if (!needsSlotIndex) {
-        return tasks && tasks.length > 0 ? { ...withMetrics, tasks } : withMetrics;
-      }
-      const indexed = getCachedSlotIndex(workspace, withMetrics.slotDir, withMetrics.handoffFile);
-      const mergedProtocols =
-        withMetrics.protocols && withMetrics.protocols.length > 0 ? withMetrics.protocols : indexed.protocols;
-      const elkKey = `${workspace}\0${withMetrics.slotDir}\0${mergedProtocols.map((p) => `${p.sourcePath}:${p.label}:${p.text.length}`).join("|")}`;
-      const precomputedLayouts = withMetrics.precomputedLayouts ?? warmElkLayouts(elkKey, mergedProtocols);
+  function buildSnapshot(
+    sessionId: string,
+    workspace?: string
+  ): {
+    readonly snapshot: WorkflowUiSnapshot | null;
+    readonly elkKey?: string;
+    readonly elkInput?: SnapshotLayoutInput;
+  } {
+    const base = getLru(latestBySession, sessionId) ?? (workspace ? getCachedHydration(workspace, sessionId) : null);
+    if (!base) {
+      if (!workspace) return { snapshot: null };
+      const tasks = getCachedWorkspaceTasks(workspace);
+      if (tasks.length === 0) return { snapshot: null };
+      const elkInput: SnapshotLayoutInput = { tasks };
+      const elkKey = elkKeyFor(workspace, undefined, elkInput);
+      const precomputedLayouts = warmElkLayouts(elkKey, elkInput, sessionId, workspace);
       return {
+        snapshot: {
+          ...idleSnapshot(),
+          tasks,
+          ...(precomputedLayouts ? { precomputedLayouts } : {}),
+        },
+        elkKey,
+        elkInput,
+      };
+    }
+    const rewindAt = base.lastSignOffRewindAtMs ?? lastRewindAtBySession.get(sessionId);
+    const snap: WorkflowUiSnapshot =
+      rewindAt !== undefined && base.lastSignOffRewindAtMs === undefined
+        ? { ...base, lastSignOffRewindAtMs: rewindAt }
+        : base;
+    const liveMetrics =
+      !snap.gateMetrics?.length && snap.attempts.length > 0 ? parseGateObserveMetrics(snap.attempts) : undefined;
+    const withMetrics: WorkflowUiSnapshot =
+      liveMetrics && liveMetrics.length > 0 ? { ...snap, gateMetrics: liveMetrics } : snap;
+    if (!workspace) return { snapshot: withMetrics };
+    const tasks =
+      withMetrics.stateTag === "Idle" && (!withMetrics.tasks || withMetrics.tasks.length === 0)
+        ? getCachedWorkspaceTasks(workspace)
+        : withMetrics.tasks;
+    if (!withMetrics.slotDir) {
+      const elkInput: SnapshotLayoutInput = { ...(tasks && tasks.length > 0 ? { tasks } : {}) };
+      const elkKey = elkKeyFor(workspace, undefined, elkInput);
+      const precomputedLayouts =
+        withMetrics.precomputedLayouts ?? warmElkLayouts(elkKey, elkInput, sessionId, workspace);
+      return {
+        snapshot: {
+          ...withMetrics,
+          ...(tasks && tasks.length > 0 ? { tasks } : {}),
+          ...(precomputedLayouts ? { precomputedLayouts } : {}),
+        },
+        elkKey,
+        elkInput,
+      };
+    }
+    const needsSlotIndex =
+      withMetrics.artifacts.length === 0 ||
+      withMetrics.handoffUnits.length === 0 ||
+      !withMetrics.handoffSummary ||
+      !withMetrics.protocols ||
+      !withMetrics.invariants ||
+      !withMetrics.adrs ||
+      !withMetrics.contextSummary ||
+      !withMetrics.architecture;
+    const indexed = needsSlotIndex
+      ? getCachedSlotIndex(workspace, withMetrics.slotDir, withMetrics.handoffFile)
+      : undefined;
+    const mergedProtocols =
+      withMetrics.protocols && withMetrics.protocols.length > 0 ? withMetrics.protocols : (indexed?.protocols ?? []);
+    const mergedContext = withMetrics.contextSummary ?? indexed?.contextSummary;
+    const mergedUnits = withMetrics.handoffUnits.length > 0 ? withMetrics.handoffUnits : (indexed?.handoffUnits ?? []);
+    const elkInput: SnapshotLayoutInput = {
+      ...(mergedProtocols.length > 0 ? { protocols: mergedProtocols } : {}),
+      ...(mergedContext?.examples.length ? { contextExamples: mergedContext.examples } : {}),
+      ...(mergedContext?.domainObjects?.length ? { contextDomainObjects: mergedContext.domainObjects } : {}),
+      ...(mergedUnits.length > 0 ? { handoffUnits: mergedUnits } : {}),
+      ...(tasks && tasks.length > 0 ? { tasks } : {}),
+    };
+    const elkKey = elkKeyFor(workspace, withMetrics.slotDir, elkInput);
+    const precomputedLayouts = withMetrics.precomputedLayouts ?? warmElkLayouts(elkKey, elkInput, sessionId, workspace);
+    if (!indexed) {
+      return {
+        snapshot: {
+          ...withMetrics,
+          ...(precomputedLayouts ? { precomputedLayouts } : {}),
+          ...(tasks && tasks.length > 0 ? { tasks } : {}),
+        },
+        elkKey,
+        elkInput,
+      };
+    }
+    return {
+      snapshot: {
         ...withMetrics,
         artifacts: withMetrics.artifacts.length > 0 ? withMetrics.artifacts : indexed.artifacts,
         handoffUnits: withMetrics.handoffUnits.length > 0 ? withMetrics.handoffUnits : indexed.handoffUnits,
@@ -209,7 +308,58 @@ export function apply(ctx: HostCordisContext): void {
             : {}),
         ...(precomputedLayouts ? { precomputedLayouts } : {}),
         ...(tasks && tasks.length > 0 ? { tasks } : {}),
-      };
+      },
+      elkKey,
+      elkInput,
+    };
+  }
+
+  const service: WorkflowUiObserverService = {
+    readOnly: true,
+    getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null {
+      return buildSnapshot(sessionId, workspace).snapshot;
+    },
+    async getLatestSnapshotAsync(sessionId: string, workspace?: string): Promise<WorkflowUiSnapshot | null> {
+      if (workspace && !latestBySession.has(sessionId)) {
+        const hKey = `${workspace}\0${sessionId}`;
+        const cached = getLru(hydrationCache, hKey);
+        if (!cached || Date.now() - cached.at >= HYDRATION_CACHE_TTL_MS) {
+          let inflight = hydrationPending.get(hKey);
+          if (!inflight) {
+            inflight = hydrateSnapshotFromJournalReadOnlyAsync(workspace, sessionId)
+              .then((snapshot) => {
+                if (alive) setLru(hydrationCache, hKey, { at: Date.now(), snapshot });
+                return snapshot;
+              })
+              .finally(() => {
+                hydrationPending.delete(hKey);
+              });
+            hydrationPending.set(hKey, inflight);
+          }
+          await inflight;
+        }
+      }
+      const built = buildSnapshot(sessionId, workspace);
+      if (!built.snapshot || built.snapshot.precomputedLayouts || !built.elkKey || !built.elkInput) {
+        return built.snapshot;
+      }
+      const pending = startElkLayouts(built.elkKey, built.elkInput, sessionId, workspace);
+      if (!pending) return built.snapshot;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let layouts: Readonly<Record<string, PrecomputedGraphLayout>> | undefined;
+      try {
+        layouts = await Promise.race([
+          pending,
+          new Promise<undefined>((resolve) => {
+            timer = setTimeout(() => resolve(undefined), 1_500);
+            timer.unref?.();
+          }),
+        ]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+      if (!layouts || Object.keys(layouts).length === 0) return built.snapshot;
+      return { ...built.snapshot, precomputedLayouts: layouts };
     },
     subscribe(sessionId: string, listener: (snapshot: WorkflowUiSnapshot) => void): () => void {
       const bucket = listenersBySession.get(sessionId) ?? new Set();
@@ -226,8 +376,8 @@ export function apply(ctx: HostCordisContext): void {
   // Keep observing headlessly; attach the route whenever Connection is ready.
   registerUiRemote(ctx, service);
 
-  ctx.effect(() => {
-    const off = ctx.on("workflow/snapshot-updated", (payload: unknown) => {
+  ctx.effect(function registerSnapshotObserver() {
+    const off = ctx.on("workflow/snapshot-updated", function handleSnapshotUpdated(payload: unknown) {
       if (payload === null || typeof payload !== "object") return;
       const record = payload as { sessionId?: unknown; snapshot?: unknown };
       if (typeof record.sessionId !== "string" || !record.sessionId) return;
@@ -275,6 +425,7 @@ export function apply(ctx: HostCordisContext): void {
       workspaceTasksCache.clear();
       elkCache.clear();
       elkPending.clear();
+      hydrationPending.clear();
       lastGoodHandoff.clear();
       elkGraphCache.clear();
     };

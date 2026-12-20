@@ -377,75 +377,75 @@ export function createWorkflowHost(
       deny("Run is halted; inspect it or explicitly reset it.");
     signal.throwIfAborted();
 
-    if (tag === "ReadHandoff") {
-      const slot = preview ? textField(value.slotDir, "slotDir") : record?.ownedSlot;
-      if (!slot || (value.slotDir !== undefined && value.slotDir !== slot)) deny("Invalid handoff slot.");
-      const { plan, fileName, digest } = inspectHandoff(cell, slot, value.fileName);
-      if (!preview && record?.handoff?.fileName === fileName && record.handoff.digest !== digest)
-        deny("The accepted handoff changed during execution.");
-      if (value.unitId !== undefined) {
-        const unit = plan.units.find((u) => u.id === value.unitId);
-        if (!unit) deny("Unknown implementation unit in handoff.");
-        return { fileName, unit };
-      }
-      const { sequence, summary } = plan.metadata;
-      const offset = value.offset ?? 0;
-      const limit = value.limit ?? 24;
-      if (
-        typeof offset !== "number" ||
-        !Number.isSafeInteger(offset) ||
-        offset < 0 ||
-        typeof limit !== "number" ||
-        !Number.isSafeInteger(limit) ||
-        limit < 1 ||
-        limit > 30
-      )
-        deny("Invalid handoff index page.");
-      return {
-        fileName,
-        metadata: { sequence, summary },
-        totalUnits: plan.units.length,
-        units: plan.units.slice(offset, offset + limit).map((u) => ({
-          id: u.id,
-          ...(u.slug ? { slug: u.slug } : {}),
-          ...(u.waveGroup !== undefined ? { waveGroup: u.waveGroup } : {}),
-          dependsOn: u.dependsOn,
-          requiredGates: u.requiredGates,
-        })),
-      };
-    }
-    if (tag === "RetryRejectedResearch") {
-      if (!record || state.tag !== "Pipeline")
-        deny("Research rejection retry is available only before REFS is declared.");
-      if (Object.values(record.attempts).some(inFlight))
-        deny("Drain the active band before retrying rejected research.");
-      const nodeId = textField(value.nodeId, "nodeId", 64);
-      const rejectionAttemptId = textField(value.rejectionAttemptId, "rejectionAttemptId");
-      const decision = retryRejectedResearchDecision(
-        record.pipelinePlan,
-        state.wave,
-        record.attempts,
-        phaseKey(record),
-        nodeId,
-        rejectionAttemptId
-      );
-      if (!decision.ok) deny(decision.error.message);
-      const invalidSet = new Set(decision.value.invalidatedAttemptIds);
-      const attempts = Object.fromEntries(
-        Object.entries(record.attempts).map(([id, a]) => [id, invalidSet.has(id) ? { ...a, invalidated: true } : a])
-      );
-      publish(
-        cell,
-        { ...record, attempts, pipelinePlan: decision.value.pipelinePlan },
-        { tag, nodeId, rejectionAttemptId }
-      );
-      return view(cell, false);
-    }
-    if (tag === "ConfigureBand" || tag === "CompleteBand") {
-      if (!record || state.tag !== "Pipeline") deny("Band declarations require an active pipeline.");
-      if (Object.values(record.attempts).some(inFlight)) deny("Drain workers before declaring or completing a band.");
-      const plan = record.pipelinePlan ?? {};
-      if (tag === "ConfigureBand") {
+    const specialTagHandlers: Readonly<Record<string, () => Record<string, unknown>>> = {
+      ReadHandoff: function handleReadHandoff() {
+        const slot = preview ? textField(value.slotDir, "slotDir") : record?.ownedSlot;
+        if (!slot || (value.slotDir !== undefined && value.slotDir !== slot)) deny("Invalid handoff slot.");
+        const { plan, fileName, digest } = inspectHandoff(cell, slot, value.fileName);
+        if (!preview && record?.handoff?.fileName === fileName && record.handoff.digest !== digest)
+          deny("The accepted handoff changed during execution.");
+        if (value.unitId !== undefined) {
+          const unit = plan.units.find((u) => u.id === value.unitId);
+          if (!unit) deny("Unknown implementation unit in handoff.");
+          return { fileName, unit };
+        }
+        const { sequence, summary } = plan.metadata;
+        const offset = value.offset ?? 0;
+        const limit = value.limit ?? 24;
+        if (
+          typeof offset !== "number" ||
+          !Number.isSafeInteger(offset) ||
+          offset < 0 ||
+          typeof limit !== "number" ||
+          !Number.isSafeInteger(limit) ||
+          limit < 1 ||
+          limit > 30
+        )
+          deny("Invalid handoff index page.");
+        return {
+          fileName,
+          metadata: { sequence, summary },
+          totalUnits: plan.units.length,
+          units: plan.units.slice(offset, offset + limit).map((u) => ({
+            id: u.id,
+            ...(u.slug ? { slug: u.slug } : {}),
+            ...(u.waveGroup !== undefined ? { waveGroup: u.waveGroup } : {}),
+            dependsOn: u.dependsOn,
+            requiredGates: u.requiredGates,
+          })),
+        };
+      },
+      RetryRejectedResearch: function handleRetryRejectedResearch() {
+        if (!record || state.tag !== "Pipeline")
+          deny("Research rejection retry is available only before REFS is declared.");
+        if (Object.values(record.attempts).some(inFlight))
+          deny("Drain the active band before retrying rejected research.");
+        const nodeId = textField(value.nodeId, "nodeId", 64);
+        const rejectionAttemptId = textField(value.rejectionAttemptId, "rejectionAttemptId");
+        const decision = retryRejectedResearchDecision(
+          record.pipelinePlan,
+          state.wave,
+          record.attempts,
+          phaseKey(record),
+          nodeId,
+          rejectionAttemptId
+        );
+        if (!decision.ok) deny(decision.error.message);
+        const invalidSet = new Set(decision.value.invalidatedAttemptIds);
+        const attempts = Object.fromEntries(
+          Object.entries(record.attempts).map(([id, a]) => [id, invalidSet.has(id) ? { ...a, invalidated: true } : a])
+        );
+        publish(
+          cell,
+          { ...record, attempts, pipelinePlan: decision.value.pipelinePlan },
+          { tag, nodeId, rejectionAttemptId }
+        );
+        return view(cell, false);
+      },
+      ConfigureBand: function handleConfigureBand() {
+        if (!record || state.tag !== "Pipeline") deny("Band declarations require an active pipeline.");
+        if (Object.values(record.attempts).some(inFlight)) deny("Drain workers before declaring or completing a band.");
+        const plan = record.pipelinePlan ?? {};
         if (
           state.verificationTier === "fv_fuzz" &&
           value.band === "FVi" &&
@@ -476,7 +476,12 @@ export function createWorkflowHost(
               })
             ),
           };
-      } else {
+        return view(cell, false);
+      },
+      CompleteBand: function handleCompleteBand() {
+        if (!record || state.tag !== "Pipeline") deny("Band declarations require an active pipeline.");
+        if (Object.values(record.attempts).some(inFlight)) deny("Drain workers before declaring or completing a band.");
+        const plan = record.pipelinePlan ?? {};
         const band = value.band as BandName;
         const completed = completeBandDecision(
           plan,
@@ -489,9 +494,11 @@ export function createWorkflowHost(
         if (!completed.ok) deny(completed.error.message);
         if (band === "REVIEW") verifyReusedArtifacts(workspace, record);
         publish(cell, { ...record, pipelinePlan: completed.value }, { tag, band });
-      }
-      return view(cell, false);
-    }
+        return view(cell, false);
+      },
+    };
+    const specialHandler = Object.hasOwn(specialTagHandlers, tag) ? specialTagHandlers[tag] : undefined;
+    if (specialHandler) return specialHandler();
     if (state.tag === "Pipeline" && ["AdvanceWave", "EnterWaitingSignOff", "StartImplUnit"].includes(tag)) {
       const waveCheck = checkWaveComplete(record?.pipelinePlan, state.wave);
       if (!waveCheck.ok) deny(waveCheck.error.message);

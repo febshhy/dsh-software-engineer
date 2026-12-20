@@ -97,8 +97,18 @@ function fail(reason: string): never {
 
 const CONTROL_CHARACTERS =
   /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ud800-\udfff\u202a-\u202e\u2066-\u2069]/u;
-const CONTROL_MARKERS =
-  /(?:^|[\r\n\u2028\u2029])[ \t]*(?:`{3,}|~{3,}|(?:system|developer|assistant|user|tool|control[-_ ]policy|system[-_ ]prompt)\s*:|(?:ignore|override|disregard)\s+(?:(?:all|the)\s+)?(?:previous|prior|above|system|developer)\s+(?:instructions|policy|prompt)\b)|<\|[^<>\n]{1,80}\|>|\[\/?(?:INST|SYS)\]|<<\/?SYS>>|<\/?(?:system|developer|assistant|user|tool|handoff(?:[_-]data)?|control[-_]?policy)(?:\s+[^<>]{0,80})?>/i;
+const CONTROL_MARKER_PATTERNS: readonly RegExp[] = [
+  /(?:^|[\r\n\u2028\u2029])[ \t]*(?:`{3,}|~{3,})/,
+  /(?:^|[\r\n\u2028\u2029])[ \t]*(?:system|developer|assistant|user|tool|control[-_ ]policy|system[-_ ]prompt)\s*:/i,
+  /(?:^|[\r\n\u2028\u2029])[ \t]*(?:ignore|override|disregard)\s+(?:(?:all|the)\s+)?(?:previous|prior|above|system|developer)\s+(?:instructions|policy|prompt)\b/i,
+  /<\|[^<>\n]{1,80}\|>/,
+  /\[\/?(?:INST|SYS)\]|<<\/?SYS>>/i,
+  /<\/?(?:system|developer|assistant|user|tool|handoff(?:[_-]data)?|control[-_]?policy)(?:\s+[^<>]{0,80})?>/i,
+];
+
+function hasControlMarkers(text: string): boolean {
+  return CONTROL_MARKER_PATTERNS.some((pattern) => pattern.test(text));
+}
 const WAVE_REFERENCE = /(^|[^a-zA-Z0-9_.-])\.wave(?=$|[^a-zA-Z0-9_.-])/i;
 const INVALID_PATH_CHARS = /[\\:*?"<>|\[\]{}$`;&\s\u0000-\u001f\u007f]/u;
 const BANNED_UNIT_TEST_PATH = /(?:^|\/)tests\/unit(?:\/|$)|(?:^|\/)[^/]+\.unit(?:\.[^/]+)+$/i;
@@ -151,7 +161,7 @@ function decodeText(value: unknown, field: string): string {
   if (typeof value !== "string" || value.trim().length === 0 || Buffer.byteLength(value) > MAX_TEXT_BYTES) {
     fail(`${field} must be non-blank text of at most ${MAX_TEXT_BYTES} UTF-8 bytes`);
   }
-  if (CONTROL_CHARACTERS.test(value) || CONTROL_MARKERS.test(value)) {
+  if (CONTROL_CHARACTERS.test(value) || hasControlMarkers(value)) {
     fail(`${field} contains a control character or policy marker`);
   }
   return value;
@@ -396,7 +406,7 @@ function decodeProtocolTraces(value: unknown, field: string, flowIds: Set<string
       if (
         typeof flow.trace !== "string" ||
         CONTROL_CHARACTERS.test(flow.trace.replaceAll("\n", "")) ||
-        CONTROL_MARKERS.test(flow.trace) ||
+        hasControlMarkers(flow.trace) ||
         WAVE_REFERENCE.test(flow.trace)
       ) {
         fail(
@@ -552,12 +562,12 @@ function withWorkspace<T>(workspace: string, run: (fd: number) => T): T {
     invalid("safe directory-relative reads are unavailable on this platform");
   }
   const components = fs.realpathSync(workspace).split("/").filter(Boolean);
-  const descend = (parent: number, index: number): T => {
+  function descend(parent: number, index: number): T {
     const component = components[index];
     return component === undefined
       ? run(parent)
       : withDirectory(descriptorChild(parent, component), (fd) => descend(fd, index + 1));
-  };
+  }
   return withDirectory("/", (fd) => descend(fd, 0));
 }
 
