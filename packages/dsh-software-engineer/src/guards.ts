@@ -534,8 +534,8 @@ export function normalizeToolExecution(
       };
     }
     case "agy_tool": {
-      const innerTool = asStringField(args, "tool"),
-        innerInput = args.input;
+      const innerTool = asStringField(args, "tool");
+      const innerInput = args.input;
       if (!innerTool || typeof innerInput !== "object" || innerInput === null || Array.isArray(innerInput)) return null;
       return normalizeToolExecution(
         { ...exec, name: innerTool, arguments: innerInput as Readonly<Record<string, unknown>> },

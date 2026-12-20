@@ -143,16 +143,16 @@ export function domainToneClass(label: string): string {
 }
 
 export function arrowHeadPoints(tipX: number, tipY: number, fromX: number, fromY: number, size = 7.5): string {
-  const dx = tipX - fromX,
-    dy = tipY - fromY,
-    len = Math.hypot(dx, dy);
-  const ux = len > 0.001 ? dx / len : 1,
-    uy = len > 0.001 ? dy / len : 0;
-  const bx = tipX - ux * size,
-    by = tipY - uy * size,
-    halfW = size * 0.52;
-  const px = -uy * halfW,
-    py = ux * halfW;
+  const dx = tipX - fromX;
+  const dy = tipY - fromY;
+  const len = Math.hypot(dx, dy);
+  const ux = len > 0.001 ? dx / len : 1;
+  const uy = len > 0.001 ? dy / len : 0;
+  const bx = tipX - ux * size;
+  const by = tipY - uy * size;
+  const halfW = size * 0.52;
+  const px = -uy * halfW;
+  const py = ux * halfW;
   return `${round1(tipX)},${round1(tipY)} ${round1(bx + px)},${round1(by + py)} ${round1(bx - px)},${round1(by - py)}`;
 }
 
@@ -168,10 +168,10 @@ export function cubicPoint(
   t = 0.5
 ): { readonly x: number; readonly y: number } {
   const u = 1 - t;
-  const tt = t * t,
-    uu = u * u,
-    uuu = uu * u,
-    ttt = tt * t;
+  const tt = t * t;
+  const uu = u * u;
+  const uuu = uu * u;
+  const ttt = tt * t;
   return {
     x: uuu * x0 + 3 * uu * t * x1 + 3 * u * tt * x2 + ttt * x3,
     y: uuu * y0 + 3 * uu * t * y1 + 3 * u * tt * y2 + ttt * y3,
@@ -183,9 +183,9 @@ export function roundedOrthogonalPath(pts: readonly { readonly x: number; readon
   if (pts.length === 1) return `M ${round1(pts[0]!.x)} ${round1(pts[0]!.y)}`;
   const parts = [`M ${round1(pts[0]!.x)} ${round1(pts[0]!.y)}`];
   for (let i = 1; i < pts.length - 1; i++) {
-    const prev = pts[i - 1]!,
-      cur = pts[i]!,
-      next = pts[i + 1]!;
+    const prev = pts[i - 1]!;
+    const cur = pts[i]!;
+    const next = pts[i + 1]!;
     const d1 = Math.hypot(cur.x - prev.x, cur.y - prev.y);
     const d2 = Math.hypot(next.x - cur.x, next.y - cur.y);
     const r = Math.min(radius, d1 / 2, d2 / 2);

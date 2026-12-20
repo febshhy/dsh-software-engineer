@@ -178,7 +178,7 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
             ? { testCases: u.testCases.filter((x): x is string => typeof x === "string") }
             : {}),
           ...(isRecord(u.gateCriteria)
-            ? (() => {
+            ? (function extractGateCriteria() {
                 const gc = Object.fromEntries(
                   Object.entries(u.gateCriteria)
                     .filter((e): e is [string, unknown[]] => isGateName(e[0]) && Array.isArray(e[1]))
@@ -449,9 +449,9 @@ function dataEqual(a: unknown, b: unknown): boolean {
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   if (Array.isArray(a) || Array.isArray(b))
     return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => dataEqual(v, b[i]));
-  const ar = a as Record<string, unknown>,
-    br = b as Record<string, unknown>,
-    ak = Object.keys(ar);
+  const ar = a as Record<string, unknown>;
+  const br = b as Record<string, unknown>;
+  const ak = Object.keys(ar);
   return (
     ak.length === Object.keys(br).length &&
     ak.every((k) => Object.prototype.hasOwnProperty.call(br, k) && dataEqual(ar[k], br[k]))

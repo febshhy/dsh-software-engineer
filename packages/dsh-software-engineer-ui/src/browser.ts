@@ -80,7 +80,7 @@ function getErrorStatus(error: unknown): number | undefined {
 function createBrowserRpc(): ClientRpcLike & { dispose: () => void } {
   const lifetime = new AbortController();
   let afterSnapshot: ((raw: unknown) => void) | undefined;
-  const load = async (sessionId: string, signal: AbortSignal = lifetime.signal): Promise<unknown> => {
+  async function load(sessionId: string, signal: AbortSignal = lifetime.signal): Promise<unknown> {
     const signals = [signal, lifetime.signal, AbortSignal.timeout(10000)];
     const response = await fetch(`/api/software-engineer/snapshot?sessionId=${encodeURIComponent(sessionId)}`, {
       credentials: "same-origin",
@@ -96,7 +96,7 @@ function createBrowserRpc(): ClientRpcLike & { dispose: () => void } {
       throw error;
     }
     return response.json();
-  };
+  }
   return {
     dispose: () => lifetime.abort(),
     async fetchSnapshot(sessionId: string, signal?: AbortSignal): Promise<unknown> {
@@ -109,13 +109,13 @@ function createBrowserRpc(): ClientRpcLike & { dispose: () => void } {
       const abort = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       let failures = 0;
-      const nextDelay = (raw: unknown): number => {
+      function nextDelay(raw: unknown): number {
         if (failures === 0) return isIdleSnapshot(raw) ? 15000 : 2000;
         const base = Math.min(30000, 2000 * Math.pow(2, failures));
         const jitter = 0.85 + Math.random() * 0.3;
         return Math.round(base * jitter);
-      };
-      const tick = async (): Promise<void> => {
+      }
+      async function tick(): Promise<void> {
         let raw: unknown;
         try {
           raw = await load(sessionId, abort.signal);
@@ -130,14 +130,14 @@ function createBrowserRpc(): ClientRpcLike & { dispose: () => void } {
           }
         }
         schedule(raw);
-      };
-      const schedule = (raw: unknown): void => {
+      }
+      function schedule(raw: unknown): void {
         if (abort.signal.aborted || lifetime.signal.aborted) return;
         clearTimeout(timer);
         timer = setTimeout(() => {
           void tick();
         }, nextDelay(raw));
-      };
+      }
       afterSnapshot = schedule;
       if (!fetching) void tick();
       return () => {
@@ -225,210 +225,228 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       const key = notice.tag === "Copied" ? "copied" : notice.tag === "CopyFailed" ? "copyFailed" : "openFailed";
       return { text: t(key, en[key]), id: notice.noticeId };
     };
-    React.useEffect(() => {
-      let alive = true;
-      let focusFrame: number | undefined;
-      lastHtmlRef.current = "";
-      const rpc = createBrowserRpc();
-      const c = createUiController(
-        sessionId,
-        {
-          rpc,
-          sidebarRight: {
-            openResource: (address: string) => {
-              try {
-                ctx.sidebarRight.openResource(address);
-              } catch {
-                if (alive) c.dispatch({ tag: "OpenResourceFailed", noticeId: `open-err-${performance.now()}` });
-              }
+    React.useEffect(
+      function mountSessionController() {
+        let alive = true;
+        let focusFrame: number | undefined;
+        lastHtmlRef.current = "";
+        const rpc = createBrowserRpc();
+        const c = createUiController(
+          sessionId,
+          {
+            rpc,
+            sidebarRight: {
+              openResource: (address: string) => {
+                try {
+                  ctx.sidebarRight.openResource(address);
+                } catch {
+                  if (alive) c.dispatch({ tag: "OpenResourceFailed", noticeId: `open-err-${performance.now()}` });
+                }
+              },
+            },
+            copyText: (text: string) => navigator.clipboard.writeText(text),
+            focusTarget: (target) => {
+              if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+              focusFrame = requestAnimationFrame(() => {
+                if (alive && root.current?.getClientRects().length) {
+                  root.current.querySelector<HTMLElement>(`[data-focus-target="${target}"]`)?.focus();
+                }
+              });
             },
           },
-          copyText: (text: string) => navigator.clipboard.writeText(text),
-          focusTarget: (target) => {
-            if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
-            focusFrame = requestAnimationFrame(() => {
-              if (alive && root.current?.getClientRects().length) {
-                root.current.querySelector<HTMLElement>(`[data-focus-target="${target}"]`)?.focus();
-              }
-            });
-          },
-        },
-        {
-          copyNoticeDurationMs: 5000,
-          ...config,
-          initialVisibility: document.hidden ? "Hidden-Preserved" : "Foreground",
-        }
-      );
-      setController(c);
-      const initialHtml = renderOperatorPanelHtml({ ...c.getViewModel(), copyAnnouncement: null }, t, instanceId);
-      lastHtmlRef.current = initialHtml;
-      setHtml(initialHtml);
-      tabPositions.current.clear();
-      files.current = { value: "", selection: null, expanded: new Map() };
-      focusIdentity.current = null;
-      focusSelectedTab.current = false;
-      setFeedback(null);
-      const render = (vm: UiViewModel): void => {
-        setFeedback(noticeToFeedback(vm.notice));
-        const nextHtml = renderOperatorPanelHtml({ ...vm, copyAnnouncement: null }, t, instanceId);
-        if (nextHtml === lastHtmlRef.current) return;
-        lastHtmlRef.current = nextHtml;
-        const container = root.current;
-        const visibleTab = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.dataset.phase;
-        focusSelectedTab.current = Boolean(visibleTab && visibleTab !== vm.viewPhase);
-        if (visibleTab && container) {
-          const graphs = new Map<string, number>();
-          const zooms = new Map<string, number>();
-          for (const el of container.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
-            const key = el.dataset.scrollKey;
-            if (key !== undefined) {
-              graphs.set(key, el.scrollLeft);
-              const frame = el.closest<HTMLElement>("[data-diagram-frame]");
-              const z = frame ? Number(frame.dataset.zoom) : 1;
-              if (Number.isFinite(z) && z !== 1) zooms.set(key, z);
-            }
+          {
+            copyNoticeDurationMs: 5000,
+            ...config,
+            initialVisibility: document.hidden ? "Hidden-Preserved" : "Foreground",
           }
-          const expanded = new Map<string, boolean>();
+        );
+        setController(c);
+        const initialHtml = renderOperatorPanelHtml({ ...c.getViewModel(), copyAnnouncement: null }, t, instanceId);
+        lastHtmlRef.current = initialHtml;
+        setHtml(initialHtml);
+        tabPositions.current.clear();
+        files.current = { value: "", selection: null, expanded: new Map() };
+        focusIdentity.current = null;
+        focusSelectedTab.current = false;
+        setFeedback(null);
+        function render(vm: UiViewModel): void {
+          setFeedback(noticeToFeedback(vm.notice));
+          const nextHtml = renderOperatorPanelHtml({ ...vm, copyAnnouncement: null }, t, instanceId);
+          if (nextHtml === lastHtmlRef.current) return;
+          lastHtmlRef.current = nextHtml;
+          const container = root.current;
+          const visibleTab = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.dataset.phase;
+          focusSelectedTab.current = Boolean(visibleTab && visibleTab !== vm.viewPhase);
+          if (visibleTab && container) {
+            const graphs = new Map<string, number>();
+            const zooms = new Map<string, number>();
+            for (const el of container.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
+              const key = el.dataset.scrollKey;
+              if (key !== undefined) {
+                graphs.set(key, el.scrollLeft);
+                const frame = el.closest<HTMLElement>("[data-diagram-frame]");
+                const z = frame ? Number(frame.dataset.zoom) : 1;
+                if (Number.isFinite(z) && z !== 1) zooms.set(key, z);
+              }
+            }
+            const expanded = new Map<string, boolean>();
+            for (const summary of container.querySelectorAll<HTMLElement>(
+              "details:not([data-wave-group]) > summary[data-focus-key]"
+            )) {
+              expanded.set(datasetKey(summary), summary.parentElement!.hasAttribute("open"));
+            }
+            tabPositions.current.set(visibleTab, {
+              expanded,
+              top: container.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.scrollTop ?? 0,
+              graphs,
+              zooms,
+            });
+          }
+          const active = document.activeElement;
+          const input = container?.querySelector<HTMLInputElement>("input[data-file-filter]");
+          if (input && container) captureFiles(container, files.current, input);
+          focusIdentity.current =
+            container && active instanceof HTMLElement && container.contains(active)
+              ? active.matches("[role=tabpanel]")
+                ? "main"
+                : datasetKey(active)
+              : null;
+          setHtml(nextHtml);
+        }
+        const off = c.subscribeViewModel(render);
+        const offLocale = ctx.locale.subscribe(() => render(c.getViewModel()));
+        function syncVisibility(): void {
+          c.dispatch({
+            tag: "PanelVisibilityChanged",
+            visibility: document.hidden ? "Hidden-Preserved" : "Foreground",
+          });
+        }
+        document.addEventListener("visibilitychange", syncVisibility);
+        return () => {
+          alive = false;
+          document.removeEventListener("visibilitychange", syncVisibility);
+          if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+          offLocale();
+          off();
+          c.dispose();
+          rpc.dispose();
+        };
+      },
+      [sessionId]
+    );
+    React.useEffect(
+      function mountSessionController() {
+        if (!controller || !root.current || typeof ResizeObserver === "undefined") return;
+        const observer = new ResizeObserver((entries) => {
+          const width = entries[0]?.contentRect?.width;
+          if (typeof width === "number" && width > 0) controller.dispatch({ tag: "PaneResized", width });
+        });
+        observer.observe(root.current);
+        return () => observer.disconnect();
+      },
+      [controller]
+    );
+    React.useEffect(
+      function mountSessionController() {
+        if (!controller || typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+        const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+        const sync = (): void => {
+          controller.dispatch({ tag: "ReducedMotionChanged", reducedMotion: mq.matches });
+        };
+        sync();
+        const lifetime = new AbortController();
+        mq.addEventListener?.("change", sync, { signal: lifetime.signal });
+        return () => lifetime.abort();
+      },
+      [controller]
+    );
+    React.useLayoutEffect(
+      function syncDialogAndScrollState() {
+        const container = root.current;
+        const dialog = container?.querySelector<HTMLDialogElement>("dialog");
+        const lifetime = new AbortController();
+        if (dialog) {
+          dialog.showModal();
+          dialog.addEventListener(
+            "cancel",
+            (event) => {
+              event.preventDefault();
+              controller?.handleAction("close-guide");
+            },
+            { signal: lifetime.signal }
+          );
+        }
+        const selectedTab = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.dataset.phase;
+        const position = selectedTab !== undefined ? tabPositions.current.get(selectedTab) : undefined;
+        if (container && position) {
           for (const summary of container.querySelectorAll<HTMLElement>(
             "details:not([data-wave-group]) > summary[data-focus-key]"
           )) {
-            expanded.set(datasetKey(summary), summary.parentElement!.hasAttribute("open"));
+            const open = position.expanded.get(datasetKey(summary));
+            if (open !== undefined) summary.parentElement!.toggleAttribute("open", open);
           }
-          tabPositions.current.set(visibleTab, {
-            expanded,
-            top: container.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.scrollTop ?? 0,
-            graphs,
-            zooms,
-          });
         }
-        const active = document.activeElement;
         const input = container?.querySelector<HTMLInputElement>("input[data-file-filter]");
-        if (input && container) captureFiles(container, files.current, input);
-        focusIdentity.current =
-          container && active instanceof HTMLElement && container.contains(active)
-            ? active.matches("[role=tabpanel]")
-              ? "main"
-              : datasetKey(active)
-            : null;
-        setHtml(nextHtml);
-      };
-      const off = c.subscribeViewModel(render);
-      const offLocale = ctx.locale.subscribe(() => render(c.getViewModel()));
-      const syncVisibility = (): void => {
-        c.dispatch({ tag: "PanelVisibilityChanged", visibility: document.hidden ? "Hidden-Preserved" : "Foreground" });
-      };
-      document.addEventListener("visibilitychange", syncVisibility);
-      return () => {
-        alive = false;
-        document.removeEventListener("visibilitychange", syncVisibility);
-        if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
-        offLocale();
-        off();
-        c.dispose();
-        rpc.dispose();
-      };
-    }, [sessionId]);
-    React.useEffect(() => {
-      if (!controller || !root.current || typeof ResizeObserver === "undefined") return;
-      const observer = new ResizeObserver((entries) => {
-        const width = entries[0]?.contentRect?.width;
-        if (typeof width === "number" && width > 0) controller.dispatch({ tag: "PaneResized", width });
-      });
-      observer.observe(root.current);
-      return () => observer.disconnect();
-    }, [controller]);
-    React.useEffect(() => {
-      if (!controller || typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-      const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-      const sync = (): void => {
-        controller.dispatch({ tag: "ReducedMotionChanged", reducedMotion: mq.matches });
-      };
-      sync();
-      const lifetime = new AbortController();
-      mq.addEventListener?.("change", sync, { signal: lifetime.signal });
-      return () => lifetime.abort();
-    }, [controller]);
-    React.useLayoutEffect(() => {
-      const container = root.current;
-      const dialog = container?.querySelector<HTMLDialogElement>("dialog");
-      const lifetime = new AbortController();
-      if (dialog) {
-        dialog.showModal();
-        dialog.addEventListener(
-          "cancel",
-          (event) => {
-            event.preventDefault();
-            controller?.handleAction("close-guide");
-          },
-          { signal: lifetime.signal }
-        );
-      }
-      const selectedTab = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.dataset.phase;
-      const position = selectedTab !== undefined ? tabPositions.current.get(selectedTab) : undefined;
-      if (container && position) {
-        for (const summary of container.querySelectorAll<HTMLElement>(
-          "details:not([data-wave-group]) > summary[data-focus-key]"
-        )) {
-          const open = position.expanded.get(datasetKey(summary));
-          if (open !== undefined) summary.parentElement!.toggleAttribute("open", open);
+        if (input && container) {
+          input.value = files.current.value;
+          if (files.current.selection) {
+            const [start, end, direction] = files.current.selection;
+            if (direction) input.setSelectionRange(start, end, direction);
+            else input.setSelectionRange(start, end);
+          }
+          filterFiles(container, files.current);
         }
-      }
-      const input = container?.querySelector<HTMLInputElement>("input[data-file-filter]");
-      if (input && container) {
-        input.value = files.current.value;
-        if (files.current.selection) {
-          const [start, end, direction] = files.current.selection;
-          if (direction) input.setSelectionRange(start, end, direction);
-          else input.setSelectionRange(start, end);
+        const selected = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+        if (focusSelectedTab.current) {
+          selected?.focus({ preventScroll: true });
+          focusSelectedTab.current = false;
+        } else if (focusIdentity.current === "main") {
+          container?.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.focus({ preventScroll: true });
+        } else if (focusIdentity.current && container) {
+          [
+            ...container.querySelectorAll<HTMLElement>(
+              "[data-action],[data-focus-key],[data-focus-target],input[data-file-filter]"
+            ),
+          ]
+            .find((item) => datasetKey(item) === focusIdentity.current)
+            ?.focus({ preventScroll: true });
         }
-        filterFiles(container, files.current);
-      }
-      const selected = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-      if (focusSelectedTab.current) {
-        selected?.focus({ preventScroll: true });
-        focusSelectedTab.current = false;
-      } else if (focusIdentity.current === "main") {
-        container?.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.focus({ preventScroll: true });
-      } else if (focusIdentity.current && container) {
-        [
-          ...container.querySelectorAll<HTMLElement>(
-            "[data-action],[data-focus-key],[data-focus-target],input[data-file-filter]"
-          ),
-        ]
-          .find((item) => datasetKey(item) === focusIdentity.current)
-          ?.focus({ preventScroll: true });
-      }
-      focusIdentity.current = null;
-      const body = container?.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])");
-      if (body) body.scrollTop = position?.top ?? 0;
-      if (position && container) {
-        for (const el of container.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
-          const key = el.dataset.scrollKey;
-          const saved = key !== undefined ? position.graphs.get(key) : undefined;
-          if (typeof saved === "number") el.scrollLeft = saved;
-          const z = key !== undefined ? position.zooms.get(key) : undefined;
-          if (typeof z === "number" && z !== 1) {
-            const frame = el.closest<HTMLElement>("[data-diagram-frame]");
-            const svg = el.querySelector<SVGSVGElement>("svg");
-            if (frame && svg) {
-              frame.dataset.zoom = String(z);
-              const baseW = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
-              const baseH = Number(svg.getAttribute("height")) || svg.viewBox.baseVal.height || 200;
-              svg.style.width = `${Math.round(baseW * z)}px`;
-              svg.style.height = `${Math.round(baseH * z)}px`;
+        focusIdentity.current = null;
+        const body = container?.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])");
+        if (body) body.scrollTop = position?.top ?? 0;
+        if (position && container) {
+          for (const el of container.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
+            const key = el.dataset.scrollKey;
+            const saved = key !== undefined ? position.graphs.get(key) : undefined;
+            if (typeof saved === "number") el.scrollLeft = saved;
+            const z = key !== undefined ? position.zooms.get(key) : undefined;
+            if (typeof z === "number" && z !== 1) {
+              const frame = el.closest<HTMLElement>("[data-diagram-frame]");
+              const svg = el.querySelector<SVGSVGElement>("svg");
+              if (frame && svg) {
+                frame.dataset.zoom = String(z);
+                const baseW = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
+                const baseH = Number(svg.getAttribute("height")) || svg.viewBox.baseVal.height || 200;
+                svg.style.width = `${Math.round(baseW * z)}px`;
+                svg.style.height = `${Math.round(baseH * z)}px`;
+              }
             }
           }
         }
-      }
-      return () => {
-        lifetime.abort();
-        if (dialog?.open) dialog.close();
-      };
-    }, [html, controller]);
-    React.useLayoutEffect(() => {
-      const status = root.current?.querySelector<HTMLElement>("[data-copy-feedback]");
-      if (status) status.textContent = feedback?.text ?? "";
-    }, [feedback, html]);
+        return () => {
+          lifetime.abort();
+          if (dialog?.open) dialog.close();
+        };
+      },
+      [html, controller]
+    );
+    React.useLayoutEffect(
+      function syncDialogAndScrollState() {
+        const status = root.current?.querySelector<HTMLElement>("[data-copy-feedback]");
+        if (status) status.textContent = feedback?.text ?? "";
+      },
+      [feedback, html]
+    );
     const onInput = (event: { target: EventTarget | null; currentTarget: HTMLDivElement }): void => {
       if (!(event.target instanceof HTMLInputElement) || !event.target.matches("input[data-file-filter]")) return;
       captureFiles(event.currentTarget, files.current, event.target);
@@ -544,19 +562,21 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       const wrap = frame?.querySelector<HTMLElement>(".protocolSvgWrap");
       const svg = wrap?.querySelector<SVGSVGElement>("svg");
       if (!frame || !wrap || !svg) return false;
-      const applyZoom = (z: number) => {
+      const targetFrame = frame;
+      const targetSvg = svg;
+      function applyZoom(z: number) {
         const clamped = Math.max(0.4, Math.min(2.5, Math.round(z * 100) / 100));
-        frame.dataset.zoom = String(clamped);
-        const baseW = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
-        const baseH = Number(svg.getAttribute("height")) || svg.viewBox.baseVal.height || 200;
-        svg.style.width = `${Math.round(baseW * clamped)}px`;
-        svg.style.height = `${Math.round(baseH * clamped)}px`;
-      };
+        targetFrame.dataset.zoom = String(clamped);
+        const baseW = Number(targetSvg.getAttribute("width")) || targetSvg.viewBox.baseVal.width || 400;
+        const baseH = Number(targetSvg.getAttribute("height")) || targetSvg.viewBox.baseVal.height || 200;
+        targetSvg.style.width = `${Math.round(baseW * clamped)}px`;
+        targetSvg.style.height = `${Math.round(baseH * clamped)}px`;
+      }
       trait({ btn, frame, wrap, svg, current: Number(frame.dataset.zoom) || 1, applyZoom });
       return true;
     }
 
-    const click = (event: { target: EventTarget | null }): void => {
+    function click(event: { target: EventTarget | null }): void {
       if (!(event.target instanceof Element)) return;
       if (event.target instanceof HTMLDialogElement && event.target.open) {
         controller?.handleAction("close-guide");
@@ -573,8 +593,8 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       if ("disabled" in target && (target as HTMLButtonElement).disabled) return;
       const action = target.dataset.action;
       if (action) controller?.handleAction(action, target.dataset);
-    };
-    const keyDown = (event: {
+    }
+    function keyDown(event: {
       target: EventTarget | null;
       altKey: boolean;
       ctrlKey: boolean;
@@ -582,7 +602,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       isComposing?: boolean;
       key: string;
       preventDefault: () => void;
-    }): void => {
+    }): void {
       if (!controller || !(event.target instanceof Element)) return;
       if (event.target instanceof HTMLInputElement && event.target.matches("input[data-file-filter]")) {
         if (event.key === "Escape" && event.target.value && root.current) {
@@ -657,7 +677,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         event.key === "F";
       if (!isGlobalShortcut && !event.target.closest('[role="tablist"]')) return;
       if (controller.handleKeyDown(event.key)) event.preventDefault();
-    };
+    }
     return h(
       "div",
       {

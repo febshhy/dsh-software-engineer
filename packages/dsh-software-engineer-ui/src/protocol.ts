@@ -197,11 +197,11 @@ function renderDirectedGraphSvg(
       const yTop = src.y - src.h / 2;
       const spread = 14 + k * 6;
       const loopH = 38 + k * 24;
-      const x1 = src.x - spread,
-        x2 = src.x + spread;
-      const cx1 = x1 - 14,
-        cx2 = x2 + 14,
-        cy = yTop - loopH;
+      const x1 = src.x - spread;
+      const x2 = src.x + spread;
+      const cx1 = x1 - 14;
+      const cx2 = x2 + 14;
+      const cy = yTop - loopH;
       const d = `M ${round1(x1)} ${round1(yTop)} C ${round1(cx1)} ${round1(cy)}, ${round1(cx2)} ${round1(cy)}, ${round1(x2)} ${round1(yTop - 1)}`;
       const head = arrowHeadPoints(x2, yTop - 1, cx2, cy);
       const mid = cubicPoint(x1, yTop, cx1, cy, cx2, cy, x2, yTop - 1, 0.5);
@@ -225,8 +225,8 @@ function renderDirectedGraphSvg(
     let bestMid = { x: (elkPts[0]!.x + last.x) / 2, y: (elkPts[0]!.y + last.y) / 2 };
     let bestLen = -1;
     for (let i = 0; i < elkPts.length - 1; i++) {
-      const a = elkPts[i]!,
-        b = elkPts[i + 1]!;
+      const a = elkPts[i]!;
+      const b = elkPts[i + 1]!;
       const segLen = Math.hypot(b.x - a.x, b.y - a.y);
       if (segLen > bestLen) {
         bestLen = segLen;
@@ -249,10 +249,10 @@ function renderDirectedGraphSvg(
     edgeSpecs.push({ edge, d, head, candidates });
   }
 
-  const padX = 20,
-    padY = 20,
-    shiftX = padX - minX,
-    shiftY = padY - minY;
+  const padX = 20;
+  const padY = 20;
+  const shiftX = padX - minX;
+  const shiftY = padY - minY;
   let viewMinX = 0;
   let viewMinY = 0;
   let viewMaxX = Math.ceil(maxX - minX + padX * 2);
@@ -291,8 +291,8 @@ function renderDirectedGraphSvg(
 
   const clusterMarkup = clusters
     .map((c) => {
-      const cx = round1(c.x + shiftX),
-        cy = round1(c.y + shiftY);
+      const cx = round1(c.x + shiftX);
+      const cy = round1(c.y + shiftY);
       return `<g class="protocolCluster ${c.tone}"><rect x="${cx}" y="${cy}" width="${round1(c.w)}" height="${round1(c.h)}" rx="10" /><text class="protocolClusterLabel" x="${round1(cx + 10)}" y="${round1(cy + 14)}">${diagramLabel(c.name, 26)}</text></g>`;
     })
     .join("");
@@ -363,8 +363,8 @@ function renderDirectedGraphSvg(
         : [];
     for (const st of chosen) {
       startSet.add(st.index);
-      const dotX = round1(st.x + shiftX - st.w / 2 - 22),
-        dotY = round1(st.y + shiftY);
+      const dotX = round1(st.x + shiftX - st.w / 2 - 22);
+      const dotY = round1(st.y + shiftY);
       const targetX = round1(st.x + shiftX - st.w / 2 - 1);
       initMarkers.push(
         `<g class="protocolInitMarker" aria-hidden="true"><circle class="protocolInitDot" cx="${dotX}" cy="${dotY}" r="4.5" /><path class="protocolInitEdge" d="M ${round1(dotX + 4.5)} ${dotY} L ${targetX} ${dotY}" fill="none" /><polygon class="protocolInitHead" points="${arrowHeadPoints(targetX, dotY, dotX, dotY, 6)}" /></g>`
@@ -372,18 +372,18 @@ function renderDirectedGraphSvg(
     }
   }
 
-  const nodeMarkup = nodes.map((nd) => {
-    const cx = round1(nd.x + shiftX),
-      cy = round1(nd.y + shiftY);
-    const left = round1(cx - nd.w / 2),
-      top = round1(cy - nd.h / 2);
+  const nodeMarkup = nodes.map(function renderGraphNode(nd) {
+    const cx = round1(nd.x + shiftX);
+    const cy = round1(nd.y + shiftY);
+    const left = round1(cx - nd.w / 2);
+    const top = round1(cy - nd.h / 2);
 
     if (mode === "relation") {
       const tone = domainToneClass(nd.label);
       const dot = nd.label.indexOf(".");
       if (dot > 0 && dot < nd.label.length - 1) {
-        const dom = nd.label.slice(0, dot),
-          obj = nd.label.slice(dot + 1);
+        const dom = nd.label.slice(0, dot);
+        const obj = nd.label.slice(dot + 1);
         return `<g class="protocolSvgNode protocolRelationNode ${tone}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeDomain" x="${round1(cx + 2)}" y="${round1(cy - 4)}" text-anchor="middle">${diagramLabel(dom, 20)}</text><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 12)}" text-anchor="middle">${diagramLabel(obj, 22)}</text></g>`;
       }
       return `<g class="protocolSvgNode protocolRelationNode ${tone}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 22)}</text></g>`;
@@ -570,7 +570,7 @@ export function renderProtocolVisualizer(
       : "";
 
   const items = parsedBlocks
-    .map(({ block, parsed }, index) => {
+    .map(function renderProtocolBlockItem({ block, parsed }, index) {
       const key = protocolBlockKey(block.sourcePath, block.label);
       const limit = protocolTextLimit(block.sourcePath);
       if (!parsed?.machines.length || parsed.steps.length > 256) {

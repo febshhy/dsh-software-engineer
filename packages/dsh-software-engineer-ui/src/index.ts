@@ -74,7 +74,7 @@ export function apply(ctx: HostCordisContext): void {
   const elkPending = new Map<string, Promise<Readonly<Record<string, PrecomputedGraphLayout>>>>();
   const lastGoodHandoff = new Map<string, { units: readonly UiHandoffUnit[]; summary?: UiHandoffSummary }>();
 
-  const elkKeyFor = (workspace: string, slotDir: string | undefined, input: SnapshotLayoutInput): string => {
+  function elkKeyFor(workspace: string, slotDir: string | undefined, input: SnapshotLayoutInput): string {
     const hash = crypto.createHash("sha256");
     hash.update(
       JSON.stringify({
@@ -90,7 +90,7 @@ export function apply(ctx: HostCordisContext): void {
       })
     );
     return `${workspace}\0${slotDir ?? ""}\0${hash.digest("hex")}`;
-  };
+  }
 
   const hasLayoutWork = (input: SnapshotLayoutInput): boolean =>
     Boolean(
@@ -100,12 +100,12 @@ export function apply(ctx: HostCordisContext): void {
         input.tasks?.some((t) => t.protocols?.length || t.examples?.length || t.domainObjects?.length)
     );
 
-  const startElkLayouts = (
+  function startElkLayouts(
     cacheKey: string,
     input: SnapshotLayoutInput,
     sessionId?: string,
     workspace?: string
-  ): Promise<Readonly<Record<string, PrecomputedGraphLayout>>> | undefined => {
+  ): Promise<Readonly<Record<string, PrecomputedGraphLayout>>> | undefined {
     if (!alive || !hasLayoutWork(input)) return undefined;
     const inflight = elkPending.get(cacheKey);
     if (inflight) return inflight;
@@ -128,30 +128,30 @@ export function apply(ctx: HostCordisContext): void {
       });
     elkPending.set(cacheKey, promise);
     return promise;
-  };
+  }
 
-  const warmElkLayouts = (
+  function warmElkLayouts(
     cacheKey: string,
     input: SnapshotLayoutInput,
     sessionId?: string,
     workspace?: string
-  ): Readonly<Record<string, PrecomputedGraphLayout>> | undefined => {
+  ): Readonly<Record<string, PrecomputedGraphLayout>> | undefined {
     const cached = getLru(elkCache, cacheKey);
     if (cached) return cached;
     void startElkLayouts(cacheKey, input, sessionId, workspace);
     return undefined;
-  };
+  }
 
-  const getCachedWorkspaceTasks = (workspace: string): readonly UiWaveTask[] => {
+  function getCachedWorkspaceTasks(workspace: string): readonly UiWaveTask[] {
     const now = Date.now();
     const cached = getLru(workspaceTasksCache, workspace);
     if (cached && now - cached.at < TASKS_CACHE_TTL_MS) return cached.tasks;
     const tasks = indexWorkspaceTasksReadOnly(workspace);
     setLru(workspaceTasksCache, workspace, { at: now, tasks }, 64);
     return tasks;
-  };
+  }
 
-  const getCachedHydration = (workspace: string, sessionId: string): WorkflowUiSnapshot | null => {
+  function getCachedHydration(workspace: string, sessionId: string): WorkflowUiSnapshot | null {
     const key = `${workspace}\0${sessionId}`;
     const now = Date.now();
     const cached = getLru(hydrationCache, key);
@@ -159,9 +159,9 @@ export function apply(ctx: HostCordisContext): void {
     const snapshot = hydrateSnapshotFromJournalReadOnly(workspace, sessionId);
     setLru(hydrationCache, key, { at: now, snapshot });
     return snapshot;
-  };
+  }
 
-  const getCachedSlotIndex = (workspace: string, slotDir: string, handoffFile?: string): SlotIndexResult => {
+  function getCachedSlotIndex(workspace: string, slotDir: string, handoffFile?: string): SlotIndexResult {
     const key = `${workspace}\0${slotDir}\0${handoffFile ?? ""}`;
     const now = Date.now();
     const cached = getLru(indexCache, key);
@@ -183,16 +183,16 @@ export function apply(ctx: HostCordisContext): void {
       : fresh;
     setLru(indexCache, key, { at: now, result });
     return result;
-  };
+  }
 
-  const buildSnapshot = (
+  function buildSnapshot(
     sessionId: string,
     workspace?: string
   ): {
     readonly snapshot: WorkflowUiSnapshot | null;
     readonly elkKey?: string;
     readonly elkInput?: SnapshotLayoutInput;
-  } => {
+  } {
     const base = getLru(latestBySession, sessionId) ?? (workspace ? getCachedHydration(workspace, sessionId) : null);
     if (!base) {
       if (!workspace) return { snapshot: null };
@@ -312,7 +312,7 @@ export function apply(ctx: HostCordisContext): void {
       elkKey,
       elkInput,
     };
-  };
+  }
 
   const service: WorkflowUiObserverService = {
     readOnly: true,
@@ -357,8 +357,8 @@ export function apply(ctx: HostCordisContext): void {
   // Keep observing headlessly; attach the route whenever Connection is ready.
   registerUiRemote(ctx, service);
 
-  ctx.effect(() => {
-    const off = ctx.on("workflow/snapshot-updated", (payload: unknown) => {
+  ctx.effect(function registerSnapshotObserver() {
+    const off = ctx.on("workflow/snapshot-updated", function handleSnapshotUpdated(payload: unknown) {
       if (payload === null || typeof payload !== "object") return;
       const record = payload as { sessionId?: unknown; snapshot?: unknown };
       if (typeof record.sessionId !== "string" || !record.sessionId) return;

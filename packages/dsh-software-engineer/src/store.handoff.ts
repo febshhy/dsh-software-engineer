@@ -552,12 +552,12 @@ function withWorkspace<T>(workspace: string, run: (fd: number) => T): T {
     invalid("safe directory-relative reads are unavailable on this platform");
   }
   const components = fs.realpathSync(workspace).split("/").filter(Boolean);
-  const descend = (parent: number, index: number): T => {
+  function descend(parent: number, index: number): T {
     const component = components[index];
     return component === undefined
       ? run(parent)
       : withDirectory(descriptorChild(parent, component), (fd) => descend(fd, index + 1));
-  };
+  }
   return withDirectory("/", (fd) => descend(fd, 0));
 }
 

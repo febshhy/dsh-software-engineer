@@ -385,8 +385,8 @@ export function parseReviewMarkdown(
         ?.heading.match(/Verdict\s*:\s*(PASS|FAIL)/i)?.[1]
         ?.toUpperCase() ?? "UNKNOWN";
     const rows = tableRowsFromTokens(findSection(sections, /^Findings$/i)?.tokens ?? [], 32);
-    let b = 0,
-      g = 0;
+    let b = 0;
+    let g = 0;
     for (const row of rows) {
       const sev = (row[1] ?? "").toUpperCase();
       if (sev.includes("BLOCKER")) b += 1;

@@ -69,10 +69,18 @@ export function renderGateMatrix(snap: WorkflowUiSnapshot, ctx: PhaseRenderConte
   return `<section class="panelCard panelFocal" aria-label="${ctx.label("unitGates")}"><div class="sectionHeader"><h3 class="sectionTitle">${ctx.label("unitGates")}</h3><span class="sectionMeta">${snap.passedGates.length}/${snap.requiredGates.length}</span></div><div class="gateMatrix" role="group" aria-label="${ctx.label("unitGates")}">${items.join("")}</div></section>`;
 }
 
+function workerRowGlyph(status: string, isPass: boolean, isFail: boolean): string {
+  if (status === "running") return "◐";
+  if (status === "reserved") return "○";
+  if (isPass) return "✓";
+  if (isFail) return "✕";
+  return "•";
+}
+
 export function renderWorkerRow(a: UiAttemptView, ctx: PhaseRenderContext): string {
   const isPass = a.verdict ? a.verdict === "PASS" : a.result === "done";
   const isFail = a.verdict ? a.verdict === "FAIL" : a.result === "failed";
-  const glyph = a.status === "running" ? "◐" : a.status === "reserved" ? "○" : isPass ? "✓" : isFail ? "✕" : "•";
+  const glyph = workerRowGlyph(a.status, isPass, isFail);
   const statusLabel = a.verdict ?? a.result ?? a.status;
   const statusCls = isPass
     ? "badge badgeSuccess"
@@ -219,7 +227,7 @@ function renderWaveTasksSection(
   precomputedLayouts?: WorkflowUiSnapshot["precomputedLayouts"]
 ): string {
   const cards = tasks
-    .map((task) => {
+    .map(function renderTaskCard(task) {
       const counts = [
         ctx.label("taskFilesCount", { count: task.artifactCount }),
         task.unitCount !== undefined ? ctx.label("taskUnitsCount", { count: task.unitCount }) : null,

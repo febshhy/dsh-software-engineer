@@ -361,6 +361,14 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       }
       const isRunActive = active(access);
       const idleTurnCommand = !isRunActive && coordinator ? idleTurnCommands.get(agent.id)?.command : undefined;
+      const spawnAttempt =
+        isRunActive && (exec.name === "subagent" || exec.name === "subagent_fork")
+          ? attemptView(host.activeAttempt(access, args.name))
+          : undefined;
+      const messageAttempt =
+        isRunActive && exec.name === "send_message" && coordinator
+          ? attemptView(host.activeAttempt(access, args.agent))
+          : undefined;
       const snapshot: CordisGuardSnapshot = {
         toolName: exec.name,
         args,
@@ -372,20 +380,8 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         callerInOwnedWorkspace: callerDirectory === workspace,
         spawnCwdValid,
         ownsTargetSlot: target !== null && host.ownsSlot(access, target),
-        ...(() => {
-          const v =
-            isRunActive && (exec.name === "subagent" || exec.name === "subagent_fork")
-              ? attemptView(host.activeAttempt(access, args.name))
-              : undefined;
-          return v ? { spawnAttempt: v } : {};
-        })(),
-        ...(() => {
-          const v =
-            isRunActive && exec.name === "send_message" && coordinator
-              ? attemptView(host.activeAttempt(access, args.agent))
-              : undefined;
-          return v ? { messageAttempt: v } : {};
-        })(),
+        ...(spawnAttempt ? { spawnAttempt } : {}),
+        ...(messageAttempt ? { messageAttempt } : {}),
       };
       const decision = evaluateCordisToolGuard(snapshot, check, createNodePathOracle(workspace), config);
       if (decision.kind === "deny") return rejection(decision.reason);
@@ -403,12 +399,12 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
     }
   }
 
-  ctx.effect(() => {
+  ctx.effect(function registerWorkflowRuntime() {
     const disposers = [
       ctx.tools.guard(guard),
       ctx.on("subagent/start", (info) => host.onStart(info)),
       ctx.on("subagent/end", (info) => host.onEnd(info)),
-      ctx.on("agent/pre-step", async (payload, next) => {
+      ctx.on("agent/pre-step", async function handlePreStep(payload, next) {
         const access = host.access(payload.agent);
         const isRoot = access?.isRoot === true;
         if (!active(access)) {

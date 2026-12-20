@@ -199,7 +199,7 @@ export async function computeElkGraphLayout(
       { readonly edge: ElkExtendedEdge; readonly ox: number; readonly oy: number }
     >();
 
-    const collect = (parent: ElkNode, ox: number, oy: number): void => {
+    function collect(parent: ElkNode, ox: number, oy: number): void {
       for (const re of parent.edges ?? []) {
         if (re.id && !collectedEdges.has(re.id)) collectedEdges.set(re.id, { edge: re, ox, oy });
       }
@@ -224,7 +224,7 @@ export async function computeElkGraphLayout(
           }
         }
       }
-    };
+    }
     collect(res, 0, 0);
     if (positionedNodes.some((n) => !n)) return null;
 
@@ -345,7 +345,7 @@ export async function precomputeSnapshotLayouts(
   const layouts: Record<string, PrecomputedGraphLayout> = {};
   let budget = MAX_PRECOMPUTED_LAYOUTS;
 
-  const addProtocols = async (protocols: readonly UiProtocolBlock[], scope?: string): Promise<void> => {
+  async function addProtocols(protocols: readonly UiProtocolBlock[], scope?: string): Promise<void> {
     const validParsed: ParsedProtocol[] = [];
     for (const block of protocols) {
       if (budget <= 0) break;
@@ -385,13 +385,13 @@ export async function precomputeSnapshotLayouts(
         }
       }
     }
-  };
+  }
 
-  const addContext = async (
+  async function addContext(
     examples: readonly ContextExample[],
     domainObjects: readonly ContextDomainObject[],
     scope?: string
-  ): Promise<void> => {
+  ): Promise<void> {
     if (budget <= 0 || (examples.length === 0 && domainObjects.length === 0)) return;
     const extracted = extractContextDiagrams(examples, domainObjects);
     if (extracted.overflow) return;
@@ -415,7 +415,7 @@ export async function precomputeSnapshotLayouts(
         budget -= 1;
       }
     }
-  };
+  }
 
   if (input.protocols?.length) await addProtocols(input.protocols);
   if (input.contextExamples?.length || input.contextDomainObjects?.length) {

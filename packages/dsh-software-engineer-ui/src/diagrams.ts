@@ -136,12 +136,12 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
       readonly item: ColItem;
     }
   >();
-  const nodeH = 36,
-    gapY = 12,
-    gapX = 56,
-    headerH = 26,
-    padX = 16,
-    padY = 14;
+  const nodeH = 36;
+  const gapY = 12;
+  const gapX = 56;
+  const headerH = 26;
+  const padX = 16;
+  const padY = 14;
   const colWidths = cols.map((c) => Math.max(112, Math.min(184, ...c.items.map((it) => textWidth(it.label, 22)))));
   const maxRows = Math.max(...cols.map((c) => c.items.length));
   const bodyH = maxRows * nodeH + Math.max(0, maxRows - 1) * gapY;
@@ -166,13 +166,13 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
 
   const edges: [string, string][] = [];
   const edgeSeen = new Set<string>();
-  const link = (a: string, b: string) => {
+  function link(a: string, b: string) {
     if (!pos.has(a) || !pos.has(b)) return;
     const k = `${a}->${b}`;
     if (edgeSeen.has(k)) return;
     edgeSeen.add(k);
     edges.push([a, b]);
-  };
+  }
 
   for (const u of input.handoffUnits ?? []) {
     const uid = `unit:${u.id}`;
@@ -221,12 +221,12 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
 
   const edgeSvg = edges
     .map(([a, b]) => {
-      const pa = pos.get(a)!,
-        pb = pos.get(b)!;
-      const x1 = pa.x + pa.w,
-        y1 = pa.y + pa.h / 2;
-      const x2 = pb.x,
-        y2 = pb.y + pb.h / 2;
+      const pa = pos.get(a)!;
+      const pb = pos.get(b)!;
+      const x1 = pa.x + pa.w;
+      const y1 = pa.y + pa.h / 2;
+      const x2 = pb.x;
+      const y2 = pb.y + pb.h / 2;
       const cx = (x1 + x2) / 2;
       const d = `M ${round1(x1)} ${round1(y1)} C ${round1(cx)} ${round1(y1)}, ${round1(cx)} ${round1(y2)}, ${round1(x2 - 1)} ${round1(y2)}`;
       const head = arrowHeadPoints(x2 - 1, y2, cx, y2, 6);
@@ -307,12 +307,12 @@ export function renderArchitectureDiagram(
 
   let diagramHtml = "";
   if (cols.length > 0) {
-    const nodeH = 40,
-      gapY = 12,
-      gapX = 56,
-      padX = 18,
-      padY = 16,
-      clusterTop = 26;
+    const nodeH = 40;
+    const gapY = 12;
+    const gapX = 56;
+    const padX = 18;
+    const padY = 16;
+    const clusterTop = 26;
     const colW = 164;
     const maxItems = Math.max(...cols.map((c) => c.items.length));
     const colBodyH = maxItems * nodeH + Math.max(0, maxItems - 1) * gapY;
@@ -341,20 +341,20 @@ export function renderArchitectureDiagram(
     });
 
     const edgeSvg: string[] = [];
-    const drawLink = (fromId: string, toId: string) => {
-      const a = pos.get(fromId),
-        b = pos.get(toId);
+    function drawLink(fromId: string, toId: string) {
+      const a = pos.get(fromId);
+      const b = pos.get(toId);
       if (!a || !b) return;
-      const x1 = a.x + colW,
-        y1 = a.y + nodeH / 2,
-        x2 = b.x,
-        y2 = b.y + nodeH / 2,
-        cx = (x1 + x2) / 2;
+      const x1 = a.x + colW;
+      const y1 = a.y + nodeH / 2;
+      const x2 = b.x;
+      const y2 = b.y + nodeH / 2;
+      const cx = (x1 + x2) / 2;
       const d = `M ${round1(x1)} ${round1(y1)} C ${round1(cx)} ${round1(y1)}, ${round1(cx)} ${round1(y2)}, ${round1(x2 - 1)} ${round1(y2)}`;
       edgeSvg.push(
         `<g data-graph-edge data-edge-from="${a.idx}" data-edge-to="${b.idx}"><title>${escapeHtml(`${a.title} → ${b.title}`)}</title><path class="edgeHitTarget" d="${d}" fill="none" /><path class="protocolEdge" d="${d}" fill="none" /><polygon class="protocolEdgeHead" points="${arrowHeadPoints(x2 - 1, y2, cx, y2, 6)}" /></g>`
       );
-    };
+    }
     for (const m of modules) {
       for (const p of m.ports) drawLink(`m:${m.name}`, `p:${p}`);
     }
@@ -405,11 +405,11 @@ export function renderTimelineAndTelemetry(
   let timelineSvg = "";
   if (hasTimeline && timeline) {
     const items = timeline.slice(-24);
-    const stepW = 92,
-      padX = 18,
-      padY = 22,
-      width = padX * 2 + items.length * stepW,
-      height = 74;
+    const stepW = 92;
+    const padX = 18;
+    const padY = 22;
+    const width = padX * 2 + items.length * stepW;
+    const height = 74;
     const nodes = items
       .map((ev, i) => {
         const cx = round1(padX + i * stepW + stepW / 2);

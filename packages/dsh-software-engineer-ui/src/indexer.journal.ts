@@ -67,9 +67,9 @@ export function hydrateSnapshotFromJournalReadOnly(workspace: string, sessionId:
       .digest("hex");
     const journalDir = path.join(rootReal, ".wave", ".dsh-workflows", scope);
     if (!isSafeDir(rootReal, journalDir)) return null;
-    const readVerifiedFrame = (
+    function readVerifiedFrame(
       fileName: string
-    ): { readonly frame: Record<string, unknown>; readonly mtimeMs: number } | null => {
+    ): { readonly frame: Record<string, unknown>; readonly mtimeMs: number } | null {
       const full = path.join(journalDir, fileName);
       const info = statSafeRegularFile(rootReal, full);
       if (!info.safe || info.size > MAX_JOURNAL_FRAME_BYTES) return null;
@@ -82,7 +82,7 @@ export function hydrateSnapshotFromJournalReadOnly(workspace: string, sessionId:
       if (createHash("sha256").update(data, "utf8").digest("hex") !== header[1]) return null;
       const frame = JSON.parse(data) as unknown;
       return isRecord(frame) ? { frame, mtimeMs: info.mtimeMs } : null;
-    };
+    }
     const frames = fs
       .readdirSync(journalDir)
       .filter((f) => /^\d{16}\.frame$/.test(f))
@@ -108,18 +108,15 @@ export function hydrateSnapshotFromJournalReadOnly(workspace: string, sessionId:
           const evTag = typeof ev?.tag === "string" ? ev.tag : undefined;
           if (evTag === "RewindToWave" && lastSignOffRewindAtMs === undefined) lastSignOffRewindAtMs = prior.mtimeMs;
           if (evTag && typeof prior.frame.sequence === "number") {
-            const kind: UiTimelineEvent["kind"] =
-              evTag === "RewindToWave"
-                ? "rewind"
-                : evTag.includes("Gate")
-                  ? "gate"
-                  : evTag.includes("SignOff")
-                    ? "signoff"
-                    : evTag.includes("Commit")
-                      ? "commit"
-                      : evTag.includes("Wave") || evTag.includes("Band")
-                        ? "wave"
-                        : "attempt";
+            function classifyTimelineKind(tag: string): UiTimelineEvent["kind"] {
+              if (tag === "RewindToWave") return "rewind";
+              if (tag.includes("Gate")) return "gate";
+              if (tag.includes("SignOff")) return "signoff";
+              if (tag.includes("Commit")) return "commit";
+              if (tag.includes("Wave") || tag.includes("Band")) return "wave";
+              return "attempt";
+            }
+            const kind = classifyTimelineKind(evTag);
             const evWave = typeof ev?.wave === "number" ? ev.wave : undefined;
             timeline.push({
               seq: prior.frame.sequence,
@@ -228,6 +225,7 @@ export function hydrateSnapshotFromJournalReadOnly(workspace: string, sessionId:
         st.tag === "Impl" && typeof st.activeUnit === "string" && unitOutcome
           ? { [st.activeUnit]: unitOutcome }
           : undefined;
+      const gateMetrics = parseGateObserveMetrics(attempts);
       const parsed = parseSnapshot({
         schemaVersion: 1,
         sequence: frame.sequence,
@@ -268,10 +266,7 @@ export function hydrateSnapshotFromJournalReadOnly(workspace: string, sessionId:
           ...(st.tag === "Impl" && isGateName(st.lastFailedGate) ? { lastFailedGate: st.lastFailedGate } : {}),
         },
         ...(timeline.length > 0 ? { timeline } : {}),
-        ...(() => {
-          const gm = parseGateObserveMetrics(attempts);
-          return gm.length > 0 ? { gateMetrics: gm } : {};
-        })(),
+        ...(gateMetrics.length > 0 ? { gateMetrics } : {}),
       });
       if (parsed.ok) return parsed.value;
     }

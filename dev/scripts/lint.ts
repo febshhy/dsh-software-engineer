@@ -520,6 +520,94 @@ for (const file of allFiles) {
           );
         }
       }
+      // Language-agnostic readability rules (readable IIFEs, functions, callbacks, and expressions)
+      const nodeLineSpan = (n: ts.Node): number =>
+        sf.getLineAndCharacterOfPosition(n.getEnd()).line - sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+      if (ts.isCallExpression(node)) {
+        let callee: ts.Expression = node.expression;
+        while (ts.isParenthesizedExpression(callee)) callee = callee.expression;
+        if (
+          (ts.isArrowFunction(callee) && ts.isBlock(callee.body)) ||
+          (ts.isFunctionExpression(callee) && !callee.name)
+        ) {
+          reportNode(
+            rel,
+            sf,
+            node.getStart(sf),
+            "readable-iife",
+            "Anonymous multi-statement IIFE hurts readability; name it with `function descriptiveName() { ... }` or extract a named helper function."
+          );
+        }
+      }
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.initializer &&
+        ts.isArrowFunction(node.initializer) &&
+        ts.isBlock(node.initializer.body) &&
+        nodeLineSpan(node.initializer) > 5
+      ) {
+        reportNode(
+          rel,
+          sf,
+          node.getStart(sf),
+          "prefer-named-function-for-blocks",
+          `Use a \`function ${node.name.text}(...)\` declaration instead of \`const ${node.name.text} = (...) => { ... }\` for multi-line block functions.`
+        );
+      }
+      if (
+        ((ts.isArrowFunction(node) && ts.isBlock(node.body)) || (ts.isFunctionExpression(node) && !node.name)) &&
+        ts.isCallExpression(node.parent) &&
+        node.parent.arguments.includes(node) &&
+        nodeLineSpan(node) > 35
+      ) {
+        reportNode(
+          rel,
+          sf,
+          node.getStart(sf),
+          "readable-anonymous-callback",
+          `Long anonymous callback (${nodeLineSpan(node)} lines); give it a descriptive \`function name(...)\` or extract a named helper function.`
+        );
+      }
+      if (ts.isVariableDeclarationList(node) && node.declarations.length > 1 && !ts.isForStatement(node.parent)) {
+        reportNode(
+          rel,
+          sf,
+          node.getStart(sf),
+          "no-multi-var-declaration",
+          "Declare one variable per statement instead of comma-chained declarations for cross-language readability."
+        );
+      }
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.CommaToken &&
+        !ts.isForStatement(node.parent)
+      ) {
+        reportNode(
+          rel,
+          sf,
+          node.operatorToken.getStart(sf),
+          "no-comma-operator",
+          "Avoid the JS comma operator; use separate statements."
+        );
+      }
+      if (ts.isConditionalExpression(node) && !ts.isConditionalExpression(node.parent)) {
+        let depth = 0;
+        let cur: ts.Expression = node;
+        while (ts.isConditionalExpression(cur)) {
+          depth += 1;
+          cur = cur.whenFalse;
+        }
+        if (depth >= 4) {
+          reportNode(
+            rel,
+            sf,
+            node.getStart(sf),
+            "no-deep-ternary-chain",
+            `Chained ${depth}-level ternary is hard to scan; use a lookup map, switch, or named function.`
+          );
+        }
+      }
     }
 
     // Pure Core & Guard rules

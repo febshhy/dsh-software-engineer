@@ -387,16 +387,14 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
           protocols.push(...(parsed.protocols ?? []));
         }
       }
-      const stage: WaveTaskStage =
-        handoffFiles.length > 0
-          ? "Handoff"
-          : reviewInfo.safe
-            ? "Review"
-            : designFiles.length > 0
-              ? "Designing"
-              : contextInfo.safe
-                ? "Context"
-                : "Empty";
+      function resolveTaskStage(): WaveTaskStage {
+        if (handoffFiles.length > 0) return "Handoff";
+        if (reviewInfo.safe) return "Review";
+        if (designFiles.length > 0) return "Designing";
+        if (contextInfo.safe) return "Context";
+        return "Empty";
+      }
+      const stage = resolveTaskStage();
       const artifactCount =
         (contextInfo.safe ? 1 : 0) + designFiles.length + (reviewInfo.safe ? 1 : 0) + handoffFiles.length;
       let mtimeMs: number | undefined;

@@ -385,7 +385,7 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
     const hasRunning = Object.values(before?.attempts ?? {}).some((a) => a.status === "running");
     if (!before || !manager?.listDescendants || (cell.recovering.size === 0 && !hasRunning)) return;
     // Decouple shared reconcile job from Caller A's signal and bound liveness with a timeout.
-    const job = (async () => {
+    const job = (async function reconcileRunningAttempts() {
       const descendants = await manager.listDescendants!(access.root.id, AbortSignal.timeout(10_000));
       if (cell.record?.runId !== before.runId || descendants.some((row) => row.kind !== "child")) return;
       for (const attemptId of Object.keys(before.attempts)) {

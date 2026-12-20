@@ -476,12 +476,12 @@ export function evaluateExecCommand(
   }
   if (state.tag === "Impl") {
     const cwd = canonicalizeWorkspacePath(call.targetPath || ".", oracle.workspaceRoot);
-    const resolvesIntoWave = (operand: string): boolean => {
+    function resolvesIntoWave(operand: string): boolean {
       const raw = cwd && !operand.startsWith("/") ? `${cwd}/${operand}` : operand;
       const target = canonicalizeWorkspacePath(raw, oracle.workspaceRoot);
       const real = target === null ? null : oracle.resolvePhysical(target);
       return real !== null && underPath(real, ".wave");
-    };
+    }
     const realCwd = cwd === null ? null : oracle.resolvePhysical(cwd);
     if (
       referencesWavePath(scrubbed) ||
@@ -498,17 +498,18 @@ export function evaluateExecCommand(
     if (worker && (worker.role === "Ui.tests" || worker.role === "Ui.code")) {
       const forbiddenPrefixes = worker.role === "Ui.tests" ? state.codeWritePaths : state.testWritePaths;
       if (forbiddenPrefixes && forbiddenPrefixes.length > 0) {
-        const referencesForbidden = (operand: string): boolean => {
+        const prefixes = forbiddenPrefixes;
+        function referencesForbidden(operand: string): boolean {
           if (!operand || operand.startsWith("-")) return false;
           const raw = cwd && !operand.startsWith("/") ? `${cwd}/${operand}` : operand;
           const target = canonicalizeWorkspacePath(raw, oracle.workspaceRoot);
           const real = target === null ? null : oracle.resolvePhysical(target);
-          return forbiddenPrefixes.some(
+          return prefixes.some(
             (prefix) =>
               (target !== null && (underPath(target, prefix) || prefix.startsWith(`${target}/`))) ||
               (real !== null && (underPath(real, prefix) || prefix.startsWith(`${real}/`)))
           );
-        };
+        }
         if ((words ?? scrubbed.split(/[ \t\r\n|;&<>]+/)).some(referencesForbidden)) {
           return {
             kind: "deny",

@@ -119,17 +119,13 @@ export function renderPipelineGraph(
     const band = snap.bands.find((b) => b.band === selectedBand);
     if (band) {
       const info = resolveBandStatus(band, snap.attempts);
-      const statusText = msg(
-        info.status === "done"
-          ? "statusDone"
-          : info.status === "running"
-            ? "statusRunning"
-            : info.status === "failed"
-              ? "statusFailed"
-              : info.status === "skipped"
-                ? "statusSkipped"
-                : "statusPending"
-      );
+      const STATUS_KEYS: Readonly<Record<string, MsgKey>> = {
+        done: "statusDone",
+        running: "statusRunning",
+        failed: "statusFailed",
+        skipped: "statusSkipped",
+      };
+      const statusText = msg(STATUS_KEYS[info.status] ?? "statusPending");
       const badgeCls =
         info.status === "done" || info.status === "running"
           ? "badge badgeActive"
@@ -193,7 +189,7 @@ function computeUnitDagLayout(units: readonly UiHandoffUnit[]): {
 
   const memo = new Map<string, number>();
   const visiting = new Set<string>();
-  const depthOf = (id: string): number => {
+  function depthOf(id: string): number {
     if (memo.has(id)) return memo.get(id)!;
     if (visiting.has(id)) return 0;
     visiting.add(id);
@@ -208,7 +204,7 @@ function computeUnitDagLayout(units: readonly UiHandoffUnit[]): {
     const col = maxDep + 1;
     memo.set(id, col);
     return col;
-  };
+  }
 
   const columns = new Map<number, UiHandoffUnit[]>();
   for (const u of units) {
@@ -259,7 +255,7 @@ function computeCriticalPath(units: readonly UiHandoffUnit[]): {
   const byId = new Map(units.map((u) => [u.id, u]));
   const memo = new Map<string, { readonly len: number; readonly prev?: string }>();
   const visiting = new Set<string>();
-  const longest = (id: string): { readonly len: number; readonly prev?: string } => {
+  function longest(id: string): { readonly len: number; readonly prev?: string } {
     if (memo.has(id)) return memo.get(id)!;
     if (visiting.has(id)) return { len: 1 };
     visiting.add(id);
@@ -280,7 +276,7 @@ function computeCriticalPath(units: readonly UiHandoffUnit[]): {
     const res = { len: bestLen, ...(bestPrev ? { prev: bestPrev } : {}) };
     memo.set(id, res);
     return res;
-  };
+  }
   let tail: string | undefined;
   let maxLen = 1;
   for (const u of units) {
@@ -393,8 +389,16 @@ export function renderUnitDependencyGraph(
 
   const svgOverlay = `<svg class="dagEdges" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" aria-hidden="true" focusable="false"><defs><marker id="${prefix}-arrow-base" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 7 4 L 0 7 z" class="dagArrowBase"/></marker><marker id="${prefix}-arrow-active" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 7 4 L 0 7 z" class="dagArrowActive"/></marker></defs>${groupBoxes.join("")}${edgePaths.join("")}</svg>`;
 
+  function formatUnitNodeMeta(u: UiHandoffUnit, isActiveUnit: boolean, status: string | null): string {
+    if (isActiveUnit && snap.requiredGates.length > 0) return `${snap.passedGates.length}/${snap.requiredGates.length}`;
+    if (status === "done") return msg("statusDone");
+    if (status === "skipped") return msg("statusSkipped");
+    if (u.requiredGates.length > 0) return msg("gateCount", { count: u.requiredGates.length });
+    return u.waveGroup !== undefined ? `G${u.waveGroup}` : "";
+  }
+
   const nodeButtons = layout.positions
-    .map((pos) => {
+    .map(function renderUnitNodeButton(pos) {
       const u = pos.unit;
       const isActiveUnit = u.id === snap.unitId;
       const isSelected = u.id === selectedUnitId;
@@ -418,18 +422,7 @@ export function renderUnitDependencyGraph(
       ]
         .filter(Boolean)
         .join(" ");
-      const meta =
-        isActiveUnit && snap.requiredGates.length > 0
-          ? `${snap.passedGates.length}/${snap.requiredGates.length}`
-          : status === "done"
-            ? msg("statusDone")
-            : status === "skipped"
-              ? msg("statusSkipped")
-              : u.requiredGates.length > 0
-                ? msg("gateCount", { count: u.requiredGates.length })
-                : u.waveGroup !== undefined
-                  ? `G${u.waveGroup}`
-                  : "";
+      const meta = formatUnitNodeMeta(u, isActiveUnit, status);
       return `<button type="button" class="${cls}" style="left:${pos.x}px;top:${pos.y}px;width:${layout.nodeW}px;height:${layout.nodeH}px" data-action="select-unit" data-unit="${escapeHtml(u.id)}" aria-pressed="${isSelected ? "true" : "false"}"><span class="graphNodeTop">${status ? glyphNode(statusGlyphFor(status)) : ""}<span class="graphNodeName">${escapeHtml(u.id)}</span></span>${meta ? `<span class="graphNodeMeta">${escapeHtml(meta)}</span>` : ""}</button>`;
     })
     .join("");
