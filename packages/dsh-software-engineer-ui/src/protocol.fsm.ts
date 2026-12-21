@@ -204,7 +204,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
 
     function inspect(nodes: readonly ProtocolAstNode[]): void {
       for (const ch of nodes) {
-        if (!port && ch.kind === "Port") {
+        if (!port && (ch.kind === "Port" || (ch.kind === "Plain" && !ch.node && ch.body.toLowerCase() !== "done"))) {
           port = ch.body;
           portMode = detectPortMode(ch.body);
           if (ch.annotations.length > 0) portAnnotations = ch.annotations;

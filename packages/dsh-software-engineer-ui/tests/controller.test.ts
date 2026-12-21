@@ -2046,7 +2046,7 @@ test("CONTEXT DOMAIN_OBJECTS feeds FSM state diagram and sequence diagram withou
   }
 });
 
-test("Markdown DDD .context parses Problem/Goals/Constraints and Domain Objects into FSM and causal diagrams", async () => {
+test("Markdown DDD .context parses Problem/Goals/Constraints and Domain Objects into accurate FSM and unified causal diagrams", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-ui-md-context-"));
   try {
     const slot = path.join(tmp, ".wave", "orders-ddd");
@@ -2067,28 +2067,42 @@ test("Markdown DDD .context parses Problem/Goals/Constraints and Domain Objects 
         "Order lifecycle bounded context.",
         "",
         "#### Object: Order",
-        "- **State**: `None`, `Draft`, `AwaitingPayment`, `Paid`",
+        "- **State**: `None`, `Draft`, `AwaitingPayment`, `Paid`, `Cancelled`",
         "- **Behaviour**:",
         "  ```text",
         "  [Orders.Order] In: Create -> None -> Draft",
         "  [Orders.Order] In: Submit -> Draft -> AwaitingPayment",
-        "  [Orders.Order] In: PaymentSucceeded -> AwaitingPayment -> Paid",
+        "  [Orders.Order] In: Submit -> Err: EmptyOrder",
+        "  [Orders.Order] In: PaymentSucceeded (Fact) -> AwaitingPayment -> Paid",
         "  ```",
         "- **Side Effects**:",
         "  ```text",
         "  [Orders.Order]",
+        "    → Fx: ChargeCard -> paymentPort -> [Orders.Order] In: PaymentSucceeded",
         "    → Fx: ReserveStock -> [Inventory.Stock] In: Reserve -> Available -> Reserved",
+        "    → Fx: SendReceipt -> emailPort",
         "  ```",
+        "",
+        "### Domain: Inventory",
+        "Stock reservation bounded context.",
+        "",
+        "#### Object: Stock",
+        "- **State**: `Available`, `Reserved`",
+        "- **Behaviour**:",
+        "  ```text",
+        "  [Inventory.Stock] In: Reserve -> Available -> Reserved",
+        "  ```",
+        "- **Side Effects**: none",
       ].join("\n")
     );
 
     const tasks = indexWorkspaceTasksReadOnly(tmp);
     assert.equal(tasks.length, 1);
     assert.match(tasks[0]!.problem ?? "", /Keep order payment atomic/);
-    assert.equal(tasks[0]!.domainObjects?.length, 1);
+    assert.equal(tasks[0]!.domainObjects?.length, 2);
     assert.equal(tasks[0]!.domainObjects?.[0]?.domain, "Orders");
     assert.equal(tasks[0]!.domainObjects?.[0]?.object, "Order");
-    assert.deepEqual(tasks[0]!.domainObjects?.[0]?.states, ["None", "Draft", "AwaitingPayment", "Paid"]);
+    assert.deepEqual(tasks[0]!.domainObjects?.[0]?.states, ["None", "Draft", "AwaitingPayment", "Paid", "Cancelled"]);
 
     const precomputedLayouts = await precomputeSnapshotLayouts({ tasks });
     const c = createUiController("session-1", {
@@ -2115,9 +2129,22 @@ test("Markdown DDD .context parses Problem/Goals/Constraints and Domain Objects 
     });
     await flush();
     const html = c.renderHtml();
+    // Both Domains & Domain Object FSMs render with concrete transitions and rejections
+    assert.match(html, /None → Draft: Create/);
     assert.match(html, /Draft → AwaitingPayment: Submit/);
     assert.match(html, /AwaitingPayment → Paid: PaymentSucceeded/);
+    assert.match(html, /Available → Reserved: Reserve/);
+    assert.match(html, /Err: EmptyOrder/);
+    // Unified causal effect graph includes self-feedback via non-dotted port, cross-domain handoff, and leaf port
+    assert.match(html, /cfsm:context-domains/);
+    assert.match(html, /ChargeCard/);
+    assert.match(html, /via paymentPort/);
+    assert.match(html, /ReserveStock/);
     assert.match(html, /Inventory\.Stock/);
+    assert.match(html, /SendReceipt/);
+    assert.match(html, /emailPort/);
+    // Clean per-line notes without raw multi-line header dumps
+    assert.doesNotMatch(html, /Fx: \[Orders\.Order\]/);
     assert.doesNotMatch(html, /NaN|Infinity/);
     c.dispose();
   } finally {
