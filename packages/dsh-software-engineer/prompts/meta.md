@@ -200,7 +200,7 @@ DERIVED AT RUNTIME (Step 0b & pipeline):
   TOOLCHAIN         : cargo | go | npm | python | unknown
   VERIFICATION_TIER : pbt_fuzz | targeted_fv | fv_fuzz  (bound by StartPipeline)
   FUZZ_BUDGET_SEC   : 30
-  C_NODE_COUNT      : >= 3
+  C_NODE_COUNT      : >= 1
   M_THREAD_COUNT    : 1..C_NODE_COUNT   (post-W0.2 via synth_from_refs)
   FV_NODE_COUNT     : len(FV_REQUIRED)  (post-W1; 0 = skip FVi)
   S_NODE_COUNT      : rows in §Surface Inventory (post-W2.2; 0 if !GUI_PRESENT)
@@ -705,8 +705,9 @@ TASK
    # <CURRENT_NAME> — System Overview
 
    ## 1. Architecture & Transformation Chain
-   <Request/state transformation chain: Subsystems, Entities, branded IDs, closed S (explicit None),
-    implicit state machine audit, protocol boundaries. If existing: anti-corruption boundary adapters
+   <Real DDD from `.context` (bounded contexts + Domain Objects; zero enterprise OOP wrappers like `*Service`/`*Repository`/`*Manager`/`*DTO`):
+    Subsystems, Entities, branded IDs, closed S (explicit None), parallel sub-lifecycles (separate typed fields, never flat cartesian unions),
+    implicit state machine audit, narrow capability-scoped ports (no generic `IRepository<T>`). If existing: anti-corruption boundary adapters
     separating migrated vs wrapped legacy states.>
 
    ## 2. State, Input, Effect & Error Semantics
@@ -843,41 +844,41 @@ TASK
    - COUNTEREXAMPLE → non-suppressible Security Finding; derive domain + §Boundary Schema revision first; record in §Security Findings.
    - UNVERIFIED     → PROOF_GAP in §Functional Requirements Coverage (open design gap).
 3. <thinking>
-   Apply design-thinking §§1–10 with Proof Assembly Matrix as evidence:
-     §1 Shapes        : annotate types with PROVED invariants; revise COUNTEREXAMPLE shapes; close holes.
-     §2 Happy path    : message-protocol transitions carry pre/post conditions; flag UNVERIFIED transitions.
-     §3 Cardinality   : one-shot | stream per node.
-     §4 Break points  : every COUNTEREXAMPLE → E-channel entry; 4 isolated error buckets.
-     §5 R channel     : Ports / dependencies; mark UNVERIFIED as PROOF_GAP.
-     §6 Boundary      : untrusted → trusted smart constructors; revise on COUNTEREXAMPLE.
-     §7 Composability : orthogonal port wrappers (retry, timeout, circuit breaker, cache, logging, tracing) preserving invariants.
-     §8 Resource scope: acquire/release topology; atomic S' + pending Fx; bounded concurrency retries.
-     §9 R-swap        : test fakes preserve same invariants as production ports.
-     §10 Budgets      : numeric latency, memory, throughput, and frame budgets.
+   Apply design-thinking §§1–10 with Proof Assembly Matrix as evidence (plus cs-and-profiling budgets):
+     §1 Shapes    : IDs, closed S (with None), In (Requests vs Facts), E, Fx; annotate PROVED invariants, revise COUNTEREXAMPLE shapes.
+     §2 S first   : closed variants only (no boolean soup), implicit state machine audit, Async Rule (waits = explicit S + Fx + feedback Facts).
+     §3 B second  : total exhaustive pure Step(S, In[, Ctx]) -> Ok(S', Fx[]) | Err(E); Requests rejectable, Facts never refused; idempotent (duplicate -> Ok(S, [])); variant-narrowed helpers.
+     §4 Fx third  : declarative Fx data (fire-and-forget vs feedback -> next In); 1 In = 1 tx (commit S' before dispatch).
+     §5 Boundary  : smart constructors `unknown -> Ok(In) | Err(ParseError)` at every untrusted edge; revise on COUNTEREXAMPLE.
+     §6 Shell     : split Reads (`Parse -> Query -> Return`, skip Step) from Writes (`Parse -> Load -> Step -> Save -> Dispatch`); Read-before-decide via immutable Ctx.
+     §7 Errors    : 4 isolated buckets (`ParseError | DomainError | InfraError | Defect`); every COUNTEREXAMPLE -> DomainError or boundary rule.
+     §8 Scope     : tx lifecycle in Shell only; atomic S' + pending Fx when required; bounded conflict retry via pure Step reload.
+     §9 Ports     : narrow capability-scoped ports (no generic `IRepository<T>`), orthogonal wrappers (retry, timeout, circuit breaker, cache, logging, tracing), swappable test fakes.
+     §10 Modules  : Core (pure types + Step, zero I/O/async) / Ports / Shell (flat wiring) / Subsystem isolation (`Fx -> In` only) + parallel sub-lifecycles + numeric perf budgets.
    No COUNTEREXAMPLE suppressed. No UNVERIFIED ignored.
    </thinking>
 4. Write WRITE_SCOPE with exact sections:
    # <CURRENT_NAME> — Application Design
    ## §Domain Model
-   <Types, branded IDs, closed states, error enums annotated with invariants. Shapes only — no impl.>
+   <Types, branded IDs, closed S (with None & parallel sub-lifecycles), In (Requests vs Facts), E, Fx annotated with invariants. Shapes only — no impl, no OOP wrappers.>
    ## §Message Protocol
    <For each FR label separate Production: / Tests: fenced `text` traces. Show [Subsystem.Node] In: <Event> -> <FromState> -> <ToState> using concrete domain state names (never generic Before -> After), nested Fx: <Intent> -> port.adapter -> [Subsystem.Node] In: <Feedback>, and rejection or duplicate paths where relevant. Preserve ordering and indentation for UI state and sequence SVGs; never embed markup.>
    ## §Error Topology
-   <4 isolated buckets (ParseError | DomainError | InfraError | Defect) + per-layer strategy (retry|escape|die).>
+   <4 isolated buckets (ParseError | DomainError | InfraError | Defect) + per-layer handling (reject|retry|feedback Fact|crash fast).>
    ## §Dependency Surface
-   <Ports / R entries per node; swappable test fakes (§9).>
+   <Narrow capability-scoped Ports per subsystem (no generic `IRepository<T>`), Read queries vs Write ports, swappable test fakes (§6, §9).>
    ## §Boundary Schema
-   <Every untrusted → trusted smart constructor + validation rule.>
+   <Every untrusted → trusted smart constructor (`unknown -> Ok(In) | Err(ParseError)`).>
    ## §Behavior Layers
-   <Orthogonal wrappers: retry, timeout, circuit breaker, cache, tracing, auth. Core stays pure.>
+   <Orthogonal port wrappers (retry, timeout, circuit breaker, cache, tracing, auth) + Read-before-decide Ctx. Core stays pure.>
    ## §Resource Scope
-   <Acquire/release topology: connections, handles, sessions, atomic S' + Fx.>
+   <Shell-only tx/connection/handle scope, atomic S' + pending Fx, bounded concurrency conflict retries (§8).>
    ## §Public Interface Contracts
    <Required even without GUI: CLI commands/args/flags/defaults/stdout/stderr/exit codes;
     API endpoints/methods/schemas/auth/errors/pagination/compatibility; library exports & agent/tool schemas.
     Assign each contract to an impl unit + observable acceptance checks.>
    ## §Crate / Module Implementation Plan
-   | Module/Crate | Action | Primary Types | Message Protocol Flows | Error Types Scoped | R Requirements |
+   | Module/Crate | Action | Primary Types | Message Protocol Flows | Error Types Scoped | Ports |
    ## §Functional Requirements Coverage
    | FR-id | Statement | Module(s) | Specific Change | Closes Gap |
    <Every gap FR from 01-system-overview.md MUST appear; FR_UNCOVERED MUST be [] for STATUS=done.>
@@ -920,7 +921,7 @@ AGENT SUBGRAPH — Surface Design Node Si
 ═══════════════════════════════════════════════════
 ROLE           : W2.Si
 NODE_ID        : <Si>
-SURFACE_TYPE   : <web | cli | api | agent | tui | desktop | mobile | derived>
+SURFACE_TYPE   : <web | desktop | mobile | tui | derived>
 SURFACE_INDEX  : <03..0N>
 SURFACE_DESC   : <description from §Surface Inventory row>
 SKILLS_TURN1   : [design-thinking, gui-design-graph, message-protocol]
@@ -934,35 +935,33 @@ TASK
    Derive usability from the domain — do NOT copy 02-app-architecture.md or duplicate sibling surfaces.
 2. <thinking>
    Apply gui-design-graph §§1–10 for SURFACE_TYPE:
-     §1 Surfaces    : addressable views/outputs, owner, closed state enum, 4 lifetimes (App/Feature/Widget).
-     §2 Flow Graph  : minimal viable job first, extended paths layered; keyed Map<EntityId, ItemState>; deep-link reconstruction.
-     §3 Cardinality : one-shot | stream | live-update per element.
-     §4 Void States : loading, empty, error, denied — designed outputs, not fallbacks.
-     §5 Needs       : binary, config, auth, peer, capability preconditions.
-     §6 Boundary    : validate at entry; locked View(S) affordances synced with Step(S, In).
-     §7 Behavior    : progress, retry, connection state, Sub(S), HostCommands, cancellable Fx(key).
-     §8 Attention   : 4 presence modes (Foreground|Inert|Hidden-Preserved|Unmounted), exit lifecycle, focus Enter/Trap/Restore, confirmations.
-     §9 Swap N      : day-0 minimal vs year-3 full; optimistic { pendingOp, baseSnapshot } rollback + offline replay.
-     §10 Split      : Core / View / Shell separation.
+     §1 Lifetimes  : classify every datum into Remote, Navigation/Location, Persistent UI, or Ephemeral/Widget.
+     §2 S first    : closed variants (Loading|Empty|Ready|Failed), implicit machine audit, keyed Map<EntityId, ItemState>, deep-link rebuild, pure derived state.
+     §3 Presence   : 4 modes (Foreground|Inert|Hidden-Preserved|Unmounted) + exit lifecycle (`Unmounted -> Entering -> Active -> Exiting -> Unmounted`, mid-exit re-open, reduced-motion).
+     §4 Affordances: lock View(S) rendered content to legal In per mode (zero affordance drift; Escape/Back/close guards).
+     §5 In         : closed parsed User, Host/OS, and Async inputs — total and idempotent `Step(S, In) -> (S', Fx[])`.
+     §6 Fx & Sub   : cancellable keyed `Fx(key)`, pure `Sub(S)` listeners, imperative `HostCommand` Fx.
+     §7 One-Offs   : acked queued state for rendered one-offs (`ToastQueued`/`ToastDismissed`) + overlay focus `Enter/Trap/Restore`.
+     §8 Optimistic : `{ pendingOp, baseSnapshot }` rollback without clobbering unrelated edits + offline queue/replay & conflict handling.
+     §9 Scoping    : 1-to-1 lifetime ownership across Widget (Ephemeral) / Feature (Persistent UI + keyed entities) / App (Location + shared Remote + global overlays).
+     §10 Split     : Core (pure Step + Sub + View projection, zero DOM/OS/I/O) / View (thin render) / Shell (host runtime).
    </thinking>
 3. Write WRITE_SCOPE with exact sections:
    # <CURRENT_NAME> — <SURFACE_TYPE> Design
    ## Job
    <User outcome — not feature list.>
    ## Surfaces
-   <§1 Every named surface element, owner, state enumeration.>
+   <§1, §2, §9 Named screen/region elements, Widget/Feature/App ownership, 4 state lifetimes, closed S & keyed Map<EntityId, ItemState>, deep-link rebuild.>
    ## Flow Graph
-   <§2 Canonical plain-text `text` message-protocol traces: MVP path first, extended paths layered.>
-   ## Cardinality
-   <§3 Per element: one-shot | stream | live-update.>
+   <§2, §5, §6 Canonical plain-text `text` message-protocol traces (`View:`, `Sub:`, `In:`, `Fx(key):`) — MVP path first, extended paths layered.>
+   ## Presence & Affordances
+   <§3, §4 Per mode: Foreground/Inert/Hidden-Preserved/Unmounted (+ exit/reduced-motion) paired with legal vs disabled user actions & Escape/Back guards.>
    ## Void States
-   <§4 Per element: loading, empty, error, denied.>
-   ## Needs
-   <§5 Per element: binary, config, auth, peer, capability.>
+   <§2, §4 Per element: loading, empty, error (with retry), denied — explicit S variants, not fallbacks.>
+   ## One-Offs, Focus & Resilience
+   <§6, §7, §8 Acked rendered one-offs, overlay focus Enter/Trap/Restore, cancellable Fx(key) & Sub(S), optimistic rollback & offline replay.>
    ## Interface Specification
-   <Concrete interface for SURFACE_TYPE (routes/commands/endpoints/screens/keybindings); MVP vs extended.>
-   ## Behavior Layers
-   <§7 Cross-cutting: progress, retry feedback, error display, connection state, focus/optimistic/offline.>
+   <§10 Concrete routes/screens/keybindings/host commands and Core / View / Shell boundary map.>
 
 RETURN (---RESULT--- / ---END---):
   STATUS        : done | failed
@@ -1090,11 +1089,10 @@ WRITE_SCOPE    : .wave/<CURRENT_NAME>/scratchs/p<i>_review_<slug>.md
 TASK
 ────
 1. Read ALLOWED_INPUTS completely. Focus on REVIEW_AREA: can an impl worker act without ambiguity?
-   Audit type/state contradictions, implicit state machines, affordance drift, PBT/fuzz coverage,
-   targeted FV scope, missing error/boundary/public-interface details.
+   Audit design-thinking compliance (closed S/None, implicit state machines, Requests vs Facts, idempotency, Read vs Write shell split, narrow ports with zero generic `IRepository<T>` or OOP wrappers, 4 error buckets, public interfaces, PBT/fuzz & targeted FV scope).
 2. Cross-Cutting App <-> Surface Audit (when GUI_PRESENT=true or surfaces exist):
    Every surface entry maps to a domain [Subsystem.Node]; every FR has a reachable surface path;
-   every domain error in §Error Topology maps to a surface void state.
+   every domain error in §Error Topology maps to a surface void state; audit gui-design-graph compliance (4 lifetimes & Widget/Feature/App scoping, keyed `Map<EntityId, ItemState>`, 4 presence modes + exit/reduced-motion, affordance drift, acked one-offs, focus `Enter/Trap/Restore`, cancellable `Fx(key)` & `Sub(S)`).
 3. Classify every finding:
    - BLOCKER — impl cannot proceed (forces VERDICT: FAIL)
    - GAP     — missing detail causing wrong impl (forces VERDICT: FAIL unless resolved or explicitly deferred outside accepted scope with owner, reason, risk, acceptance criterion, verification path)
