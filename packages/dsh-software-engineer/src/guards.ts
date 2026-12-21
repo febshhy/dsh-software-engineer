@@ -44,6 +44,7 @@ import {
   routesForRole,
   terminalSlot,
   underPath,
+  validateContextFragment,
   validateContextTemplate,
 } from "./guards.routes.js";
 import {
@@ -191,8 +192,10 @@ export function evaluatePreToolPure(
       (call.operation === "write" || call.operation === "delete")
     ) {
       if (call.operation === "write" && CONTEXT_FILE_PATTERN.test(target)) {
-        if (call.content !== undefined && !call.isPartialEdit) {
-          const invalid = validateContextTemplate(call.content);
+        if (call.content !== undefined) {
+          const invalid = call.isPartialEdit
+            ? validateContextFragment(call.content)
+            : validateContextTemplate(call.content);
           if (invalid) return { kind: "deny", reason: invalid };
         }
         return { kind: "allow" };
@@ -237,8 +240,10 @@ export function evaluatePreToolPure(
     call.operation === "write" &&
     target === `${canonicalizeWorkspacePath(state.slotDir) ?? ""}/.context`
   ) {
-    if (call.content !== undefined && !call.isPartialEdit) {
-      const invalid = validateContextTemplate(call.content);
+    if (call.content !== undefined) {
+      const invalid = call.isPartialEdit
+        ? validateContextFragment(call.content)
+        : validateContextTemplate(call.content);
       if (invalid) return { kind: "deny", reason: invalid };
     }
     return { kind: "allow" };

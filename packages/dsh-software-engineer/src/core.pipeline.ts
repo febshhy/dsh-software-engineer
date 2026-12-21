@@ -742,6 +742,8 @@ export const ROLE_ARTIFACT_MARKERS: Readonly<Partial<Record<WorkerRole, readonly
   "W0.RCi": ["## Verdict:"],
   "W0.RSi": ["## Findings"],
   "W1.DESIGN_CORE": ["## Invariants"],
+  "W2.APP_DESIGN": ["## §Domain Model", "## §Message Protocol", "## §Error Topology"],
+  "W2.Si": ["## Job", "## Surfaces", "## Flow Graph"],
   "W2.FVi": ["## Verdict:"],
   "W3.AFVi": ["## Verdict:"],
   "W3.Pi": ["## Verdict:", "## Findings", "## Summary"],

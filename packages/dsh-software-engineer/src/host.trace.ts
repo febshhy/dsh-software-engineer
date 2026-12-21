@@ -79,7 +79,7 @@ export function verifyObservedTraces(workspace: string, traces: ProtocolTraces):
 const CORE_FILE_PATTERN = /(?:^|\/)core(?:[._/-]|$)/i;
 const JS_FORBIDDEN_NODE =
   /^(?:node:)?(?:fs(?:\/promises)?|child_process|http|https|http2|net|dgram|tls|dns|os|process|worker_threads|cluster)$/;
-const JS_FORBIDDEN_LAYER = /^(?:\.\.?\/)+(?:.*\/)?(?:host|shell|adapter|adapters|store|io)(?:[./_-]|$)/i;
+const JS_FORBIDDEN_LAYER = /^(?:\.\.?\/)+(?:.*\/)?(?:host|shell|adapter|adapters|store|io|view|browser)(?:[./_-]|$)/i;
 const RUST_FORBIDDEN =
   /\b(?:std::(?:fs|net|process|env)|tokio::(?:fs|net|process)|crate::(?:host|shell|adapter|adapters|store|io))\b/;
 const GO_FORBIDDEN =

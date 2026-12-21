@@ -1617,6 +1617,34 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
         /missing facet\(s\): Behaviour, Side Effects/
       );
 
+      // Partial edit_file on .context allows normal prose/object edits but blocks OOP wrappers & mermaid
+      assert.equal(
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: {
+            tool: "edit_file",
+            input: { Path: ".wave/wifi-scan/.context", Target: "Telemetry", Replacement: "RF telemetry" },
+          },
+          agent: root.agent,
+        }),
+        undefined
+      );
+      assert.match(
+        h.checkGuard({
+          name: "agy_tool",
+          arguments: {
+            tool: "edit_file",
+            input: {
+              Path: ".wave/wifi-scan/.context",
+              Target: "RfSampler",
+              Replacement: "#### Object: RfSamplerService",
+            },
+          },
+          agent: root.agent,
+        })?.reason ?? "",
+        /use real DDD domain concepts, not enterprise OOP\/infra wrappers/
+      );
+
       // EXECUTE turn: injects directive and blocks agy_tool write/build/subagent before StartPipeline
       const execStep = await h.dispatchPreStep({
         agent: root.agent,

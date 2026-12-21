@@ -474,16 +474,25 @@ test("Conformance TRACE-13: host mechanically enforces message-protocol on .cont
   const validDesign = `# Overview\n## Invariants\n- inv1\n\`\`\`text\n${CHECKOUT_PRODUCTION}\n\`\`\`\n`;
   assert.equal(validateRoleArtifact("W1.DESIGN_CORE", validDesign).ok, true);
 
-  const validTabDesign = `# App\n\`\`\`text\n${CHECKOUT_TESTS.replace(/^( +)/gm, (m) => "\t".repeat(m.length / 2))}\n\`\`\`\n`;
+  const validTabDesign = `# App\n## §Domain Model\n## §Message Protocol\n\`\`\`text\n${CHECKOUT_TESTS.replace(/^( +)/gm, (m) => "\t".repeat(m.length / 2))}\n\`\`\`\n## §Error Topology\n`;
   assert.equal(validateRoleArtifact("W2.APP_DESIGN", validTabDesign).ok, true);
 
-  const badIndentDesign = `# App\n\`\`\`text\n[Orders.Order] State: Draft\n  → In: Submit\n    → Draft -> Paid\n   → Fx: Misaligned\n\`\`\`\n`;
+  const badIndentDesign = `# App\n## §Domain Model\n## §Message Protocol\n\`\`\`text\n[Orders.Order] State: Draft\n  → In: Submit\n    → Draft -> Paid\n   → Fx: Misaligned\n\`\`\`\n## §Error Topology\n`;
   const badIndentRes = validateRoleArtifact("W2.APP_DESIGN", badIndentDesign);
   assert.equal(badIndentRes.ok, false);
-  if (!badIndentRes.ok) assert.match(badIndentRes.error, /line 6: inconsistent indentation level/);
+  if (!badIndentRes.ok) assert.match(badIndentRes.error, /inconsistent indentation level/);
 
-  const mermaidDesign = "# Surface\n```mermaid\ngraph TD\n  A --> B\n```\n";
+  const mermaidDesign = "# Surface\n## Job\n## Surfaces\n## Flow Graph\n```mermaid\ngraph TD\n  A --> B\n```\n";
   const mermaidRes = validateRoleArtifact("W2.Si", mermaidDesign);
   assert.equal(mermaidRes.ok, false);
   if (!mermaidRes.ok) assert.match(mermaidRes.error, /forbidden 'mermaid' fence/);
+
+  // Missing required structural markers fail for W2.APP_DESIGN and W2.Si
+  const stubApp = validateRoleArtifact("W2.APP_DESIGN", "# App\nStub only.\n");
+  assert.equal(stubApp.ok, false);
+  if (!stubApp.ok) assert.match(stubApp.error, /missing required section heading '## §Domain Model'/);
+
+  const stubSurface = validateRoleArtifact("W2.Si", "# Surface\nStub only.\n");
+  assert.equal(stubSurface.ok, false);
+  if (!stubSurface.ok) assert.match(stubSurface.error, /missing required section heading '## Job'/);
 });

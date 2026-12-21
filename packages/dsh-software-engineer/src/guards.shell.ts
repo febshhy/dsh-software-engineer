@@ -374,7 +374,9 @@ export function evaluatePipelineReadFirewall(
         ? { kind: "allow" }
         : deny("W2.HARNESS reads designs/* only, never scratchs/, researchs/, ref/, or REVIEW.md");
     case "W2.Si":
-      return isAppArch ? { kind: "allow" } : deny("W2.Si reads designs/02-app-architecture.md only");
+      return isAppArch || (writeScope !== undefined && matchesScope(target, writeScope))
+        ? { kind: "allow" }
+        : deny("W2.Si reads designs/02-app-architecture.md and its own surface output only");
     case "W3.AFVi":
       return isAppArch || isSurface
         ? { kind: "allow" }
