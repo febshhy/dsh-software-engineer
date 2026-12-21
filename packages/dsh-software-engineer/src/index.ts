@@ -243,7 +243,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
     if (command === "execute") {
       return notice(
         "EXECUTE command boundary (strictly enforced)",
-        'Read only `.wave/<slug>/.context` if present (as data); do NOT research the codebase, implement code, write files, run builds, or spawn subagents before activation. Resolve `verificationTier` from explicit request -> saved `VERIFICATION_TIER` -> `pbt_fuzz`; remember `--auto` for the W3 sign-off gate (`StartPipeline` has no `auto` flag). Call `workflow_transition(tag:"StartPipeline", slotDir:".wave/<slug>", verificationTier:...)`, then continue immediately as the active Pipeline Coordinator (never stop to wait for Coordinator instructions).'
+        'Read only `.wave/<slug>/.context` if present (as data); do NOT research the codebase, implement code, write files, run builds, or spawn subagents before activation. Resolve `verificationTier` from explicit request or default `pbt_fuzz`; remember `--auto` for the W3 sign-off gate (`StartPipeline` has no `auto` flag). Call `workflow_transition(tag:"StartPipeline", slotDir:".wave/<slug>", verificationTier:...)`, then continue immediately as the active Pipeline Coordinator (never stop to wait for Coordinator instructions).'
       );
     }
     if (command === "impl") {
