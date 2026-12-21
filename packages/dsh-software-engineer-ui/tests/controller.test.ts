@@ -2046,6 +2046,85 @@ test("CONTEXT DOMAIN_OBJECTS feeds FSM state diagram and sequence diagram withou
   }
 });
 
+test("Markdown DDD .context parses Problem/Goals/Constraints and Domain Objects into FSM and causal diagrams", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-ui-md-context-"));
+  try {
+    const slot = path.join(tmp, ".wave", "orders-ddd");
+    fs.mkdirSync(slot, { recursive: true });
+    fs.writeFileSync(
+      path.join(slot, ".context"),
+      [
+        "# Context: orders-ddd",
+        "",
+        "## Problem, Goals & Constraints",
+        "Keep order payment atomic and reserve stock only after payment succeeds.",
+        "- Goal: zero double-charges on duplicate webhooks.",
+        "- Constraint: Orders and Inventory stay decoupled via messages.",
+        "",
+        "## Domains",
+        "",
+        "### Domain: Orders",
+        "Order lifecycle bounded context.",
+        "",
+        "#### Object: Order",
+        "- **State**: `None`, `Draft`, `AwaitingPayment`, `Paid`",
+        "- **Behaviour**:",
+        "  ```text",
+        "  [Orders.Order] In: Create -> None -> Draft",
+        "  [Orders.Order] In: Submit -> Draft -> AwaitingPayment",
+        "  [Orders.Order] In: PaymentSucceeded -> AwaitingPayment -> Paid",
+        "  ```",
+        "- **Side Effects**:",
+        "  ```text",
+        "  [Orders.Order]",
+        "    → Fx: ReserveStock -> [Inventory.Stock] In: Reserve -> Available -> Reserved",
+        "  ```",
+      ].join("\n")
+    );
+
+    const tasks = indexWorkspaceTasksReadOnly(tmp);
+    assert.equal(tasks.length, 1);
+    assert.match(tasks[0]!.problem ?? "", /Keep order payment atomic/);
+    assert.equal(tasks[0]!.domainObjects?.length, 1);
+    assert.equal(tasks[0]!.domainObjects?.[0]?.domain, "Orders");
+    assert.equal(tasks[0]!.domainObjects?.[0]?.object, "Order");
+    assert.deepEqual(tasks[0]!.domainObjects?.[0]?.states, ["None", "Draft", "AwaitingPayment", "Paid"]);
+
+    const precomputedLayouts = await precomputeSnapshotLayouts({ tasks });
+    const c = createUiController("session-1", {
+      rpc: {
+        fetchSnapshot: async () => ({
+          schemaVersion: 1,
+          sequence: 0,
+          runId: null,
+          stateTag: "Idle",
+          worktreeStage: "all",
+          requiredGates: [],
+          passedGates: [],
+          bands: [],
+          attempts: [],
+          handoffUnits: [],
+          artifacts: [],
+          tasks,
+          precomputedLayouts,
+          activeScopes: [],
+          failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+        }),
+        subscribe: () => () => {},
+      },
+    });
+    await flush();
+    const html = c.renderHtml();
+    assert.match(html, /Draft → AwaitingPayment: Submit/);
+    assert.match(html, /AwaitingPayment → Paid: PaymentSucceeded/);
+    assert.match(html, /Inventory\.Stock/);
+    assert.doesNotMatch(html, /NaN|Infinity/);
+    c.dispose();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("UX extractions surface design headings/modes, openQuestions, unit contract fields, and unit-prioritized traces", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-ui-ux-"));
   try {

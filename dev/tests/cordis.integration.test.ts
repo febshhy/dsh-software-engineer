@@ -1146,20 +1146,21 @@ test("Idle CONTEXT, EXECUTE, IMPL, and MIGRATION_MAP turns enforce pre-activatio
 
       const validAuthContext =
         [
-          "CURRENT_NAME: auth-fix",
-          "PROJECT_REPO: repo",
-          "PROJECT_TYPE: existing",
-          "GUI_PRESENT: false",
-          "TOOLCHAIN: npm",
-          "VERIFICATION_TIER: pbt_fuzz",
-          "PROBLEM: Fix login timeout",
-          "IN_SCOPE: []",
-          "OUT_OF_SCOPE: []",
-          "CONSTRAINTS: []",
-          "FACTS: []",
-          "ASSUMPTIONS: []",
-          "OPEN_QUESTIONS: []",
-          "REQUIREMENTS: []",
+          "# Context: auth-fix",
+          "",
+          "## Problem, Goals & Constraints",
+          "Fix login timeout without changing public token expiry semantics.",
+          "",
+          "## Domains",
+          "",
+          "### Domain: Auth",
+          "#### Object: Session",
+          "- **State**: `Anonymous`, `Active`, `Expired`",
+          "- **Behaviour**:",
+          "  ```text",
+          "  [Auth.Session] In: Login -> Anonymous -> Active",
+          "  ```",
+          "- **Side Effects**: none",
         ].join("\n") + "\n";
       // Allowed during CONTEXT turn: mkdir .wave/<slug>, valid structured .wave/<slug>/.context, read-only GetRun
       assert.equal(
@@ -1505,7 +1506,7 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
         })?.reason ?? "",
         /CONTEXT only prepares \.wave\/<slot>\/\.context directly/
       );
-      // Raw markdown dump or incomplete .context is denied
+      // Unexpected section or incomplete .context is denied
       assert.match(
         h.checkGuard({
           name: "agy_tool",
@@ -1515,7 +1516,7 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
           },
           agent: root.agent,
         })?.reason ?? "",
-        /Invalid \.context format: do not copy raw markdown headings/
+        /Invalid \.context format: unexpected top-level section/
       );
       assert.match(
         h.checkGuard({
@@ -1526,25 +1527,34 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
           },
           agent: root.agent,
         })?.reason ?? "",
-        /Invalid \.context format: missing required KEY: value line\(s\)/
+        /Invalid \.context format: missing required section\(s\)/
       );
-      // agy_tool write_file to .wave/wifi-scan/.context with valid template is allowed
+      // agy_tool write_file to .wave/wifi-scan/.context with valid 2-section DDD + prose format is allowed
       const validWifiContext =
         [
-          "CURRENT_NAME: wifi-scan",
-          "PROJECT_REPO: wifi-scan",
-          "PROJECT_TYPE: greenfield",
-          "GUI_PRESENT: true",
-          "TOOLCHAIN: unknown",
-          "VERIFICATION_TIER: pbt_fuzz",
-          "PROBLEM: Linux 802.11 MAC/PHY telemetry acquisition and dual-hop latency probing",
-          'IN_SCOPE: ["nl80211 RF sampler", "IPv4 dual-hop prober"]',
-          'OUT_OF_SCOPE: ["classification logic"]',
-          'CONSTRAINTS: ["CLOCK_MONOTONIC for all RTTs/ticks"]',
-          'FACTS: ["Odin implementation with libnl-3 FFI"]',
-          "ASSUMPTIONS: []",
-          "OPEN_QUESTIONS: []",
-          'REQUIREMENTS: [{"id":"FR-001","domain":"Rf","object":"RfSampler","statement":"Sample station counters","source":"user","acceptance":["[Rf.RfSampler] In: Tick -> Idle -> Sampled"]}]',
+          "# Context: wifi-scan",
+          "",
+          "## Problem, Goals & Constraints",
+          "Linux 802.11 MAC/PHY telemetry acquisition and dual-hop latency probing.",
+          "- Goal: sample station counters and IPv4 dual-hop latency without classification logic.",
+          "- Constraint: CLOCK_MONOTONIC for all RTTs/ticks.",
+          "",
+          "## Domains",
+          "",
+          "### Domain: Rf",
+          "Radio frequency telemetry acquisition boundary.",
+          "",
+          "#### Object: RfSampler",
+          "- **State**: `Idle`, `Sampled`",
+          "- **Behaviour**:",
+          "  ```text",
+          "  [Rf.RfSampler] In: Tick -> Idle -> Sampled",
+          "  ```",
+          "- **Side Effects**:",
+          "  ```text",
+          "  [Rf.RfSampler]",
+          "    → Fx: ReadNl80211Counters -> nl80211Port -> [Rf.RfSampler] In: SampleReady",
+          "  ```",
         ].join("\n") + "\n";
       assert.equal(
         h.checkGuard({
@@ -1562,12 +1572,13 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
           name: "agy_tool",
           arguments: {
             tool: "write_file",
-            input: { Path: ".wave/wifi-scan/.context", Content: "CURRENT_NAME: wifi-scan\n" },
+            input: { Path: ".wave/wifi-scan/.context", Content: "## Problem, Goals & Constraints\n\n## Domains\n" },
           },
           agent: root.agent,
         })?.reason ?? "",
-        /Invalid \.context format: missing required KEY: value line\(s\)/
+        /'## Problem, Goals & Constraints' cannot be empty/
       );
+      // Enterprise OOP wrapper names are rejected
       assert.match(
         h.checkGuard({
           name: "agy_tool",
@@ -1575,28 +1586,14 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
             tool: "write_file",
             input: {
               Path: ".wave/wifi-scan/.context",
-              Content: validWifiContext.replace("PROJECT_TYPE: greenfield", "PROJECT_TYPE: custom"),
+              Content: validWifiContext.replace("#### Object: RfSampler", "#### Object: RfSamplerService"),
             },
           },
           agent: root.agent,
         })?.reason ?? "",
-        /PROJECT_TYPE must be 'existing' or 'greenfield'/
+        /use real DDD domain concepts, not enterprise OOP\/infra wrappers/
       );
-      // Optional DOMAIN_OBJECTS is accepted when well-formed and rejected when malformed
-      assert.equal(
-        h.checkGuard({
-          name: "agy_tool",
-          arguments: {
-            tool: "write_file",
-            input: {
-              Path: ".wave/wifi-scan/.context",
-              Content: `${validWifiContext}DOMAIN_OBJECTS: [{"domain":"Rf","object":"RfSampler","states":["Idle","Sampled"],"behaviour":["Tick: Idle -> Sampled"],"sideEffects":["ReadNl80211Counters"]}]\n`,
-            },
-          },
-          agent: root.agent,
-        }),
-        undefined
-      );
+      // Domain object missing required facets is rejected
       assert.match(
         h.checkGuard({
           name: "agy_tool",
@@ -1604,12 +1601,20 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
             tool: "write_file",
             input: {
               Path: ".wave/wifi-scan/.context",
-              Content: `${validWifiContext}DOMAIN_OBJECTS: [{"domain":"Rf","object":"RfSampler","states":["Idle"]}]\n`,
+              Content: [
+                "# Context: wifi-scan",
+                "## Problem, Goals & Constraints",
+                "Telemetry notes.",
+                "## Domains",
+                "### Domain: Rf",
+                "#### Object: RfSampler",
+                "- **State**: `Idle`",
+              ].join("\n"),
             },
           },
           agent: root.agent,
         })?.reason ?? "",
-        /each DOMAIN_OBJECTS entry must be/
+        /missing facet\(s\): Behaviour, Side Effects/
       );
 
       // EXECUTE turn: injects directive and blocks agy_tool write/build/subagent before StartPipeline

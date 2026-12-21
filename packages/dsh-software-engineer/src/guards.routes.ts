@@ -121,139 +121,239 @@ export const MAX_WARM_REPAIR_MESSAGE_BYTES = 16_384;
 
 export const CONTEXT_FILE_PATTERN = /^\.wave\/[a-z0-9]+(?:-[a-z0-9]+)*\/\.context$/;
 
-const CONTEXT_SCALAR_KEYS = [
-  "CURRENT_NAME",
-  "PROJECT_REPO",
-  "PROJECT_TYPE",
-  "GUI_PRESENT",
-  "TOOLCHAIN",
-  "VERIFICATION_TIER",
-  "PROBLEM",
-] as const;
+const ENTERPRISE_OOP_SUFFIX =
+  /(?:Service|Repository|Controller|Manager|Factory|Helper|Utils?|DTO|DAO|ViewModel|Presenter|Handler|Adapter|Middleware)$/i;
 
-const CONTEXT_ARRAY_KEYS = [
-  "IN_SCOPE",
-  "OUT_OF_SCOPE",
-  "CONSTRAINTS",
-  "FACTS",
-  "ASSUMPTIONS",
-  "OPEN_QUESTIONS",
-  "REQUIREMENTS",
-] as const;
+const PROBLEM_HEADING = /^##[ \t]+Problem,[ \t]*Goals[ \t]*&[ \t]*Constraints[ \t]*$/i;
+const DOMAINS_HEADING = /^##[ \t]+Domains[ \t]*$/i;
+const DOMAIN_SUBHEADING = /^###[ \t]+Domain:[ \t]*(.+?)[ \t]*$/i;
+const OBJECT_SUBHEADING = /^####[ \t]+Object:[ \t]*(.+?)[ \t]*$/i;
+const FACET_BULLET = /^-[ \t]+(?:\*\*)?(State|States|Behaviou?r|Side[ \t-]?Effects?)(?:\*\*)?[ \t]*:[ \t]*(.*)$/i;
 
-export function validateContextTemplate(content: string): string | null {
-  if (/^#{1,6}\s+/m.test(content)) {
-    return "Invalid .context format: do not copy raw markdown headings into .wave/<slug>/.context. Use KEY: value lines and single-line JSON arrays (CURRENT_NAME, PROJECT_REPO, PROJECT_TYPE, GUI_PRESENT, TOOLCHAIN, VERIFICATION_TIER, PROBLEM, IN_SCOPE, OUT_OF_SCOPE, CONSTRAINTS, FACTS, ASSUMPTIONS, OPEN_QUESTIONS, REQUIREMENTS).";
-  }
-  const fields = new Map<string, string>();
-  for (const line of content.split(/\r?\n/)) {
-    const match = line.match(/^([A-Z][A-Z0-9_]*):[ \t]*(.*)$/);
-    if (match) fields.set(match[1]!, match[2]!.trim());
-  }
-  const missingScalars = CONTEXT_SCALAR_KEYS.filter((k) => !fields.get(k));
-  if (missingScalars.length > 0) {
-    return `Invalid .context format: missing required KEY: value line(s): ${missingScalars.join(", ")}.`;
-  }
-  const projectType = fields.get("PROJECT_TYPE");
-  if (projectType !== "existing" && projectType !== "greenfield") {
-    return "Invalid .context format: PROJECT_TYPE must be 'existing' or 'greenfield'.";
-  }
-  const guiPresent = fields.get("GUI_PRESENT");
-  if (guiPresent !== "true" && guiPresent !== "false") {
-    return "Invalid .context format: GUI_PRESENT must be 'true' or 'false'.";
-  }
-  const tier = fields.get("VERIFICATION_TIER");
-  if (tier !== "pbt_fuzz" && tier !== "targeted_fv" && tier !== "fv_fuzz") {
-    return "Invalid .context format: VERIFICATION_TIER must be 'pbt_fuzz', 'targeted_fv', or 'fv_fuzz'.";
-  }
-  const missingArrays = CONTEXT_ARRAY_KEYS.filter((k) => fields.get(k) === undefined);
-  if (missingArrays.length > 0) {
-    return `Invalid .context format: missing required single-line JSON array field(s): ${missingArrays.join(", ")} (use [] when unknown).`;
-  }
-  for (const key of CONTEXT_ARRAY_KEYS) {
-    const raw = fields.get(key) ?? "";
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return `Invalid .context format: ${key} must be a valid single-line JSON array (use [] when unknown).`;
-    }
-    if (!Array.isArray(parsed)) {
-      return `Invalid .context format: ${key} must be a JSON array.`;
-    }
-    if (key === "REQUIREMENTS") {
-      for (const item of parsed) {
-        const rec = typeof item === "object" && item !== null ? (item as Record<string, unknown>) : null;
-        const validDomain = rec !== null && (typeof rec.domain === "string" || rec.domain === null);
-        const validObject = rec !== null && (typeof rec.object === "string" || rec.object === null);
-        if (
-          !rec ||
-          typeof rec.id !== "string" ||
-          !rec.id.trim() ||
-          !validDomain ||
-          !validObject ||
-          typeof rec.statement !== "string" ||
-          !rec.statement.trim() ||
-          typeof rec.source !== "string" ||
-          !rec.source.trim() ||
-          !Array.isArray(rec.acceptance) ||
-          !rec.acceptance.every((a) => typeof a === "string")
-        ) {
-          return 'Invalid .context format: each REQUIREMENTS entry must be {"id":"FR-001","domain":string|null,"object":string|null,"statement":"...","source":"...","acceptance":["[Domain.Object] ..."]}.';
-        }
-        for (const acc of rec.acceptance as string[]) {
-          const preserved = stripBlankEdgeLines(acc);
-          if (/^\s*(?:→|\[)/.test(preserved) || /\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\]/.test(preserved)) {
-            const parsedTrace = parseTrace(preserved, "any");
-            if (!parsedTrace.ok) {
-              return `Invalid .context message-protocol in REQUIREMENTS[${rec.id}].acceptance (line ${parsedTrace.error.line}): ${parsedTrace.error.reason}`;
-            }
-          }
-        }
-      }
-    }
-  }
-  const rawDomainObjects = fields.get("DOMAIN_OBJECTS");
-  if (rawDomainObjects !== undefined) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(rawDomainObjects);
-    } catch {
-      return "Invalid .context format: DOMAIN_OBJECTS must be a valid single-line JSON array (use [] when unknown).";
-    }
-    if (!Array.isArray(parsed)) {
-      return "Invalid .context format: DOMAIN_OBJECTS must be a JSON array.";
-    }
-    for (const item of parsed) {
-      const rec = typeof item === "object" && item !== null ? (item as Record<string, unknown>) : null;
-      const isStringArray = (value: unknown): boolean =>
-        Array.isArray(value) && value.every((v) => typeof v === "string");
-      if (
-        !rec ||
-        typeof rec.domain !== "string" ||
-        !rec.domain.trim() ||
-        typeof rec.object !== "string" ||
-        !rec.object.trim() ||
-        !isStringArray(rec.states) ||
-        !isStringArray(rec.behaviour) ||
-        !isStringArray(rec.sideEffects)
-      ) {
-        return 'Invalid .context format: each DOMAIN_OBJECTS entry must be {"domain":"...","object":"...","states":[...],"behaviour":[...],"sideEffects":[...]}.';
-      }
-      for (const fieldName of ["behaviour", "sideEffects"] as const) {
-        for (const traceText of rec[fieldName] as string[]) {
-          const preserved = stripBlankEdgeLines(traceText);
-          if (/^\s*(?:→|\[)/.test(preserved) || /\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\]/.test(preserved)) {
-            const parsedTrace = parseTrace(preserved, "any");
-            if (!parsedTrace.ok) {
-              return `Invalid .context message-protocol in DOMAIN_OBJECTS[${rec.domain}.${rec.object}].${fieldName} (line ${parsedTrace.error.line}): ${parsedTrace.error.reason}`;
-            }
-          }
-        }
-      }
+function dedentFenceLines(lines: readonly string[], fenceIndent: string): string {
+  if (!fenceIndent) return lines.join("\n");
+  return lines.map((line) => (line.startsWith(fenceIndent) ? line.slice(fenceIndent.length) : line)).join("\n");
+}
+
+function validateContextProtocolBlock(scopeLabel: string, facet: string, rawBlock: string): string | null {
+  const preserved = stripBlankEdgeLines(rawBlock);
+  if (!preserved) return null;
+  if (/^\s*(?:→|\[)/.test(preserved) || /\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\]/.test(preserved)) {
+    const normalized =
+      facet === "sideEffects"
+        ? preserved.replace(/^(\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\])[ \t]*$/gm, "$1 State: _")
+        : preserved;
+    const parsedTrace = parseTrace(normalized, "any");
+    if (!parsedTrace.ok) {
+      return `Invalid .context message-protocol in ${scopeLabel}.${facet} (line ${parsedTrace.error.line}): ${parsedTrace.error.reason}`;
     }
   }
   return null;
+}
+
+function validateDomainObjectsSection(lines: readonly string[]): string | null {
+  let currentDomain: string | null = null;
+  let currentObject: {
+    domain: string;
+    object: string;
+    hasState: boolean;
+    hasBehaviour: boolean;
+    hasSideEffects: boolean;
+  } | null = null;
+  let activeFacet: "state" | "behaviour" | "sideEffects" | null = null;
+  let inFence = false;
+  let fenceIndent = "";
+  let fenceLines: string[] = [];
+
+  function finalizeObject(): string | null {
+    if (!currentObject) return null;
+    const missing: string[] = [];
+    if (!currentObject.hasState) missing.push("State");
+    if (!currentObject.hasBehaviour) missing.push("Behaviour");
+    if (!currentObject.hasSideEffects) missing.push("Side Effects");
+    if (missing.length > 0) {
+      return `Invalid .context format: Object '${currentObject.domain}.${currentObject.object}' is missing facet(s): ${missing.join(", ")}.`;
+    }
+    return null;
+  }
+
+  for (const line of lines) {
+    if (inFence) {
+      if (/^[ \t]*```[ \t]*$/.test(line)) {
+        if (currentObject && (activeFacet === "behaviour" || activeFacet === "sideEffects")) {
+          const err = validateContextProtocolBlock(
+            `${currentObject.domain}.${currentObject.object}`,
+            activeFacet,
+            dedentFenceLines(fenceLines, fenceIndent)
+          );
+          if (err) return err;
+        }
+        inFence = false;
+        fenceIndent = "";
+        fenceLines = [];
+      } else {
+        fenceLines.push(line);
+      }
+      continue;
+    }
+
+    const fenceOpen = /^([ \t]*)```([^\s`]*)[ \t]*$/.exec(line);
+    if (fenceOpen) {
+      const lang = (fenceOpen[2] ?? "").toLowerCase();
+      if (lang === "mermaid") {
+        return "Invalid .context format: forbidden 'mermaid' fence; use plain-text message-protocol (`text` fence).";
+      }
+      inFence = true;
+      fenceIndent = fenceOpen[1] ?? "";
+      fenceLines = [];
+      continue;
+    }
+
+    const domainMatch = DOMAIN_SUBHEADING.exec(line);
+    if (domainMatch) {
+      const err = finalizeObject();
+      if (err) return err;
+      currentObject = null;
+      activeFacet = null;
+      const domainName = domainMatch[1]!.trim();
+      if (!domainName) return "Invalid .context format: '### Domain:' must include a domain name.";
+      currentDomain = domainName;
+      continue;
+    }
+
+    const objectMatch = OBJECT_SUBHEADING.exec(line);
+    if (objectMatch) {
+      const err = finalizeObject();
+      if (err) return err;
+      if (!currentDomain) {
+        return "Invalid .context format: '#### Object:' must appear under a '### Domain: <DomainName>' heading.";
+      }
+      const objectName = objectMatch[1]!.trim();
+      if (!objectName) return "Invalid .context format: '#### Object:' must include an object name.";
+      if (ENTERPRISE_OOP_SUFFIX.test(objectName)) {
+        return `Invalid .context domain object '${currentDomain}.${objectName}': use real DDD domain concepts, not enterprise OOP/infra wrappers (*Service, *Repository, *Controller, *Manager, *Factory, *DTO).`;
+      }
+      currentObject = {
+        domain: currentDomain,
+        object: objectName,
+        hasState: false,
+        hasBehaviour: false,
+        hasSideEffects: false,
+      };
+      activeFacet = null;
+      continue;
+    }
+
+    if (currentObject) {
+      const facetMatch = FACET_BULLET.exec(line);
+      if (facetMatch) {
+        const rawFacet = facetMatch[1]!.toLowerCase();
+        const inlineValue = facetMatch[2]!.trim();
+        if (rawFacet.startsWith("state")) {
+          currentObject.hasState = true;
+          activeFacet = "state";
+          const tokens = inlineValue
+            .replace(/`/g, "")
+            .split(/[,|]/)
+            .map((t) => t.trim());
+          if (tokens.some((t) => t === "Before" || t === "After")) {
+            return `Invalid .context format: '${currentObject.domain}.${currentObject.object}' State must use concrete domain state names, never generic 'Before' or 'After'.`;
+          }
+        } else if (rawFacet.startsWith("behav")) {
+          currentObject.hasBehaviour = true;
+          activeFacet = "behaviour";
+          if (inlineValue) {
+            const err = validateContextProtocolBlock(
+              `${currentObject.domain}.${currentObject.object}`,
+              "behaviour",
+              inlineValue
+            );
+            if (err) return err;
+          }
+        } else {
+          currentObject.hasSideEffects = true;
+          activeFacet = "sideEffects";
+          if (inlineValue) {
+            const err = validateContextProtocolBlock(
+              `${currentObject.domain}.${currentObject.object}`,
+              "sideEffects",
+              inlineValue
+            );
+            if (err) return err;
+          }
+        }
+        continue;
+      }
+
+      if ((activeFacet === "behaviour" || activeFacet === "sideEffects") && line.trim()) {
+        const itemText = line.trim().replace(/^-\s+/, "");
+        const err = validateContextProtocolBlock(
+          `${currentObject.domain}.${currentObject.object}`,
+          activeFacet,
+          itemText
+        );
+        if (err) return err;
+      }
+    }
+  }
+
+  if (inFence) {
+    return "Invalid .context format: unclosed code fence in '## Domains'.";
+  }
+  return finalizeObject();
+}
+
+export function validateContextTemplate(content: string): string | null {
+  if (/^[ \t]*```mermaid\b/im.test(content)) {
+    return "Invalid .context format: forbidden 'mermaid' fence; use plain-text message-protocol (`text` fence).";
+  }
+
+  const lines = content.split(/\r?\n/);
+  let section: "header" | "problem" | "domains" | null = "header";
+  let seenProblem = false;
+  let seenDomains = false;
+  const problemLines: string[] = [];
+  const domainLines: string[] = [];
+  let inFence = false;
+
+  for (const line of lines) {
+    if (/^[ \t]*```/.test(line)) {
+      inFence = !inFence;
+      if (section === "problem") problemLines.push(line);
+      else if (section === "domains") domainLines.push(line);
+      continue;
+    }
+    if (!inFence && /^##[ \t]+/.test(line)) {
+      if (PROBLEM_HEADING.test(line)) {
+        if (seenProblem) return "Invalid .context format: duplicate '## Problem, Goals & Constraints' section.";
+        seenProblem = true;
+        section = "problem";
+        continue;
+      }
+      if (DOMAINS_HEADING.test(line)) {
+        if (seenDomains) return "Invalid .context format: duplicate '## Domains' section.";
+        seenDomains = true;
+        section = "domains";
+        continue;
+      }
+      return `Invalid .context format: unexpected top-level section '${line.trim()}'. Use only '## Problem, Goals & Constraints' and '## Domains'.`;
+    }
+    if (section === "problem") problemLines.push(line);
+    else if (section === "domains") domainLines.push(line);
+  }
+
+  if (!seenProblem || !seenDomains) {
+    const missing = [
+      ...(!seenProblem ? ["## Problem, Goals & Constraints"] : []),
+      ...(!seenDomains ? ["## Domains"] : []),
+    ];
+    return `Invalid .context format: missing required section(s): ${missing.join(", ")}.`;
+  }
+  if (!problemLines.some((l) => l.trim().length > 0)) {
+    return "Invalid .context format: '## Problem, Goals & Constraints' cannot be empty.";
+  }
+
+  return validateDomainObjectsSection(domainLines);
 }
 export const PIPELINE_VERIFICATION_ROLES: ReadonlySet<WorkerRole> = new Set(["W2.FVi", "W2.HARNESS", "W3.AFVi"]);
 export const ALLOWED_VERIFICATION_BINARIES: ReadonlySet<string> = new Set([

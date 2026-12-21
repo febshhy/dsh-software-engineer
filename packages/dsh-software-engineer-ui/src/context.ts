@@ -123,3 +123,168 @@ export function normalizeDomainSideEffectTrace(scopeName: string, fx: string): s
   const trimmed = preserved.trim();
   return `[${scopeName}]\n  → ${/^Fx:/i.test(trimmed) ? trimmed : `Fx: ${trimmed}`}`;
 }
+
+const MD_PROBLEM_HEADING = /^##[ \t]+Problem,[ \t]*Goals[ \t]*&[ \t]*Constraints[ \t]*$/i;
+const MD_DOMAINS_HEADING = /^##[ \t]+Domains[ \t]*$/i;
+const MD_DOMAIN_SUBHEADING = /^###[ \t]+Domain:[ \t]*(.+?)[ \t]*$/i;
+const MD_OBJECT_SUBHEADING = /^####[ \t]+Object:[ \t]*(.+?)[ \t]*$/i;
+const MD_FACET_BULLET = /^-[ \t]+(?:\*\*)?(State|States|Behaviou?r|Side[ \t-]?Effects?)(?:\*\*)?[ \t]*:[ \t]*(.*)$/i;
+const MD_EMPTY_PLACEHOLDER = /^(?:none|unknown|\[\]|n\/a|-)$/i;
+
+function dedentFence(lines: readonly string[], fenceIndent: string): string {
+  if (!fenceIndent) return lines.join("\n").trim();
+  return lines
+    .map((line) => (line.startsWith(fenceIndent) ? line.slice(fenceIndent.length) : line))
+    .join("\n")
+    .trim();
+}
+
+function parseMarkdownStateTokens(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed || MD_EMPTY_PLACEHOLDER.test(trimmed)) return [];
+  return trimmed
+    .replace(/`/g, "")
+    .split(/[,|]/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && s !== "unknown" && s !== "[]" && s !== "n/a" && s !== "-");
+}
+
+export function isMarkdownContextDocument(text: string): boolean {
+  return /^##[ \t]+(?:Problem,[ \t]*Goals[ \t]*&[ \t]*Constraints|Domains)[ \t]*$/im.test(text);
+}
+
+export function parseMarkdownContextParts(text: string): {
+  readonly problemText: string;
+  readonly domainObjects: readonly ContextDomainObject[];
+} {
+  const lines = text.split(/\r?\n/);
+  let section: "header" | "problem" | "domains" = "header";
+  let inTopFence = false;
+  const problemLines: string[] = [];
+  const domainLines: string[] = [];
+
+  for (const line of lines) {
+    if (/^[ \t]*```/.test(line)) {
+      inTopFence = !inTopFence;
+      if (section === "problem") problemLines.push(line);
+      else if (section === "domains") domainLines.push(line);
+      continue;
+    }
+    if (!inTopFence && /^##[ \t]+/.test(line)) {
+      if (MD_PROBLEM_HEADING.test(line)) {
+        section = "problem";
+        continue;
+      }
+      if (MD_DOMAINS_HEADING.test(line)) {
+        section = "domains";
+        continue;
+      }
+      section = "header";
+      continue;
+    }
+    if (section === "problem") problemLines.push(line);
+    else if (section === "domains") domainLines.push(line);
+  }
+
+  const rawDomainObjects: {
+    domain: string;
+    object: string;
+    states: string[];
+    behaviour: string[];
+    sideEffects: string[];
+  }[] = [];
+
+  let currentDomain: string | null = null;
+  let currentObj: (typeof rawDomainObjects)[number] | null = null;
+  let activeFacet: "state" | "behaviour" | "sideEffects" | null = null;
+  let inFence = false;
+  let fenceIndent = "";
+  let fenceLines: string[] = [];
+
+  function pushCurrent(): void {
+    if (currentObj) rawDomainObjects.push(currentObj);
+    currentObj = null;
+  }
+
+  for (const line of domainLines) {
+    if (inFence) {
+      if (/^[ \t]*```[ \t]*$/.test(line)) {
+        const block = dedentFence(fenceLines, fenceIndent);
+        if (currentObj && block && !MD_EMPTY_PLACEHOLDER.test(block)) {
+          if (activeFacet === "behaviour") currentObj.behaviour.push(block);
+          else if (activeFacet === "sideEffects") currentObj.sideEffects.push(block);
+        }
+        inFence = false;
+        fenceIndent = "";
+        fenceLines = [];
+      } else {
+        fenceLines.push(line);
+      }
+      continue;
+    }
+
+    const fenceOpen = /^([ \t]*)```[^\s`]*[ \t]*$/.exec(line);
+    if (fenceOpen) {
+      inFence = true;
+      fenceIndent = fenceOpen[1] ?? "";
+      fenceLines = [];
+      continue;
+    }
+
+    const domainMatch = MD_DOMAIN_SUBHEADING.exec(line);
+    if (domainMatch) {
+      pushCurrent();
+      activeFacet = null;
+      currentDomain = domainMatch[1]!.trim() || null;
+      continue;
+    }
+
+    const objectMatch = MD_OBJECT_SUBHEADING.exec(line);
+    if (objectMatch) {
+      pushCurrent();
+      activeFacet = null;
+      const objName = objectMatch[1]!.trim();
+      if (currentDomain && objName) {
+        currentObj = { domain: currentDomain, object: objName, states: [], behaviour: [], sideEffects: [] };
+      }
+      continue;
+    }
+
+    if (!currentObj) continue;
+
+    const facetMatch = MD_FACET_BULLET.exec(line);
+    if (facetMatch) {
+      const rawFacet = facetMatch[1]!.toLowerCase();
+      const inlineValue = facetMatch[2]!.trim();
+      if (rawFacet.startsWith("state")) {
+        activeFacet = "state";
+        currentObj.states.push(...parseMarkdownStateTokens(inlineValue));
+      } else if (rawFacet.startsWith("behav")) {
+        activeFacet = "behaviour";
+        if (inlineValue && !MD_EMPTY_PLACEHOLDER.test(inlineValue)) {
+          currentObj.behaviour.push(inlineValue.replace(/^`|`$/g, ""));
+        }
+      } else {
+        activeFacet = "sideEffects";
+        if (inlineValue && !MD_EMPTY_PLACEHOLDER.test(inlineValue)) {
+          currentObj.sideEffects.push(inlineValue.replace(/^`|`$/g, ""));
+        }
+      }
+      continue;
+    }
+
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const item = trimmed.replace(/^-\s+/, "").trim();
+    if (!item || MD_EMPTY_PLACEHOLDER.test(item)) continue;
+    if (activeFacet === "state") currentObj.states.push(...parseMarkdownStateTokens(item));
+    else if (activeFacet === "behaviour") currentObj.behaviour.push(item.replace(/^`|`$/g, ""));
+    else if (activeFacet === "sideEffects") currentObj.sideEffects.push(item.replace(/^`|`$/g, ""));
+  }
+  pushCurrent();
+
+  return {
+    problemText: problemLines.join("\n"),
+    domainObjects: contextDomainObjects(rawDomainObjects),
+  };
+}

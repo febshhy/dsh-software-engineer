@@ -191,7 +191,7 @@ export function evaluatePreToolPure(
       (call.operation === "write" || call.operation === "delete")
     ) {
       if (call.operation === "write" && CONTEXT_FILE_PATTERN.test(target)) {
-        if (call.content !== undefined && (!call.isPartialEdit || /^#{1,6}\s+/m.test(call.content))) {
+        if (call.content !== undefined && !call.isPartialEdit) {
           const invalid = validateContextTemplate(call.content);
           if (invalid) return { kind: "deny", reason: invalid };
         }
@@ -237,7 +237,7 @@ export function evaluatePreToolPure(
     call.operation === "write" &&
     target === `${canonicalizeWorkspacePath(state.slotDir) ?? ""}/.context`
   ) {
-    if (call.content !== undefined && (!call.isPartialEdit || /^#{1,6}\s+/m.test(call.content))) {
+    if (call.content !== undefined && !call.isPartialEdit) {
       const invalid = validateContextTemplate(call.content);
       if (invalid) return { kind: "deny", reason: invalid };
     }

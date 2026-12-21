@@ -434,71 +434,41 @@ test("Conformance TRACE-12: shared protocol lexer, quote-aware line parser, and 
 });
 
 test("Conformance TRACE-13: host mechanically enforces message-protocol on .context and .md design deliverables", () => {
-  const baseContext = (reqs: unknown[], domainObjects?: unknown[]) =>
+  const makeContext = (behaviourBlock: string, sideEffectsBlock = "none") =>
     [
-      "CURRENT_NAME: checkout",
-      "PROJECT_REPO: demo",
-      "PROJECT_TYPE: existing",
-      "GUI_PRESENT: true",
-      "TOOLCHAIN: npm",
-      "VERIFICATION_TIER: pbt_fuzz",
-      "PROBLEM: Checkout flow",
-      "IN_SCOPE: []",
-      "OUT_OF_SCOPE: []",
-      "CONSTRAINTS: []",
-      "FACTS: []",
-      "ASSUMPTIONS: []",
-      "OPEN_QUESTIONS: []",
-      `REQUIREMENTS: ${JSON.stringify(reqs)}`,
-      ...(domainObjects ? [`DOMAIN_OBJECTS: ${JSON.stringify(domainObjects)}`] : []),
+      "# Context: checkout",
+      "",
+      "## Problem, Goals & Constraints",
+      "Checkout flow with atomic payment and stock reservation.",
+      "",
+      "## Domains",
+      "",
+      "### Domain: Orders",
+      "#### Object: Order",
+      "- **State**: `Draft`, `Paid`",
+      "- **Behaviour**:",
+      "```text",
+      behaviourBlock,
+      "```",
+      "- **Side Effects**:",
+      ...(sideEffectsBlock === "none" ? ["  none"] : ["```text", sideEffectsBlock, "```"]),
     ].join("\n");
 
   const validTabTrace = "[Orders.Order] State: Draft\n\t→ In: Submit\n\t\t→ Draft -> Paid";
-  assert.equal(
-    validateContextTemplate(
-      baseContext([
-        {
-          id: "FR-001",
-          domain: "Orders",
-          object: "Order",
-          statement: "Submit",
-          source: "user",
-          acceptance: [validTabTrace],
-        },
-      ])
-    ),
-    null
-  );
+  assert.equal(validateContextTemplate(makeContext(validTabTrace)), null);
 
   const badMixedContext = validateContextTemplate(
-    baseContext([
-      {
-        id: "FR-001",
-        domain: "Orders",
-        object: "Order",
-        statement: "Submit",
-        source: "user",
-        acceptance: ["[Orders.Order] In: Submit\n\t→ Draft -> Paid\n  → Fx: Mixed"],
-      },
-    ])
+    makeContext("[Orders.Order] In: Submit\n\t→ Draft -> Paid\n  → Fx: Mixed")
   );
-  assert.match(badMixedContext ?? "", /REQUIREMENTS\[FR-001\]\.acceptance.*do not mix tabs and spaces/);
+  assert.match(badMixedContext ?? "", /Orders\.Order\.behaviour.*do not mix tabs and spaces/);
 
-  const badDomainObj = validateContextTemplate(
-    baseContext(
-      [],
-      [
-        {
-          domain: "Orders",
-          object: "Order",
-          states: ["Draft", "Paid"],
-          behaviour: ["[Orders.Order] In: Submit\n  Draft -> Paid"],
-          sideEffects: [],
-        },
-      ]
-    )
+  const badDomainObj = validateContextTemplate(makeContext("[Orders.Order] In: Submit\n  Draft -> Paid"));
+  assert.match(badDomainObj ?? "", /Orders\.Order\.behaviour.*indented lines must start with '→ '/);
+
+  const badSideEffect = validateContextTemplate(
+    validTabTrace ? makeContext(validTabTrace, "[Orders.Order]\n  Fx: MissingArrow") : ""
   );
-  assert.match(badDomainObj ?? "", /DOMAIN_OBJECTS\[Orders\.Order\]\.behaviour.*indented lines must start with '→ '/);
+  assert.match(badSideEffect ?? "", /Orders\.Order\.sideEffects.*indented lines must start with '→ '/);
 
   // .md design artifacts: valid spaces and tabs pass; bad indentation and mermaid fail
   const validDesign = `# Overview\n## Invariants\n- inv1\n\`\`\`text\n${CHECKOUT_PRODUCTION}\n\`\`\`\n`;

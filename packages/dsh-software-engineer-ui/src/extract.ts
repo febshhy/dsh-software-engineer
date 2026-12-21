@@ -4,7 +4,9 @@ import {
   contextDomainObjects,
   contextExamples,
   contextStrings,
+  isMarkdownContextDocument,
   isRecord,
+  parseMarkdownContextParts,
   type ContextDomainObject,
   type ContextExample,
 } from "./context.js";
@@ -209,6 +211,23 @@ function parseContextFields(text: string): ReadonlyMap<string, string> {
 }
 
 export function parseContextDocument(text: string): UiContextSummary {
+  if (isMarkdownContextDocument(text)) {
+    const { problemText, domainObjects } = parseMarkdownContextParts(text);
+    const problem = str(problemText, 1200);
+    return {
+      ...(problem ? { problem } : {}),
+      inScope: [],
+      outOfScope: [],
+      constraints: [],
+      boundaries: [],
+      facts: [],
+      assumptions: [],
+      openQuestions: [],
+      requirements: [],
+      examples: [],
+      domainObjects,
+    };
+  }
   const fields = parseContextFields(text);
   const field = (name: string): string | undefined => fields.get(name);
   const problem = str(field("PROBLEM"), 240);
@@ -438,7 +457,7 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
           }))
       : [];
     out.contextSummary = {
-      ...(str(c.problem, 240) ? { problem: str(c.problem, 240)! } : {}),
+      ...(str(c.problem, 1200) ? { problem: str(c.problem, 1200)! } : {}),
       ...(str(c.projectType, 32) ? { projectType: str(c.projectType, 32)! } : {}),
       ...(typeof c.guiPresent === "boolean" ? { guiPresent: c.guiPresent } : {}),
       ...(str(c.toolchain, 32) ? { toolchain: str(c.toolchain, 32)! } : {}),

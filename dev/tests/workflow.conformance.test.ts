@@ -1555,10 +1555,16 @@ test("CONTEXT and fresh EXECUTE sessions share a structured, domain-first handof
   const fields = ["IN_SCOPE", "OUT_OF_SCOPE", "CONSTRAINTS", "FACTS", "ASSUMPTIONS", "OPEN_QUESTIONS", "REQUIREMENTS"];
   for (const stage of ["context", "trigger", "all"] as const) {
     const idle = canonical.idleForStage(stage);
-    for (const field of fields) assert.match(idle, new RegExp(`\\b${field}\\b`));
-    assert.match(idle, /id,domain,object,statement,source,acceptance/);
+    assert.match(idle, /## Problem, Goals & Constraints/);
+    assert.match(idle, /## Domains/);
+    assert.match(idle, /### Domain: <DomainName>/);
+    assert.match(idle, /#### Object: <ObjectName>/);
+    assert.match(idle, /\*\*State\*\*/);
+    assert.match(idle, /\*\*Behaviour\*\*/);
+    assert.match(idle, /\*\*Side Effects\*\*/);
+    assert.match(idle, /NEVER enterprise OOP/);
     assert.match(idle, /message-protocol/);
-    assert.match(idle, /report its path and stop/);
+    assert.match(idle, /report its path, and stop/);
     assert.match(idle, /CONTEXT never starts a workflow/);
     assert.match(idle, /Never call workflow_transition, start EXECUTE or IMPL, spawn subagents/);
   }
