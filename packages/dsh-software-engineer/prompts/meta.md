@@ -1595,7 +1595,7 @@ FAILURES           : [none | list]
 
 ## System Invariants
 
-1. Distinct W0.1 `Ci` topics (`C_NODE_COUNT >= 3`); 1-to-1 `Ci ↔ RCi`.
+1. Distinct W0.1 `Ci` topics (`C_NODE_COUNT >= 1`); 1-to-1 `Ci ↔ RCi`.
 2. `W1 DESIGN_CORE` reads ONLY `researchs/*.md` + `.context` (no `scratchs/`, no `ref/INDEX.md`).
 3. `W2.1 FVi` reads ONLY `01-system-overview.md` (+ frozen revised `02-app-architecture.md` + prior proof on W2 rewind); `W2.2 APP_DESIGN` reads ONLY `01-system-overview.md` + `.context` + latest matching-version `provness/<NAME>/<invariant>/v<version>/result.md`.
 4. `W2.3 Si` runs ONLY when `GUI_PRESENT=true`; reads ONLY `02-app-architecture.md` (no `01-system-overview.md`, no sibling `*-surface.md`).
