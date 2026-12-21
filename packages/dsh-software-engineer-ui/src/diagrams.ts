@@ -12,7 +12,7 @@ import type {
   UiSurfaceDigest,
   UiTimelineEvent,
 } from "./core.js";
-import { arrowHeadPoints, diagramLabel, round1, textWidth, wrapDiagramFrame } from "./layout.js";
+import { arrowHeadPoints, diagramLabel, domainToneClass, round1, textWidth, wrapDiagramFrame } from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 
 type MsgKey = keyof typeof VIEW_MESSAGES.en;
@@ -37,6 +37,14 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
     readonly tone: string;
   }
   const cols: { readonly title: string; readonly items: ColItem[] }[] = [];
+
+  const domItems: ColItem[] = (input.contextSummary?.domainObjects ?? []).slice(0, 12).map((d) => ({
+    id: `dom:${d.domain}.${d.object}`,
+    label: d.object,
+    sub: d.domain,
+    tone: domainToneClass(d.domain),
+  }));
+  if (domItems.length) cols.push({ title: "Domains", items: domItems });
 
   const frMap = new Map<string, ColItem>();
   for (const r of input.contextSummary?.requirements ?? []) {
@@ -132,6 +140,7 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
       readonly y: number;
       readonly w: number;
       readonly h: number;
+      readonly colIdx: number;
       readonly idx: number;
       readonly item: ColItem;
     }
@@ -159,7 +168,7 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
     col.items.forEach((item, ri) => {
       const idx = nodeIdx.size;
       nodeIdx.set(item.id, idx);
-      pos.set(item.id, { x: cursorX, y: startY + ri * (nodeH + gapY), w: cw, h: nodeH, idx, item });
+      pos.set(item.id, { x: cursorX, y: startY + ri * (nodeH + gapY), w: cw, h: nodeH, colIdx: ci, idx, item });
     });
     cursorX += cw + (ci + 1 < cols.length ? gapX : 0);
   });
@@ -172,6 +181,41 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
     if (edgeSeen.has(k)) return;
     edgeSeen.add(k);
     edges.push([a, b]);
+  }
+
+  function tokensOf(text: string): string[] {
+    return text
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3);
+  }
+
+  for (const d of input.contextSummary?.domainObjects ?? []) {
+    const domId = `dom:${d.domain}.${d.object}`;
+    const dToks = tokensOf(`${d.domain} ${d.object}`);
+    let linkedToFr = false;
+    for (const r of input.contextSummary?.requirements ?? []) {
+      if (
+        (r.domain && r.domain.toLowerCase() === d.domain.toLowerCase()) ||
+        (r.object && r.object.toLowerCase() === d.object.toLowerCase()) ||
+        dToks.some((t) => r.statement.toLowerCase().includes(t))
+      ) {
+        link(domId, `fr:${r.id}`);
+        linkedToFr = true;
+      }
+    }
+    for (const f of input.overview?.frs ?? []) {
+      if (dToks.some((t) => f.statement.toLowerCase().includes(t))) {
+        link(domId, `fr:${f.id}`);
+        linkedToFr = true;
+      }
+    }
+    if (!linkedToFr) {
+      for (const m of modItems) {
+        const ml = m.label.toLowerCase();
+        if (dToks.some((t) => ml.includes(t))) link(domId, m.id);
+      }
+    }
   }
 
   for (const u of input.handoffUnits ?? []) {
@@ -187,11 +231,6 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
     }
   }
   // Pre-W4 links (when units do not yet exist): link FRs & Invariants to matching Modules by token overlap
-  const tokensOf = (text: string): string[] =>
-    text
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((t) => t.length >= 3);
   if ((input.handoffUnits?.length ?? 0) === 0 && modItems.length > 0) {
     for (const r of input.contextSummary?.requirements ?? []) {
       const toks = tokensOf(`${r.domain ?? ""} ${r.object ?? ""} ${r.statement}`);
@@ -217,7 +256,9 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
   }
 
   const width = Math.ceil(cursorX + padX);
-  const height = Math.ceil(padY * 2 + headerH + bodyH);
+  const baseBottom = padY + headerH + bodyH;
+  let maxArcY = baseBottom;
+  let skipIdx = 0;
 
   const edgeSvg = edges
     .map(([a, b]) => {
@@ -227,12 +268,23 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
       const y1 = pa.y + pa.h / 2;
       const x2 = pb.x;
       const y2 = pb.y + pb.h / 2;
-      const cx = (x1 + x2) / 2;
-      const d = `M ${round1(x1)} ${round1(y1)} C ${round1(cx)} ${round1(y1)}, ${round1(cx)} ${round1(y2)}, ${round1(x2 - 1)} ${round1(y2)}`;
-      const head = arrowHeadPoints(x2 - 1, y2, cx, y2, 6);
+      const colDelta = pb.colIdx - pa.colIdx;
+      let d: string;
+      let head: string;
+      if (colDelta > 1) {
+        const laneY = baseBottom + 16 + (skipIdx++ % 4) * 10;
+        maxArcY = Math.max(maxArcY, laneY + 8);
+        d = `M ${round1(x1)} ${round1(y1)} C ${round1(x1 + 24)} ${round1(laneY)}, ${round1(x2 - 24)} ${round1(laneY)}, ${round1(x2 - 1)} ${round1(y2)}`;
+        head = arrowHeadPoints(x2 - 1, y2, x2 - 24, laneY, 6);
+      } else {
+        const cx = (x1 + x2) / 2;
+        d = `M ${round1(x1)} ${round1(y1)} C ${round1(cx)} ${round1(y1)}, ${round1(cx)} ${round1(y2)}, ${round1(x2 - 1)} ${round1(y2)}`;
+        head = arrowHeadPoints(x2 - 1, y2, cx, y2, 6);
+      }
       return `<g data-graph-edge data-edge-from="${pa.idx}" data-edge-to="${pb.idx}"><title>${escapeHtml(`${pa.item.label} → ${pb.item.label}`)}</title><path class="edgeHitTarget" d="${d}" fill="none" /><path class="protocolEdge" d="${d}" fill="none" /><polygon class="protocolEdgeHead" points="${head}" /></g>`;
     })
     .join("");
+  const height = Math.ceil(maxArcY + padY);
 
   const nodeSvg = [...pos.values()]
     .map(({ x, y, w, h, idx, item }) => {
@@ -483,6 +535,7 @@ export function renderWaveInsightsSection(
       .join("");
     const hasDetails = Boolean(
       metaPills ||
+        c.domainObjects.length ||
         c.inScope.length ||
         c.outOfScope.length ||
         c.constraints.length ||
@@ -499,6 +552,15 @@ export function renderWaveInsightsSection(
           .map((i) => `<li>${escapeHtml(i)}</li>`)
           .join("")}</ul></div>`;
       }
+      const domainList = c.domainObjects.length
+        ? `<div class="insightBlock"><strong class="insightSubTitle">Domains (${c.domainObjects.length})</strong><ul class="contextTraces">${c.domainObjects
+            .slice(0, 12)
+            .map(
+              (d) =>
+                `<li><strong>${escapeHtml(d.domain)}.${escapeHtml(d.object)}</strong> — ${d.states.length} states · ${d.behaviour.length} behaviour · ${d.sideEffects.length} fx</li>`
+            )
+            .join("")}</ul></div>`
+        : "";
       const reqList = c.requirements.length
         ? `<div class="insightBlock"><strong class="insightSubTitle">Requirements (${c.requirements.length})</strong><ul class="contextTraces">${c.requirements
             .slice(0, 12)
@@ -508,8 +570,10 @@ export function renderWaveInsightsSection(
             )
             .join("")}</ul></div>`
         : "";
+      const summaryMeta =
+        metaPills || (c.domainObjects.length ? `<span class="stagePill">${c.domainObjects.length} objects</span>` : "");
       blocks.push(
-        `<details class="protocolBlock"><summary class="protocolSummary" data-focus-key="insight-context:${prefix}"><span>${escapeHtml(msg("contextScope"))}</span><span class="sectionMeta">${metaPills}</span></summary><div class="protocolBody insightGrid">${list("In Scope", c.inScope)}${list("Out of Scope", c.outOfScope)}${list("Constraints", c.constraints)}${list("Boundaries", c.boundaries)}${list("Facts", c.facts)}${list("Assumptions", c.assumptions)}${reqList}</div></details>`
+        `<details class="protocolBlock"><summary class="protocolSummary" data-focus-key="insight-context:${prefix}"><span>${escapeHtml(msg("contextScope"))}</span><span class="sectionMeta">${summaryMeta}</span></summary><div class="protocolBody insightGrid">${domainList}${list("In Scope", c.inScope)}${list("Out of Scope", c.outOfScope)}${list("Constraints", c.constraints)}${list("Boundaries", c.boundaries)}${list("Facts", c.facts)}${list("Assumptions", c.assumptions)}${reqList}</div></details>`
       );
     }
   }

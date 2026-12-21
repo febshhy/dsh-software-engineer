@@ -2145,6 +2145,9 @@ test("Markdown DDD .context parses Problem/Goals/Constraints and Domain Objects 
     assert.match(html, /emailPort/);
     // Clean per-line notes without raw multi-line header dumps
     assert.doesNotMatch(html, /Fx: \[Orders\.Order\]/);
+    // Wave insights includes DDD Domain summary for the 2-section .context
+    assert.match(html, /Orders\.Order<\/strong> — 5 states/);
+    assert.match(html, /Inventory\.Stock<\/strong> — 2 states/);
     assert.doesNotMatch(html, /NaN|Infinity/);
     c.dispose();
   } finally {

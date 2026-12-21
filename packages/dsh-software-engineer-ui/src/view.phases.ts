@@ -312,6 +312,31 @@ function renderOrderedProtocols(snap: WorkflowUiSnapshot, vm: UiViewModel, ctx: 
   return renderProtocolVisualizer(ordered, ctx.message, ctx.prefix, snap.observedTraces, snap.precomputedLayouts);
 }
 
+function renderProblemNotesHtml(text: string): string {
+  const parts: string[] = [];
+  let bullets: string[] = [];
+  function flushBullets(): void {
+    if (!bullets.length) return;
+    parts.push(`<ul class="contextTraces">${bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join("")}</ul>`);
+    bullets = [];
+  }
+  for (const raw of text.split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      flushBullets();
+      continue;
+    }
+    if (/^[-*]\s+/.test(trimmed)) {
+      bullets.push(trimmed.replace(/^[-*]\s+/, ""));
+    } else {
+      flushBullets();
+      parts.push(`<p class="alertDetail">${escapeHtml(trimmed)}</p>`);
+    }
+  }
+  flushBullets();
+  return parts.join("");
+}
+
 /** Phase 1: Context (Scope & Domain) */
 export function renderContextPhase(snap: WorkflowUiSnapshot | null, ctx: PhaseRenderContext): PhaseWorkspaceSlices {
   if (!snap) {
@@ -333,7 +358,7 @@ export function renderContextPhase(snap: WorkflowUiSnapshot | null, ctx: PhaseRe
         ? `<div class="openQuestionsBox"><span class="badge badgeWarning">Open questions (${cs.openQuestions.length})</span><ul class="contextTraces">${cs.openQuestions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")}</ul></div>`
         : "";
     primaryParts.push(
-      `<section class="panelCard panelFocal"><div class="sectionHeader"><h3 class="sectionTitle">${ctx.label("contextScope")}</h3></div>${cs.problem ? `<p class="alertDetail">${escapeHtml(cs.problem)}</p>` : ""}${openQs}</section>`
+      `<section class="panelCard panelFocal"><div class="sectionHeader"><h3 class="sectionTitle">${ctx.label("contextScope")}</h3></div>${cs.problem ? renderProblemNotesHtml(cs.problem) : ""}${openQs}</section>`
     );
     if (cs.examples.length > 0 || cs.domainObjects.length > 0) {
       visualParts.push(renderContextMachines(cs.examples, ctx.message, cs.domainObjects, snap.precomputedLayouts));
