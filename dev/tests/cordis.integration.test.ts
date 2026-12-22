@@ -1605,13 +1605,12 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
                 "## Domains",
                 "### Domain: Rf",
                 "#### Object: RfSampler",
-                "- **State**: `Idle`",
               ].join("\n"),
             },
           },
           agent: root.agent,
         })?.reason ?? "",
-        /missing facet\(s\): Behaviour, Side Effects/
+        /must include a message-protocol block/
       );
 
       // Partial edit_file on .context allows normal prose/object edits but blocks OOP wrappers & mermaid
