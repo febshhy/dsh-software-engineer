@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { createHandoffReader } from "../../packages/dsh-software-engineer/src/store.handoff.js";
 import { routesForRole } from "../../packages/dsh-software-engineer/src/guards.js";
-import type { AgentLike } from "../../packages/dsh-software-engineer/src/core.types.js";
+import type { AgentLike } from "../../packages/dsh-software-engineer/src/host.types.js";
 import type { WorkflowUiObserverService } from "../../packages/dsh-software-engineer-ui/src/index.js";
 import { mountCordisHarness, withTempGitRepo } from "./cordis.harness.js";
 import { seedHandoff } from "./workflow.fixtures.js";

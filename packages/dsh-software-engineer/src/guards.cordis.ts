@@ -5,8 +5,8 @@ import {
   type GuardConfig,
   type GuardDecision,
   type IdleTurnCommand,
+  type RawUserMessage,
   type ToolCallCheck,
-  type UserMessageLike,
 } from "./core.types.js";
 import { evaluatePreToolPure } from "./guards.js";
 import { canonicalizeWorkspacePath, NOOP_PATH_ORACLE, type PathOraclePort } from "./guards.routes.js";
@@ -37,7 +37,7 @@ function isIdleDelegationTool(toolName: string, args: Readonly<Record<string, un
   return false;
 }
 
-export function classifyIdleTurnCommand(messages: readonly UserMessageLike[]): IdleTurnCommand | "other" | null {
+export function classifyIdleTurnCommand(messages: readonly RawUserMessage[]): IdleTurnCommand | "other" | null {
   const parts: string[] = [];
   for (const message of messages) {
     if (message.source?.kind === "dsh-software-engineer-guard" || message.source?.kind === "time-context") continue;

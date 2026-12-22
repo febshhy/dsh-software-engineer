@@ -11,7 +11,7 @@ import type {
   ToolExecutionLike,
   ToolGuardDenialLike,
   UserMessageLike,
-} from "../../packages/dsh-software-engineer/src/core.types.js";
+} from "../../packages/dsh-software-engineer/src/host.types.js";
 
 export function withTempGitRepo<T>(prefix: string, run: (ws: string) => Promise<T>): Promise<T> {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));

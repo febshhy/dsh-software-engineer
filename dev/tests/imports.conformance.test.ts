@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import test from "node:test";
-import { importSpecifiers } from "../../packages/dsh-software-engineer/src/host.imports.js";
+import { importSpecifiers } from "../../packages/dsh-software-engineer/src/core.imports.js";
 import { verifyCoreImportBoundary } from "../../packages/dsh-software-engineer/src/host.trace.js";
 
 const declarations = `

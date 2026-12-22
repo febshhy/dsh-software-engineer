@@ -14,9 +14,7 @@ import {
   WorkflowDomainError,
   WorkflowInfraError,
   WorkflowParseError,
-  type AgentLike,
   type ContentBlock,
-  type CordisContext,
   type PluginInput,
   type PluginState,
   type StepContext,
@@ -25,6 +23,7 @@ import {
   type WorktreeStage,
   type WriteScope,
 } from "./core.types.js";
+import type { AgentLike, CordisContext } from "./host.types.js";
 import { authorizeUnitWriteScope } from "./core.config.js";
 import { summarizeFailures } from "./core.graph.js";
 import { BAND_ORDER, BAND_WAVE, validateRoleArtifact } from "./core.pipeline.js";

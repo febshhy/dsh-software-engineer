@@ -13,9 +13,7 @@ import {
   rewindPipelineDecision,
 } from "./core.pipeline.js";
 import {
-  type AgentLike,
   assertNever,
-  type CordisContext,
   DEFAULT_WORKTREE_STAGE,
   infraError,
   type ParseError,
@@ -30,6 +28,7 @@ import {
   WorkflowParseError,
   type WorktreeStage,
 } from "./core.types.js";
+import type { AgentLike, CordisContext } from "./host.types.js";
 import { DEFAULT_GIT_PORT, type GitPort } from "./host.git.js";
 import {
   buildRunView,

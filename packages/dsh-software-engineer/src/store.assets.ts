@@ -11,10 +11,10 @@ import {
   WorkflowParseError,
   type ParseError,
   type Result,
-  type SkillRegistrationLike,
   type WorkerRole,
   type WorktreeStage,
 } from "./core.types.js";
+import type { SkillRegistrationLike } from "./host.types.js";
 
 export type { WorkerRole, WorktreeStage };
 

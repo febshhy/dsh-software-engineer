@@ -11,10 +11,10 @@ import {
   type PollCheckDetails,
   type PollToolName,
   type PreStepCheck,
+  type RawToolExecution,
   type SpawnCheckDetails,
   type StopDecision,
   type ToolCallCheck,
-  type ToolExecutionLike,
 } from "./core.types.js";
 import {
   CONTEXT_FILE_PATTERN,
@@ -469,7 +469,7 @@ function asFiniteNumberField(obj: Record<string, unknown>, key: string): number 
 }
 
 export function normalizeToolExecution(
-  exec: Readonly<ToolExecutionLike>,
+  exec: Readonly<RawToolExecution>,
   fileExists: (rawPath: string) => boolean,
   lookupElapsedPollMs?: (sessionId: string, toolName: PollToolName, targetKey: string) => number | undefined,
   resolvedSessionId?: string

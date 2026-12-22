@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import { BAND_ORDER, type ClosingResult, dispatchBlocked } from "./core.pipeline.js";
 import {
-  type CordisContext,
   NODE_ID_PATTERN,
   type ParseError,
   parseGateName,
@@ -15,6 +14,7 @@ import {
   WorkflowParseError,
   type WorktreeStage,
 } from "./core.types.js";
+import type { CordisContext } from "./host.types.js";
 import {
   checkedInput,
   deny,

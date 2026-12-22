@@ -11,7 +11,7 @@ import type {
   ToolDefinitionLike,
   ToolExecutionLike,
   ToolGuardDenialLike,
-} from "../../packages/dsh-software-engineer/src/core.types.js";
+} from "../../packages/dsh-software-engineer/src/host.types.js";
 import type { WorkflowUiObserverService } from "../../packages/dsh-software-engineer-ui/src/index.js";
 import { withTempGitRepo } from "./cordis.harness.js";
 

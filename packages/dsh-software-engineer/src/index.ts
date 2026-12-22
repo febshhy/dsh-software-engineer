@@ -10,18 +10,20 @@ import {
   VARIANT_REGISTRY,
   WorkflowDomainError,
   isExpectedWorkflowError,
-  toJsonValue,
-  type CordisContext,
   type CordisGuardAttemptView,
   type CordisGuardSnapshot,
   type IdleTurnCommand,
-  type JsonSchemaNode,
   type PluginState,
+} from "./core.types.js";
+import {
+  toJsonValue,
+  type CordisContext,
+  type JsonSchemaNode,
   type ToolDefinitionLike,
   type ToolExecutionLike,
   type ToolGuardDenialLike,
   type UserMessageLike,
-} from "./core.types.js";
+} from "./host.types.js";
 import { BAND_ORDER } from "./core.pipeline.js";
 import { cleanupTarget, parseGuardConfig } from "./core.config.js";
 import {

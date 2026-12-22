@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { importLanguage, importSpecifiers, type Language } from "./host.imports.js";
+import { importLanguage, importSpecifiers, type Language } from "./core.imports.js";
 import { err, ok, type Result } from "./core.ids.js";
 import { diffTrace, MAX_TRACE_BYTES, parseTrace } from "./core.trace.js";
 import type { HandoffUnit, ProtocolTraces } from "./store.handoff.js";
