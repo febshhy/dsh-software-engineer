@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import type { ClosingResult } from "./core.pipeline.js";
 import { applyCancelWorkerPolicy, evaluateWorkerPreparation } from "./core.workers.js";
 import {
@@ -13,6 +12,7 @@ import {
   type WorktreeStage,
 } from "./core.types.js";
 import type { CordisContext } from "./host.types.js";
+import { DEFAULT_ID_PORT, type IdPort } from "./host.git.js";
 import {
   checkedInput,
   deny,
@@ -40,6 +40,7 @@ function must<T>(res: Result<T, ParseError>): T {
 export interface HostWorkerDeps {
   readonly ctx: CordisContext;
   readonly worktreeStage: WorktreeStage;
+  readonly idPort?: IdPort;
   readonly publish: (cell: RunCell, record: PersistedRun, event: object) => void;
   readonly lifecycle: (cell: RunCell, record: PersistedRun, event: object) => void;
   readonly view: (cell: RunCell, includeAttempts?: boolean) => Record<string, unknown>;
@@ -64,6 +65,7 @@ export interface HostWorkerOps {
 
 export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
   const { ctx, worktreeStage, publish, lifecycle, view } = deps;
+  const idPort = deps.idPort ?? DEFAULT_ID_PORT;
 
   function prepare(cell: RunCell, record: PersistedRun, value: Record<string, unknown>): Record<string, unknown> {
     let state = record.state;
@@ -90,7 +92,7 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
     if (state.tag === "Impl") {
       validateUnitScope(cell, record, role, scope);
     }
-    const attemptId = crypto.randomUUID();
+    const attemptId = idPort.nextId();
     const name =
       warm && previous
         ? previous.name

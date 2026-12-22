@@ -4,6 +4,7 @@ import type {
   AttemptId,
   EffortLevel,
   GateName,
+  NodeId,
   PositiveEpoch,
   ProviderId,
   SessionId,
@@ -112,7 +113,7 @@ export type PluginInput =
       readonly verificationTier: VerificationTier;
     }
   | { readonly tag: "AdvanceWave"; readonly wave: WaveNumber }
-  | ({ readonly tag: "RewindPipeline"; readonly affectedNodeIds?: readonly string[] } & PipelineRewind)
+  | ({ readonly tag: "RewindPipeline"; readonly affectedNodeIds?: readonly NodeId[] } & PipelineRewind)
   | { readonly tag: "RecordPipelineFail"; readonly errorSig: string }
   | { readonly tag: "EnterWaitingSignOff" }
   | {

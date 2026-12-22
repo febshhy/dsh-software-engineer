@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   infraError,
+  isNodeId,
   normalizeSlotDir,
   parseError,
   VALID_GATES,
@@ -218,7 +219,7 @@ function isState(value: unknown): value is PluginState {
 }
 
 function isAttempt(value: unknown): value is WorkerAttempt {
-  if (!isObject(value) || !isString(value.name) || !isString(value.nodeId) || !ROLES.has(value.role)) return false;
+  if (!isObject(value) || !isString(value.name) || !isNodeId(value.nodeId) || !ROLES.has(value.role)) return false;
   if (!isString(value.status) || !ATTEMPT_STATUSES.has(value.status)) return false;
   const baseValid =
     (value.phaseKey === undefined || isNonemptyString(value.phaseKey)) &&

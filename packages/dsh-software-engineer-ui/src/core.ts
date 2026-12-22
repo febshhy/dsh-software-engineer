@@ -241,7 +241,16 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
         return { state, effects: [] };
       }
       return {
-        state: { ...state, remote: { tag: "Failed", reason: input.reason, canRetry: true }, stream: { tag: "Idle" } },
+        state: {
+          ...state,
+          remote: {
+            tag: "Failed",
+            reason: input.reason,
+            canRetry: true,
+            ...(input.errorKind ? { errorKind: input.errorKind } : {}),
+          },
+          stream: { tag: "Idle" },
+        },
         effects: [],
       };
 
@@ -288,7 +297,16 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
 
     case "StreamFailed":
       return {
-        state: { ...state, remote: { tag: "Failed", reason: input.reason, canRetry: true }, stream: { tag: "Idle" } },
+        state: {
+          ...state,
+          remote: {
+            tag: "Failed",
+            reason: input.reason,
+            canRetry: true,
+            ...(input.errorKind ? { errorKind: input.errorKind } : {}),
+          },
+          stream: { tag: "Idle" },
+        },
         effects: [],
       };
   }

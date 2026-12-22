@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import path from "node:path";
 import { checkResumeStage, checkWorktreeStage, cleanupTarget } from "./core.config.js";
 import { formatRunGraphFbp } from "./core.graph.js";
@@ -29,7 +28,7 @@ import {
   type WorktreeStage,
 } from "./core.types.js";
 import type { AgentLike, CordisContext } from "./host.types.js";
-import { DEFAULT_GIT_PORT, type GitPort } from "./host.git.js";
+import { DEFAULT_GIT_PORT, DEFAULT_ID_PORT, type GitPort, type IdPort } from "./host.git.js";
 import {
   buildRunView,
   buildUiSnapshot,
@@ -92,7 +91,8 @@ export function createWorkflowHost(
   ctx: CordisContext,
   worktreeStage: WorktreeStage = DEFAULT_WORKTREE_STAGE,
   gitPort: GitPort = DEFAULT_GIT_PORT,
-  preserveDesignCache = false
+  preserveDesignCache = false,
+  idPort: IdPort = DEFAULT_ID_PORT
 ): WorkflowHost {
   const runs = new Map<string, Map<string, RunCell>>();
 
@@ -528,9 +528,9 @@ export function createWorkflowHost(
       deny("Resolve reserved workers or wait for running workers before changing the workflow phase.");
     }
 
-    let next: PersistedRun = record ?? { runId: must(parseRunId(crypto.randomUUID())), state: IDLE, attempts: {} };
+    let next: PersistedRun = record ?? { runId: must(parseRunId(idPort.nextId())), state: IDLE, attempts: {} };
     if (starting && record) {
-      next = { runId: must(parseRunId(crypto.randomUUID())), state: IDLE, attempts: {} };
+      next = { runId: must(parseRunId(idPort.nextId())), state: IDLE, attempts: {} };
     }
     let input: PluginInput;
     let event: Record<string, unknown> = { tag };
@@ -673,7 +673,7 @@ export function createWorkflowHost(
       if (fx.tag === "ClaimSlot") expectIgnored(workspace, fx.slotDir);
     }
     publish(cell, next, event);
-    dispatchPostEffects(stepped.effects);
+    dispatchPostEffects(cell, stepped.effects);
     return view(cell, false);
   }
 
@@ -701,6 +701,7 @@ export function createWorkflowHost(
   const { prepare, recordResult, settle, reconcile } = createHostWorkerOps({
     ctx,
     worktreeStage,
+    idPort,
     publish,
     lifecycle,
     view,
@@ -744,14 +745,17 @@ export function createWorkflowHost(
     }
   }
 
-  function dispatchPostEffects(effects: readonly PluginEffect[]): void {
+  function dispatchPostEffects(cell: RunCell, effects: readonly PluginEffect[]): void {
     for (const effect of effects) {
       switch (effect.tag) {
         case "ClaimSlot":
+          break; // Slot gitignore is verified before publish.
         case "ReleaseSlot":
+          delete cell.readPlan;
+          break;
         case "CancelActiveWorkers":
         case "InvalidateGateWorkers":
-          break; // Slot gitignore is verified before publish; worker drain is enforced before phase/epoch transitions.
+          break; // Worker drain and gate epoch invalidation are enforced in state/journal before publish.
         default:
           assertNever(effect);
       }
