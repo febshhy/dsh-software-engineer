@@ -69,7 +69,7 @@ export interface ResultBlock {
 export function parseResultBlock(text: string): ResultBlock | null {
   const block = text.trim();
   if (
-    Buffer.byteLength(block) > MAX_RESULT_BYTES ||
+    new TextEncoder().encode(block).byteLength > MAX_RESULT_BYTES ||
     !block.startsWith(`${OPEN}\n`) ||
     !block.endsWith(`\n${CLOSE}`) ||
     block.lastIndexOf(OPEN) !== 0 ||

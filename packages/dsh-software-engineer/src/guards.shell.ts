@@ -243,16 +243,49 @@ function hasMutatingGitSubcommand(scrubbed: string, words: readonly string[] | n
   return false;
 }
 
+const STDERR_REDIRECT_PATTERN = /\b2>(?:&1|\/dev\/null)(?=$|[\s|;&])/g;
+const GENERIC_SHELL_MUTATION_PATTERN =
+  /(?:^|[^\w.-])(?:rm|mv|cp|touch|mkdir|rmdir|unlink|truncate|ln|tee|chmod|chown|sed\s+-i)\b|>/;
+
+function stripSafeStderrRedirects(scrubbed: string): string {
+  return scrubbed.replace(STDERR_REDIRECT_PATTERN, "");
+}
+
 const IDLE_SHELL_MUTATION_PATTERNS: readonly RegExp[] = [
-  /(?:^|[^\w.-])(?:rm|mv|cp|touch|mkdir|rmdir|unlink|truncate|ln|tee|chmod|chown|sed\s+-i|make)\b/,
-  />/,
+  GENERIC_SHELL_MUTATION_PATTERN,
+  /(?:^|[^\w.-])make\b/,
   /(?:^|[^\w.-])(?:odin|cargo|go)\s+(?:build|run|test|install)\b/,
   /(?:^|[^\w.-])(?:npm|pnpm|yarn)\s+(?:install|add|build)\b/,
 ];
 
 function hasIdleShellMutation(scrubbed: string): boolean {
-  const withoutStdErrRedirect = scrubbed.replace(/\b2>(?:&1|\/dev\/null)(?=$|[\s|;&])/g, "");
+  const withoutStdErrRedirect = stripSafeStderrRedirects(scrubbed);
   return IDLE_SHELL_MUTATION_PATTERNS.some((pattern) => pattern.test(withoutStdErrRedirect));
+}
+
+function evaluateIdleContextExec(rawCommand: string, scrubbed: string, oracle: PathOraclePort): GuardDecision {
+  const idle = parseLiteralCommand(rawCommand);
+  const idleWords = idle.ok && idle.value.stderr === "inherit" ? idle.value.words : null;
+  if (idleWords?.[0] === "mkdir" && idleWords[1] === "-p") {
+    const paths = withoutOptionSeparator(idleWords.slice(2));
+    if (
+      paths.length > 0 &&
+      paths.every((raw) => {
+        const target = exactShellPath(raw, oracle);
+        return !!target && STRICT_KEBAB_SLOT_PATTERN.test(target);
+      })
+    ) {
+      return { kind: "allow" };
+    }
+  }
+  if (hasMutatingGitSubcommand(scrubbed, idleWords) || hasIdleShellMutation(scrubbed)) {
+    return {
+      kind: "deny",
+      reason:
+        "Worktree stage 'context' is read-only outside .wave/<slot>/.context; run W0-W4 in a 'trigger' worktree or W5 in an 'impl' worktree.",
+    };
+  }
+  return { kind: "allow" };
 }
 
 function migrationProbe(words: readonly string[]): boolean {
@@ -456,7 +489,7 @@ function unwrapVerificationWrapper(probe: readonly string[]): string[] | null {
 
 export function evaluateExecCommand(
   state: PluginState,
-  call: ToolCallCheck,
+  call: Extract<ToolCallCheck, { readonly operation: "exec" }>,
   oracle: PathOraclePort,
   config?: GuardConfig
 ): GuardDecision {
@@ -482,29 +515,7 @@ export function evaluateExecCommand(
   }
   if (!isActive(state)) {
     if (state.tag === "Idle" && config?.worktreeStage === "context") {
-      const idle = parseLiteralCommand(call.command ?? "");
-      const idleWords = idle.ok && idle.value.stderr === "inherit" ? idle.value.words : null;
-      if (idleWords?.[0] === "mkdir" && idleWords[1] === "-p") {
-        const paths = withoutOptionSeparator(idleWords.slice(2));
-        if (
-          paths.length > 0 &&
-          paths.every((raw) => {
-            const target = exactShellPath(raw, oracle);
-            return !!target && STRICT_KEBAB_SLOT_PATTERN.test(target);
-          })
-        ) {
-          return { kind: "allow" };
-        }
-      }
-      const idleGitMutation = hasMutatingGitSubcommand(scrubbed, idleWords);
-      const idleShellMutation = hasIdleShellMutation(scrubbed);
-      if (idleGitMutation || idleShellMutation) {
-        return {
-          kind: "deny",
-          reason:
-            "Worktree stage 'context' is read-only outside .wave/<slot>/.context; run W0-W4 in a 'trigger' worktree or W5 in an 'impl' worktree.",
-        };
-      }
+      return evaluateIdleContextExec(call.command ?? "", scrubbed, oracle);
     }
     return { kind: "allow" };
   }
@@ -749,11 +760,7 @@ export function evaluateExecCommand(
       }
     }
   }
-  const isMutatingShell =
-    /(?:^|[^\w.-])(?:rm|mv|cp|touch|mkdir|rmdir|unlink|truncate|ln|tee|chmod|chown|sed\s+-i)\b|>/.test(
-      scrubbed.replace(/\b2>(?:&1|\/dev\/null)(?=$|[\s|;&])/g, "")
-    );
-  if (isMutatingShell) {
+  if (GENERIC_SHELL_MUTATION_PATTERN.test(stripSafeStderrRedirects(scrubbed))) {
     return {
       kind: "deny",
       reason: `WRITE_SCOPE violation for ${worker.role}: use file tools rather than generic shell mutations.`,

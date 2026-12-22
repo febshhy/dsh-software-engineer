@@ -201,11 +201,13 @@ export interface WorkflowUiSnapshot extends UiSnapshotExtras {
 
 // ── §1 & §2: Closed State (4 Lifetimes, Zero Boolean Flags) ─────────────────
 
+export type UiErrorKind = "parse" | "auth" | "network" | "unavailable";
+
 export type RemoteData =
   | { readonly tag: "Loading"; readonly reqId: string }
   | { readonly tag: "Empty" }
   | { readonly tag: "Ready"; readonly snapshot: WorkflowUiSnapshot; readonly freshness: "Live" | "Stale" }
-  | { readonly tag: "Failed"; readonly reason: string; readonly canRetry: boolean };
+  | { readonly tag: "Failed"; readonly reason: string; readonly canRetry: boolean; readonly errorKind?: UiErrorKind };
 
 export type StreamState =
   | { readonly tag: "Idle" }
@@ -232,7 +234,6 @@ export interface UiState {
   readonly panelVisibility: "Foreground" | "Hidden-Preserved";
   readonly remote: RemoteData;
   readonly stream: StreamState;
-  readonly locksDrawer: "Collapsed" | "Expanded";
   readonly guideModal: "Closed" | "Open";
   readonly copyNotice: CopyNotice;
   readonly paneWidth: number;
@@ -245,7 +246,6 @@ export type UiInput =
   | { readonly tag: "SelectPhase"; readonly phase: ViewPhase }
   | { readonly tag: "FollowLivePhase" }
   | { readonly tag: "SelectTarget"; readonly selection: Selection }
-  | { readonly tag: "ToggleLocks" }
   | { readonly tag: "CopyCommand"; readonly noticeId: string; readonly label: string; readonly text: string }
   | { readonly tag: "OpenArtifact"; readonly path: string }
   | { readonly tag: "OpenGuide" }
@@ -256,9 +256,10 @@ export type UiInput =
   | { readonly tag: "PaneResized"; readonly width: number }
   | { readonly tag: "ReducedMotionChanged"; readonly reducedMotion: boolean }
   | { readonly tag: "SnapshotOk"; readonly reqId: string; readonly snapshot: WorkflowUiSnapshot }
-  | { readonly tag: "SnapshotErr"; readonly reqId: string; readonly reason: string }
+  | { readonly tag: "SnapshotErr"; readonly reqId: string; readonly reason: string; readonly errorKind?: UiErrorKind }
   | { readonly tag: "StreamPush"; readonly snapshot: WorkflowUiSnapshot }
   | { readonly tag: "StreamDropped" }
+  | { readonly tag: "StreamFailed"; readonly reason: string; readonly errorKind?: UiErrorKind }
   | { readonly tag: "CopySucceeded"; readonly noticeId: string }
   | { readonly tag: "CopyFailed"; readonly noticeId: string }
   | { readonly tag: "OpenResourceFailed"; readonly noticeId: string }

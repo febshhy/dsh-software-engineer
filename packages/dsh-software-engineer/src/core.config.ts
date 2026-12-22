@@ -5,10 +5,12 @@ import {
   DEFAULT_WORKTREE_STAGE,
   err,
   ok,
+  scopeExceededError,
   stageDeniedError,
   VALID_WORKTREE_STAGES,
   type GuardConfig,
   type Result,
+  type ScopeExceededError,
   type StageDeniedError,
   type WorkerRole,
   type WorktreeStage,
@@ -72,6 +74,7 @@ const CONTEXT_STAGE_DENIED_TAGS = new Set<string>([
   "StartPipeline",
   "StartImplUnit",
   "StartMigration",
+  "ResumeRun",
   "ConfigureBand",
   "CompleteBand",
   "AdvanceWave",
@@ -135,6 +138,26 @@ export function checkWorktreeStage(stage: WorktreeStage | undefined, tag: string
   return null;
 }
 
+export function checkResumeStage(stage: WorktreeStage | undefined, stateTag: string): StageDeniedError | null {
+  if (!stage || stage === "all") return null;
+  if (stage === "context") {
+    return stageDeniedError(
+      "Worktree stage 'context' only prepares .wave/<slot>/.context (human or AI-generated); run W0-W4 in a 'trigger' worktree or W5 in an 'impl' worktree."
+    );
+  }
+  if (stage === "trigger" && (stateTag === "Impl" || stateTag === "Migration")) {
+    return stageDeniedError(
+      "Worktree stage 'trigger' cannot resume an implementation or migration run; resume it in an 'impl' or 'all' worktree."
+    );
+  }
+  if (stage === "impl" && (stateTag === "Pipeline" || stateTag === "WaitingSignOff")) {
+    return stageDeniedError(
+      "Worktree stage 'impl' cannot resume a W0-W4 pipeline run; resume it in a 'trigger' or 'all' worktree."
+    );
+  }
+  return null;
+}
+
 /**
  * Pure unit write-scope authorization (Functional Core, Parse-don't-validate).
  * Enforces unit role write paths and the TRACE_MISMATCH repair lock.
@@ -146,7 +169,7 @@ export function authorizeUnitWriteScope(params: {
   readonly scope: WriteScope;
   readonly codeWritePaths: readonly string[];
   readonly testWritePaths: readonly string[];
-}): Result<WriteScope, string> {
+}): Result<WriteScope, ScopeExceededError> {
   const { stateTag, lastErrorSig, role, scope, codeWritePaths, testWritePaths } = params;
   const traceMismatchLock =
     stateTag === "Impl" &&
@@ -166,9 +189,11 @@ export function authorizeUnitWriteScope(params: {
     scope.prefixes.some((prefix) => !allow.some((parent) => prefix === parent || prefix.startsWith(`${parent}/`)))
   ) {
     return err(
-      traceMismatchLock
-        ? "TRACE_MISMATCH repair is locked to code.writePaths; trace/test files cannot be edited by Ui.repair.code (rewind to wave 2 if the design trace is wrong)."
-        : "Requested worker scope exceeds the accepted unit contract."
+      scopeExceededError(
+        traceMismatchLock
+          ? "TRACE_MISMATCH repair is locked to code.writePaths; trace/test files cannot be edited by Ui.repair.code (rewind to wave 2 if the design trace is wrong)."
+          : "Requested worker scope exceeds the accepted unit contract."
+      )
     );
   }
   return ok(scope);

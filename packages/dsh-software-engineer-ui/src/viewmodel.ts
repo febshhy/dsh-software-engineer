@@ -47,7 +47,6 @@ export interface UiViewModel {
   readonly freshnessBanner: string | null;
   readonly notice: CopyNotice;
   readonly copyAnnouncement: string | null;
-  readonly locksDrawer: "Collapsed" | "Expanded";
   readonly reducedMotion: boolean;
   readonly remote: RemoteData;
   readonly selection: Selection;
@@ -190,7 +189,6 @@ export function deriveViewModel(state: UiState): UiViewModel {
     freshnessBanner,
     notice: state.copyNotice,
     copyAnnouncement: formatNoticeAnnouncement(state.copyNotice),
-    locksDrawer: state.locksDrawer,
     reducedMotion: state.reducedMotion,
     remote: state.remote,
     selection: state.selection,

@@ -165,7 +165,7 @@ export type DomainError =
   | ScopeExceededError
   | DomainRuleError;
 
-export type StateError = InvalidTransitionError | OverlappingWriteScopeError | StageDeniedError | ParseError;
+export type StateError = InvalidTransitionError | OverlappingWriteScopeError | StageDeniedError;
 
 export type InfraErrorCode = "IO_FAILED" | "GIT_FAILED" | "SLOT_CONFLICT" | "JOURNAL_CORRUPT" | "SYMLINK_ESCAPE";
 
@@ -182,6 +182,10 @@ export function parseError(message: string, code: ParseErrorCode = "INVALID_INPU
 
 export function bandContractError(message: string): BandContractError {
   return { tag: "BandContractError", message };
+}
+
+export function scopeExceededError(message: string): ScopeExceededError {
+  return { tag: "ScopeExceededError", message };
 }
 
 export function stageDeniedError(message: string): StageDeniedError {
