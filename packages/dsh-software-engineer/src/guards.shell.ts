@@ -454,7 +454,7 @@ function unwrapVerificationWrapper(probe: readonly string[]): string[] | null {
 
 export function evaluateExecCommand(
   state: PluginState,
-  call: ToolCallCheck,
+  call: Extract<ToolCallCheck, { readonly operation: "exec" }>,
   oracle: PathOraclePort,
   config?: GuardConfig
 ): GuardDecision {

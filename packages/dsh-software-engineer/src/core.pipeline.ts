@@ -55,6 +55,13 @@ export interface PipelineBand {
   reusedNodeIds?: string[];
 }
 
+export function bandStatus(band: PipelineBand): BandStatus {
+  if (band.completed && band.nodes.length === 0 && typeof band.skipReason === "string") {
+    return { tag: "Skipped", reason: band.skipReason };
+  }
+  return band.completed ? { tag: "Completed" } : { tag: "Declared" };
+}
+
 export type PipelinePlan = Partial<Record<BandName, PipelineBand>>;
 
 export const BAND_WAVE: Record<BandName, number> = {

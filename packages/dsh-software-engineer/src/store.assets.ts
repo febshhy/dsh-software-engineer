@@ -5,9 +5,11 @@ import {
   ALL_GATES,
   ALL_WORKER_ROLES,
   err,
+  infraError,
   ok,
   parseError,
   VALID_ROLES,
+  WorkflowInfraError,
   WorkflowParseError,
   type ParseError,
   type Result,
@@ -360,33 +362,38 @@ export function parseSkillFrontmatter(raw: string): ParsedSkillDocument | null {
 }
 
 export function loadBundledSkills(skillsDir: string, providerName: string): readonly SkillRegistrationLike[] {
-  if (!fs.existsSync(skillsDir)) return [];
+  try {
+    if (!fs.existsSync(skillsDir)) return [];
 
-  const entries = fs
-    .readdirSync(skillsDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort((a, b) => a.localeCompare(b));
+    const entries = fs
+      .readdirSync(skillsDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort((a, b) => a.localeCompare(b));
 
-  const skills: SkillRegistrationLike[] = [];
-  for (const dirName of entries) {
-    const skillDir = path.join(skillsDir, dirName);
-    const skillFile = path.join(skillDir, "SKILL.md");
-    if (!fs.existsSync(skillFile)) continue;
-    const raw = fs.readFileSync(skillFile, "utf-8");
-    const parsed = parseSkillFrontmatter(raw);
-    if (!parsed) continue;
-    skills.push({
-      name: parsed.name,
-      description: parsed.description,
-      content: parsed.content,
-      source: "bundled",
-      provider: providerName,
-      path: skillFile,
-      resourceBase: { kind: "directory", path: skillDir },
-      invocation: { modelInvocable: true, userInvocable: true },
-    });
+    const skills: SkillRegistrationLike[] = [];
+    for (const dirName of entries) {
+      const skillDir = path.join(skillsDir, dirName);
+      const skillFile = path.join(skillDir, "SKILL.md");
+      if (!fs.existsSync(skillFile)) continue;
+      const raw = fs.readFileSync(skillFile, "utf-8");
+      const parsed = parseSkillFrontmatter(raw);
+      if (!parsed) continue;
+      skills.push({
+        name: parsed.name,
+        description: parsed.description,
+        content: parsed.content,
+        source: "bundled",
+        provider: providerName,
+        path: skillFile,
+        resourceBase: { kind: "directory", path: skillDir },
+        invocation: { modelInvocable: true, userInvocable: true },
+      });
+    }
+
+    return skills;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new WorkflowInfraError(infraError("IO_FAILED", `Failed to load bundled skills: ${message}`, error));
   }
-
-  return skills;
 }

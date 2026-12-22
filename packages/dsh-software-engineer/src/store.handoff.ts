@@ -14,7 +14,14 @@ import {
   type ProtocolTraceFlow,
   type ProtocolTraces,
 } from "./core.handoff.js";
-import { HANDOFF_FILE_PATTERN, parseError, SLOT_SEGMENT_PATTERN, WorkflowParseError } from "./core.types.js";
+import {
+  HANDOFF_FILE_PATTERN,
+  infraError,
+  parseError,
+  SLOT_SEGMENT_PATTERN,
+  WorkflowInfraError,
+  WorkflowParseError,
+} from "./core.types.js";
 
 export {
   formatHandoffIndexText,
@@ -196,11 +203,17 @@ function loadHandoff(
       return { plan: parsed.value, digest };
     });
   } catch (error) {
-    if (error instanceof InvalidHandoff) throw error;
+    if (error instanceof InvalidHandoff || error instanceof WorkflowInfraError) throw error;
     const code = errorCode(error);
     if (code === "ELOOP" || code === "ENOTDIR") {
       invalid("directory components must be real directories, not symlinks");
     }
-    return invalid(`could not safely read the source or inspect write paths${code ? ` (${code})` : ""}`);
+    throw new WorkflowInfraError(
+      infraError(
+        "IO_FAILED",
+        `Invalid handoff: could not safely read the source or inspect write paths${code ? ` (${code})` : ""}`,
+        error
+      )
+    );
   }
 }

@@ -71,7 +71,7 @@ export type PluginState =
       readonly tag: "WaitingSignOff";
       readonly slotDir: SlotDir;
       readonly verificationTier: VerificationTier;
-      readonly afterWave?: 3 | 4;
+      readonly afterWave: 3 | 4;
     }
   | {
       readonly tag: "Impl";
@@ -194,19 +194,38 @@ export interface MessageCheckDetails {
   readonly message?: string;
 }
 
-export interface ToolCallCheck {
+interface ToolCallCheckBase {
   readonly sessionId: string;
   readonly isCoordinator?: boolean;
-  readonly operation: ToolOperation;
   readonly targetPath: string;
-  readonly content?: string;
-  readonly command?: string;
-  readonly spawn?: SpawnCheckDetails;
-  readonly poll?: PollCheckDetails;
-  readonly message?: MessageCheckDetails;
   readonly isExistingFile: boolean;
   readonly isPartialEdit?: boolean;
 }
+
+export type ToolCallCheck =
+  | (ToolCallCheckBase & {
+      readonly operation: "read" | "delete";
+    })
+  | (ToolCallCheckBase & {
+      readonly operation: "write";
+      readonly content?: string;
+    })
+  | (ToolCallCheckBase & {
+      readonly operation: "exec";
+      readonly command?: string;
+    })
+  | (ToolCallCheckBase & {
+      readonly operation: "spawn";
+      readonly spawn?: SpawnCheckDetails;
+    })
+  | (ToolCallCheckBase & {
+      readonly operation: "poll";
+      readonly poll?: PollCheckDetails;
+    })
+  | (ToolCallCheckBase & {
+      readonly operation: "message";
+      readonly message?: MessageCheckDetails;
+    });
 
 export interface PreStepCheck {
   readonly sessionId?: string;

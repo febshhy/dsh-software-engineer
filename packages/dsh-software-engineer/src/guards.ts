@@ -69,60 +69,71 @@ export {
   routesForRole,
 };
 
-type NonPathToolHandler = (
+function evaluateNonPathTool(
   state: PluginState,
   call: ToolCallCheck,
   oracle: PathOraclePort,
   config?: GuardConfig
-) => GuardDecision;
-
-const NON_PATH_TOOL_HANDLERS: Readonly<Partial<Record<ToolCallCheck["operation"], NonPathToolHandler>>> = {
-  poll: (_state, call, _oracle, config) => (call.poll ? evaluatePoll(call.poll, config) : { kind: "allow" }),
-  spawn: function evaluateSpawnCall(state, call, _oracle, config) {
-    if (!isActive(state)) return { kind: "allow" };
-    if (!isCoordinator(state, call) || !call.spawn) {
-      return { kind: "deny", reason: "Delegation guard: only the active coordinator can launch a registered worker." };
+): GuardDecision | null {
+  switch (call.operation) {
+    case "poll":
+      return call.poll ? evaluatePoll(call.poll, config) : { kind: "allow" };
+    case "spawn": {
+      if (!isActive(state)) return { kind: "allow" };
+      if (!isCoordinator(state, call) || !call.spawn) {
+        return {
+          kind: "deny",
+          reason: "Delegation guard: only the active coordinator can launch a registered worker.",
+        };
+      }
+      return evaluateSpawn(state, call.spawn, config);
     }
-    return evaluateSpawn(state, call.spawn, config);
-  },
-  message: function evaluateMessageCall(state, call) {
-    if (!isActive(state)) return { kind: "allow" };
-    if (state.tag !== "Impl") {
-      return {
-        kind: "deny",
-        reason: "Delegation guard: send_message is only permitted for warm repair in W5 Impl Mode.",
-      };
+    case "message": {
+      if (!isActive(state)) return { kind: "allow" };
+      if (state.tag !== "Impl") {
+        return {
+          kind: "deny",
+          reason: "Delegation guard: send_message is only permitted for warm repair in W5 Impl Mode.",
+        };
+      }
+      if (!isCoordinator(state, call)) {
+        return {
+          kind: "deny",
+          reason: "Delegation guard: only the active coordinator can send_message during W5 Impl Mode.",
+        };
+      }
+      if (state.lastFailedGate === "GATE_SEC") {
+        return {
+          kind: "deny",
+          reason:
+            "Security gate failures require a fresh Ui.repair.sec worker; warm repair send_message is forbidden after GATE_SEC failure.",
+        };
+      }
+      const message = call.message?.message;
+      if (!message?.trim() || Buffer.byteLength(message, "utf-8") > MAX_WARM_REPAIR_MESSAGE_BYTES) {
+        return {
+          kind: "deny",
+          reason: `Warm repair message must be nonempty and at most ${MAX_WARM_REPAIR_MESSAGE_BYTES} UTF-8 bytes.`,
+        };
+      }
+      if (referencesWavePath(message)) {
+        return {
+          kind: "deny",
+          reason: "Context firewall: send_message payloads in W5 Impl Mode cannot reference .wave/ paths.",
+        };
+      }
+      return { kind: "allow" };
     }
-    if (!isCoordinator(state, call)) {
-      return {
-        kind: "deny",
-        reason: "Delegation guard: only the active coordinator can send_message during W5 Impl Mode.",
-      };
-    }
-    if (state.lastFailedGate === "GATE_SEC") {
-      return {
-        kind: "deny",
-        reason:
-          "Security gate failures require a fresh Ui.repair.sec worker; warm repair send_message is forbidden after GATE_SEC failure.",
-      };
-    }
-    const message = call.message?.message;
-    if (!message?.trim() || Buffer.byteLength(message, "utf-8") > MAX_WARM_REPAIR_MESSAGE_BYTES) {
-      return {
-        kind: "deny",
-        reason: `Warm repair message must be nonempty and at most ${MAX_WARM_REPAIR_MESSAGE_BYTES} UTF-8 bytes.`,
-      };
-    }
-    if (referencesWavePath(message)) {
-      return {
-        kind: "deny",
-        reason: "Context firewall: send_message payloads in W5 Impl Mode cannot reference .wave/ paths.",
-      };
-    }
-    return { kind: "allow" };
-  },
-  exec: (state, call, oracle, config) => evaluateExecCommand(state, call, oracle, config),
-};
+    case "exec":
+      return evaluateExecCommand(state, call, oracle, config);
+    case "read":
+    case "write":
+    case "delete":
+      return null;
+    default:
+      return assertNever(call);
+  }
+}
 
 export function evaluatePreToolPure(
   state: PluginState,
@@ -133,8 +144,8 @@ export function evaluatePreToolPure(
   const reserved = evaluateReservedToolMutationPure(call, oracle);
   if (reserved.kind === "deny") return reserved;
 
-  const nonPathHandler = NON_PATH_TOOL_HANDLERS[call.operation];
-  if (nonPathHandler) return nonPathHandler(state, call, oracle, config);
+  const nonPathDecision = evaluateNonPathTool(state, call, oracle, config);
+  if (nonPathDecision) return nonPathDecision;
 
   const target = canonicalizeWorkspacePath(call.targetPath, oracle.workspaceRoot);
   if (target === null) {

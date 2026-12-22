@@ -111,9 +111,7 @@ export function isDelegated(ctx: CordisContext, agent: AgentLike): boolean {
 export function transition(state: PluginState, input: PluginInput, ctx?: StepContext): StepOutcome {
   const result = stepPlugin(state, input, ctx);
   if (!result.ok) {
-    const e = result.error;
-    if (e.tag === "ParseError") throw new WorkflowParseError(e);
-    throw new WorkflowDomainError(e);
+    throw new WorkflowDomainError(result.error);
   }
   return result.value;
 }
@@ -377,7 +375,7 @@ export function validateUnitScope(
     codeWritePaths: unit.roleInputs.code.writePaths,
     testWritePaths: unit.roleInputs.tests.writePaths,
   });
-  if (!authorized.ok) deny(authorized.error);
+  if (!authorized.ok) throw new WorkflowDomainError(authorized.error);
   return authorized.value;
 }
 

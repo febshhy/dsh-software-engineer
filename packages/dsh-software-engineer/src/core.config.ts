@@ -5,10 +5,12 @@ import {
   DEFAULT_WORKTREE_STAGE,
   err,
   ok,
+  scopeExceededError,
   stageDeniedError,
   VALID_WORKTREE_STAGES,
   type GuardConfig,
   type Result,
+  type ScopeExceededError,
   type StageDeniedError,
   type WorkerRole,
   type WorktreeStage,
@@ -167,7 +169,7 @@ export function authorizeUnitWriteScope(params: {
   readonly scope: WriteScope;
   readonly codeWritePaths: readonly string[];
   readonly testWritePaths: readonly string[];
-}): Result<WriteScope, string> {
+}): Result<WriteScope, ScopeExceededError> {
   const { stateTag, lastErrorSig, role, scope, codeWritePaths, testWritePaths } = params;
   const traceMismatchLock =
     stateTag === "Impl" &&
@@ -187,9 +189,11 @@ export function authorizeUnitWriteScope(params: {
     scope.prefixes.some((prefix) => !allow.some((parent) => prefix === parent || prefix.startsWith(`${parent}/`)))
   ) {
     return err(
-      traceMismatchLock
-        ? "TRACE_MISMATCH repair is locked to code.writePaths; trace/test files cannot be edited by Ui.repair.code (rewind to wave 2 if the design trace is wrong)."
-        : "Requested worker scope exceeds the accepted unit contract."
+      scopeExceededError(
+        traceMismatchLock
+          ? "TRACE_MISMATCH repair is locked to code.writePaths; trace/test files cannot be edited by Ui.repair.code (rewind to wave 2 if the design trace is wrong)."
+          : "Requested worker scope exceeds the accepted unit contract."
+      )
     );
   }
   return ok(scope);

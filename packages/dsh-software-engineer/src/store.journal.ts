@@ -180,7 +180,7 @@ function isState(value: unknown): value is PluginState {
             isString(value.lastRewind.reason)))
       );
     case "WaitingSignOff":
-      return hasTier && (value.afterWave === undefined || value.afterWave === 3 || value.afterWave === 4);
+      return hasTier && (value.afterWave === 3 || value.afterWave === 4);
     case "Impl":
       return (
         hasTier &&
