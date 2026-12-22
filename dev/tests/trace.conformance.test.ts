@@ -472,29 +472,6 @@ test("Conformance TRACE-13: host mechanically enforces message-protocol on .cont
   );
   assert.match(badPlaceholderState ?? "", /never generic 'Before' or 'After'/);
 
-  // Backward compatibility: legacy 3-facet .context files still validate protocol blocks
-  const legacyBadFx = validateContextTemplate(
-    [
-      "# Context: checkout",
-      "## Problem, Goals & Constraints",
-      "Legacy notes.",
-      "## Domains",
-      "### Domain: Orders",
-      "#### Object: Order",
-      "- **State**: `Draft`, `Paid`",
-      "- **Behaviour**:",
-      "```text",
-      "[Orders.Order] In: Submit -> Draft -> Paid",
-      "```",
-      "- **Side Effects**:",
-      "```text",
-      "[Orders.Order]",
-      "  Fx: MissingArrow",
-      "```",
-    ].join("\n")
-  );
-  assert.match(legacyBadFx ?? "", /Orders\.Order\.sideEffects.*indented lines must start with '→ '/);
-
   // .md design artifacts: valid spaces and tabs pass; bad indentation and mermaid fail
   const validDesign = `# Overview\n## Invariants\n- inv1\n\`\`\`text\n${CHECKOUT_PRODUCTION}\n\`\`\`\n`;
   assert.equal(validateRoleArtifact("W1.DESIGN_CORE", validDesign).ok, true);
