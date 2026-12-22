@@ -1463,10 +1463,7 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
       const injected = preStep1.messages?.filter((m) => m.source?.kind === "dsh-software-engineer-guard") ?? [];
       assert.equal(injected.length, 1);
       const directiveText = typeof injected[0]?.content[0]?.text === "string" ? injected[0].content[0].text : "";
-      assert.match(
-        directiveText,
-        /ONLY permitted output in this turn is creating or updating `\.wave\/<slug>\/\.context`/
-      );
+      assert.match(directiveText, /ONLY permitted file output is creating or updating `\.wave\/<slug>\/\.context`/);
 
       // Second step in the same turn does not duplicate the injected directive
       const preStep2 = await h.dispatchPreStep({

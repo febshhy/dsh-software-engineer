@@ -1563,7 +1563,10 @@ test("CONTEXT and fresh EXECUTE sessions share a structured, domain-first handof
     assert.match(idle, /\*\*Side Effects\*\*/);
     assert.match(idle, /NEVER enterprise OOP/);
     assert.match(idle, /message-protocol/);
-    assert.match(idle, /report its path, and stop/);
+    assert.match(idle, /plain, easy-to-read language/);
+    assert.match(idle, /real, high-signal clarifying questions/);
+    assert.match(idle, /web search or current repository search only when explicitly asked/);
+    assert.match(idle, /report its path, tell the user how to run `EXECUTE <slug>`/);
     assert.match(idle, /CONTEXT never starts a workflow/);
     assert.match(idle, /Never call workflow_transition, start EXECUTE or IMPL, spawn subagents/);
   }

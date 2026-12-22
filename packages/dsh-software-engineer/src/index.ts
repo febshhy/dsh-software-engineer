@@ -254,7 +254,8 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       notice(
         "CONTEXT command boundary (strictly enforced)",
         [
-          "Your ONLY permitted output in this turn is creating or updating `.wave/<slug>/.context` (if no `<slug>` followed `CONTEXT`, derive a short kebab-case `<slug>` from the workspace or topic).",
+          "Your ONLY permitted file output is creating or updating `.wave/<slug>/.context` (if no `<slug>` followed `CONTEXT`, derive a short kebab-case `<slug>` from the workspace or topic).",
+          "Communicate with the user in plain, easy-to-read language (never raw `.context` syntax). Ask only real, high-signal clarifying questions to resolve genuine ambiguities (never deadwood/filler questions). Do web search or current repository search only when explicitly asked by the user (never run web search automatically).",
           "Do NOT implement code, create source/build files, run builds, call `workflow_transition`, or spawn subagents.",
           "Write `.wave/<slug>/.context` as a single coherent problem-space document with ONLY these two sections:",
           "# Context: <slug>",
@@ -278,7 +279,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
           "    → Fx: <Intent> -> [<OtherDomain>.<OtherObject>] In: <Feedback>",
           "  ```",
           "",
-          "Rules: use real DDD (bounded contexts + ubiquitous language; NEVER enterprise OOP wrappers like `*Service`, `*Repository`, `*Controller`, `*Manager`, `*Factory`, `*DTO`, or DB tables). Divide strictly into Domain and Domain Object `{state, behaviour, sideEffects}` using concrete domain states (never `Before`/`After`) and message-protocol traces (never call graphs or Mermaid). Record only supplied or observed domain objects (`none` when unknown; never invent states, effects, or solution designs). Preserve valid existing prose and domain objects; keep unknowns in `## Problem, Goals & Constraints`. Write ONLY `.wave/<slug>/.context`, report its path, and stop immediately.",
+          "Rules: use real DDD (bounded contexts + ubiquitous language; NEVER enterprise OOP wrappers like `*Service`, `*Repository`, `*Controller`, `*Manager`, `*Factory`, `*DTO`, or DB tables). Divide strictly into Domain and Domain Object `{state, behaviour, sideEffects}` using concrete domain states (never `Before`/`After`) and message-protocol traces (never call graphs or Mermaid). Record only supplied or observed domain objects (`none` when unknown; never invent states, effects, or solution designs). Preserve valid existing prose and domain objects; keep unknowns in `## Problem, Goals & Constraints`. Once the user is satisfied, write ONLY `.wave/<slug>/.context`, report its path, explain how to run `EXECUTE <slug>` (or `EXECUTE --auto <slug>`) in either the current session or a new session, and stop immediately.",
         ].join("\n")
       ),
     execute: () =>
