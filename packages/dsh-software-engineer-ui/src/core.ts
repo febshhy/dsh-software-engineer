@@ -423,7 +423,6 @@ export function createInitialUiState(
     panelVisibility,
     remote: { tag: "Loading", reqId },
     stream: panelVisibility === "Foreground" ? { tag: "Subscribing" } : { tag: "Idle" },
-    locksDrawer: "Collapsed",
     guideModal: "Closed",
     copyNotice: { tag: "None" },
     paneWidth: opts?.paneWidth ?? 420,
@@ -510,12 +509,6 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
       if (selectionsEqual(state.selection, input.selection)) return { state, effects: [] };
       return { state: { ...state, selection: input.selection }, effects: [] };
     }
-
-    case "ToggleLocks":
-      return {
-        state: { ...state, locksDrawer: state.locksDrawer === "Collapsed" ? "Expanded" : "Collapsed" },
-        effects: [],
-      };
 
     case "CopyCommand":
       return {
@@ -681,6 +674,12 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
       const remote: RemoteData = state.remote.tag === "Ready" ? { ...state.remote, freshness: "Stale" } : state.remote;
       return { state: { ...state, remote, stream: { tag: "Reconnecting", attempt } }, effects: [] };
     }
+
+    case "StreamFailed":
+      return {
+        state: { ...state, remote: { tag: "Failed", reason: input.reason, canRetry: true }, stream: { tag: "Idle" } },
+        effects: [],
+      };
   }
 }
 

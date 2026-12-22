@@ -105,7 +105,12 @@ function createBrowserRpc(): ClientRpcLike & { dispose: () => void } {
       if (!signal?.aborted && schedule === afterSnapshot) schedule?.(raw);
       return raw;
     },
-    subscribe(sessionId: string, onEvent: (raw: unknown) => void, onDrop: () => void, fetching?: boolean): () => void {
+    subscribe(
+      sessionId: string,
+      onEvent: (raw: unknown) => void,
+      onDrop: (fatalReason?: string) => void,
+      fetching?: boolean
+    ): () => void {
       const abort = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       let failures = 0;
@@ -124,9 +129,16 @@ function createBrowserRpc(): ClientRpcLike & { dispose: () => void } {
         } catch (error: unknown) {
           if (!abort.signal.aborted && !lifetime.signal.aborted) {
             failures += 1;
-            onDrop();
             const status = getErrorStatus(error);
-            if (status === 401 || status === 403) return;
+            if (status === 401 || status === 403) {
+              const reason =
+                error instanceof Error && error.message.trim().length > 0
+                  ? error.message
+                  : `Workflow snapshot rejected (HTTP ${status}).`;
+              onDrop(reason);
+              return;
+            }
+            onDrop();
           }
         }
         schedule(raw);
@@ -536,18 +548,8 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       expand: ({ frame }) => {
         frame.classList.toggle("diagramFrameExpanded");
       },
-      "copy-svg": ({ btn, svg }) => {
-        void navigator.clipboard
-          ?.writeText(svg.outerHTML)
-          .then(() => {
-            const prev = btn.textContent;
-            btn.textContent = "✓";
-            const timer = setTimeout(() => {
-              btn.textContent = prev;
-            }, 1200);
-            btn.dataset.copyTimer = String(timer);
-          })
-          .catch(() => undefined);
+      "copy-svg": ({ svg }) => {
+        controller?.handleAction("copy-command", { copyLabel: "SVG", copyText: svg.outerHTML });
       },
     };
 

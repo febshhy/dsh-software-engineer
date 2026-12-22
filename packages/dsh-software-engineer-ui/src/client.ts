@@ -22,7 +22,12 @@ export interface SidebarRightLike {
 
 export interface ClientRpcLike {
   fetchSnapshot(sessionId: string, signal?: AbortSignal): Promise<unknown>;
-  subscribe(sessionId: string, onEvent: (raw: unknown) => void, onDrop: () => void, fetching?: boolean): () => void;
+  subscribe(
+    sessionId: string,
+    onEvent: (raw: unknown) => void,
+    onDrop: (fatalReason?: string) => void,
+    fetching?: boolean
+  ): () => void;
 }
 
 export interface ClientUiConfig {
@@ -120,8 +125,10 @@ export function createUiController(
             if (parsed.ok) dispatch({ tag: "StreamPush", snapshot: parsed.value });
             else dispatch({ tag: "StreamDropped" });
           },
-          () => {
-            if (isCurrent()) dispatch({ tag: "StreamDropped" });
+          (fatalReason) => {
+            if (!isCurrent()) return;
+            if (fatalReason) dispatch({ tag: "StreamFailed", reason: fatalReason });
+            else dispatch({ tag: "StreamDropped" });
           },
           state.remote.tag === "Loading"
         );

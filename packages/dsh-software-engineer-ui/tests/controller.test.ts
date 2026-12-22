@@ -2489,7 +2489,6 @@ test("Wave 0..5 extractors populate traceability, architecture, insights, critic
       alertBanner: null,
       freshnessBanner: null,
       notice: { tag: "None" },
-      locksDrawer: "Collapsed",
       copyAnnouncement: null,
       remote: {
         tag: "Ready",
