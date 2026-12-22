@@ -55,7 +55,7 @@
   .root {
     container-type: inline-size;
     container-name: se-operator-pane;
-    contain: layout style;
+    contain: style;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -67,6 +67,10 @@
     font-size: 14.5px;
     line-height: 1.55;
     -webkit-font-smoothing: antialiased;
+  }
+
+  .root:has(.diagramFrameExpanded) .body {
+    overflow: hidden;
   }
 
   .srOnly {
@@ -85,7 +89,7 @@
     position: sticky;
     top: 0;
     z-index: 2;
-    contain: layout style;
+    contain: style;
     display: flex;
     flex-direction: column;
     gap: var(--se-space-2);
@@ -290,7 +294,7 @@
     min-height: 0;
     flex: 1 1 auto;
     overflow-y: auto;
-    overscroll-behavior: contain;
+    overscroll-behavior: auto;
     scrollbar-gutter: stable;
     padding: var(--se-space-4);
     padding-bottom: calc(var(--se-space-6) + 32px + env(safe-area-inset-bottom, 0px));
@@ -1606,8 +1610,7 @@
   }
 
   .protocolSvgWrap {
-    overflow-x: auto;
-    overflow-y: visible;
+    overflow: auto;
     padding: var(--se-space-2);
     margin-top: var(--se-space-1);
     border-radius: var(--se-radius-sm);
@@ -1618,6 +1621,12 @@
       transparent 1px
     );
     background-size: 16px 16px;
+    cursor: grab;
+  }
+
+  .protocolSvgWrap.isPanning {
+    cursor: grabbing;
+    user-select: none;
   }
 
   .protocolSvgWrap:focus-visible {
@@ -1964,11 +1973,44 @@
     position: fixed;
     inset: 16px;
     z-index: 90;
+    display: flex;
+    flex-direction: column;
     padding: var(--se-space-4);
     background: var(--dsw-alias-bg-base);
     border: 1.5px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
-    box-shadow: 0 16px 48px color-mix(in oklch, var(--dsw-alias-label-primary) 28%, transparent);
+    box-shadow:
+      0 0 0 100vmax
+      color-mix(
+        in oklch,
+        var(--dsw-alias-bg-base) 72%,
+        color-mix(in oklch, var(--dsw-alias-label-primary) 45%, transparent)
+      ),
+      0 16px 48px color-mix(in oklch, var(--dsw-alias-label-primary) 28%, transparent);
+    overflow: hidden;
+  }
+
+  .diagramFrameExpanded .diagramToolbar {
+    flex: 0 0 auto;
+  }
+
+  .diagramFrameExpanded .protocolSvgWrap {
+    flex: 1 1 auto;
+    min-height: 0;
     overflow: auto;
+    display: flex;
+    align-items: safe center;
+    justify-content: safe center;
+    padding: var(--se-space-4);
+  }
+
+  .diagramZoomValue {
+    min-width: 42px;
+    text-align: center;
+    font-family: var(--se-code-font);
+    font-size: 11.5px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--dsw-alias-label-secondary);
   }
 
   .diagramToolbar {
@@ -2350,7 +2392,7 @@
     grid-column: 2;
     grid-row: 1;
     position: sticky;
-    top: 96px;
+    top: var(--se-space-4);
     align-self: start;
   }
 

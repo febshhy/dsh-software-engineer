@@ -1,5 +1,13 @@
 // Included by scripts/build-client.ts inside the lazy ModuleLoader factory.
 // React is provided by the Harness module table; no private Client imports.
+import {
+  applyDiagramZoom,
+  bindDiagramPanAndWheelZoom,
+  collapseExpandedDiagram,
+  handleDiagramToolbarAction,
+  reframeFittedDiagrams,
+  syncExpandButton,
+} from "./browser.diagrams.js";
 import { createUiController, type ClientRpcLike, type ClientUiConfig } from "./client.js";
 import { VIEW_MESSAGES } from "./messages.js";
 import { renderOperatorPanelHtml } from "./view.js";
@@ -30,8 +38,11 @@ interface FilesFilterState {
 
 interface TabScrollPosition {
   top: number;
-  graphs: Map<string, number>;
+  graphs: Map<string, { left: number; top: number }>;
   zooms: Map<string, number>;
+  fitted: Map<string, boolean>;
+  inlineZooms: Map<string, number>;
+  expandedDiagramKey: string | null;
   expanded: Map<string, boolean>;
 }
 
@@ -290,15 +301,24 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
           const visibleTab = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.dataset.phase;
           focusSelectedTab.current = Boolean(visibleTab && visibleTab !== vm.viewPhase);
           if (visibleTab && container) {
-            const graphs = new Map<string, number>();
+            const graphs = new Map<string, { left: number; top: number }>();
             const zooms = new Map<string, number>();
+            const fitted = new Map<string, boolean>();
+            const inlineZooms = new Map<string, number>();
+            let expandedDiagramKey: string | null = null;
             for (const el of container.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
               const key = el.dataset.scrollKey;
               if (key !== undefined) {
-                graphs.set(key, el.scrollLeft);
+                graphs.set(key, { left: el.scrollLeft, top: el.scrollTop });
                 const frame = el.closest<HTMLElement>("[data-diagram-frame]");
-                const z = frame ? Number(frame.dataset.zoom) : 1;
-                if (Number.isFinite(z) && z !== 1) zooms.set(key, z);
+                if (frame) {
+                  const z = Number(frame.dataset.zoom);
+                  if (Number.isFinite(z) && z !== 1) zooms.set(key, z);
+                  if (frame.dataset.fitted === "true") fitted.set(key, true);
+                  const iz = Number(frame.dataset.inlineZoom);
+                  if (Number.isFinite(iz) && iz > 0) inlineZooms.set(key, iz);
+                  if (frame.classList.contains("diagramFrameExpanded")) expandedDiagramKey = key;
+                }
               }
             }
             const expanded = new Map<string, boolean>();
@@ -312,6 +332,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
               top: container.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.scrollTop ?? 0,
               graphs,
               zooms,
+              fitted,
+              inlineZooms,
+              expandedDiagramKey,
             });
           }
           const active = document.activeElement;
@@ -352,9 +375,17 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         const observer = new ResizeObserver((entries) => {
           const width = entries[0]?.contentRect?.width;
           if (typeof width === "number" && width > 0) controller.dispatch({ tag: "PaneResized", width });
+          if (root.current) reframeFittedDiagrams(root.current);
         });
         observer.observe(root.current);
-        return () => observer.disconnect();
+        const onWindowResize = (): void => {
+          if (root.current) reframeFittedDiagrams(root.current);
+        };
+        window.addEventListener("resize", onWindowResize);
+        return () => {
+          observer.disconnect();
+          window.removeEventListener("resize", onWindowResize);
+        };
       },
       [controller]
     );
@@ -429,19 +460,29 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         if (position && container) {
           for (const el of container.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
             const key = el.dataset.scrollKey;
-            const saved = key !== undefined ? position.graphs.get(key) : undefined;
-            if (typeof saved === "number") el.scrollLeft = saved;
-            const z = key !== undefined ? position.zooms.get(key) : undefined;
-            if (typeof z === "number" && z !== 1) {
-              const frame = el.closest<HTMLElement>("[data-diagram-frame]");
-              const svg = el.querySelector<SVGSVGElement>("svg");
-              if (frame && svg) {
-                frame.dataset.zoom = String(z);
-                const baseW = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
-                const baseH = Number(svg.getAttribute("height")) || svg.viewBox.baseVal.height || 200;
-                svg.style.width = `${Math.round(baseW * z)}px`;
-                svg.style.height = `${Math.round(baseH * z)}px`;
+            if (key === undefined) continue;
+            const frame = el.closest<HTMLElement>("[data-diagram-frame]");
+            const svg = el.querySelector<SVGSVGElement>("svg");
+            if (frame && svg) {
+              const isExpanded = position.expandedDiagramKey === key;
+              if (isExpanded) {
+                frame.classList.add("diagramFrameExpanded");
+                syncExpandButton(frame, true);
               }
+              const iz = position.inlineZooms.get(key);
+              if (typeof iz === "number") frame.dataset.inlineZoom = String(iz);
+              const isFitted = position.fitted.get(key) === true;
+              const z = position.zooms.get(key);
+              if (typeof z === "number" && z !== 1) {
+                applyDiagramZoom(frame, svg, z, isFitted);
+              } else if (isFitted) {
+                frame.dataset.fitted = "true";
+              }
+            }
+            const saved = position.graphs.get(key);
+            if (saved) {
+              el.scrollLeft = saved.left;
+              el.scrollTop = saved.top;
             }
           }
         }
@@ -527,57 +568,6 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       return true;
     }
 
-    type DiagramToolbarAction = "zoom-in" | "zoom-out" | "zoom-fit" | "expand" | "copy-svg";
-    type DiagramToolbarCtx = {
-      readonly btn: HTMLElement;
-      readonly frame: HTMLElement;
-      readonly wrap: HTMLElement;
-      readonly svg: SVGSVGElement;
-      readonly current: number;
-      readonly applyZoom: (z: number) => void;
-    };
-    const diagramToolbarTraits: Readonly<Record<DiagramToolbarAction, (ctx: DiagramToolbarCtx) => void>> = {
-      "zoom-in": ({ current, applyZoom }) => applyZoom(current * 1.2),
-      "zoom-out": ({ current, applyZoom }) => applyZoom(current / 1.2),
-      "zoom-fit": ({ svg, wrap, current, applyZoom }) => {
-        const baseW = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
-        const availW = Math.max(180, wrap.clientWidth - 20);
-        const fit = Math.min(1, availW / baseW);
-        applyZoom(Math.abs(current - fit) < 0.04 ? 1 : fit);
-      },
-      expand: ({ frame }) => {
-        frame.classList.toggle("diagramFrameExpanded");
-      },
-      "copy-svg": ({ svg }) => {
-        controller?.handleAction("copy-command", { copyLabel: "SVG", copyText: svg.outerHTML });
-      },
-    };
-
-    function handleDiagramToolbarAction(btn: HTMLElement): boolean {
-      const action = btn.dataset.diagramAction;
-      const trait =
-        action && Object.hasOwn(diagramToolbarTraits, action)
-          ? diagramToolbarTraits[action as DiagramToolbarAction]
-          : undefined;
-      if (!trait) return false;
-      const frame = btn.closest<HTMLElement>("[data-diagram-frame]");
-      const wrap = frame?.querySelector<HTMLElement>(".protocolSvgWrap");
-      const svg = wrap?.querySelector<SVGSVGElement>("svg");
-      if (!frame || !wrap || !svg) return false;
-      const targetFrame = frame;
-      const targetSvg = svg;
-      function applyZoom(z: number) {
-        const clamped = Math.max(0.4, Math.min(2.5, Math.round(z * 100) / 100));
-        targetFrame.dataset.zoom = String(clamped);
-        const baseW = Number(targetSvg.getAttribute("width")) || targetSvg.viewBox.baseVal.width || 400;
-        const baseH = Number(targetSvg.getAttribute("height")) || targetSvg.viewBox.baseVal.height || 200;
-        targetSvg.style.width = `${Math.round(baseW * clamped)}px`;
-        targetSvg.style.height = `${Math.round(baseH * clamped)}px`;
-      }
-      trait({ btn, frame, wrap, svg, current: Number(frame.dataset.zoom) || 1, applyZoom });
-      return true;
-    }
-
     function click(event: { target: EventTarget | null }): void {
       if (!(event.target instanceof Element)) return;
       if (event.target instanceof HTMLDialogElement && event.target.open) {
@@ -586,7 +576,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       }
       const diagramBtn = event.target.closest<HTMLElement>("[data-diagram-action]");
       if (diagramBtn && root.current?.contains(diagramBtn)) {
-        handleDiagramToolbarAction(diagramBtn);
+        handleDiagramToolbarAction(diagramBtn, (svgMarkup) => {
+          controller?.handleAction("copy-command", { copyLabel: "SVG", copyText: svgMarkup });
+        });
         return;
       }
       if (handleSvgGraphInteraction(event.target)) return;
@@ -640,7 +632,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         const expanded = root.current.querySelector<HTMLElement>(".diagramFrameExpanded");
         if (expanded) {
           event.preventDefault();
-          expanded.classList.remove("diagramFrameExpanded");
+          collapseExpandedDiagram(expanded, true);
           return;
         }
         const focusedSvg = root.current.querySelector<SVGSVGElement>("svg.graphHasFocus");
@@ -680,6 +672,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       if (!isGlobalShortcut && !event.target.closest('[role="tablist"]')) return;
       if (controller.handleKeyDown(event.key)) event.preventDefault();
     }
+    React.useEffect(function setupDiagramPanAndWheelZoom() {
+      return root.current ? bindDiagramPanAndWheelZoom(root.current) : undefined;
+    }, []);
     return h(
       "div",
       {
