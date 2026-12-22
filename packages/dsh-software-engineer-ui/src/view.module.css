@@ -15,7 +15,6 @@
   --se-radius-pill: 999px;
   --se-target-fine: 36px;
   --se-target-coarse: 44px;
-  --se-header-offset: 112px;
   --se-transition-fast: 120ms cubic-bezier(0.2, 0, 0, 1);
   --se-transition-hover: 140ms cubic-bezier(0.2, 0, 0, 1);
 
@@ -305,7 +304,7 @@
   }
 
   .body :is(button, select, a, [tabindex]) {
-    scroll-margin-top: var(--se-header-offset);
+    scroll-margin-top: var(--se-space-4);
   }
 
   .bodyInert {
@@ -1178,20 +1177,7 @@
     }
   }
 
-  @container se-operator-pane (max-width: 539px) {
-    .tabBar {
-      padding-inline: var(--se-space-1);
-    }
-    .tabButton {
-      padding-inline: var(--se-space-1);
-    }
-  }
-
   @container se-operator-pane (min-width: 540px) {
-    .tabButton {
-      flex: 0 0 auto;
-    }
-
     .bodySplit {
       grid-template-columns: minmax(220px, 1fr) minmax(240px, 1.15fr);
       gap: var(--se-space-4);
@@ -1206,7 +1192,6 @@
     .guideTrigger,
     .iconButton,
     .retryButton,
-    .tabButton,
     .accordionTrigger,
     .gateButton,
     .scopeFileButton,
@@ -1233,7 +1218,6 @@
     .guideTrigger,
     .iconButton,
     .retryButton,
-    .tabButton,
     .artifactButton,
     .bodyInert,
     .guideModal,
@@ -1310,10 +1294,6 @@
       background-image: none;
     }
 
-    .tabButtonActive {
-      border-bottom-color: Highlight;
-    }
-
     .graphNodeSelected {
       outline: 2px solid Highlight;
     }
@@ -1322,7 +1302,6 @@
     .guideTrigger:focus-visible,
     .iconButton:focus-visible,
     .retryButton:focus-visible,
-    .tabButton:focus-visible,
     .artifactButton:focus-visible,
     .accordionTrigger:focus-visible,
     .fileFilter:focus-visible,
