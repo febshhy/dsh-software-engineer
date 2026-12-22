@@ -290,6 +290,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         setHtml(initialHtml);
         tabPositions.current.clear();
         files.current = { value: "", selection: null, expanded: new Map() };
+        tabPositions.current.clear();
         focusIdentity.current = null;
         focusSelectedTab.current = false;
         setFeedback(null);
@@ -659,10 +660,16 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
               : event.key === "End"
                 ? items.length - 1
                 : (idx + (event.key === "ArrowRight" ? 1 : items.length - 1)) % items.length;
-          items[next]?.focus();
+          for (const item of items) item.tabIndex = -1;
+          const targetItem = items[next];
+          if (targetItem) {
+            targetItem.tabIndex = 0;
+            targetItem.focus();
+          }
           return;
         }
       }
+      if (root.current?.querySelector(".diagramFrameExpanded")) return;
       const isGlobalShortcut =
         event.key === "Escape" ||
         event.key === "?" ||

@@ -52,6 +52,12 @@ export function applyDiagramZoom(
   svg.style.height = `${Math.round(baseH * clamped)}px`;
   const readout = frame.querySelector<HTMLElement>("[data-diagram-zoom-label]");
   if (readout) readout.textContent = `${Math.round(clamped * 100)}%`;
+  const fitBtn = frame.querySelector<HTMLButtonElement>('[data-diagram-action="zoom-fit"]');
+  if (fitBtn) fitBtn.setAttribute("aria-pressed", fitted ? "true" : "false");
+  const outBtn = frame.querySelector<HTMLButtonElement>('[data-diagram-action="zoom-out"]');
+  if (outBtn) outBtn.disabled = clamped <= 0.25;
+  const inBtn = frame.querySelector<HTMLButtonElement>('[data-diagram-action="zoom-in"]');
+  if (inBtn) inBtn.disabled = clamped >= 3;
   if (scrollTarget) {
     const ratio = clamped / prevZoom;
     scrollTarget.wrap.scrollLeft = Math.max(0, Math.round(scrollTarget.contentX * ratio - scrollTarget.relX));
@@ -83,6 +89,7 @@ export function autoFitInlineDiagrams(container: HTMLElement): void {
 }
 
 export function reframeFittedDiagrams(container: HTMLElement): void {
+  autoFitInlineDiagrams(container);
   for (const frame of container.querySelectorAll<HTMLElement>('[data-diagram-frame][data-fitted="true"]')) {
     const wrap = frame.querySelector<HTMLElement>(".protocolSvgWrap");
     const svg = wrap?.querySelector<SVGSVGElement>("svg");
@@ -193,13 +200,14 @@ export function bindDiagramPanAndWheelZoom(container: HTMLElement): () => void {
     { capture: true, signal: lifetime.signal }
   );
 
-  // Close fullscreen diagram when clicking outside its frame (on the dimmed backdrop margin).
+  // Close fullscreen diagram when clicking on the dimmed backdrop margin inside the workflow root.
   window.addEventListener(
     "pointerdown",
     (event) => {
       const expanded = container.querySelector<HTMLElement>(".diagramFrameExpanded");
       if (!expanded || !(event.target instanceof Element)) return;
       if (expanded.contains(event.target)) return;
+      if (!container.contains(event.target)) return;
       event.stopPropagation();
       event.preventDefault();
       collapseExpandedDiagram(expanded, true);
@@ -245,12 +253,18 @@ export function bindDiagramPanAndWheelZoom(container: HTMLElement): () => void {
 
   function endPan(): void {
     if (!panState) return;
-    if (panState.moved) suppressNextClick = true;
+    if (panState.moved) {
+      suppressNextClick = true;
+      requestAnimationFrame(() => {
+        suppressNextClick = false;
+      });
+    }
     panState.wrap.classList.remove("isPanning");
     panState = null;
   }
   window.addEventListener("pointerup", endPan, { signal: lifetime.signal });
   window.addEventListener("pointercancel", endPan, { signal: lifetime.signal });
+  window.addEventListener("blur", endPan, { signal: lifetime.signal });
 
   container.addEventListener(
     "dblclick",
@@ -270,12 +284,29 @@ export function bindDiagramPanAndWheelZoom(container: HTMLElement): () => void {
 
   container.addEventListener(
     "keydown",
-    (event) => {
+    function handleDiagramKeyDown(event) {
       if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
       if (!(event.target instanceof Element) || event.target.closest("input,textarea,select")) return;
-      const frame =
-        event.target.closest<HTMLElement>("[data-diagram-frame]") ??
-        container.querySelector<HTMLElement>(".diagramFrameExpanded");
+      const expanded = container.querySelector<HTMLElement>(".diagramFrameExpanded");
+      if (expanded && event.key === "Tab") {
+        const focusables = [
+          ...expanded.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+        ];
+        if (focusables.length > 0) {
+          const idx = focusables.indexOf(document.activeElement as HTMLElement);
+          const next = event.shiftKey
+            ? idx <= 0
+              ? focusables.length - 1
+              : idx - 1
+            : idx < 0 || idx >= focusables.length - 1
+              ? 0
+              : idx + 1;
+          event.preventDefault();
+          focusables[next]?.focus();
+        }
+        return;
+      }
+      const frame = event.target.closest<HTMLElement>("[data-diagram-frame]") ?? expanded;
       if (!frame) return;
       const wrap = frame.querySelector<HTMLElement>(".protocolSvgWrap");
       const svg = wrap?.querySelector<SVGSVGElement>("svg");

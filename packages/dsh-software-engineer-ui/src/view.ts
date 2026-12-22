@@ -50,12 +50,13 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
         const isLive = vm.livePhase === p.id;
         const keys = PHASE_LABEL_KEYS[p.id];
         const cls = `phaseStep phaseStep-${p.status}${selected ? " phaseStep-selected" : ""}${p.hasFailure ? " phaseStep-error" : ""}`;
-        return `<li role="presentation"><button type="button" role="tab" id="${tabId(p.id)}" aria-controls="${panelId(p.id)}" aria-selected="${selected ? "true" : "false"}"${isLive ? ' aria-current="step"' : ""} tabindex="${selected ? "0" : "-1"}" class="${cls}" data-action="select-phase" data-phase="${p.id}" data-phase-status="${p.status}"><span class="phaseStepGlyph" aria-hidden="true">${glyph}</span><span class="phaseStepText"><span class="phaseStepLabel">${p.index}. ${label(keys.title)}</span><span class="phaseStepSub">${label(keys.sub)}</span></span></button></li>`;
+        const phaseTitle = `${p.index}. ${label(keys.title)} (${p.index})`;
+        return `<li role="presentation"><button type="button" role="tab" id="${tabId(p.id)}" aria-controls="${panelId(p.id)}" aria-selected="${selected ? "true" : "false"}"${isLive ? ' aria-current="step"' : ""} aria-keyshortcuts="${p.index}" title="${phaseTitle}" tabindex="${selected ? "0" : "-1"}" class="${cls}" data-action="select-phase" data-phase="${p.id}" data-phase-status="${p.status}"><span class="phaseStepGlyph" aria-hidden="true">${glyph}</span><span class="phaseStepText"><span class="phaseStepLabel">${p.index}. ${label(keys.title)}</span><span class="phaseStepSub">${label(keys.sub)}</span></span></button></li>`;
       })
       .join("");
 
     const filesSelected = vm.viewPhase === "files";
-    const filesTab = `<li role="presentation"><button type="button" role="tab" id="${tabId("files")}" aria-controls="${panelId("files")}" aria-selected="${filesSelected ? "true" : "false"}" tabindex="${filesSelected ? "0" : "-1"}" class="phaseStep phaseStep-files${filesSelected ? " phaseStep-selected" : ""}" data-action="select-phase" data-phase="files">${label("files")}</button></li>`;
+    const filesTab = `<li role="presentation"><button type="button" role="tab" id="${tabId("files")}" aria-controls="${panelId("files")}" aria-selected="${filesSelected ? "true" : "false"}" aria-keyshortcuts="f" title="${label("files")} (F)" tabindex="${filesSelected ? "0" : "-1"}" class="phaseStep phaseStep-files${filesSelected ? " phaseStep-selected" : ""}" data-action="select-phase" data-phase="files">${label("files")} <kbd class="kbd" aria-hidden="true">F</kbd></button></li>`;
 
     return `<nav class="phaseNav" aria-label="${label("workflowPhases")}"><ol class="phaseRail" role="tablist" aria-label="${label("operatorViews")}"${vm.guideModalPresence === "Foreground" ? " inert" : ""}>${phaseTabs}${filesTab}</ol></nav>`;
   }
@@ -120,10 +121,10 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
         break;
     }
     const primaryHtml = slices.primary
-      ? `<section class="slotPrimary" aria-label="Current focus">${slices.primary}</section>`
+      ? `<section class="slotPrimary" aria-label="${label("currentFocus")}">${slices.primary}</section>`
       : "";
     const visualHtml = slices.visual
-      ? `<section class="slotVisual" aria-label="Diagrams">${slices.visual}</section>`
+      ? `<section class="slotVisual" aria-label="${label("diagrams")}">${slices.visual}</section>`
       : "";
     const secondaryHtml = slices.secondary
       ? `<section class="slotSecondary" aria-label="${label("supportingEvidence")}"><details class="evidenceDrawer"><summary class="drawerSummary" data-focus-key="evidence-${vm.viewPhase}">${label("supportingEvidence")}</summary><div class="drawerBody">${slices.secondary}</div></details></section>`
@@ -151,6 +152,24 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       },
       { key: "guidePhaseImpl" as const, items: [["IMPL", `IMPL ${slug} ${handoff}`, "guideImpl"]] as const },
     ];
+    const shortcuts: readonly (readonly [string, MsgKey])[] = [
+      ["1 / 2 / 3", "shortcutNavPhases"],
+      ["F", "shortcutNavFiles"],
+      ["?", "shortcutNavGuide"],
+      ["Esc", "shortcutNavEsc"],
+      ["+ / − / 0", "shortcutDiagramZoom"],
+      ["Ctrl+Scroll / Drag", "shortcutDiagramPan"],
+      ["Double-click", "shortcutDiagramDblClick"],
+    ];
+    const shortcutHtml =
+      `<section class="guidePhaseGroup"><h3 class="guidePhaseHeading">${label("keyboardShortcuts")}</h3><dl class="shortcutList">` +
+      shortcuts
+        .map(
+          ([keys, desc]) =>
+            `<div class="shortcutRow"><dt><kbd class="kbd">${escapeHtml(keys)}</kbd></dt><dd>${label(desc)}</dd></div>`
+        )
+        .join("") +
+      `</dl></section>`;
     return (
       `<p class="alertDetail">${label("guideIntro")}</p>` +
       groups
@@ -165,7 +184,8 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
               .join("") +
             `</section>`
         )
-        .join("")
+        .join("") +
+      shortcutHtml
     );
   }
 
