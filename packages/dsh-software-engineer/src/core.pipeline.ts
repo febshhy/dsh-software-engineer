@@ -13,6 +13,7 @@ import {
   type GateName,
   type ParseError,
   type Result,
+  type VerificationTier,
   type WorkerRole,
 } from "./core.types.js";
 
@@ -119,7 +120,8 @@ export function isPipelinePlan(value: unknown): value is PipelinePlan {
 export function configureBandResult(
   plan: PipelinePlan,
   wave: number,
-  raw: Record<string, unknown>
+  raw: Record<string, unknown>,
+  verificationTier?: VerificationTier
 ): Result<PipelinePlan, ParseError | BandContractError> {
   const band = raw.band as BandName;
   if (!BAND_ORDER.includes(band) || BAND_WAVE[band] !== wave) {
@@ -131,6 +133,9 @@ export function configureBandResult(
   const index = BAND_ORDER.indexOf(band);
   if (index > 0 && !plan[BAND_ORDER[index - 1]!]?.completed) {
     return err(bandContractError("Complete the preceding band first."));
+  }
+  if (verificationTier === "fv_fuzz" && band === "FVi" && Array.isArray(raw.nodes) && raw.nodes.length === 0) {
+    return err(bandContractError("Verification tier 'fv_fuzz' requires non-empty FVi formal verification nodes."));
   }
   const candidate = {
     nodes: raw.nodes,

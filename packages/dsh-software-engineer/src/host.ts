@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { checkResumeStage, checkWorktreeStage, cleanupTarget } from "./core.config.js";
 import { formatRunGraphFbp } from "./core.graph.js";
+import { evaluateSkipCleanUnitPreconditions } from "./core.workers.js";
 import {
   type BandName,
   checkWaveComplete,
@@ -23,7 +24,6 @@ import {
   parseSessionId,
   parseSlotDir,
   type Result,
-  VALID_GATES,
   WorkflowInfraError,
   WorkflowParseError,
   type WorktreeStage,
@@ -441,18 +441,16 @@ export function createWorkflowHost(
         if (!record || state.tag !== "Pipeline") deny("Band declarations require an active pipeline.");
         if (Object.values(record.attempts).some(inFlight)) deny("Drain workers before declaring or completing a band.");
         const plan = record.pipelinePlan ?? {};
-        if (
-          state.verificationTier === "fv_fuzz" &&
-          value.band === "FVi" &&
-          Array.isArray(value.nodes) &&
-          value.nodes.length === 0
-        )
-          deny("Verification tier 'fv_fuzz' requires non-empty FVi formal verification nodes.");
         const rawNodes = Array.isArray(value.nodes) ? value.nodes : [];
         const planNodes = rawNodes.map((n) =>
           isRecord(n) ? { nodeId: n.nodeId, role: n.role, dependsOn: n.dependsOn } : n
         );
-        const configured = configureBandResult(plan, state.wave, { ...value, nodes: planNodes });
+        const configured = configureBandResult(
+          plan,
+          state.wave,
+          { ...value, nodes: planNodes },
+          state.verificationTier
+        );
         if (!configured.ok) deny(configured.error.message);
         const toPrepare = rawNodes.filter(
           (n): n is Record<string, unknown> => isRecord(n) && n.writeScope !== undefined
@@ -607,11 +605,12 @@ export function createWorkflowHost(
         }
         case "SkipCleanUnit": {
           if (!next.handoff || gitHead(workspace) !== next.handoff.baselineHead) deny("A no-op may not change HEAD.");
-          if (!implementationReady(next, true))
-            deny("Finish current revision code, repairs and test workers before proving a clean unit.");
-          if (Object.values(next.attempts).some((a) => a.phaseKey === phaseKey(next) && VALID_GATES.has(a.role))) {
-            deny("Decide a clean skip before starting gates; it cannot override a gate round.");
-          }
+          const cleanCheck = evaluateSkipCleanUnitPreconditions(
+            implementationReady(next, true),
+            next.attempts,
+            phaseKey(next)
+          );
+          if (!cleanCheck.ok) deny(cleanCheck.error);
           assertClean(workspace);
           event = { tag, unitId: input.unitId };
           break;

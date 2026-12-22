@@ -1,15 +1,13 @@
 import crypto from "node:crypto";
-import { BAND_ORDER, type ClosingResult, dispatchBlocked } from "./core.pipeline.js";
+import type { ClosingResult } from "./core.pipeline.js";
+import { applyCancelWorkerPolicy, evaluateWorkerPreparation } from "./core.workers.js";
 import {
-  NODE_ID_PATTERN,
   type ParseError,
-  parseGateName,
   parseNodeId,
   parseSessionId,
   parseWorkerRole,
   type Result,
   VALID_GATES,
-  VALID_ROLES,
   type WorkerRole,
   WorkflowParseError,
   type WorktreeStage,
@@ -24,7 +22,6 @@ import {
   phaseKey,
   type RunAccess,
   type RunCell,
-  roleAllowed,
   scopeState,
   textField,
   transition,
@@ -70,70 +67,29 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
 
   function prepare(cell: RunCell, record: PersistedRun, value: Record<string, unknown>): Record<string, unknown> {
     let state = record.state;
-    if (!scopeState(state)) deny("The run is not accepting workers.");
-    if (state.tag === "Impl" && state.unitOutcome.tag !== "Active") deny("The unit is already terminal.");
     const warm = value.tag === "PrepareRepair";
     const priorId = warm ? textField(value.attemptId, "attemptId") : undefined;
-    const previous = priorId ? Object.hasOwn(record.attempts, priorId) && record.attempts[priorId] : undefined;
+    const previous = priorId && Object.hasOwn(record.attempts, priorId) ? record.attempts[priorId] : undefined;
     const role: WorkerRole = warm ? "Ui.repair.code" : must(parseWorkerRole(textField(value.role, "role")));
-    if (!VALID_ROLES.has(role) || !roleAllowed(state, role)) deny("Worker role is not admissible in the active phase.");
     const scope = workerScope(value.writeScope);
-    if (
-      warm &&
-      (state.tag !== "Impl" ||
-        !previous ||
-        previous.status !== "settled" ||
-        !previous.sessionId ||
-        (previous.role !== "Ui.code" && previous.role !== "Ui.repair.code") ||
-        previous.phaseKey !== phaseKey(record))
-    ) {
-      deny("Warm repair requires a settled code worker for the current unit.");
-    }
-    if (warm && state.tag === "Impl" && state.lastFailedGate === "GATE_SEC")
-      deny(
-        "Security gate failures require a fresh Ui.repair.sec worker; warm PrepareRepair is forbidden after GATE_SEC failure."
-      );
-    if (state.tag === "Migration" && scope.tag !== "ReadOnly") deny("Migration gates are read-only.");
+    const nodeId = warm && previous ? previous.nodeId : textField(value.nodeId, "nodeId", 64);
+    const prep = evaluateWorkerPreparation({
+      state,
+      activePhaseKey: phaseKey(record),
+      ...(record.pipelinePlan ? { pipelinePlan: record.pipelinePlan } : {}),
+      attempts: record.attempts,
+      codeRevision: record.codeRevision ?? 0,
+      warm,
+      ...(previous ? { previous } : {}),
+      role,
+      scope,
+      nodeId,
+      implementationReady: state.tag === "Impl" && implementationReady(record, true),
+    });
+    if (!prep.ok) deny(prep.error);
     if (state.tag === "Impl") {
-      const gatesStarted = Object.keys(state.gateAttempts).length > 0;
-      if (!VALID_GATES.has(role) && gatesStarted)
-        deny("Do not change a unit after its gate round starts. A failed gate opens a new epoch for repair.");
-      if (
-        VALID_GATES.has(role) &&
-        (!implementationReady(record, true) ||
-          Object.values(record.attempts).some((a) => inFlight(a) && !VALID_GATES.has(a.role)))
-      ) {
-        deny("Finish and record the code and test workers and drain repairs before preparing gates.");
-      }
       validateUnitScope(cell, record, role, scope);
     }
-    const nodeId = warm && previous ? previous.nodeId : textField(value.nodeId, "nodeId", 64);
-    if (!NODE_ID_PATTERN.test(nodeId) || (state.tag === "Impl" && !nodeId.startsWith(`${state.activeUnit}.`))) {
-      deny("Invalid logical node ID; implementation nodes must start with the current unit ID and a dot.");
-    }
-    if (state.tag === "Pipeline") {
-      const band = BAND_ORDER.find((b) => !record.pipelinePlan?.[b]?.completed);
-      const declared = band && record.pipelinePlan?.[band];
-      const node = declared?.nodes.find((n) => n.nodeId === nodeId && n.role === role);
-      if (!band || !declared || !node) deny("Prepare only nodes in the first incomplete declared band.");
-      const latest = Object.values(record.attempts).findLast((a) => a.nodeId === nodeId);
-      if (declared.reusedNodeIds?.includes(nodeId) || dispatchBlocked(band, node, latest, phaseKey(record))) {
-        deny("This node already settled. Record any pending result or use the explicit retry/rewind protocol.");
-      }
-    }
-    if (state.tag === "Impl" && !VALID_GATES.has(role)) {
-      const activeNonGates = Object.values(record.attempts).filter(
-        (a) => a.phaseKey === phaseKey(record) && inFlight(a) && !VALID_GATES.has(a.role)
-      );
-      const parallelCodeAndTests =
-        (role === "Ui.code" && activeNonGates.every((a) => a.role === "Ui.tests")) ||
-        (role === "Ui.tests" && activeNonGates.every((a) => a.role === "Ui.code"));
-      if (activeNonGates.length > 0 && !parallelCodeAndTests) {
-        deny("Only Ui.code and Ui.tests may run in parallel; serialize repairs and same-role revisions.");
-      }
-    }
-    if (Object.values(record.attempts).some((a) => a.nodeId === nodeId && inFlight(a)))
-      deny("A worker is already outstanding for that node.");
     const attemptId = crypto.randomUUID();
     const name =
       warm && previous
@@ -155,9 +111,7 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
         { worktreeStage: worktreeStage }
       ).state;
     }
-    const codeRevision =
-      (record.codeRevision ?? 0) +
-      (state.tag === "Impl" && (role === "Ui.code" || role.startsWith("Ui.repair.")) ? 1 : 0);
+    const codeRevision = prep.value.nextCodeRevision;
     const parsedNodeId = parseNodeId(nodeId);
     const attempt: WorkerAttempt = {
       role,
@@ -213,23 +167,9 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
           { tag: "UnregisterWorkerScope", sessionId: must(parseSessionId(attempt.name)) },
           { worktreeStage: worktreeStage }
         ).state;
-      if (
-        state.tag === "Impl" &&
-        (attempt.role === "Ui.code" || attempt.role.startsWith("Ui.repair.")) &&
-        attempt.codeRevision === codeRevision &&
-        (codeRevision ?? 0) > 0
-      ) {
-        codeRevision = codeRevision! - 1;
-      }
-      if (
-        (state.tag === "Impl" || state.tag === "Migration") &&
-        VALID_GATES.has(attempt.role) &&
-        state.gateAttempts[must(parseGateName(attempt.role))] === attemptId
-      ) {
-        const gateAttempts = { ...state.gateAttempts };
-        delete gateAttempts[must(parseGateName(attempt.role))];
-        state = { ...state, gateAttempts };
-      }
+      const cancelled = applyCancelWorkerPolicy(state, attemptId, attempt, codeRevision);
+      state = cancelled.state;
+      codeRevision = cancelled.codeRevision;
       updated = { ...attempt, status: "cancelled", outcome: "admission-cancelled" };
       event.reason = reason;
     } else {
