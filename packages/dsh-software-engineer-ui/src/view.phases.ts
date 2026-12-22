@@ -261,19 +261,14 @@ function renderWaveTasksSection(
         );
       }
       const actionsHtml = actions.length > 0 ? `<div class="taskCardActions">${actions.join("")}</div>` : "";
-      const hasContextDiagram =
-        (task.examples && task.examples.length > 0) || (task.domainObjects && task.domainObjects.length > 0);
+      const hasContextDiagram = Boolean(task.domainObjects && task.domainObjects.length > 0);
       const hasVerifiedProtocols = Boolean(task.protocols && task.protocols.length > 0);
       const taskScope = `task:${task.slug}`;
       const contextDiagramsHtml = hasContextDiagram
         ? hasVerifiedProtocols
-          ? `<details class="protocolBlock contextUnverifiedBlock"><summary class="protocolSummary">${escapeHtml(ctx.message("contextExamples"))}</summary><div class="protocolBody">${renderContextMachines(task.examples ?? [], ctx.message, task.domainObjects, precomputedLayouts, taskScope)}</div></details>`
-          : renderContextMachines(task.examples ?? [], ctx.message, task.domainObjects, precomputedLayouts, taskScope)
+          ? `<details class="protocolBlock contextUnverifiedBlock"><summary class="protocolSummary">${escapeHtml(ctx.message("contextExamples"))}</summary><div class="protocolBody">${renderContextMachines(task.domainObjects!, ctx.message, precomputedLayouts, taskScope)}</div></details>`
+          : renderContextMachines(task.domainObjects!, ctx.message, precomputedLayouts, taskScope)
         : "";
-      const openQuestionsHtml =
-        task.openQuestions && task.openQuestions.length > 0
-          ? `<div class="openQuestionsBox"><span class="badge badgeWarning">Open questions (${task.openQuestions.length})</span><ul class="contextTraces">${task.openQuestions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")}</ul></div>`
-          : "";
       const taskInsightsHtml = renderWaveInsightsSection(
         task,
         ctx.message,
@@ -294,7 +289,7 @@ function renderWaveTasksSection(
             false
           )
         : "";
-      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}${openQuestionsHtml}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${contextDiagramsHtml}${taskTraceHtml}${taskArchHtml}${hasVerifiedProtocols ? renderProtocolVisualizer(task.protocols!, ctx.message, `${ctx.prefix}-task-${escapeHtml(task.slug)}`, task.observedTraces, precomputedLayouts, taskScope) : ""}${taskInsightsHtml}${actionsHtml}</article>`;
+      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${contextDiagramsHtml}${taskTraceHtml}${taskArchHtml}${hasVerifiedProtocols ? renderProtocolVisualizer(task.protocols!, ctx.message, `${ctx.prefix}-task-${escapeHtml(task.slug)}`, task.observedTraces, precomputedLayouts, taskScope) : ""}${taskInsightsHtml}${actionsHtml}</article>`;
     })
     .join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${ctx.prefix}-tasks-title"><div class="sectionHeader"><h3 id="${ctx.prefix}-tasks-title" class="sectionTitle">${ctx.label("projectTasks")}</h3><span class="sectionMeta">${tasks.length}</span></div><p class="graphHint">${ctx.label("projectTasksHint")}</p><div class="taskList">${cards}</div></section>`;
@@ -310,6 +305,31 @@ function renderOrderedProtocols(snap: WorkflowUiSnapshot, vm: UiViewModel, ctx: 
       )
     : snap.protocols;
   return renderProtocolVisualizer(ordered, ctx.message, ctx.prefix, snap.observedTraces, snap.precomputedLayouts);
+}
+
+function renderProblemNotesHtml(text: string): string {
+  const parts: string[] = [];
+  let bullets: string[] = [];
+  function flushBullets(): void {
+    if (!bullets.length) return;
+    parts.push(`<ul class="contextTraces">${bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join("")}</ul>`);
+    bullets = [];
+  }
+  for (const raw of text.split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      flushBullets();
+      continue;
+    }
+    if (/^[-*]\s+/.test(trimmed)) {
+      bullets.push(trimmed.replace(/^[-*]\s+/, ""));
+    } else {
+      flushBullets();
+      parts.push(`<p class="alertDetail">${escapeHtml(trimmed)}</p>`);
+    }
+  }
+  flushBullets();
+  return parts.join("");
 }
 
 /** Phase 1: Context (Scope & Domain) */
@@ -328,15 +348,13 @@ export function renderContextPhase(snap: WorkflowUiSnapshot | null, ctx: PhaseRe
   const visualParts: string[] = [];
   const cs = snap.contextSummary;
   if (cs) {
-    const openQs =
-      cs.openQuestions.length > 0
-        ? `<div class="openQuestionsBox"><span class="badge badgeWarning">Open questions (${cs.openQuestions.length})</span><ul class="contextTraces">${cs.openQuestions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")}</ul></div>`
-        : "";
-    primaryParts.push(
-      `<section class="panelCard panelFocal"><div class="sectionHeader"><h3 class="sectionTitle">${ctx.label("contextScope")}</h3></div>${cs.problem ? `<p class="alertDetail">${escapeHtml(cs.problem)}</p>` : ""}${openQs}</section>`
-    );
-    if (cs.examples.length > 0 || cs.domainObjects.length > 0) {
-      visualParts.push(renderContextMachines(cs.examples, ctx.message, cs.domainObjects, snap.precomputedLayouts));
+    if (cs.problem) {
+      primaryParts.push(
+        `<section class="panelCard panelFocal"><div class="sectionHeader"><h3 class="sectionTitle">${ctx.label("contextScope")}</h3></div>${renderProblemNotesHtml(cs.problem)}</section>`
+      );
+    }
+    if (cs.domainObjects.length > 0) {
+      visualParts.push(renderContextMachines(cs.domainObjects, ctx.message, snap.precomputedLayouts));
     }
   }
   const insightsHtml = renderWaveInsightsSection(snap, ctx.message, ctx.prefix);

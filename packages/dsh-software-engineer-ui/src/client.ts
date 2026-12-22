@@ -22,7 +22,12 @@ export interface SidebarRightLike {
 
 export interface ClientRpcLike {
   fetchSnapshot(sessionId: string, signal?: AbortSignal): Promise<unknown>;
-  subscribe(sessionId: string, onEvent: (raw: unknown) => void, onDrop: () => void, fetching?: boolean): () => void;
+  subscribe(
+    sessionId: string,
+    onEvent: (raw: unknown) => void,
+    onDrop: (fatalReason?: string) => void,
+    fetching?: boolean
+  ): () => void;
 }
 
 export interface ClientUiConfig {
@@ -120,8 +125,10 @@ export function createUiController(
             if (parsed.ok) dispatch({ tag: "StreamPush", snapshot: parsed.value });
             else dispatch({ tag: "StreamDropped" });
           },
-          () => {
-            if (isCurrent()) dispatch({ tag: "StreamDropped" });
+          (fatalReason) => {
+            if (!isCurrent()) return;
+            if (fatalReason) dispatch({ tag: "StreamFailed", reason: fatalReason, errorKind: "auth" });
+            else dispatch({ tag: "StreamDropped" });
           },
           state.remote.tag === "Loading"
         );
@@ -142,6 +149,7 @@ export function createUiController(
             tag: "SnapshotErr",
             reqId: fx.reqId,
             reason: "Workflow connection is unavailable. Enable the Software Engineer UI host plugin, then refresh.",
+            errorKind: "unavailable",
           });
           return;
         }
@@ -155,6 +163,7 @@ export function createUiController(
             tag: "SnapshotErr",
             reqId: request.reqId,
             reason: error instanceof Error ? error.message : String(error),
+            errorKind: "network",
           });
         }
         try {
@@ -163,7 +172,7 @@ export function createUiController(
             activeFetch = undefined;
             const parsed = parseSnapshot(raw);
             if (parsed.ok) dispatch({ tag: "SnapshotOk", reqId: fx.reqId, snapshot: parsed.value });
-            else dispatch({ tag: "SnapshotErr", reqId: fx.reqId, reason: parsed.error });
+            else dispatch({ tag: "SnapshotErr", reqId: fx.reqId, reason: parsed.error, errorKind: "parse" });
           }, fail);
         } catch (error) {
           fail(error);

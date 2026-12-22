@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { importLanguage, importSpecifiers, type Language } from "./host.imports.js";
+import { importLanguage, importSpecifiers, type Language } from "./core.imports.js";
 import { err, ok, type Result } from "./core.ids.js";
 import { diffTrace, MAX_TRACE_BYTES, parseTrace } from "./core.trace.js";
 import type { HandoffUnit, ProtocolTraces } from "./store.handoff.js";
@@ -79,7 +79,7 @@ export function verifyObservedTraces(workspace: string, traces: ProtocolTraces):
 const CORE_FILE_PATTERN = /(?:^|\/)core(?:[._/-]|$)/i;
 const JS_FORBIDDEN_NODE =
   /^(?:node:)?(?:fs(?:\/promises)?|child_process|http|https|http2|net|dgram|tls|dns|os|process|worker_threads|cluster)$/;
-const JS_FORBIDDEN_LAYER = /^(?:\.\.?\/)+(?:.*\/)?(?:host|shell|adapter|adapters|store|io)(?:[./_-]|$)/i;
+const JS_FORBIDDEN_LAYER = /^(?:\.\.?\/)+(?:.*\/)?(?:host|shell|adapter|adapters|store|io|view|browser)(?:[./_-]|$)/i;
 const RUST_FORBIDDEN =
   /\b(?:std::(?:fs|net|process|env)|tokio::(?:fs|net|process)|crate::(?:host|shell|adapter|adapters|store|io))\b/;
 const GO_FORBIDDEN =

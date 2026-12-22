@@ -81,13 +81,11 @@ export function apply(ctx: HostCordisContext): void {
     hash.update(
       JSON.stringify({
         p: input.protocols ?? [],
-        ce: input.contextExamples ?? [],
         cd: input.contextDomainObjects ?? [],
         u: (input.handoffUnits ?? []).map((u) => [u.id, u.dependsOn]),
         t: (input.tasks ?? []).map((t) => ({
           slug: t.slug,
           protocols: t.protocols ?? [],
-          examples: t.examples ?? [],
           domainObjects: t.domainObjects ?? [],
         })),
       })
@@ -98,10 +96,9 @@ export function apply(ctx: HostCordisContext): void {
   function hasLayoutWork(input: SnapshotLayoutInput): boolean {
     return Boolean(
       input.protocols?.length ||
-        input.contextExamples?.length ||
         input.contextDomainObjects?.length ||
         input.handoffUnits?.length ||
-        input.tasks?.some((t) => t.protocols?.length || t.examples?.length || t.domainObjects?.length)
+        input.tasks?.some((t) => t.protocols?.length || t.domainObjects?.length)
     );
   }
 
@@ -256,7 +253,6 @@ export function apply(ctx: HostCordisContext): void {
     const mergedUnits = withMetrics.handoffUnits.length > 0 ? withMetrics.handoffUnits : (indexed?.handoffUnits ?? []);
     const elkInput: SnapshotLayoutInput = {
       ...(mergedProtocols.length > 0 ? { protocols: mergedProtocols } : {}),
-      ...(mergedContext?.examples.length ? { contextExamples: mergedContext.examples } : {}),
       ...(mergedContext?.domainObjects?.length ? { contextDomainObjects: mergedContext.domainObjects } : {}),
       ...(mergedUnits.length > 0 ? { handoffUnits: mergedUnits } : {}),
       ...(tasks && tasks.length > 0 ? { tasks } : {}),

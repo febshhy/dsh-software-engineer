@@ -1346,27 +1346,42 @@ test("all 3 phase tabs and Files have panel targets, roving tabindex, and DSH WC
   c.dispose();
 });
 
-test("idle context SVG groups explicit examples by object without writes or workflow commands", async () => {
+test("idle context SVG groups explicit domain objects without writes or workflow commands", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-context-svg-"));
   try {
     const slot = path.join(tmp, ".wave", "orders");
     fs.mkdirSync(slot, { recursive: true });
     const file = path.join(slot, ".context");
-    const requirements = [
-      {
-        id: "FR-001",
-        source: "private source",
-        acceptance: ["[Orders.Order] In: Submit -> Draft -> Pending -> Fx: Charge<card>"],
-      },
-      { id: "FR-002", acceptance: ["[Orders.Order] In: Retry -> Pending -> Pending (Fx = [])"] },
-      { id: "FR-003", acceptance: ["[Payments.Payment] In: Confirm -> Pending -> Paid"] },
-      { id: "FR-004", acceptance: ["Unspecified refund policy"] },
-    ];
-    const source = `PROBLEM: Orders\nREQUIREMENTS: ${JSON.stringify(requirements)}\n`;
+    const source = [
+      "# Context: orders",
+      "",
+      "## Problem, Goals & Constraints",
+      "Orders lifecycle with payment confirmation.",
+      "",
+      "## Domains",
+      "",
+      "### Domain: Orders",
+      "#### Object: Order",
+      "- **State**: `Draft`, `Pending`",
+      "- **Behaviour**:",
+      "  ```text",
+      "  [Orders.Order] In: Submit -> Draft -> Pending -> Fx: Charge<card>",
+      "  [Orders.Order] In: Retry -> Pending -> Pending (Fx = [])",
+      "  ```",
+      "- **Side Effects**: none",
+      "",
+      "### Domain: Payments",
+      "#### Object: Payment",
+      "- **State**: `Pending`, `Paid`",
+      "- **Behaviour**:",
+      "  ```text",
+      "  [Payments.Payment] In: Confirm -> Pending -> Paid",
+      "  ```",
+      "- **Side Effects**: none",
+    ].join("\n");
     fs.writeFileSync(file, source);
     const tasks = indexWorkspaceTasksReadOnly(tmp);
     const precomputedLayouts = await precomputeSnapshotLayouts({ tasks });
-    assert.doesNotMatch(JSON.stringify(tasks), /private source|Unspecified refund/);
     const c = createUiController("context", {
       rpc: {
         fetchSnapshot: async () => ({
@@ -1389,16 +1404,16 @@ test("idle context SVG groups explicit examples by object without writes or work
     assert.match(html, /unverified examples · Orders.Order/);
     assert.match(html, /Pending → Paid: Confirm/);
     assert.match(html, /protocolEdgeSelf/);
-    assert.match(html, /FR-001 · In: Submit → Draft → Pending → Fx: Charge&lt;card&gt;/);
+    assert.match(html, /Charge&lt;card&gt;/);
     assert.doesNotMatch(html, /Charge<card>|StartPipeline|PrepareWorker/);
     assert.equal(fs.readFileSync(file, "utf8"), source);
     c.dispose();
-    fs.writeFileSync(file, "PROBLEM: Still visible\nREQUIREMENTS: [{");
+    fs.writeFileSync(file, "## Problem, Goals & Constraints\nStill visible\n## Domains\n");
     assert.equal(indexWorkspaceTasksReadOnly(tmp)[0]?.problem, "Still visible");
-    assert.equal(indexWorkspaceTasksReadOnly(tmp)[0]?.examples, undefined);
+    assert.equal(indexWorkspaceTasksReadOnly(tmp)[0]?.domainObjects, undefined);
     fs.writeFileSync(file, source);
     fs.writeFileSync(path.join(slot, "REVIEW.md"), "review");
-    assert.equal(indexWorkspaceTasksReadOnly(tmp)[0]?.examples?.length, 3);
+    assert.equal(indexWorkspaceTasksReadOnly(tmp)[0]?.domainObjects?.length, 2);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -1409,7 +1424,10 @@ test("indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
   try {
     const slot = path.join(tmp, ".wave", "euro-invoices");
     fs.mkdirSync(path.join(slot, "designs"), { recursive: true });
-    fs.writeFileSync(path.join(slot, ".context"), "PROBLEM: Add euro invoices while keeping USD default.\n");
+    fs.writeFileSync(
+      path.join(slot, ".context"),
+      "## Problem, Goals & Constraints\nAdd euro invoices while keeping USD default.\n\n## Domains\n"
+    );
     fs.writeFileSync(
       path.join(slot, "designs", "01-overview.md"),
       "# Overview\n```text\n[Orders.Order] In: Submit\n  → Draft -> AwaitingPayment\n  → Err: EmptyOrder\n```\n"
@@ -1501,35 +1519,47 @@ test("indexWorkspaceTasksReadOnly discovers .wave tasks and Idle view renders re
 });
 
 test("context keeps rejection, query and unresolved evidence without drawing invented states", () => {
-  const examples = [
+  const domainObjects = [
     {
-      id: "FR-001",
-      acceptance: [
+      domain: "Orders",
+      object: "Order",
+      states: [],
+      behaviour: [
         "[Orders.Order] In: Submit -> Err: EmptyOrder (S unchanged, Fx = [])",
         "[Orders.Order] In: Submit -> Draft -> ?",
-        "[Catalog.Product] Query: Get -> productRepo.db -> ProductView",
       ],
+      sideEffects: [],
+    },
+    {
+      domain: "Catalog",
+      object: "Product",
+      states: [],
+      behaviour: ["[Catalog.Product] Query: Get -> productRepo.db -> ProductView"],
+      sideEffects: [],
     },
   ];
-  const html = renderContextMachines(examples, (key) => key);
-  assert.match(html, /FR-001 · In: Submit → Err: EmptyOrder/);
-  assert.match(html, /Draft → \?/);
-  assert.match(html, /Query: Get → productRepo.db → ProductView/);
+  const html = renderContextMachines(domainObjects, (key) => key);
+  assert.match(html, /Err: EmptyOrder/);
+  assert.match(html, /Draft -&gt; \?/);
+  assert.match(html, /Query: Get → productRepo\.db → ProductView/);
   assert.equal(html.match(/<svg/g)?.length ?? 0, 0);
   assert.doesNotMatch(html, /<title>Draft →|contextExamples ·/);
 });
 
 test("placeholder Before/After states and single-participant traces do not draw fake diagrams", async () => {
-  const examples = [
+  const domainObjects = [
     {
-      id: "FR-010",
-      acceptance: ["[Orders.Order] In: Event -> Before -> After", "[Orders.Order] In: Submit -> Draft -> Pending"],
+      domain: "Orders",
+      object: "Order",
+      states: ["Before", "After", "Draft", "Pending"],
+      behaviour: ["[Orders.Order] In: Event -> Before -> After", "[Orders.Order] In: Submit -> Draft -> Pending"],
+      sideEffects: [],
     },
   ];
-  const layouts = await precomputeSnapshotLayouts({ contextExamples: examples });
-  const html = renderContextMachines(examples, (key) => key, [], layouts);
+  const layouts = await precomputeSnapshotLayouts({ contextDomainObjects: domainObjects });
+  const html = renderContextMachines(domainObjects, (key) => key, layouts);
   assert.doesNotMatch(html, /<title>Before<\/title>|<title>After<\/title>/);
-  assert.doesNotMatch(html, /data-focus-key="cfsm:context:/);
+  assert.doesNotMatch(html, /data-focus-key="cfsm:context/);
   assert.match(html, /<title>Draft → Pending: Submit<\/title>/);
   assert.doesNotMatch(html, /protocolStateFinal/);
 });
@@ -1574,15 +1604,23 @@ test("context distinguishes qualified inputs, feedback scopes and repeated edges
   const trace = "[Orders.Order] State: Paid\n  → In: Confirm (duplicate)\n    → Paid -> Paid (Fx = [])";
   const flow =
     "[Orders.Order] In: Cancel -> Paid -> Cancelled -> Fx: Refund -> [Payments.Payment] In: Refund -> Captured -> Refunded";
-  const examples = [{ id: "FR-002", acceptance: [trace, trace, flow] }];
-  const layouts = await precomputeSnapshotLayouts({ contextExamples: examples });
-  const html = renderContextMachines(examples, (key) => key, [], layouts);
+  const domainObjects = [
+    {
+      domain: "Orders",
+      object: "Order",
+      states: ["Paid", "Cancelled"],
+      behaviour: [trace, trace, flow],
+      sideEffects: [],
+    },
+  ];
+  const layouts = await precomputeSnapshotLayouts({ contextDomainObjects: domainObjects });
+  const html = renderContextMachines(domainObjects, (key) => key, layouts);
   assert.equal(html.match(/<title>Paid → Paid: Confirm \(duplicate\)<\/title>/g)?.length, 1);
   assert.match(html, /<title>Paid → Cancelled: Cancel \/ Refund<\/title>/);
   assert.match(html, /<title>Captured → Refunded: Refund<\/title>/);
-  const [states, refund] = html.split('data-focus-key="cfsm:context:');
+  const [states, refund] = html.split('data-focus-key="cfsm:context-domains"');
   assert.equal(states!.match(/<path class="protocolEdge/g)?.length, 3);
-  assert.equal(html.match(/data-focus-key="cfsm:context:/g)?.length, 1);
+  assert.equal(html.match(/data-focus-key="cfsm:context-domains"/g)?.length, 1);
   assert.match(refund!, /Orders\.Order → Payments\.Payment: Refund/);
   assert.doesNotMatch(html, /Cancelled → Captured|Refunded → Paid/);
 });
@@ -1847,8 +1885,17 @@ test("idle handoff task cards preserve CONTEXT diagrams and render completed des
     fs.writeFileSync(
       path.join(slot, ".context"),
       [
-        "PROBLEM: Support multi-currency billing",
-        'REQUIREMENTS: [{"id":"FR-1","acceptance":["[Billing.Invoice] In: Issue -> Draft -> Issued"]}]',
+        "# Context: billing",
+        "",
+        "## Problem, Goals & Constraints",
+        "Support multi-currency billing.",
+        "",
+        "## Domains",
+        "### Domain: Billing",
+        "#### Object: Invoice",
+        "- **State**: `Draft`, `Issued`",
+        "- **Behaviour**: `[Billing.Invoice] In: Issue -> Draft -> Issued`",
+        "- **Side Effects**: none",
       ].join("\n")
     );
     fs.writeFileSync(
@@ -1874,7 +1921,7 @@ test("idle handoff task cards preserve CONTEXT diagrams and render completed des
     assert.equal(tasks.length, 1);
     const task = tasks[0]!;
     assert.equal(task.stage, "Handoff");
-    assert.equal(task.examples?.length, 1);
+    assert.equal(task.domainObjects?.length, 1);
     assert.equal(task.protocols?.length, 2);
 
     const precomputedLayouts = await precomputeSnapshotLayouts({ tasks });
@@ -1989,7 +2036,7 @@ test("state, relation, and sequence diagrams render as 2D layered graphs and UML
   assert.doesNotMatch(html, /NaN|Infinity/);
 });
 
-test("CONTEXT DOMAIN_OBJECTS feeds FSM state diagram and sequence diagram without duplicating transitions", async () => {
+test("CONTEXT DDD domain objects feed FSM state diagram and causal diagram without duplicating transitions", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-ui-domain-objects-"));
   try {
     const slot = path.join(tmp, ".wave", "orders");
@@ -1997,9 +2044,26 @@ test("CONTEXT DOMAIN_OBJECTS feeds FSM state diagram and sequence diagram withou
     fs.writeFileSync(
       path.join(slot, ".context"),
       [
-        "PROBLEM: Order lifecycle with notification side effect",
-        'DOMAIN_OBJECTS: [{"domain":"Orders","object":"Order","states":["Draft","Pending","Cancelled"],"behaviour":["Submit: Draft -> Pending","Cancel: Pending -> Cancelled"],"sideEffects":["Fx: EmitNotice -> [Notify.Mailer] In: Send"]}]',
-        'REQUIREMENTS: [{"id":"FR-1","domain":"Orders","object":"Order","statement":"Submit order","source":"user","acceptance":["[Orders.Order] In: Submit -> Draft -> Pending"]}]',
+        "# Context: orders",
+        "",
+        "## Problem, Goals & Constraints",
+        "Order lifecycle with notification side effect.",
+        "",
+        "## Domains",
+        "### Domain: Orders",
+        "#### Object: Order",
+        "- **State**: `Draft`, `Pending`, `Cancelled`",
+        "- **Behaviour**:",
+        "  ```text",
+        "  [Orders.Order] In: Submit -> Draft -> Pending",
+        "  [Orders.Order] In: Submit -> Draft -> Pending",
+        "  [Orders.Order] In: Cancel -> Pending -> Cancelled",
+        "  ```",
+        "- **Side Effects**:",
+        "  ```text",
+        "  [Orders.Order]",
+        "    → Fx: EmitNotice -> [Notify.Mailer] In: Send",
+        "  ```",
       ].join("\n")
     );
 
@@ -2046,7 +2110,116 @@ test("CONTEXT DOMAIN_OBJECTS feeds FSM state diagram and sequence diagram withou
   }
 });
 
-test("UX extractions surface design headings/modes, openQuestions, unit contract fields, and unit-prioritized traces", async () => {
+test("Markdown DDD .context parses Problem/Goals/Constraints and Domain Objects into accurate FSM and unified causal diagrams", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-ui-md-context-"));
+  try {
+    const slot = path.join(tmp, ".wave", "orders-ddd");
+    fs.mkdirSync(slot, { recursive: true });
+    fs.writeFileSync(
+      path.join(slot, ".context"),
+      [
+        "# Context: orders-ddd",
+        "",
+        "## Problem, Goals & Constraints",
+        "Keep order payment atomic and reserve stock only after payment succeeds.",
+        "- Goal: zero double-charges on duplicate webhooks.",
+        "- Constraint: Orders and Inventory stay decoupled via messages.",
+        "",
+        "## Domains",
+        "",
+        "### Domain: Orders",
+        "Order lifecycle bounded context.",
+        "",
+        "#### Object: Order",
+        "- **State**: `None`, `Draft`, `AwaitingPayment`, `Paid`, `Cancelled`",
+        "- **Behaviour**:",
+        "  ```text",
+        "  [Orders.Order] In: Create -> None -> Draft",
+        "  [Orders.Order] In: Submit -> Draft -> AwaitingPayment",
+        "  [Orders.Order] In: Submit -> Err: EmptyOrder",
+        "  [Orders.Order] In: PaymentSucceeded (Fact) -> AwaitingPayment -> Paid",
+        "  ```",
+        "- **Side Effects**:",
+        "  ```text",
+        "  [Orders.Order]",
+        "    → Fx: ChargeCard -> paymentPort -> [Orders.Order] In: PaymentSucceeded",
+        "    → Fx: ReserveStock -> [Inventory.Stock] In: Reserve -> Available -> Reserved",
+        "    → Fx: SendReceipt -> emailPort",
+        "  ```",
+        "",
+        "### Domain: Inventory",
+        "Stock reservation bounded context.",
+        "",
+        "#### Object: Stock",
+        "- **State**: `Available`, `Reserved`",
+        "- **Behaviour**:",
+        "  ```text",
+        "  [Inventory.Stock] In: Reserve -> Available -> Reserved",
+        "  ```",
+        "- **Side Effects**: none",
+      ].join("\n")
+    );
+
+    const tasks = indexWorkspaceTasksReadOnly(tmp);
+    assert.equal(tasks.length, 1);
+    assert.match(tasks[0]!.problem ?? "", /Keep order payment atomic/);
+    assert.equal(tasks[0]!.domainObjects?.length, 2);
+    assert.equal(tasks[0]!.domainObjects?.[0]?.domain, "Orders");
+    assert.equal(tasks[0]!.domainObjects?.[0]?.object, "Order");
+    assert.deepEqual(tasks[0]!.domainObjects?.[0]?.states, ["None", "Draft", "AwaitingPayment", "Paid", "Cancelled"]);
+
+    const precomputedLayouts = await precomputeSnapshotLayouts({ tasks });
+    const c = createUiController("session-1", {
+      rpc: {
+        fetchSnapshot: async () => ({
+          schemaVersion: 1,
+          sequence: 0,
+          runId: null,
+          stateTag: "Idle",
+          worktreeStage: "all",
+          requiredGates: [],
+          passedGates: [],
+          bands: [],
+          attempts: [],
+          handoffUnits: [],
+          artifacts: [],
+          tasks,
+          precomputedLayouts,
+          activeScopes: [],
+          failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+        }),
+        subscribe: () => () => {},
+      },
+    });
+    await flush();
+    const html = c.renderHtml();
+    // Both Domains & Domain Object FSMs render with concrete transitions and rejections
+    assert.match(html, /None → Draft: Create/);
+    assert.match(html, /Draft → AwaitingPayment: Submit/);
+    assert.match(html, /AwaitingPayment → Paid: PaymentSucceeded/);
+    assert.match(html, /Available → Reserved: Reserve/);
+    assert.match(html, /Err: EmptyOrder/);
+    // Unified causal effect graph includes self-feedback via non-dotted port, cross-domain handoff, and leaf port
+    assert.match(html, /cfsm:context-domains/);
+    assert.match(html, /ChargeCard/);
+    assert.match(html, /via paymentPort/);
+    assert.match(html, /ReserveStock/);
+    assert.match(html, /Inventory\.Stock/);
+    assert.match(html, /SendReceipt/);
+    assert.match(html, /emailPort/);
+    // Clean per-line notes without raw multi-line header dumps
+    assert.doesNotMatch(html, /Fx: \[Orders\.Order\]/);
+    // Wave insights includes DDD Domain summary for the 2-section .context
+    assert.match(html, /Orders\.Order<\/strong> — 5 states/);
+    assert.match(html, /Inventory\.Stock<\/strong> — 2 states/);
+    assert.doesNotMatch(html, /NaN|Infinity/);
+    c.dispose();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("UX extractions surface design headings/modes, context notes, unit contract fields, and unit-prioritized traces", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "se-ui-ux-"));
   try {
     const slot = path.join(tmp, ".wave", "checkout");
@@ -2054,9 +2227,18 @@ test("UX extractions surface design headings/modes, openQuestions, unit contract
     fs.writeFileSync(
       path.join(slot, ".context"),
       [
-        "PROBLEM: Checkout with idempotent payment",
-        'OPEN_QUESTIONS: ["Should expired carts auto-cancel?"]',
-        'REQUIREMENTS: [{"id":"FR-1","acceptance":["[Orders.Cart] In: Pay -> Draft -> Paid"]}]',
+        "# Context: checkout",
+        "",
+        "## Problem, Goals & Constraints",
+        "Checkout with idempotent payment.",
+        "- Open question: Should expired carts auto-cancel?",
+        "",
+        "## Domains",
+        "### Domain: Orders",
+        "#### Object: Cart",
+        "- **State**: `Draft`, `Paid`",
+        "- **Behaviour**: `[Orders.Cart] In: Pay -> Draft -> Paid`",
+        "- **Side Effects**: none",
       ].join("\n")
     );
     fs.writeFileSync(
@@ -2114,7 +2296,7 @@ test("UX extractions surface design headings/modes, openQuestions, unit contract
     const tasks = indexWorkspaceTasksReadOnly(tmp);
     assert.equal(tasks.length, 1);
     const task = tasks[0]!;
-    assert.deepEqual(task.openQuestions, ["Should expired carts auto-cancel?"]);
+    assert.match(task.problem ?? "", /Should expired carts auto-cancel\?/);
     assert.ok(task.protocols?.some((p) => p.label === "01-system-overview · FR-1 Checkout (Production)"));
 
     const idleCtrl = createUiController("session-idle", {
@@ -2140,8 +2322,6 @@ test("UX extractions surface design headings/modes, openQuestions, unit contract
     });
     await flush();
     const idleHtml = idleCtrl.renderHtml();
-    assert.match(idleHtml, /openQuestionsBox/);
-    assert.match(idleHtml, /Open questions \(1\)/);
     assert.match(idleHtml, /Should expired carts auto-cancel\?/);
     assert.match(idleHtml, /01-system-overview · FR-1 Checkout \(Production\)/);
     assert.match(
@@ -2272,19 +2452,18 @@ test("Wave 0..5 extractors populate traceability, architecture, insights, critic
     fs.writeFileSync(
       path.join(slot, ".context"),
       [
-        "PROJECT_TYPE: existing",
-        "GUI_PRESENT: true",
-        "TOOLCHAIN: npm",
-        "VERIFICATION_TIER: targeted_fv",
-        "PROBLEM: Prevent duplicate invoice charges.",
-        'IN_SCOPE: ["Idempotent charge command"]',
-        'OUT_OF_SCOPE: ["Refund workflows"]',
-        'CONSTRAINTS: ["Zero external runtime deps"]',
-        'BOUNDARIES: ["Core stays pure"]',
-        'FACTS: ["src/billing.ts: existing charge endpoint"]',
-        'ASSUMPTIONS: ["Provider supports idempotency keys"]',
-        'OPEN_QUESTIONS: ["Should retries expire after 24h?"]',
-        'REQUIREMENTS: [{"id":"FR-1","domain":"Billing","object":"Invoice","statement":"Charge is idempotent","source":"spec","acceptance":["[Billing.Invoice] In: Charge -> Open -> Paid"]}]',
+        "# Context: billing",
+        "",
+        "## Problem, Goals & Constraints",
+        "Prevent duplicate invoice charges.",
+        "- Constraint: Zero external runtime deps; Core stays pure.",
+        "",
+        "## Domains",
+        "### Domain: Billing",
+        "#### Object: Invoice",
+        "- **State**: `Open`, `Paid`",
+        "- **Behaviour**: `[Billing.Invoice] In: Charge -> Open -> Paid`",
+        "- **Side Effects**: none",
       ].join("\n")
     );
 
@@ -2449,7 +2628,8 @@ test("Wave 0..5 extractors populate traceability, architecture, insights, critic
     fs.writeFileSync(path.join(tmp, ".dsh-traces", "charge-ok.trace"), "[Billing.Invoice] In: Charge -> Open -> Paid");
 
     const indexed = indexSlotArtifactsReadOnly(tmp, ".wave/billing", ".01.impl");
-    assert.equal(indexed.contextSummary?.toolchain, "npm");
+    assert.equal(indexed.contextSummary?.domainObjects[0]?.domain, "Billing");
+    assert.equal(indexed.contextSummary?.domainObjects[0]?.object, "Invoice");
     assert.equal(indexed.research?.verifiedClaims, 1);
     assert.equal(indexed.research?.disputedClaims, 1);
     assert.equal(indexed.overview?.modules[0]?.name, "billing-core");
@@ -2489,7 +2669,6 @@ test("Wave 0..5 extractors populate traceability, architecture, insights, critic
       alertBanner: null,
       freshnessBanner: null,
       notice: { tag: "None" },
-      locksDrawer: "Collapsed",
       copyAnnouncement: null,
       remote: {
         tag: "Ready",
@@ -2535,7 +2714,8 @@ test("Wave 0..5 extractors populate traceability, architecture, insights, critic
     assert.match(html, /Gate criteria \(1\)/);
     assert.match(html, /Idempotency check passes/);
     assert.match(html, /clean-room/);
-    assert.match(html, /Charge is idempotent/);
+    assert.match(html, /6 stages/);
+    assert.match(html, /Billing\.Invoice<\/strong> — 2 states/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -2809,7 +2989,7 @@ test("ELK-only renderer outputs full UML statechart compartments, edge semantics
   assert.doesNotMatch(withoutElk, /<svg\b/);
 
   // Context diagrams also render with ELK when precomputedLayouts are provided
-  const ctxHtml = renderContextMachines([], msg, domainObjects, layouts);
+  const ctxHtml = renderContextMachines(domainObjects, msg, layouts);
   assert.match(ctxHtml, /data-layout-engine="elk"/);
 
   // Host observer getLatestSnapshotAsync awaits ELK so first HTTP fetch returns ELK layouts immediately
@@ -2819,8 +2999,17 @@ test("ELK-only renderer outputs full UML statechart compartments, edge semantics
     fs.writeFileSync(
       path.join(ws, ".wave", "demo", ".context"),
       [
-        "CURRENT_NAME: demo",
-        'DOMAIN_OBJECTS: [{"domain":"Orders","object":"Cart","states":["Empty","Active"],"behaviour":["AddItem: Empty -> Active"],"sideEffects":[]}]',
+        "# Context: demo",
+        "",
+        "## Problem, Goals & Constraints",
+        "Demo shopping cart.",
+        "",
+        "## Domains",
+        "### Domain: Orders",
+        "#### Object: Cart",
+        "- **State**: `Empty`, `Active`",
+        "- **Behaviour**: `[Orders.Cart] In: AddItem -> Empty -> Active`",
+        "- **Side Effects**: none",
       ].join("\n"),
       "utf8"
     );
@@ -2908,7 +3097,15 @@ test("indentation-sensitive protocol readers and formal EFSM/CFSM lint checks (r
 
   // .context deliverables enforce the same strict indentation hierarchy and surface diagnostics
   const badContextHtml = renderContextMachines(
-    [{ id: "FR-BAD", acceptance: ["[Orders.Order] In: Submit\n\t→ Draft -> Paid\n  → Fx: Mixed"] }],
+    [
+      {
+        domain: "Orders",
+        object: "Order",
+        states: ["Draft", "Paid"],
+        behaviour: ["[Orders.Order] In: Submit\n\t→ Draft -> Paid\n  → Fx: Mixed"],
+        sideEffects: [],
+      },
+    ],
     (k) => k
   );
   assert.match(badContextHtml, /indentation-error/);

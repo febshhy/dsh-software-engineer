@@ -1,407 +1,18 @@
-import { parseSnapshotExtras } from "./extract.js";
-
 export * from "./core.types.js";
+export { isGateName, parseSnapshot } from "./core.snapshot.js";
 
-import { contextDomainObjects, contextExamples, contextStrings } from "./context.js";
-import {
-  err,
-  type GateName,
-  isRecord,
-  ok,
-  type PhaseSelection,
-  type RemoteData,
-  type Result,
-  type Selection,
-  type UiAdrDigest,
-  type UiArtifactLink,
-  type UiAttemptView,
-  type UiBandSummary,
-  type UiFailureSummary,
-  type UiHandoffUnit,
-  type UiInput,
-  type UiInvariantView,
-  type UiProtocolBlock,
-  type UiState,
-  type UiStateTag,
-  type UiStepOutcome,
-  type UiSubscription,
-  type UiWaveTask,
-  type UiWriteLock,
-  type ViewPhase,
-  type WaveTaskStage,
-  type WorkflowPhase,
-  type WorkflowUiSnapshot,
-  type WorktreeStage,
+import type {
+  PhaseSelection,
+  RemoteData,
+  Selection,
+  UiInput,
+  UiState,
+  UiStepOutcome,
+  UiSubscription,
+  ViewPhase,
+  WorkflowPhase,
+  WorkflowUiSnapshot,
 } from "./core.types.js";
-
-const VALID_STATE_TAGS: ReadonlySet<string> = new Set([
-  "Idle",
-  "Pipeline",
-  "WaitingSignOff",
-  "Impl",
-  "Migration",
-  "Halted",
-]);
-const VALID_STAGES: ReadonlySet<string> = new Set(["all", "context", "trigger", "impl"]);
-const VALID_GATES: ReadonlySet<string> = new Set(["GATE_BEH", "GATE_PERF", "GATE_RUN", "GATE_SEC", "GATE_DOCS"]);
-const VALID_ARTIFACT_KINDS: ReadonlySet<string> = new Set([
-  "context",
-  "design",
-  "review",
-  "proof",
-  "adr",
-  "handoff",
-  "output",
-]);
-const VALID_TASK_STAGES: ReadonlySet<string> = new Set([
-  "Empty",
-  "Context",
-  "Designing",
-  "Review",
-  "Handoff",
-  "Implementing",
-]);
-
-function asString(v: unknown): string | undefined {
-  return typeof v === "string" && v.length > 0 ? v : undefined;
-}
-
-export function isGateName(value: unknown): value is GateName {
-  return typeof value === "string" && VALID_GATES.has(value);
-}
-
-function parseGates(raw: unknown): GateName[] {
-  return Array.isArray(raw) ? raw.filter(isGateName) : [];
-}
-
-export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> {
-  if (!isRecord(raw)) return err("Snapshot must be an object.");
-  if (raw.schemaVersion !== 1) return err("Unsupported snapshot schemaVersion.");
-  if (typeof raw.sequence !== "number" || !Number.isSafeInteger(raw.sequence) || raw.sequence < 0) {
-    return err("Snapshot sequence must be a non-negative integer.");
-  }
-  if (typeof raw.stateTag !== "string" || !VALID_STATE_TAGS.has(raw.stateTag)) {
-    return err("Invalid snapshot stateTag.");
-  }
-  if (
-    raw.worktreeStage !== undefined &&
-    (typeof raw.worktreeStage !== "string" || !VALID_STAGES.has(raw.worktreeStage))
-  ) {
-    return err("Invalid snapshot worktreeStage.");
-  }
-  const worktreeStage: WorktreeStage = (raw.worktreeStage as WorktreeStage | undefined) ?? "all";
-  const runId = raw.runId === null ? null : (asString(raw.runId) ?? null);
-  const bands: UiBandSummary[] = Array.isArray(raw.bands)
-    ? raw.bands
-        .filter(isRecord)
-        .filter((b) => typeof b.band === "string" && typeof b.wave === "number" && typeof b.completed === "boolean")
-        .map((b) => ({
-          band: b.band as string,
-          wave: b.wave as number,
-          completed: b.completed as boolean,
-          nodeIds: Array.isArray(b.nodeIds) ? b.nodeIds.filter((n): n is string => typeof n === "string") : [],
-          ...(asString(b.skipReason) ? { skipReason: asString(b.skipReason)! } : {}),
-        }))
-    : [];
-  const attempts: UiAttemptView[] = [];
-  if (Array.isArray(raw.attempts)) {
-    for (const a of raw.attempts) {
-      if (
-        !isRecord(a) ||
-        typeof a.attemptId !== "string" ||
-        typeof a.nodeId !== "string" ||
-        typeof a.role !== "string"
-      ) {
-        return err("Invalid snapshot attempt entry.");
-      }
-      if (a.status !== "reserved" && a.status !== "running" && a.status !== "settled" && a.status !== "cancelled") {
-        return err(`Invalid snapshot attempt status '${String(a.status)}'.`);
-      }
-      attempts.push({
-        attemptId: a.attemptId,
-        name: asString(a.name) ?? a.nodeId,
-        nodeId: a.nodeId,
-        role: a.role,
-        status: a.status,
-        ...(a.verdict === "PASS" || a.verdict === "FAIL" ? { verdict: a.verdict } : {}),
-        ...(a.result === "done" || a.result === "evolved" || a.result === "failed" ? { result: a.result } : {}),
-        ...(asString(a.contentVerdict) ? { contentVerdict: asString(a.contentVerdict)! } : {}),
-        ...(asString(a.provider) ? { provider: asString(a.provider)! } : {}),
-        ...(asString(a.model) ? { model: asString(a.model)! } : {}),
-        ...(asString(a.effort) ? { effort: asString(a.effort)! } : {}),
-        ...(asString(a.outputFile) ? { outputFile: asString(a.outputFile)! } : {}),
-        ...(asString(a.summary) ? { summary: asString(a.summary)! } : {}),
-        ...(a.invalidated === true ? { invalidated: true } : {}),
-        ...(asString(a.writeScope) ? { writeScope: asString(a.writeScope)! } : {}),
-      });
-    }
-  }
-  const handoffUnits: UiHandoffUnit[] = Array.isArray(raw.handoffUnits)
-    ? raw.handoffUnits
-        .filter(isRecord)
-        .filter((u) => typeof u.id === "string")
-        .map(function mapHandoffUnit(u) {
-          return {
-            id: u.id as string,
-            ...(asString(u.slug) ? { slug: asString(u.slug)! } : {}),
-            ...(typeof u.waveGroup === "number" ? { waveGroup: u.waveGroup } : {}),
-            dependsOn: Array.isArray(u.dependsOn) ? u.dependsOn.filter((d): d is string => typeof d === "string") : [],
-            requiredGates: parseGates(u.requiredGates),
-            writePaths: Array.isArray(u.writePaths)
-              ? u.writePaths.filter((p): p is string => typeof p === "string")
-              : [],
-            ...(Array.isArray(u.frIds) && u.frIds.length
-              ? { frIds: u.frIds.filter((x): x is string => typeof x === "string") }
-              : {}),
-            ...(Array.isArray(u.invariantSlugs) && u.invariantSlugs.length
-              ? { invariantSlugs: u.invariantSlugs.filter((x): x is string => typeof x === "string") }
-              : {}),
-            ...(Array.isArray(u.domainShapes) && u.domainShapes.length
-              ? { domainShapes: u.domainShapes.filter((x): x is string => typeof x === "string") }
-              : {}),
-            ...(Array.isArray(u.errorTypes) && u.errorTypes.length
-              ? { errorTypes: u.errorTypes.filter((x): x is string => typeof x === "string") }
-              : {}),
-            ...(Array.isArray(u.portDeps) && u.portDeps.length
-              ? { portDeps: u.portDeps.filter((x): x is string => typeof x === "string") }
-              : {}),
-            ...(Array.isArray(u.codePaths) && u.codePaths.length
-              ? { codePaths: u.codePaths.filter((x): x is string => typeof x === "string") }
-              : {}),
-            ...(Array.isArray(u.testPaths) && u.testPaths.length
-              ? { testPaths: u.testPaths.filter((x): x is string => typeof x === "string") }
-              : {}),
-            ...(Array.isArray(u.requirements) && u.requirements.length
-              ? { requirements: u.requirements.filter((x): x is string => typeof x === "string") }
-              : {}),
-            ...(Array.isArray(u.testCases) && u.testCases.length
-              ? { testCases: u.testCases.filter((x): x is string => typeof x === "string") }
-              : {}),
-            ...(isRecord(u.gateCriteria)
-              ? (function extractGateCriteria() {
-                  const gc = Object.fromEntries(
-                    Object.entries(u.gateCriteria)
-                      .filter((e): e is [string, unknown[]] => isGateName(e[0]) && Array.isArray(e[1]))
-                      .map(([k, v]): [string, string[]] => [k, v.filter((x): x is string => typeof x === "string")])
-                      .filter(([, v]) => v.length > 0)
-                  );
-                  return Object.keys(gc).length ? { gateCriteria: gc } : {};
-                })()
-              : {}),
-            ...(asString(u.protocolReason) ? { protocolReason: asString(u.protocolReason)! } : {}),
-            ...(asString(u.handoffFile) ? { handoffFile: asString(u.handoffFile)! } : {}),
-          };
-        })
-    : [];
-  const artifacts: UiArtifactLink[] = Array.isArray(raw.artifacts)
-    ? raw.artifacts
-        .filter(isRecord)
-        .filter(
-          (f) =>
-            typeof f.kind === "string" &&
-            VALID_ARTIFACT_KINDS.has(f.kind) &&
-            typeof f.label === "string" &&
-            typeof f.path === "string"
-        )
-        .map((f) => ({
-          kind: f.kind as UiArtifactLink["kind"],
-          label: f.label as string,
-          path: f.path as string,
-          exists: f.exists === true,
-          ...(typeof f.wave === "number" && Number.isInteger(f.wave) && f.wave >= 0 && f.wave <= 5
-            ? { wave: f.wave }
-            : {}),
-          ...(typeof f.mtimeMs === "number" && Number.isFinite(f.mtimeMs) && f.mtimeMs >= 0
-            ? { mtimeMs: Math.floor(f.mtimeMs) }
-            : {}),
-        }))
-    : [];
-  function parseProtocols(input: unknown): UiProtocolBlock[] | undefined {
-    if (!Array.isArray(input)) return undefined;
-    return input
-      .filter(isRecord)
-      .filter((p) => asString(p.sourcePath) && asString(p.label) && asString(p.text))
-      .map((p) => ({
-        sourcePath: asString(p.sourcePath)!,
-        label: asString(p.label)!,
-        text: asString(p.text)!,
-      }));
-  }
-  const tasks: UiWaveTask[] | undefined = Array.isArray(raw.tasks)
-    ? raw.tasks
-        .filter(isRecord)
-        .filter(
-          (t) =>
-            asString(t.slug) && asString(t.slotDir) && typeof t.stage === "string" && VALID_TASK_STAGES.has(t.stage)
-        )
-        .map((t) => {
-          const taskExamples = Array.isArray(t.examples) ? contextExamples(t.examples) : [];
-          const taskDomainObjects = Array.isArray(t.domainObjects) ? contextDomainObjects(t.domainObjects) : [];
-          const taskOpenQuestions = Array.isArray(t.openQuestions) ? contextStrings(t.openQuestions) : [];
-          const taskProtocols = parseProtocols(t.protocols);
-          return {
-            slug: asString(t.slug)!,
-            slotDir: asString(t.slotDir)!,
-            stage: t.stage as WaveTaskStage,
-            ...(taskExamples.length > 0 ? { examples: taskExamples } : {}),
-            ...(taskDomainObjects.length > 0 ? { domainObjects: taskDomainObjects } : {}),
-            ...(taskOpenQuestions.length > 0 ? { openQuestions: taskOpenQuestions } : {}),
-            ...(taskProtocols && taskProtocols.length > 0 ? { protocols: taskProtocols } : {}),
-            ...(asString(t.problem) ? { problem: asString(t.problem)! } : {}),
-            artifactCount:
-              typeof t.artifactCount === "number" && Number.isInteger(t.artifactCount) && t.artifactCount >= 0
-                ? t.artifactCount
-                : 0,
-            handoffFiles: Array.isArray(t.handoffFiles)
-              ? t.handoffFiles.filter((x): x is string => typeof x === "string" && x.length > 0)
-              : [],
-            ...(t.hasContext === true ? { hasContext: true } : {}),
-            ...(t.hasReview === true ? { hasReview: true } : {}),
-            ...(typeof t.unitCount === "number" && Number.isInteger(t.unitCount) && t.unitCount >= 0
-              ? { unitCount: t.unitCount }
-              : {}),
-            ...(typeof t.mtimeMs === "number" && Number.isFinite(t.mtimeMs) && t.mtimeMs >= 0
-              ? { mtimeMs: Math.floor(t.mtimeMs) }
-              : {}),
-            ...parseSnapshotExtras(t),
-          };
-        })
-    : undefined;
-  const protocols: UiProtocolBlock[] | undefined = parseProtocols(raw.protocols);
-  const invariants: UiInvariantView[] | undefined = Array.isArray(raw.invariants)
-    ? raw.invariants
-        .filter(isRecord)
-        .filter((inv) => asString(inv.id) && asString(inv.version) && asString(inv.path))
-        .map((inv) => ({
-          id: asString(inv.id)!,
-          version: asString(inv.version)!,
-          status: inv.status === "PROVED" || inv.status === "FAILED" ? inv.status : "UNKNOWN",
-          path: asString(inv.path)!,
-          ...(Array.isArray(inv.versions) && inv.versions.length
-            ? { versions: inv.versions.filter((x): x is string => typeof x === "string") }
-            : {}),
-          ...(inv.appSurface === true ? { appSurface: true } : {}),
-          ...(inv.tool === "quint" || inv.tool === "bend2" ? { tool: inv.tool } : {}),
-          ...(asString(inv.statement) ? { statement: asString(inv.statement)! } : {}),
-        }))
-    : undefined;
-  const adrs: UiAdrDigest[] | undefined = Array.isArray(raw.adrs)
-    ? raw.adrs
-        .filter(isRecord)
-        .filter((a) => asString(a.id) && asString(a.title) && asString(a.path))
-        .map((a) => ({
-          id: asString(a.id)!,
-          title: asString(a.title)!,
-          path: asString(a.path)!,
-          ...(asString(a.status) ? { status: asString(a.status)! } : {}),
-          ...(asString(a.date) ? { date: asString(a.date)! } : {}),
-          ...(asString(a.scope) ? { scope: asString(a.scope)! } : {}),
-          ...(Array.isArray(a.refs) && a.refs.length
-            ? { refs: a.refs.filter((x): x is string => typeof x === "string") }
-            : {}),
-        }))
-    : undefined;
-  const activeScopes: UiWriteLock[] = Array.isArray(raw.activeScopes)
-    ? raw.activeScopes
-        .filter(isRecord)
-        .filter((s) => typeof s.sessionId === "string" && typeof s.role === "string" && typeof s.scope === "string")
-        .map((s) => ({ sessionId: s.sessionId as string, role: s.role as string, scope: s.scope as string }))
-    : [];
-  const fsRaw = isRecord(raw.failureSummary) ? raw.failureSummary : {};
-  const failureSummary: UiFailureSummary = {
-    consecutiveFailureCount:
-      typeof fsRaw.consecutiveFailureCount === "number" && fsRaw.consecutiveFailureCount >= 0
-        ? Math.floor(fsRaw.consecutiveFailureCount)
-        : 0,
-    lastErrorSig: typeof fsRaw.lastErrorSig === "string" ? fsRaw.lastErrorSig : null,
-    ...(isGateName(fsRaw.lastFailedGate) ? { lastFailedGate: fsRaw.lastFailedGate } : {}),
-  };
-  const verificationTier =
-    raw.verificationTier === "pbt_fuzz" || raw.verificationTier === "targeted_fv" || raw.verificationTier === "fv_fuzz"
-      ? raw.verificationTier
-      : undefined;
-  const lastRewind =
-    isRecord(raw.lastRewind) && typeof raw.lastRewind.wave === "number" && asString(raw.lastRewind.reason)
-      ? { wave: raw.lastRewind.wave, reason: asString(raw.lastRewind.reason)! }
-      : undefined;
-  const continuation =
-    raw.continuation === "NextUnit" || raw.continuation === "NextImplFile" || raw.continuation === "Final"
-      ? raw.continuation
-      : undefined;
-  const unitStatusesRaw = isRecord(raw.unitStatuses) ? raw.unitStatuses : undefined;
-  const unitStatuses: Record<string, "Active" | "Committed" | "Skipped"> | undefined = unitStatusesRaw
-    ? Object.fromEntries(
-        Object.entries(unitStatusesRaw).filter(
-          (entry): entry is [string, "Active" | "Committed" | "Skipped"] =>
-            entry[0].length > 0 && (entry[1] === "Active" || entry[1] === "Committed" || entry[1] === "Skipped")
-        )
-      )
-    : undefined;
-  return ok({
-    schemaVersion: 1,
-    sequence: raw.sequence,
-    runId,
-    stateTag: raw.stateTag as UiStateTag,
-    worktreeStage,
-    ...(verificationTier ? { verificationTier } : {}),
-    ...(asString(raw.slotDir) ? { slotDir: asString(raw.slotDir)! } : {}),
-    ...(typeof raw.wave === "number" ? { wave: raw.wave } : {}),
-    ...(lastRewind ? { lastRewind } : {}),
-    ...(typeof raw.afterWave === "number" ? { afterWave: raw.afterWave } : {}),
-    ...(asString(raw.unitId) ? { unitId: asString(raw.unitId)! } : {}),
-    ...(typeof raw.epoch === "number" ? { epoch: raw.epoch } : {}),
-    requiredGates: parseGates(raw.requiredGates),
-    passedGates: parseGates(raw.passedGates),
-    ...(asString(raw.haltReason) ? { haltReason: asString(raw.haltReason)! } : {}),
-    ...(typeof raw.lastSignOffRewindAtMs === "number" &&
-    Number.isFinite(raw.lastSignOffRewindAtMs) &&
-    raw.lastSignOffRewindAtMs >= 0
-      ? { lastSignOffRewindAtMs: Math.floor(raw.lastSignOffRewindAtMs) }
-      : {}),
-    ...(asString(raw.handoffFile) ? { handoffFile: asString(raw.handoffFile)! } : {}),
-    ...(typeof raw.handoffUnitIndex === "number" && Number.isInteger(raw.handoffUnitIndex) && raw.handoffUnitIndex >= 0
-      ? { handoffUnitIndex: raw.handoffUnitIndex }
-      : {}),
-    ...(raw.unitOutcome === "Active" || raw.unitOutcome === "Committed" || raw.unitOutcome === "Skipped"
-      ? { unitOutcome: raw.unitOutcome }
-      : {}),
-    ...(continuation ? { continuation } : {}),
-    ...(unitStatuses && Object.keys(unitStatuses).length > 0 ? { unitStatuses } : {}),
-    ...(isRecord(raw.handoffSummary)
-      ? {
-          handoffSummary: {
-            ...(asString(raw.handoffSummary.summary) ? { summary: asString(raw.handoffSummary.summary)! } : {}),
-            frCoverage: Array.isArray(raw.handoffSummary.frCoverage)
-              ? raw.handoffSummary.frCoverage.filter((x): x is string => typeof x === "string")
-              : [],
-            verifiedInvariants: Array.isArray(raw.handoffSummary.verifiedInvariants)
-              ? raw.handoffSummary.verifiedInvariants.filter((x): x is string => typeof x === "string")
-              : [],
-            deferredFrs: Array.isArray(raw.handoffSummary.deferredFrs)
-              ? raw.handoffSummary.deferredFrs.filter((x): x is string => typeof x === "string")
-              : [],
-            ...(asString(raw.handoffSummary.variant) ? { variant: asString(raw.handoffSummary.variant)! } : {}),
-            ...(Array.isArray(raw.handoffSummary.strategies) && raw.handoffSummary.strategies.length
-              ? { strategies: raw.handoffSummary.strategies.filter((x): x is string => typeof x === "string") }
-              : {}),
-            ...(typeof raw.handoffSummary.sequence === "number" ? { sequence: raw.handoffSummary.sequence } : {}),
-            ...(typeof raw.handoffSummary.fileCount === "number" ? { fileCount: raw.handoffSummary.fileCount } : {}),
-          },
-        }
-      : {}),
-    ...parseSnapshotExtras(raw),
-    bands,
-    attempts,
-    handoffUnits,
-    artifacts,
-    ...(tasks && tasks.length > 0 ? { tasks } : {}),
-    ...(protocols && protocols.length > 0 ? { protocols } : {}),
-    ...(invariants && invariants.length > 0 ? { invariants } : {}),
-    ...(adrs && adrs.length > 0 ? { adrs } : {}),
-    activeScopes,
-    failureSummary,
-  });
-}
 
 // ── Initial State Constructor (Deep-Link / Reload Safe) ─────────────────────
 
@@ -423,7 +34,6 @@ export function createInitialUiState(
     panelVisibility,
     remote: { tag: "Loading", reqId },
     stream: panelVisibility === "Foreground" ? { tag: "Subscribing" } : { tag: "Idle" },
-    locksDrawer: "Collapsed",
     guideModal: "Closed",
     copyNotice: { tag: "None" },
     paneWidth: opts?.paneWidth ?? 420,
@@ -510,12 +120,6 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
       if (selectionsEqual(state.selection, input.selection)) return { state, effects: [] };
       return { state: { ...state, selection: input.selection }, effects: [] };
     }
-
-    case "ToggleLocks":
-      return {
-        state: { ...state, locksDrawer: state.locksDrawer === "Collapsed" ? "Expanded" : "Collapsed" },
-        effects: [],
-      };
 
     case "CopyCommand":
       return {
@@ -637,7 +241,16 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
         return { state, effects: [] };
       }
       return {
-        state: { ...state, remote: { tag: "Failed", reason: input.reason, canRetry: true }, stream: { tag: "Idle" } },
+        state: {
+          ...state,
+          remote: {
+            tag: "Failed",
+            reason: input.reason,
+            canRetry: true,
+            ...(input.errorKind ? { errorKind: input.errorKind } : {}),
+          },
+          stream: { tag: "Idle" },
+        },
         effects: [],
       };
 
@@ -681,6 +294,21 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
       const remote: RemoteData = state.remote.tag === "Ready" ? { ...state.remote, freshness: "Stale" } : state.remote;
       return { state: { ...state, remote, stream: { tag: "Reconnecting", attempt } }, effects: [] };
     }
+
+    case "StreamFailed":
+      return {
+        state: {
+          ...state,
+          remote: {
+            tag: "Failed",
+            reason: input.reason,
+            canRetry: true,
+            ...(input.errorKind ? { errorKind: input.errorKind } : {}),
+          },
+          stream: { tag: "Idle" },
+        },
+        effects: [],
+      };
   }
 }
 

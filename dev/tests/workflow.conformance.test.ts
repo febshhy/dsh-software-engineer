@@ -1552,36 +1552,41 @@ test("Conformance C9: All 5 GATE verifiers + non-gate anti-fabrication rules and
 
 test("CONTEXT and fresh EXECUTE sessions share a structured, domain-first handoff", () => {
   const canonical = loadCanonicalPrompt(fs.readFileSync(path.join(MAIN_PKG, "prompts/meta.md"), "utf8"), "routes");
-  const fields = ["IN_SCOPE", "OUT_OF_SCOPE", "CONSTRAINTS", "FACTS", "ASSUMPTIONS", "OPEN_QUESTIONS", "REQUIREMENTS"];
   for (const stage of ["context", "trigger", "all"] as const) {
     const idle = canonical.idleForStage(stage);
-    for (const field of fields) assert.match(idle, new RegExp(`\\b${field}\\b`));
-    assert.match(idle, /id,domain,object,statement,source,acceptance/);
+    assert.match(idle, /## Problem, Goals & Constraints/);
+    assert.match(idle, /## Domains/);
+    assert.match(idle, /### Domain: <DomainName>/);
+    assert.match(idle, /#### Object: <ObjectName>/);
+    assert.match(idle, /\*\*State\*\*/);
+    assert.match(idle, /\*\*Behaviour\*\*/);
+    assert.match(idle, /\*\*Side Effects\*\*/);
+    assert.match(idle, /NEVER enterprise OOP/);
     assert.match(idle, /message-protocol/);
-    assert.match(idle, /report its path and stop/);
+    assert.match(idle, /report its path, and stop/);
     assert.match(idle, /CONTEXT never starts a workflow/);
     assert.match(idle, /Never call workflow_transition, start EXECUTE or IMPL, spawn subagents/);
   }
   assert.doesNotMatch(canonical.idleForStage("impl"), /CONTEXT <slug>/);
   for (const stage of ["trigger", "all"] as const) {
     const idle = canonical.idleForStage(stage);
-    assert.match(idle, /Use saved PROBLEM when omitted/);
-    assert.match(idle, /explicit request, then saved VERIFICATION_TIER, then pbt_fuzz.*StartPipeline\(slotDir/);
+    assert.match(idle, /Use saved `## Problem, Goals & Constraints` and `## Domains` when omitted/);
+    assert.match(idle, /explicit request or default `pbt_fuzz`.*StartPipeline\(slotDir/);
     const prompt = canonical.coordinatorForStage(stage);
     const template = prompt.split("### 0c. Pipeline Context")[1]!.split("### 0d.")[0]!;
-    for (const field of fields) {
-      const value = template.match(new RegExp(`^\\s*${field}: (.+)$`, "m"))?.[1];
-      assert.ok(value, `missing ${field} in ${stage}`);
-      const entries = JSON.parse(value);
-      assert.ok(Array.isArray(entries));
-      if (field === "REQUIREMENTS") {
-        assert.deepEqual(Object.keys(entries[0]), ["id", "domain", "object", "statement", "source", "acceptance"]);
-        assert.ok(Array.isArray(entries[0].acceptance));
-      }
-    }
+    assert.match(template, /## Problem, Goals & Constraints/);
+    assert.match(template, /## Domains/);
+    assert.match(template, /### Domain: <DomainName>/);
+    assert.match(template, /#### Object: <ObjectName>/);
+    assert.match(template, /- \*\*State\*\*:/);
+    assert.match(template, /- \*\*Behaviour\*\*:/);
+    assert.match(template, /- \*\*Side Effects\*\*:/);
   }
   assert.match(canonical.workerForRole("W2.APP_DESIGN"), /fenced `text` traces.*state and sequence SVGs/);
-  assert.match(canonical.workerForRole("W1.DESIGN_CORE"), /Preserve \.context FR IDs/);
+  assert.match(
+    canonical.workerForRole("W1.DESIGN_CORE"),
+    /Derive stable FR-001\.\.FR-NNN IDs directly from `\.context`/
+  );
 });
 
 test("Conformance C10: Boundary 2<->3 parity — prompts/meta.md, stage prompts, and 4 bundled skills", () => {

@@ -10,6 +10,7 @@ const modules = await Promise.all(
     "context",
     "extract",
     "core.types",
+    "core.snapshot",
     "core",
     "viewmodel",
     "messages",

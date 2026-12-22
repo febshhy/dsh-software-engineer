@@ -26,26 +26,6 @@ import {
 } from "./indexer.markdown.js";
 
 const MAX_HANDOFF_READ_BYTES = 131_072;
-const MAX_JOURNAL_FRAME_BYTES = 524_288;
-const INDEX_CACHE_TTL_MS = 2_000;
-const MIGRATION_UNIT_ID = "MIGRATION";
-const MIGRATION_GATES = ["GATE_BEH", "GATE_PERF", "GATE_RUN", "GATE_SEC", "GATE_DOCS"] as const;
-const BAND_WAVE_ORDER: ReadonlyArray<readonly [string, number]> = [
-  ["Ci", 0],
-  ["RCi", 0],
-  ["REFS", 0],
-  ["RSi", 0],
-  ["DESIGN_CORE", 1],
-  ["FVi", 2],
-  ["APP_DESIGN", 2],
-  ["Si", 2],
-  ["HARNESS", 2],
-  ["AFVi", 3],
-  ["Pi", 3],
-  ["REVIEW", 3],
-  ["ADR_WRITER", 4],
-  ["IMPL_PROMPT", 4],
-];
 
 function isFsMissingOrAccessError(err: unknown): boolean {
   if (!isRecord(err) || typeof err.code !== "string") return false;
@@ -423,9 +403,7 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
         ...(ctx?.problem
           ? { problem: ctx.problem.length > 160 ? `${ctx.problem.slice(0, 157)}...` : ctx.problem }
           : {}),
-        ...(ctx && ctx.examples.length > 0 ? { examples: ctx.examples } : {}),
         ...(ctx && ctx.domainObjects.length > 0 ? { domainObjects: ctx.domainObjects } : {}),
-        ...(ctx && ctx.openQuestions.length > 0 ? { openQuestions: ctx.openQuestions } : {}),
         ...(protocols.length > 0 ? { protocols } : {}),
         artifactCount,
         handoffFiles,
