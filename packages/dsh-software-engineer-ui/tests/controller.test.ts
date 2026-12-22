@@ -3140,4 +3140,64 @@ test("indentation-sensitive protocol readers and formal EFSM/CFSM lint checks (r
       (d) => d.code === "unspecified-reception" && d.node === "Billing.Ledger"
     )
   );
+
+  // 6. TyDD Fact non-rejectability: external Facts cannot be refused with Err(E)
+  const rejectedFact = "[Orders.Order] In: PaymentSucceeded (Fact) -> Err: InvalidTransition";
+  assert.ok(
+    lintParsedProtocol(parseMessageProtocol(rejectedFact)).some(
+      (d) => d.code === "fact-rejected" && d.severity === "error"
+    )
+  );
+
+  // 7. Error atomicity: Err(E) must not mutate state or emit side effects
+  const impureErr = [
+    "[Orders.Order] In: Submit",
+    "  → Draft -> Paid",
+    "  → Err: EmptyOrder",
+    "  → Fx: ChargeCard -> paymentPort.live",
+  ].join("\n");
+  const impureDiags = lintParsedProtocol(parseMessageProtocol(impureErr));
+  assert.ok(impureDiags.some((d) => d.code === "error-atomicity-violation" && d.message.includes("mutates state")));
+  assert.ok(impureDiags.some((d) => d.code === "error-atomicity-violation" && d.message.includes("side effect")));
+
+  // 8. CFSM subsystem boundary isolation: no direct cross-node call without Fx/Query
+  const directCall = [
+    "[Orders.Order] In: Submit",
+    "  → Draft -> Paid",
+    "  → [Inventory.Stock] In: Reserve -> Available -> Reserved",
+  ].join("\n");
+  assert.ok(
+    lintParsedProtocol(parseMessageProtocol(directCall)).some(
+      (d) => d.code === "direct-cross-node-call" && d.node === "Orders.Order"
+    )
+  );
+
+  // 9. Context renderer surfaces cross-object unspecified-reception and new formal errors
+  const contextDiagHtml = renderContextMachines(
+    [
+      {
+        domain: "Orders",
+        object: "Order",
+        states: [],
+        behaviour: [
+          [
+            "[Orders.Order] State: Draft",
+            "  → In: Submit",
+            "    → Draft -> Paid",
+            "    → Fx: Ping -> [Billing.Ledger] In: UnknownEvent",
+          ].join("\n"),
+        ],
+        sideEffects: [],
+      },
+      {
+        domain: "Billing",
+        object: "Ledger",
+        states: [],
+        behaviour: ["[Billing.Ledger] In: Record -> Idle -> Recorded"],
+        sideEffects: [],
+      },
+    ],
+    (k) => k
+  );
+  assert.match(contextDiagHtml, /unspecified-reception/);
 });

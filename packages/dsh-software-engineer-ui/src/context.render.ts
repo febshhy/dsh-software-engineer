@@ -130,7 +130,12 @@ export function extractContextDiagrams(domainObjects: readonly ContextDomainObje
       if (
         d.code !== "indentation-error" &&
         d.code !== "idempotency-violation" &&
-        d.code !== "non-deterministic-transition"
+        d.code !== "non-deterministic-transition" &&
+        d.code !== "unreachable-state" &&
+        d.code !== "unspecified-reception" &&
+        d.code !== "fact-rejected" &&
+        d.code !== "error-atomicity-violation" &&
+        d.code !== "direct-cross-node-call"
       ) {
         continue;
       }
