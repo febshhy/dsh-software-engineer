@@ -72,6 +72,7 @@ const CONTEXT_STAGE_DENIED_TAGS = new Set<string>([
   "StartPipeline",
   "StartImplUnit",
   "StartMigration",
+  "ResumeRun",
   "ConfigureBand",
   "CompleteBand",
   "AdvanceWave",
@@ -130,6 +131,26 @@ export function checkWorktreeStage(stage: WorktreeStage | undefined, tag: string
   if (stage === "impl" && IMPL_STAGE_DENIED_TAGS.has(tag)) {
     return stageDeniedError(
       "Worktree stage 'impl' runs W5 implementation from a validated .wave/<slot>/.NN.impl handoff (or migration); run W0-W4 design in a 'trigger' worktree."
+    );
+  }
+  return null;
+}
+
+export function checkResumeStage(stage: WorktreeStage | undefined, stateTag: string): StageDeniedError | null {
+  if (!stage || stage === "all") return null;
+  if (stage === "context") {
+    return stageDeniedError(
+      "Worktree stage 'context' only prepares .wave/<slot>/.context (human or AI-generated); run W0-W4 in a 'trigger' worktree or W5 in an 'impl' worktree."
+    );
+  }
+  if (stage === "trigger" && (stateTag === "Impl" || stateTag === "Migration")) {
+    return stageDeniedError(
+      "Worktree stage 'trigger' cannot resume an implementation or migration run; resume it in an 'impl' or 'all' worktree."
+    );
+  }
+  if (stage === "impl" && (stateTag === "Pipeline" || stateTag === "WaitingSignOff")) {
+    return stageDeniedError(
+      "Worktree stage 'impl' cannot resume a W0-W4 pipeline run; resume it in a 'trigger' or 'all' worktree."
     );
   }
   return null;

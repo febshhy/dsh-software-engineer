@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import path from "node:path";
-import { checkWorktreeStage, cleanupTarget } from "./core.config.js";
+import { checkResumeStage, checkWorktreeStage, cleanupTarget } from "./core.config.js";
 import { formatRunGraphFbp } from "./core.graph.js";
 import {
   type BandName,
@@ -50,6 +50,8 @@ import {
   phaseKey,
   type RunAccess,
   type RunCell,
+  readHandoffSlice,
+  sanitizeResumedRun,
   textField,
   transition,
   verifyReusedArtifacts,
@@ -59,9 +61,12 @@ import {
 import { createHostWorkerOps } from "./host.workers.js";
 import {
   appendRunJournal,
+  findLatestRunForSlot,
+  listResumableSlots,
   loadRunJournal,
   openRunJournal,
   type PersistedRun,
+  recordSlotJournalLink,
   type RouteBinding,
   readRunJournalEvents,
   type WorkerAttempt,
@@ -334,7 +339,14 @@ export function createWorkflowHost(
         }
       }
       await reconcile(access, signal);
-      return view(cell);
+      const snapshot = view(cell);
+      if (!cell.record || cell.record.state.tag === "Idle") {
+        const resumableSlots = listResumableSlots(access.workspace).filter(
+          (slot) => checkResumeStage(worktreeStage, slot.stateTag) === null
+        );
+        if (resumableSlots.length > 0) return { ...snapshot, resumableSlots };
+      }
+      return snapshot;
     },
     ReadGraph: async (access, value) => {
       const { cell } = access;
@@ -367,7 +379,8 @@ export function createWorkflowHost(
     const record = cell.record;
     const state = record?.state ?? IDLE;
     const starting =
-      state.tag === "Idle" && (tag === "StartPipeline" || tag === "StartImplUnit" || tag === "StartMigration");
+      state.tag === "Idle" &&
+      (tag === "StartPipeline" || tag === "StartImplUnit" || tag === "StartMigration" || tag === "ResumeRun");
     if (starting && value.runId !== undefined) deny("A new run does not accept a stale runId.");
     const preview = state.tag === "Idle" && tag === "ReadHandoff" && value.runId === undefined;
     if (!starting && !preview && (record === undefined || state.tag === "Idle" || value.runId !== record.runId)) {
@@ -378,42 +391,25 @@ export function createWorkflowHost(
     signal.throwIfAborted();
 
     const specialTagHandlers: Readonly<Record<string, () => Record<string, unknown>>> = {
+      ResumeRun: function handleResumeRun() {
+        if (state.tag !== "Idle") deny("ResumeRun requires an Idle session; reset or finish the active run first.");
+        const parsedSlot = parseSlotDir(textField(value.slotDir, "slotDir"));
+        if (!parsedSlot.ok) deny(parsedSlot.error.message);
+        const slot = parsedSlot.value;
+        const found = findLatestRunForSlot(workspace, slot);
+        if (!found) deny(`No active resumable run found for '${slot}'.`);
+        const stageDenied = checkResumeStage(worktreeStage, found.record.state.tag);
+        if (stageDenied) deny(stageDenied.message);
+        expectIgnored(workspace, slot);
+        publish(cell, sanitizeResumedRun(found.record), {
+          tag: "ResumeRun",
+          slotDir: slot,
+          fromScope: found.sourceScope,
+        });
+        return view(cell);
+      },
       ReadHandoff: function handleReadHandoff() {
-        const slot = preview ? textField(value.slotDir, "slotDir") : record?.ownedSlot;
-        if (!slot || (value.slotDir !== undefined && value.slotDir !== slot)) deny("Invalid handoff slot.");
-        const { plan, fileName, digest } = inspectHandoff(cell, slot, value.fileName);
-        if (!preview && record?.handoff?.fileName === fileName && record.handoff.digest !== digest)
-          deny("The accepted handoff changed during execution.");
-        if (value.unitId !== undefined) {
-          const unit = plan.units.find((u) => u.id === value.unitId);
-          if (!unit) deny("Unknown implementation unit in handoff.");
-          return { fileName, unit };
-        }
-        const { sequence, summary } = plan.metadata;
-        const offset = value.offset ?? 0;
-        const limit = value.limit ?? 24;
-        if (
-          typeof offset !== "number" ||
-          !Number.isSafeInteger(offset) ||
-          offset < 0 ||
-          typeof limit !== "number" ||
-          !Number.isSafeInteger(limit) ||
-          limit < 1 ||
-          limit > 30
-        )
-          deny("Invalid handoff index page.");
-        return {
-          fileName,
-          metadata: { sequence, summary },
-          totalUnits: plan.units.length,
-          units: plan.units.slice(offset, offset + limit).map((u) => ({
-            id: u.id,
-            ...(u.slug ? { slug: u.slug } : {}),
-            ...(u.waveGroup !== undefined ? { waveGroup: u.waveGroup } : {}),
-            dependsOn: u.dependsOn,
-            requiredGates: u.requiredGates,
-          })),
-        };
+        return readHandoffSlice(cell, record, preview, value);
       },
       RetryRejectedResearch: function handleRetryRejectedResearch() {
         if (!record || state.tag !== "Pipeline")
@@ -713,11 +709,20 @@ export function createWorkflowHost(
   });
 
   function publish(cell: RunCell, record: PersistedRun, event: object): void {
+    const previousSlot = cell.record?.ownedSlot;
     try {
       cell.sequence = appendRunJournal(cell.journal, cell.sequence, record, event);
     } catch (error) {
       cell.fault = `Workflow journal write failed; reload before retrying: ${errorText(error)}`;
       throw error;
+    }
+    const slotToLink = record.ownedSlot ?? previousSlot;
+    if (slotToLink) {
+      try {
+        recordSlotJournalLink(cell.journal, slotToLink, record);
+      } catch {
+        // Slot pointer is a secondary index; never fail a committed journal frame.
+      }
     }
     cell.record = record;
     if (record.state.tag === "Idle") delete cell.readPlan;

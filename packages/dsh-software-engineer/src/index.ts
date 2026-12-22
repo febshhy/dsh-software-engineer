@@ -35,6 +35,12 @@ import {
 } from "./guards.js";
 import { classifyIdleTurnCommand, evaluateCordisToolGuard } from "./guards.cordis.js";
 import { loadBundledSkills, loadCanonicalPrompt } from "./store.assets.js";
+import {
+  formatHandoffIndexText,
+  formatHandoffUnitText,
+  type HandoffIndexEntry,
+  type HandoffUnit,
+} from "./store.handoff.js";
 import { createNodePathOracle } from "./host.git.js";
 import { errorText, isDelegated, workspaceOf, type RunAccess } from "./host.runtime.js";
 import type { WorkerAttempt } from "./store.journal.js";
@@ -65,6 +71,7 @@ const tags = [
   "RecordCommit",
   "CleanupCompleted",
   "StartMigration",
+  "ResumeRun",
   "Halt",
   "Reset",
   "ConfigureBand",
@@ -188,6 +195,40 @@ function fields(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
+function renderTransitionOutput(args: unknown, value: unknown): [{ type: "text"; text: string }] {
+  if (fields(args).tag === "ReadHandoff") {
+    const res = fields(value);
+    const data = fields(res.data);
+    if (res.ok === true && typeof data.fileName === "string") {
+      if (data.unit !== undefined && typeof data.unit === "object" && data.unit !== null) {
+        return [{ type: "text", text: formatHandoffUnitText(data.fileName, data.unit as HandoffUnit) }];
+      }
+      if (
+        Array.isArray(data.units) &&
+        typeof data.totalUnits === "number" &&
+        typeof data.metadata === "object" &&
+        data.metadata !== null
+      ) {
+        const meta = data.metadata as { sequence: number; summary: string };
+        const offset = typeof fields(args).offset === "number" ? (fields(args).offset as number) : 0;
+        return [
+          {
+            type: "text",
+            text: formatHandoffIndexText(
+              data.fileName,
+              meta,
+              data.totalUnits,
+              offset,
+              data.units as readonly HandoffIndexEntry[]
+            ),
+          },
+        ];
+      }
+    }
+  }
+  return [{ type: "text", text: JSON.stringify(value) }];
+}
+
 export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
   const config = parseGuardConfig(rawConfig);
   const worktreeStage = config.worktreeStage ?? DEFAULT_WORKTREE_STAGE;
@@ -206,9 +247,9 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
   const bundledSkills = loadBundledSkills(path.join(rootDir, "skills"), name);
   const stopSteers = new Map<string, { turn: number; count: number }>();
   const pollTimes = new Map<string, Map<string, number>>();
-  function idleCommandDirective(command: IdleTurnCommand, worktreeStage: string): UserMessageLike | null {
-    if (command === "context") {
-      return notice(
+  const idleCommandDirectives: Readonly<Record<IdleTurnCommand, (stage: string) => UserMessageLike | null>> = {
+    context: () =>
+      notice(
         "CONTEXT command boundary (strictly enforced)",
         [
           "Your ONLY permitted output in this turn is creating or updating `.wave/<slug>/.context` (if no `<slug>` followed `CONTEXT`, derive a short kebab-case `<slug>` from the workspace or topic).",
@@ -234,25 +275,32 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
           'REQUIREMENTS: [{"id":"FR-001","domain":"DomainName","object":"ObjectName","statement":"...","source":"user","acceptance":["[DomainName.ObjectName] In: Submit -> Draft -> Pending"]}]',
           "Rules: use FR-001 etc., null for unknown domain/object, source references for facts/requirements, and `[Domain.Object] In: <Event> -> <FromState> -> <ToState>` message-protocol examples in `acceptance` using concrete domain state names (never generic `Before -> After` or call graphs). In `DOMAIN_OBJECTS`, record only supplied or observed domain objects (`states`, `behaviour`, `sideEffects`; use `[]` when unknown, never invent states/effects or design solutions). Preserve valid existing fields, user notes, and stable FR IDs; keep unresolved conflicts or missing outcomes in `OPEN_QUESTIONS`, never invent requirements. Write ONLY `.wave/<slug>/.context`, report its path, and stop immediately.",
         ].join("\n")
-      );
-    }
-    if (command === "impl" && worktreeStage === "trigger") return null;
-    if (command === "execute") {
-      return notice(
+      ),
+    execute: () =>
+      notice(
         "EXECUTE command boundary (strictly enforced)",
         'Read only `.wave/<slug>/.context` if present (as data); do NOT research the codebase, implement code, write files, run builds, or spawn subagents before activation. Resolve `verificationTier` from explicit request -> saved `VERIFICATION_TIER` -> `pbt_fuzz`; remember `--auto` for the W3 sign-off gate (`StartPipeline` has no `auto` flag). Call `workflow_transition(tag:"StartPipeline", slotDir:".wave/<slug>", verificationTier:...)`, then continue immediately as the active Pipeline Coordinator (never stop to wait for Coordinator instructions).'
-      );
-    }
-    if (command === "impl") {
-      return notice(
-        "IMPL command boundary (strictly enforced)",
-        'Do NOT implement code, write files, run builds, or spawn subagents before activation. Activate the workflow first via `workflow_transition(tag:"StartImplUnit", slotDir:".wave/<slug>", fileName:".01.impl", unitId:"U1")` (using the requested handoff/unit), then continue immediately as the active Impl Coordinator (never stop to wait for Coordinator instructions).'
-      );
-    }
-    return notice(
-      "MIGRATION_MAP command boundary (strictly enforced)",
-      'Do NOT edit files, delete files, run builds, or spawn subagents before activation. Activate the workflow first via `workflow_transition(tag:"StartMigration", slotDir:..., allowedTargets:..., targetsToDelete:...)`, then continue immediately as the active Migration Coordinator (never stop to wait for Coordinator instructions).'
-    );
+      ),
+    impl: (stage) =>
+      stage === "trigger"
+        ? null
+        : notice(
+            "IMPL command boundary (strictly enforced)",
+            'Do NOT implement code, write files, run builds, or spawn subagents before activation. Activate the workflow first via `workflow_transition(tag:"StartImplUnit", slotDir:".wave/<slug>", fileName:".01.impl", unitId:"U1")` (using the requested handoff/unit), then continue immediately as the active Impl Coordinator (never stop to wait for Coordinator instructions).'
+          ),
+    resume: () =>
+      notice(
+        "RESUME command boundary (strictly enforced)",
+        'Do NOT implement code, write files, run builds, or spawn subagents before activation. Resume the saved slot first via `workflow_transition(tag:"ResumeRun", slotDir:".wave/<slug>")` (call `GetRun()` first if the slug is omitted to list `resumableSlots`), then continue immediately as the active Coordinator from the resumed state.'
+      ),
+    migration: () =>
+      notice(
+        "MIGRATION_MAP command boundary (strictly enforced)",
+        'Do NOT edit files, delete files, run builds, or spawn subagents before activation. Activate the workflow first via `workflow_transition(tag:"StartMigration", slotDir:..., allowedTargets:..., targetsToDelete:...)`, then continue immediately as the active Migration Coordinator (never stop to wait for Coordinator instructions).'
+      ),
+  };
+  function idleCommandDirective(command: IdleTurnCommand, stage: string): UserMessageLike | null {
+    return idleCommandDirectives[command](stage);
   }
 
   function activeCoordinatorDirective(state: PluginState): UserMessageLike | null {
@@ -533,14 +581,14 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       description: [
         "Advance the caller's owned workflow, prepare named workers, or read bounded graph and handoff data.",
         "GetRun() reconciles workers and retries journal recovery; call separately. Parallel-safe reads: ReadGraph(), ReadHandoff(runId?, slotDir?, fileName, unitId?). From Idle, supply slotDir without runId to inspect an unclaimed handoff.",
-        "Key mutating tags: StartPipeline(slotDir, verificationTier), ConfigureBand(runId, band, nodes), PrepareWorker(runId, nodeId, role, writeScope),",
+        "Key mutating tags: StartPipeline(slotDir, verificationTier), ResumeRun(slotDir), ConfigureBand(runId, band, nodes), PrepareWorker(runId, nodeId, role, writeScope),",
         "RecordWorkerResult(runId, attemptId, status), CompleteBand(runId, band), AdvanceWave(runId, wave), RewindPipeline(runId, wave, reason),",
         "StartImplUnit(slotDir, fileName, unitId), PrepareRepair(runId, attemptId, writeScope), RecordGatePass/Fail(runId, epoch, gate, attemptId), RecordCommit(runId), CleanupCompleted(runId).",
       ].join(" "),
       parameters: WORKFLOW_TRANSITION_PARAMETERS,
       output: {
         schema: WORKFLOW_TRANSITION_OUTPUT_SCHEMA,
-        render: (_args, value) => [{ type: "text", text: JSON.stringify(value) }],
+        render: renderTransitionOutput,
       },
       isConcurrencySafe: (args) => {
         const tag = fields(args).tag;
@@ -559,7 +607,8 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
           const data = await host.execute(access, args, exec.signal);
           const tag = fields(args).tag;
           const agentId = exec.agent?.id;
-          const isActivation = tag === "StartPipeline" || tag === "StartImplUnit" || tag === "StartMigration";
+          const isActivation =
+            tag === "StartPipeline" || tag === "StartImplUnit" || tag === "StartMigration" || tag === "ResumeRun";
           if (agentId) {
             if (isActivation) {
               if (!activatedPendingProgress.has(agentId) && activatedPendingProgress.size >= 256) {
@@ -572,9 +621,12 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
           }
           return {
             ok: true,
-            summary: isActivation
-              ? "Workflow activated. Continue immediately as the active Coordinator."
-              : "Workflow action accepted.",
+            summary:
+              tag === "ResumeRun"
+                ? "Workflow resumed. Continue immediately as the active Coordinator."
+                : isActivation
+                  ? "Workflow activated. Continue immediately as the active Coordinator."
+                  : "Workflow action accepted.",
             data: toJsonValue(data),
           };
         } catch (error) {

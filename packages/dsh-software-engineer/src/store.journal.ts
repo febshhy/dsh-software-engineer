@@ -478,16 +478,208 @@ function readValidatedFrame(addr: RunJournalAddress, sequence: number): Frame {
   return parsed;
 }
 
+const SCOPE_HEX = /^[0-9a-f]{64}$/;
+const SLOT_POINTER_NAME = /^slot-[0-9a-f]{64}\.json$/;
+
+function openScopedRunJournal(workspace: string, scope: string): RunJournalAddress {
+  const wave = path.join(workspace, ".wave");
+  const journals = path.join(wave, ".dsh-workflows");
+  const directory = path.join(journals, scope);
+  return { workspace, scope, directory, directories: [workspace, wave, journals, directory] };
+}
+
 /** Resolve the canonical, immutable address for a workspace + root session journal. */
 export function openRunJournal(workspaceDir: string, rootId: string): RunJournalAddress {
   if (!isNonemptyString(rootId))
     throw new WorkflowParseError(parseError("A root session ID is required for the run journal"));
   const workspace = fs.realpathSync.native(workspaceDir);
   const scope = hash(JSON.stringify([workspace, rootId]));
-  const wave = path.join(workspace, ".wave");
-  const journals = path.join(wave, ".dsh-workflows");
-  const directory = path.join(journals, scope);
-  return { workspace, scope, directory, directories: [workspace, wave, journals, directory] };
+  return openScopedRunJournal(workspace, scope);
+}
+
+export interface ResumableSlotSummary {
+  readonly slotDir: SlotDir;
+  readonly runId: RunId;
+  readonly stateTag: PluginState["tag"];
+  readonly wave?: number;
+  readonly afterWave?: number;
+  readonly unitId?: string;
+}
+
+interface SlotPointer {
+  readonly slotDir: SlotDir;
+  readonly scope: string;
+  readonly runId: string;
+  readonly active: boolean;
+}
+
+function slotPointerPath(workspace: string, slotDir: SlotDir): string {
+  const slotHash = hash(JSON.stringify([workspace, slotDir]));
+  return path.join(workspace, ".wave", ".dsh-workflows", `slot-${slotHash}.json`);
+}
+
+function readSlotPointer(filePath: string): SlotPointer | undefined {
+  let expected: fs.Stats;
+  try {
+    expected = fs.lstatSync(filePath);
+  } catch (error) {
+    if (isErrno(error, "ENOENT")) return undefined;
+    return undefined;
+  }
+  if (!expected.isFile()) return undefined;
+  let fd: number;
+  try {
+    fd = fs.openSync(filePath, LOOKUP_FLAGS);
+  } catch {
+    return undefined;
+  }
+  let raw: string;
+  try {
+    const actual = fs.fstatSync(fd);
+    if (!actual.isFile() || expected.dev !== actual.dev || expected.ino !== actual.ino) return undefined;
+    raw = new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(fd));
+  } catch {
+    return undefined;
+  } finally {
+    fs.closeSync(fd);
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isObject(parsed)) return undefined;
+    const slotDir = isString(parsed.slotDir) ? normalizeSlotDir(parsed.slotDir) : undefined;
+    if (!slotDir || !isString(parsed.scope) || !SCOPE_HEX.test(parsed.scope) || !isNonemptyString(parsed.runId)) {
+      return undefined;
+    }
+    if (typeof parsed.active !== "boolean") return undefined;
+    return { slotDir, scope: parsed.scope, runId: parsed.runId, active: parsed.active };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Atomically update the workspace-wide slot pointer so any fresh session can resume this slot. */
+export function recordSlotJournalLink(addr: RunJournalAddress, slotDir: SlotDir, record: PersistedRun): void {
+  const journalsDir = path.join(addr.workspace, ".wave", ".dsh-workflows");
+  for (const directory of addr.directories.slice(0, 3)) {
+    if (directory !== addr.workspace) {
+      try {
+        fs.mkdirSync(directory, { mode: 0o700 });
+      } catch (error) {
+        if (!isErrno(error, "EEXIST")) throw error;
+      }
+    }
+    verifyDirectory(directory);
+  }
+  const destination = slotPointerPath(addr.workspace, slotDir);
+  if (record.state.tag === "Idle") {
+    const existing = readSlotPointer(destination);
+    if (existing && existing.scope !== addr.scope && existing.active) return;
+  }
+  const temporary = path.join(journalsDir, `.pending-${process.pid}-${randomUUID()}`);
+  const payload = JSON.stringify({
+    slotDir,
+    scope: addr.scope,
+    runId: record.runId,
+    active: record.state.tag !== "Idle",
+  });
+  const fd = fs.openSync(temporary, "wx", 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, payload);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(temporary, destination);
+    syncDirectory(journalsDir);
+  } finally {
+    try {
+      fs.unlinkSync(temporary);
+    } catch {
+      /* best effort */
+    }
+  }
+}
+
+/** Locate the most recent non-Idle persisted run for a given workspace slot across all sessions. */
+export function findLatestRunForSlot(
+  workspaceDir: string,
+  slotDir: SlotDir
+): { readonly record: PersistedRun; readonly sourceScope: string } | undefined {
+  const workspace = fs.realpathSync.native(workspaceDir);
+  const pointer = readSlotPointer(slotPointerPath(workspace, slotDir));
+  if (pointer && pointer.slotDir === slotDir) {
+    if (!pointer.active) return undefined;
+    try {
+      const loaded = loadRunJournal(openScopedRunJournal(workspace, pointer.scope));
+      if (loaded.record && loaded.record.state.tag !== "Idle" && loaded.record.ownedSlot === slotDir) {
+        return { record: loaded.record, sourceScope: pointer.scope };
+      }
+    } catch {
+      // Fall through to journal scan if the pointed journal is unavailable.
+    }
+  }
+  const journalsDir = path.join(workspace, ".wave", ".dsh-workflows");
+  let entries: fs.Dirent[];
+  try {
+    verifyDirectory(journalsDir);
+    entries = fs.readdirSync(journalsDir, { withFileTypes: true });
+  } catch {
+    return undefined;
+  }
+  let best: { record: PersistedRun; sourceScope: string; mtimeMs: number } | undefined;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !SCOPE_HEX.test(entry.name)) continue;
+    try {
+      const candidateAddr = openScopedRunJournal(workspace, entry.name);
+      const loaded = loadRunJournal(candidateAddr);
+      if (!loaded.record || loaded.record.state.tag === "Idle" || loaded.record.ownedSlot !== slotDir) continue;
+      const latestFrame = path.join(candidateAddr.directory, frameName(loaded.sequence));
+      const mtimeMs = fs.lstatSync(latestFrame).mtimeMs;
+      if (!best || mtimeMs > best.mtimeMs || (mtimeMs === best.mtimeMs && entry.name > best.sourceScope)) {
+        best = { record: loaded.record, sourceScope: entry.name, mtimeMs };
+      }
+    } catch {
+      // Ignore corrupt or unrelated journals when scanning for resumable slots.
+    }
+  }
+  return best ? { record: best.record, sourceScope: best.sourceScope } : undefined;
+}
+
+/** List all active resumable slots in the workspace for Idle discovery. */
+export function listResumableSlots(workspaceDir: string): readonly ResumableSlotSummary[] {
+  const workspace = fs.realpathSync.native(workspaceDir);
+  const journalsDir = path.join(workspace, ".wave", ".dsh-workflows");
+  let entries: fs.Dirent[];
+  try {
+    verifyDirectory(journalsDir);
+    entries = fs.readdirSync(journalsDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const results: ResumableSlotSummary[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !SLOT_POINTER_NAME.test(entry.name)) continue;
+    const pointer = readSlotPointer(path.join(journalsDir, entry.name));
+    if (!pointer || !pointer.active) continue;
+    try {
+      const loaded = loadRunJournal(openScopedRunJournal(workspace, pointer.scope));
+      const record = loaded.record;
+      if (!record || record.state.tag === "Idle" || record.ownedSlot !== pointer.slotDir) continue;
+      const state = record.state;
+      results.push({
+        slotDir: pointer.slotDir,
+        runId: record.runId,
+        stateTag: state.tag,
+        ...(state.tag === "Pipeline" ? { wave: state.wave } : {}),
+        ...(state.tag === "WaitingSignOff" && state.afterWave !== undefined ? { afterWave: state.afterWave } : {}),
+        ...(state.tag === "Impl" ? { unitId: state.activeUnit } : {}),
+      });
+    } catch {
+      // Skip unreadable entries.
+    }
+  }
+  return results.sort((a, b) => (a.slotDir < b.slotDir ? -1 : a.slotDir > b.slotDir ? 1 : 0));
 }
 
 /** Atomic load: returns the latest committed snapshot and its durable sequence token. */

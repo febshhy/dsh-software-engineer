@@ -54,6 +54,7 @@ export function classifyIdleTurnCommand(messages: readonly UserMessageLike[]): I
   if (/^EXECUTE(?:\s|$)/.test(trimmed)) return "execute";
   if (/^IMPL(?:\s|$)/.test(trimmed)) return "impl";
   if (/^MIGRATION_MAP:(?:\s|$)/.test(trimmed)) return "migration";
+  if (/^RESUME(?:\s|$)/.test(trimmed)) return "resume";
   return "other";
 }
 
@@ -107,10 +108,23 @@ function evaluateIdleCommandGuard(
     return { kind: "allow" };
   }
 
-  if (command === "execute" || command === "impl" || command === "migration") {
+  if (command === "execute" || command === "impl" || command === "migration" || command === "resume") {
     const expectedTag =
-      command === "execute" ? "StartPipeline" : command === "impl" ? "StartImplUnit" : "StartMigration";
-    const label = command === "execute" ? "EXECUTE" : command === "impl" ? "IMPL" : "MIGRATION_MAP";
+      command === "execute"
+        ? "StartPipeline"
+        : command === "impl"
+          ? "StartImplUnit"
+          : command === "resume"
+            ? "ResumeRun"
+            : "StartMigration";
+    const label =
+      command === "execute"
+        ? "EXECUTE"
+        : command === "impl"
+          ? "IMPL"
+          : command === "resume"
+            ? "RESUME"
+            : "MIGRATION_MAP";
     if (snapshot.toolName === "workflow_transition") {
       const tag = typeof snapshot.args.tag === "string" ? snapshot.args.tag : "";
       const stageDenied = checkWorktreeStage(snapshot.worktreeStage, tag);

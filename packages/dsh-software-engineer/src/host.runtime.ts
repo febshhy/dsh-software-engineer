@@ -129,6 +129,22 @@ export function inFlight(attempt: WorkerAttempt): boolean {
   return attempt.status === "running" || attempt.status === "reserved";
 }
 
+export function sanitizeResumedRun(record: PersistedRun): PersistedRun {
+  const attempts = Object.fromEntries(
+    Object.entries(record.attempts).map(([id, a]) => {
+      if (!inFlight(a)) return [id, a];
+      const { activationId: _act, ...rest } = a as WorkerAttempt & { activationId?: string };
+      return [id, { ...rest, status: "cancelled" as const, outcome: "session-handoff" }];
+    })
+  );
+  const state =
+    record.state.tag === "Pipeline" || record.state.tag === "Impl" || record.state.tag === "Migration"
+      ? { ...record.state, workerScopes: {} }
+      : record.state;
+  const { coordinatorRoute: _priorRoute, ...withoutRoute } = record;
+  return { ...withoutRoute, state, attempts };
+}
+
 export function evictIdleRuns(runs: Map<string, Map<string, RunCell>>, max = 128): void {
   if (runs.size < max) return;
   for (const [id, cells] of runs) {
@@ -141,6 +157,49 @@ export function evictIdleRuns(runs: Map<string, Map<string, RunCell>>, max = 128
 
 export function scopeState(state: PluginState): state is Extract<PluginState, { workerScopes: object }> {
   return state.tag === "Pipeline" || state.tag === "Impl" || state.tag === "Migration";
+}
+
+export function readHandoffSlice(
+  cell: RunCell,
+  record: PersistedRun | undefined,
+  preview: boolean,
+  value: Record<string, unknown>
+): Record<string, unknown> {
+  const slot = preview ? textField(value.slotDir, "slotDir") : record?.ownedSlot;
+  if (!slot || (value.slotDir !== undefined && value.slotDir !== slot)) deny("Invalid handoff slot.");
+  const { plan, fileName, digest } = inspectHandoff(cell, slot, value.fileName);
+  if (!preview && record?.handoff?.fileName === fileName && record.handoff.digest !== digest)
+    deny("The accepted handoff changed during execution.");
+  if (value.unitId !== undefined) {
+    const unit = plan.units.find((u) => u.id === value.unitId);
+    if (!unit) deny("Unknown implementation unit in handoff.");
+    return { fileName, unit };
+  }
+  const { sequence, summary } = plan.metadata;
+  const offset = value.offset ?? 0;
+  const limit = value.limit ?? 24;
+  if (
+    typeof offset !== "number" ||
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    typeof limit !== "number" ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 30
+  )
+    deny("Invalid handoff index page.");
+  return {
+    fileName,
+    metadata: { sequence, summary },
+    totalUnits: plan.units.length,
+    units: plan.units.slice(offset, offset + limit).map((u) => ({
+      id: u.id,
+      ...(u.slug ? { slug: u.slug } : {}),
+      ...(u.waveGroup !== undefined ? { waveGroup: u.waveGroup } : {}),
+      dependsOn: u.dependsOn,
+      requiredGates: u.requiredGates,
+    })),
+  };
 }
 
 export function inspectHandoff(

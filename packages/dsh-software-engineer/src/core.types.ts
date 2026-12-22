@@ -235,7 +235,7 @@ export interface CordisGuardAttemptView {
   readonly hasSession: boolean;
 }
 
-export type IdleTurnCommand = "context" | "execute" | "impl" | "migration";
+export type IdleTurnCommand = "context" | "execute" | "impl" | "migration" | "resume";
 
 export interface CordisGuardSnapshot {
   readonly toolName: string;
