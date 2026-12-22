@@ -2,7 +2,7 @@ import { parseSnapshotExtras } from "./extract.js";
 
 export * from "./core.types.js";
 
-import { contextDomainObjects, contextExamples, contextStrings } from "./context.js";
+import { contextDomainObjects } from "./context.js";
 import {
   err,
   type GateName,
@@ -235,17 +235,13 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
             asString(t.slug) && asString(t.slotDir) && typeof t.stage === "string" && VALID_TASK_STAGES.has(t.stage)
         )
         .map((t) => {
-          const taskExamples = Array.isArray(t.examples) ? contextExamples(t.examples) : [];
           const taskDomainObjects = Array.isArray(t.domainObjects) ? contextDomainObjects(t.domainObjects) : [];
-          const taskOpenQuestions = Array.isArray(t.openQuestions) ? contextStrings(t.openQuestions) : [];
           const taskProtocols = parseProtocols(t.protocols);
           return {
             slug: asString(t.slug)!,
             slotDir: asString(t.slotDir)!,
             stage: t.stage as WaveTaskStage,
-            ...(taskExamples.length > 0 ? { examples: taskExamples } : {}),
             ...(taskDomainObjects.length > 0 ? { domainObjects: taskDomainObjects } : {}),
-            ...(taskOpenQuestions.length > 0 ? { openQuestions: taskOpenQuestions } : {}),
             ...(taskProtocols && taskProtocols.length > 0 ? { protocols: taskProtocols } : {}),
             ...(asString(t.problem) ? { problem: asString(t.problem)! } : {}),
             artifactCount:

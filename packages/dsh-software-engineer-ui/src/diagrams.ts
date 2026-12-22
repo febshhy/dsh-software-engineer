@@ -47,14 +47,6 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
   if (domItems.length) cols.push({ title: "Domains", items: domItems });
 
   const frMap = new Map<string, ColItem>();
-  for (const r of input.contextSummary?.requirements ?? []) {
-    frMap.set(r.id, {
-      id: `fr:${r.id}`,
-      label: r.id,
-      sub: r.domain ? `${r.domain}` : undefined,
-      tone: "protocolTone-0",
-    });
-  }
   for (const f of input.overview?.frs ?? []) {
     if (!frMap.has(f.id))
       frMap.set(f.id, {
@@ -194,16 +186,6 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
     const domId = `dom:${d.domain}.${d.object}`;
     const dToks = tokensOf(`${d.domain} ${d.object}`);
     let linkedToFr = false;
-    for (const r of input.contextSummary?.requirements ?? []) {
-      if (
-        (r.domain && r.domain.toLowerCase() === d.domain.toLowerCase()) ||
-        (r.object && r.object.toLowerCase() === d.object.toLowerCase()) ||
-        dToks.some((t) => r.statement.toLowerCase().includes(t))
-      ) {
-        link(domId, `fr:${r.id}`);
-        linkedToFr = true;
-      }
-    }
     for (const f of input.overview?.frs ?? []) {
       if (dToks.some((t) => f.statement.toLowerCase().includes(t))) {
         link(domId, `fr:${f.id}`);
@@ -232,13 +214,6 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
   }
   // Pre-W4 links (when units do not yet exist): link FRs & Invariants to matching Modules by token overlap
   if ((input.handoffUnits?.length ?? 0) === 0 && modItems.length > 0) {
-    for (const r of input.contextSummary?.requirements ?? []) {
-      const toks = tokensOf(`${r.domain ?? ""} ${r.object ?? ""} ${r.statement}`);
-      for (const m of modItems) {
-        const ml = m.label.toLowerCase();
-        if (toks.some((t) => ml.includes(t))) link(`fr:${r.id}`, m.id);
-      }
-    }
     for (const f of input.overview?.frs ?? []) {
       const toks = tokensOf(f.statement);
       for (const m of modItems) {
@@ -522,60 +497,18 @@ export function renderWaveInsightsSection(
 ): string {
   const blocks: string[] = [];
 
-  if (data.contextSummary) {
-    const c = data.contextSummary;
-    const metaPills = [
-      c.projectType,
-      c.toolchain,
-      c.verificationTier,
-      c.guiPresent !== undefined ? (c.guiPresent ? "GUI" : "No-GUI") : undefined,
-    ]
-      .filter((x): x is string => Boolean(x))
-      .map((x) => `<span class="stagePill">${escapeHtml(x)}</span>`)
-      .join("");
-    const hasDetails = Boolean(
-      metaPills ||
-        c.domainObjects.length ||
-        c.inScope.length ||
-        c.outOfScope.length ||
-        c.constraints.length ||
-        c.boundaries.length ||
-        c.facts.length ||
-        c.assumptions.length ||
-        c.requirements.length
+  if (data.contextSummary && data.contextSummary.domainObjects.length > 0) {
+    const objs = data.contextSummary.domainObjects;
+    const domainList = `<div class="insightBlock"><strong class="insightSubTitle">Domains (${objs.length})</strong><ul class="contextTraces">${objs
+      .slice(0, 12)
+      .map(
+        (d) =>
+          `<li><strong>${escapeHtml(d.domain)}.${escapeHtml(d.object)}</strong> — ${d.states.length} states · ${d.behaviour.length} behaviour · ${d.sideEffects.length} fx</li>`
+      )
+      .join("")}</ul></div>`;
+    blocks.push(
+      `<details class="protocolBlock"><summary class="protocolSummary" data-focus-key="insight-context:${prefix}"><span>${escapeHtml(msg("contextScope"))}</span><span class="sectionMeta"><span class="stagePill">${objs.length} objects</span></span></summary><div class="protocolBody insightGrid">${domainList}</div></details>`
     );
-    if (hasDetails) {
-      function list(title: string, items: readonly string[], tone = ""): string {
-        if (!items.length) return "";
-        return `<div class="insightBlock"><strong class="insightSubTitle ${tone}">${escapeHtml(title)} (${items.length})</strong><ul class="contextTraces">${items
-          .slice(0, 8)
-          .map((i) => `<li>${escapeHtml(i)}</li>`)
-          .join("")}</ul></div>`;
-      }
-      const domainList = c.domainObjects.length
-        ? `<div class="insightBlock"><strong class="insightSubTitle">Domains (${c.domainObjects.length})</strong><ul class="contextTraces">${c.domainObjects
-            .slice(0, 12)
-            .map(
-              (d) =>
-                `<li><strong>${escapeHtml(d.domain)}.${escapeHtml(d.object)}</strong> — ${d.states.length} states · ${d.behaviour.length} behaviour · ${d.sideEffects.length} fx</li>`
-            )
-            .join("")}</ul></div>`
-        : "";
-      const reqList = c.requirements.length
-        ? `<div class="insightBlock"><strong class="insightSubTitle">Requirements (${c.requirements.length})</strong><ul class="contextTraces">${c.requirements
-            .slice(0, 12)
-            .map(
-              (r) =>
-                `<li><strong>${escapeHtml(r.id)}</strong>${r.domain ? ` [${escapeHtml(r.domain)}${r.object ? `.${escapeHtml(r.object)}` : ""}]` : ""}: ${escapeHtml(r.statement)}</li>`
-            )
-            .join("")}</ul></div>`
-        : "";
-      const summaryMeta =
-        metaPills || (c.domainObjects.length ? `<span class="stagePill">${c.domainObjects.length} objects</span>` : "");
-      blocks.push(
-        `<details class="protocolBlock"><summary class="protocolSummary" data-focus-key="insight-context:${prefix}"><span>${escapeHtml(msg("contextScope"))}</span><span class="sectionMeta">${summaryMeta}</span></summary><div class="protocolBody insightGrid">${domainList}${list("In Scope", c.inScope)}${list("Out of Scope", c.outOfScope)}${list("Constraints", c.constraints)}${list("Boundaries", c.boundaries)}${list("Facts", c.facts)}${list("Assumptions", c.assumptions)}${reqList}</div></details>`
-      );
-    }
   }
 
   if (data.research) {

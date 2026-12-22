@@ -1,7 +1,7 @@
 // Host-side asynchronous ELK layered orthogonal layout engine (0 transitive deps via `elkjs`).
 
 import ELKImport, { type ELK as ElkInstance, type ElkExtendedEdge, type ElkNode, type ElkPoint } from "elkjs";
-import type { ContextDomainObject, ContextExample } from "./context.js";
+import type { ContextDomainObject } from "./context.js";
 import { extractContextDiagrams } from "./context.render.js";
 import type { PrecomputedEdgeRoute, PrecomputedGraphLayout } from "./extract.js";
 import type { UiHandoffUnit, UiProtocolBlock, UiWaveTask } from "./core.js";
@@ -332,7 +332,6 @@ async function computeEffectsElkLayout(
 
 export interface SnapshotLayoutInput {
   readonly protocols?: readonly UiProtocolBlock[];
-  readonly contextExamples?: readonly ContextExample[];
   readonly contextDomainObjects?: readonly ContextDomainObject[];
   readonly handoffUnits?: readonly UiHandoffUnit[];
   readonly tasks?: readonly UiWaveTask[];
@@ -388,13 +387,9 @@ export async function precomputeSnapshotLayouts(
     }
   }
 
-  async function addContext(
-    examples: readonly ContextExample[],
-    domainObjects: readonly ContextDomainObject[],
-    scope?: string
-  ): Promise<void> {
-    if (budget <= 0 || (examples.length === 0 && domainObjects.length === 0)) return;
-    const extracted = extractContextDiagrams(examples, domainObjects);
+  async function addContext(domainObjects: readonly ContextDomainObject[], scope?: string): Promise<void> {
+    if (budget <= 0 || domainObjects.length === 0) return;
+    const extracted = extractContextDiagrams(domainObjects);
     if (extracted.overflow) return;
     for (const machine of extracted.scopes) {
       if (budget <= 0 || machine.states.length === 0) continue;
@@ -419,8 +414,8 @@ export async function precomputeSnapshotLayouts(
   }
 
   if (input.protocols?.length) await addProtocols(input.protocols);
-  if (input.contextExamples?.length || input.contextDomainObjects?.length) {
-    await addContext(input.contextExamples ?? [], input.contextDomainObjects ?? []);
+  if (input.contextDomainObjects?.length) {
+    await addContext(input.contextDomainObjects);
   }
   if (input.handoffUnits?.length && budget > 0) {
     const unitIds = input.handoffUnits.map((u) => u.id);
@@ -445,8 +440,8 @@ export async function precomputeSnapshotLayouts(
     if (budget <= 0) break;
     const taskScope = `task:${task.slug}`;
     if (task.protocols?.length) await addProtocols(task.protocols, taskScope);
-    if (task.examples?.length || task.domainObjects?.length) {
-      await addContext(task.examples ?? [], task.domainObjects ?? [], taskScope);
+    if (task.domainObjects?.length) {
+      await addContext(task.domainObjects, taskScope);
     }
   }
   return layouts;

@@ -1,40 +1,9 @@
 // Pure browser-safe snapshot extra types, .context parser, gate telemetry, and boundary validator (Zero DOM, Zero I/O, Zero Async).
 
-import {
-  contextDomainObjects,
-  contextExamples,
-  contextStrings,
-  isMarkdownContextDocument,
-  isRecord,
-  parseMarkdownContextParts,
-  type ContextDomainObject,
-  type ContextExample,
-} from "./context.js";
-
-export interface ContextRequirement {
-  readonly id: string;
-  readonly domain?: string;
-  readonly object?: string;
-  readonly statement: string;
-  readonly source?: string;
-  readonly acceptanceCount: number;
-}
+import { contextDomainObjects, isRecord, parseMarkdownContextParts, type ContextDomainObject } from "./context.js";
 
 export interface UiContextSummary {
   readonly problem?: string;
-  readonly projectType?: string;
-  readonly guiPresent?: boolean;
-  readonly toolchain?: string;
-  readonly verificationTier?: string;
-  readonly inScope: readonly string[];
-  readonly outOfScope: readonly string[];
-  readonly constraints: readonly string[];
-  readonly boundaries: readonly string[];
-  readonly facts: readonly string[];
-  readonly assumptions: readonly string[];
-  readonly openQuestions: readonly string[];
-  readonly requirements: readonly ContextRequirement[];
-  readonly examples: readonly ContextExample[];
   readonly domainObjects: readonly ContextDomainObject[];
 }
 
@@ -195,93 +164,13 @@ function safeJsonParse(raw: string | undefined): unknown {
   }
 }
 
-// ── Phase 0: .context ───────────────────────────────────────────────────────
-
-function parseContextFields(text: string): ReadonlyMap<string, string> {
-  const fields = new Map<string, string>();
-  for (const line of text.split(/\r?\n/)) {
-    const colon = line.indexOf(":");
-    if (colon <= 0) continue;
-    const key = line.slice(0, colon);
-    if (!/^[A-Z][A-Z0-9_]*$/.test(key) || fields.has(key)) continue;
-    const val = line.slice(colon + 1).trim();
-    if (val) fields.set(key, val);
-  }
-  return fields;
-}
+// ── Phase 0: .context (2-section DDD Markdown only) ─────────────────────────
 
 export function parseContextDocument(text: string): UiContextSummary {
-  if (isMarkdownContextDocument(text)) {
-    const { problemText, domainObjects } = parseMarkdownContextParts(text);
-    const problem = str(problemText, 1200);
-    return {
-      ...(problem ? { problem } : {}),
-      inScope: [],
-      outOfScope: [],
-      constraints: [],
-      boundaries: [],
-      facts: [],
-      assumptions: [],
-      openQuestions: [],
-      requirements: [],
-      examples: [],
-      domainObjects,
-    };
-  }
-  const fields = parseContextFields(text);
-  const field = (name: string): string | undefined => fields.get(name);
-  const problem = str(field("PROBLEM"), 240);
-  const projectType = str(field("PROJECT_TYPE"), 32);
-  const guiRaw = field("GUI_PRESENT");
-  const guiPresent = guiRaw === "true" ? true : guiRaw === "false" ? false : undefined;
-  const toolchain = str(field("TOOLCHAIN"), 32);
-  const verificationTier = str(field("VERIFICATION_TIER"), 32);
-  const inScope = contextStrings(safeJsonParse(field("IN_SCOPE")), 16, 2048);
-  const outOfScope = contextStrings(safeJsonParse(field("OUT_OF_SCOPE")), 16, 2048);
-  const constraints = contextStrings(safeJsonParse(field("CONSTRAINTS")), 16, 2048);
-  const boundaries = contextStrings(safeJsonParse(field("BOUNDARIES")), 16, 2048);
-  const facts = contextStrings(safeJsonParse(field("FACTS")), 16, 2048);
-  const assumptions = contextStrings(safeJsonParse(field("ASSUMPTIONS")), 16, 2048);
-  const openQuestions = contextStrings(safeJsonParse(field("OPEN_QUESTIONS")), 16, 2048);
-  const rawReqs = safeJsonParse(field("REQUIREMENTS"));
-  const examples = contextExamples(rawReqs);
-  const domainObjects = contextDomainObjects(safeJsonParse(field("DOMAIN_OBJECTS")));
-  const requirements: ContextRequirement[] = [];
-  if (Array.isArray(rawReqs)) {
-    for (const r of rawReqs.slice(0, 48)) {
-      if (!isRecord(r)) continue;
-      const id = str(r.id, 32);
-      const statement = str(r.statement, 160);
-      if (!id || !statement) continue;
-      const domain = str(r.domain, 48);
-      const object = str(r.object, 48);
-      const source = str(r.source, 64);
-      const acceptanceCount = Array.isArray(r.acceptance) ? r.acceptance.length : 0;
-      requirements.push({
-        id,
-        statement,
-        acceptanceCount,
-        ...(domain ? { domain } : {}),
-        ...(object ? { object } : {}),
-        ...(source ? { source } : {}),
-      });
-    }
-  }
+  const { problemText, domainObjects } = parseMarkdownContextParts(text);
+  const problem = str(problemText, 1200);
   return {
     ...(problem ? { problem } : {}),
-    ...(projectType ? { projectType } : {}),
-    ...(guiPresent !== undefined ? { guiPresent } : {}),
-    ...(toolchain ? { toolchain } : {}),
-    ...(verificationTier ? { verificationTier } : {}),
-    inScope,
-    outOfScope,
-    constraints,
-    boundaries,
-    facts,
-    assumptions,
-    openQuestions,
-    requirements,
-    examples,
     domainObjects,
   };
 }
@@ -442,35 +331,8 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
 
   if (isRecord(raw.contextSummary)) {
     const c = raw.contextSummary;
-    const reqs: ContextRequirement[] = Array.isArray(c.requirements)
-      ? c.requirements
-          .filter(isRecord)
-          .filter((r) => str(r.id, 32) && str(r.statement, 160))
-          .slice(0, 48)
-          .map((r) => ({
-            id: str(r.id, 32)!,
-            statement: str(r.statement, 160)!,
-            acceptanceCount: typeof r.acceptanceCount === "number" ? Math.max(0, Math.floor(r.acceptanceCount)) : 0,
-            ...(str(r.domain, 48) ? { domain: str(r.domain, 48)! } : {}),
-            ...(str(r.object, 48) ? { object: str(r.object, 48)! } : {}),
-            ...(str(r.source, 64) ? { source: str(r.source, 64)! } : {}),
-          }))
-      : [];
     out.contextSummary = {
       ...(str(c.problem, 1200) ? { problem: str(c.problem, 1200)! } : {}),
-      ...(str(c.projectType, 32) ? { projectType: str(c.projectType, 32)! } : {}),
-      ...(typeof c.guiPresent === "boolean" ? { guiPresent: c.guiPresent } : {}),
-      ...(str(c.toolchain, 32) ? { toolchain: str(c.toolchain, 32)! } : {}),
-      ...(str(c.verificationTier, 32) ? { verificationTier: str(c.verificationTier, 32)! } : {}),
-      inScope: strArr(c.inScope),
-      outOfScope: strArr(c.outOfScope),
-      constraints: strArr(c.constraints),
-      boundaries: strArr(c.boundaries),
-      facts: strArr(c.facts),
-      assumptions: strArr(c.assumptions),
-      openQuestions: strArr(c.openQuestions),
-      requirements: reqs,
-      examples: contextExamples(c.examples),
       domainObjects: contextDomainObjects(c.domainObjects),
     };
   }

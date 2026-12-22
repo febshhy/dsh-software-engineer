@@ -6,11 +6,6 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export interface ContextExample {
-  readonly id: string;
-  readonly acceptance: readonly string[];
-}
-
 export interface ContextDomainObject {
   readonly domain: string;
   readonly object: string;
@@ -21,35 +16,6 @@ export interface ContextDomainObject {
 
 function isContextRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-// Project only explicit protocol examples; never forward the whole context to the client.
-export function contextExamples(raw: unknown): readonly ContextExample[] {
-  if (!Array.isArray(raw) || raw.length > 256) return [];
-  const examples: ContextExample[] = [];
-  let budget = 8192;
-  for (const entry of raw) {
-    if (
-      !isContextRecord(entry) ||
-      typeof entry.id !== "string" ||
-      !entry.id ||
-      entry.id.length > 80 ||
-      !Array.isArray(entry.acceptance) ||
-      entry.acceptance.length > 64
-    )
-      continue;
-    const acceptance: string[] = [];
-    for (const text of entry.acceptance) {
-      if (typeof text !== "string" || text.length > 4000) continue;
-      const preserved = stripBlankEdgeLines(text);
-      if (!/^\[[\w.-]+\.[\w.-]+\]/.test(preserved)) continue;
-      budget -= entry.id.length + preserved.length;
-      if (budget < 0) return [];
-      acceptance.push(preserved);
-    }
-    if (acceptance.length) examples.push({ id: entry.id, acceptance });
-  }
-  return examples;
 }
 
 // Project only explicit domain object summaries; never forward the whole context to the client.
@@ -100,22 +66,6 @@ export function normalizeDomainBehaviourTrace(scopeName: string, line: string): 
   return `[${scopeName}] In: ${trimmed}`;
 }
 
-export function contextStrings(raw: unknown, maxItems = 16, maxBytes = 2048): readonly string[] {
-  if (!Array.isArray(raw) || raw.length > 128) return [];
-  const out: string[] = [];
-  let budget = maxBytes;
-  for (const item of raw) {
-    if (out.length >= maxItems || typeof item !== "string") continue;
-    const trimmed = item.trim();
-    if (!trimmed) continue;
-    const capped = trimmed.length > 240 ? `${trimmed.slice(0, 237)}...` : trimmed;
-    budget -= capped.length;
-    if (budget < 0) break;
-    out.push(capped);
-  }
-  return out;
-}
-
 export function normalizeDomainSideEffectTrace(scopeName: string, fx: string): string | null {
   if (!fx.includes("->")) return null;
   const preserved = stripBlankEdgeLines(fx);
@@ -147,10 +97,6 @@ function parseMarkdownStateTokens(raw: string): string[] {
     .split(/[,|]/)
     .map((s) => s.trim())
     .filter((s) => s.length > 0 && s !== "unknown" && s !== "[]" && s !== "n/a" && s !== "-");
-}
-
-export function isMarkdownContextDocument(text: string): boolean {
-  return /^##[ \t]+(?:Problem,[ \t]*Goals[ \t]*&[ \t]*Constraints|Domains)[ \t]*$/im.test(text);
 }
 
 export function parseMarkdownContextParts(text: string): {

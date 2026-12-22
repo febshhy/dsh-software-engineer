@@ -93,13 +93,7 @@ export interface UiHandoffSummary {
 
 export type WaveTaskStage = "Empty" | "Context" | "Designing" | "Review" | "Handoff" | "Implementing";
 
-import {
-  type ContextDomainObject,
-  type ContextExample,
-  contextDomainObjects,
-  contextExamples,
-  contextStrings,
-} from "./context.js";
+import { type ContextDomainObject, contextDomainObjects } from "./context.js";
 import type {
   UiArchitectureDigest,
   UiContextSummary,
@@ -115,10 +109,7 @@ import type {
 
 export {
   type ContextDomainObject,
-  type ContextExample,
   contextDomainObjects,
-  contextExamples,
-  contextStrings,
   type UiArchitectureDigest,
   type UiContextSummary,
   type UiGateMetric,
@@ -132,9 +123,7 @@ export {
 };
 
 export interface UiWaveTask extends UiSnapshotExtras {
-  readonly examples?: readonly ContextExample[];
   readonly domainObjects?: readonly ContextDomainObject[];
-  readonly openQuestions?: readonly string[];
   readonly protocols?: readonly UiProtocolBlock[];
   readonly slug: string;
   readonly slotDir: string;

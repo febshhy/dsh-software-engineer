@@ -423,9 +423,7 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
         ...(ctx?.problem
           ? { problem: ctx.problem.length > 160 ? `${ctx.problem.slice(0, 157)}...` : ctx.problem }
           : {}),
-        ...(ctx && ctx.examples.length > 0 ? { examples: ctx.examples } : {}),
         ...(ctx && ctx.domainObjects.length > 0 ? { domainObjects: ctx.domainObjects } : {}),
-        ...(ctx && ctx.openQuestions.length > 0 ? { openQuestions: ctx.openQuestions } : {}),
         ...(protocols.length > 0 ? { protocols } : {}),
         artifactCount,
         handoffFiles,

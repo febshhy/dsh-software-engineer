@@ -1,9 +1,4 @@
-import {
-  normalizeDomainBehaviourTrace,
-  normalizeDomainSideEffectTrace,
-  type ContextDomainObject,
-  type ContextExample,
-} from "./context.js";
+import { normalizeDomainBehaviourTrace, normalizeDomainSideEffectTrace, type ContextDomainObject } from "./context.js";
 import type { PrecomputedGraphLayout } from "./extract.js";
 import { contextCfsmLayoutKey, contextMachineLayoutKey, domainToneClass } from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
@@ -117,12 +112,8 @@ export interface ExtractedContextDiagrams {
   readonly overflow: boolean;
 }
 
-// Context is evidence, not a design. Parse examples independently so an input or
-// effect can never leak from one requirement into another object's transitions.
-export function extractContextDiagrams(
-  examples: readonly ContextExample[],
-  domainObjects: readonly ContextDomainObject[] = []
-): ExtractedContextDiagrams {
+// Context is problem-space DDD evidence (Domain -> Object {State, Behaviour, Side Effects}).
+export function extractContextDiagrams(domainObjects: readonly ContextDomainObject[] = []): ExtractedContextDiagrams {
   const scopes = new Map<string, MutableScope>();
   const notes = new Map<string, Set<string>>();
   const cfsmEntries: ContextCfsmEntry[] = [];
@@ -145,25 +136,6 @@ export function extractContextDiagrams(
       if (seenDiag.has(key)) continue;
       seenDiag.add(key);
       diagnostics.push({ ...d, node: `${labelPrefix} · ${d.node}` });
-    }
-  }
-  for (const { id, acceptance } of examples) {
-    for (const [index, text] of [...new Set(acceptance)].entries()) {
-      const parsed = parseMessageProtocol(text);
-      if ((budget -= parsed.steps.length) < 0)
-        return { scopes: [], notes, cfsmEntries: [], diagnostics: [], overflow: true };
-      collectDiags(id, lintParsedProtocol(parsed));
-      pushCfsm(`context:${escapeHtml(id)}:${index}`, parsed.effects, `${id} #${index + 1}`);
-      mergeMachines(scopes, parsed.machines);
-      for (const m of parsed.machines) {
-        const labels = notes.get(m.name) ?? new Set<string>();
-        const trace = parsed.steps
-          .filter((s) => s.subsystem === m.name && s.kind !== "node")
-          .map((s) => s.label)
-          .join(" → ");
-        if (trace) labels.add(`${id} · ${trace}`);
-        notes.set(m.name, labels);
-      }
     }
   }
   const unifiedDomainEffects: ProtocolEffectLink[] = [];
@@ -204,13 +176,12 @@ export function extractContextDiagrams(
 }
 
 export function renderContextMachines(
-  examples: readonly ContextExample[],
+  domainObjects: readonly ContextDomainObject[],
   msg: MsgFn,
-  domainObjects: readonly ContextDomainObject[] = [],
   precomputedLayouts?: Readonly<Record<string, PrecomputedGraphLayout>>,
   layoutScope?: string
 ): string {
-  const extracted = extractContextDiagrams(examples, domainObjects);
+  const extracted = extractContextDiagrams(domainObjects);
   if (extracted.overflow) return `<p class="graphHint">${escapeHtml(msg("protocolFallback"))}</p>`;
   const cfsmGraphs: string[] = [];
   for (const entry of extracted.cfsmEntries) {
