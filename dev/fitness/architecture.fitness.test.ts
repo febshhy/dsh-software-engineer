@@ -170,8 +170,21 @@ test("Fitness 2 (Flat Cordis Ratchet): src/ is flat (zero subfolders, <= 800 LOC
         false,
         `Purity violation in ${rel}: throwing exceptions is forbidden in pure core modules (outside assertNever)`
       );
+      assert.equal(
+        /\bBuffer\b/.test(source),
+        false,
+        `Runtime-agnostic purity violation in ${rel}: Node global 'Buffer' is forbidden in pure modules (use TextEncoder)`
+      );
     }
   }
+
+  const coreProtocolPath = path.join(SRC_ROOT, "core.protocol.ts");
+  const uiProtocolSyntaxPath = path.join(UI_SRC_ROOT, "protocol.syntax.ts");
+  assert.equal(
+    fs.readFileSync(uiProtocolSyntaxPath, "utf8"),
+    fs.readFileSync(coreProtocolPath, "utf8"),
+    "ADR-029 sync violation: packages/dsh-software-engineer-ui/src/protocol.syntax.ts must stay byte-identical to core.protocol.ts"
+  );
 
   for (const pkg of ["dsh-software-engineer", "dsh-software-engineer-ui"] as const) {
     const pkgSrc = path.join(PACKAGES_ROOT, pkg, "src");

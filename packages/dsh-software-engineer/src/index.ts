@@ -305,9 +305,13 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
 
   function activeCoordinatorDirective(state: PluginState): UserMessageLike | null {
     if (state.tag === "WaitingSignOff") {
+      const approveAction =
+        state.afterWave === 3
+          ? 'workflow_transition(tag:"AdvanceWave", wave:4)'
+          : 'workflow_transition(tag:"StartImplUnit", ...)';
       return notice(
         "WaitingSignOff gate boundary (strictly enforced)",
-        `Active WaitingSignOff gate after W${state.afterWave} (${state.slotDir}): only approve via \`workflow_transition(tag:"ApproveSignOff")\` on explicit GO, or rewind on an explicit revision request. Never implement code, write files, run builds, or spawn subagents directly.`
+        `Active WaitingSignOff gate after W${state.afterWave} (${state.slotDir}): only approve via \`${approveAction}\` on explicit GO, or rewind on an explicit revision request. Never implement code, write files, run builds, or spawn subagents directly.`
       );
     }
     if (state.tag === "Pipeline" || state.tag === "Impl" || state.tag === "Migration") {
