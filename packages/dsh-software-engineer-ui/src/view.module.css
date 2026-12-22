@@ -2394,6 +2394,8 @@
     position: sticky;
     top: var(--se-space-4);
     align-self: start;
+    max-height: calc(100% - var(--se-space-6));
+    overflow-y: auto;
   }
 
   .bodySplit .slotPrimary:only-child {

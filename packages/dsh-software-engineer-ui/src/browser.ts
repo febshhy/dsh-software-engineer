@@ -2,6 +2,7 @@
 // React is provided by the Harness module table; no private Client imports.
 import {
   applyDiagramZoom,
+  autoFitInlineDiagrams,
   bindDiagramPanAndWheelZoom,
   collapseExpandedDiagram,
   handleDiagramToolbarAction,
@@ -486,6 +487,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
             }
           }
         }
+        if (container) autoFitInlineDiagrams(container);
         return () => {
           lifetime.abort();
           if (dialog?.open) dialog.close();
