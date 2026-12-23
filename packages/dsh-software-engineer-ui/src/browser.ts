@@ -196,17 +196,32 @@ function captureFiles(panel: HTMLElement, files: FilesFilterState, input: HTMLIn
 function filterFiles(panel: HTMLElement, files: FilesFilterState): void {
   const query = files.value.trim().toLowerCase();
   let matches = 0;
+  let total = 0;
+  const visibleByGroup = new Map<HTMLDetailsElement, number>();
   for (const row of panel.querySelectorAll<HTMLElement>(".artifactButton")) {
+    total++;
     const pathText = (row.dataset.path ?? "").toLowerCase();
     const labelText = (row.querySelector(".artifactLabel")?.textContent ?? "").toLowerCase();
-    row.hidden = Boolean(query) && !pathText.includes(query) && !labelText.includes(query);
-    if (!row.hidden) matches++;
+    const hidden = Boolean(query) && !pathText.includes(query) && !labelText.includes(query);
+    row.hidden = hidden;
+    if (!hidden) {
+      matches++;
+      const group = row.closest<HTMLDetailsElement>("[data-wave-group]");
+      if (group) visibleByGroup.set(group, (visibleByGroup.get(group) ?? 0) + 1);
+    }
   }
   for (const group of panel.querySelectorAll<HTMLDetailsElement>("[data-wave-group]")) {
-    group.hidden = !group.querySelector(".artifactButton:not([hidden])");
+    const visibleInGroup = visibleByGroup.get(group) ?? 0;
+    group.hidden = visibleInGroup === 0;
     const key = group.dataset.waveGroup;
     group.open = Boolean(query) || (key !== undefined ? (files.expanded.get(key) ?? true) : true);
+    const groupCount = group.querySelector<HTMLElement>("[data-wave-group-count]");
+    if (groupCount) groupCount.textContent = `(${visibleInGroup})`;
   }
+  const countEl = panel.querySelector<HTMLElement>("[data-file-filter-count]");
+  if (countEl) countEl.textContent = query ? `${matches}/${total}` : `${total}`;
+  const clearBtn = panel.querySelector<HTMLButtonElement>("[data-file-filter-clear]");
+  if (clearBtn) clearBtn.hidden = !query;
   const empty = panel.querySelector<HTMLElement>("[data-no-matches]");
   if (empty) empty.hidden = matches !== 0;
 }
@@ -290,7 +305,6 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         setHtml(initialHtml);
         tabPositions.current.clear();
         files.current = { value: "", selection: null, expanded: new Map() };
-        tabPositions.current.clear();
         focusIdentity.current = null;
         focusSelectedTab.current = false;
         setFeedback(null);
@@ -571,10 +585,29 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       return true;
     }
 
-    function click(event: { target: EventTarget | null }): void {
+    function click(event: { target: EventTarget | null; clientX?: number; clientY?: number }): void {
       if (!(event.target instanceof Element)) return;
       if (event.target instanceof HTMLDialogElement && event.target.open) {
-        controller?.handleAction("close-guide");
+        const rect = event.target.getBoundingClientRect();
+        const isBackdropClick =
+          typeof event.clientX === "number" &&
+          typeof event.clientY === "number" &&
+          (event.clientX < rect.left ||
+            event.clientX > rect.right ||
+            event.clientY < rect.top ||
+            event.clientY > rect.bottom);
+        if (isBackdropClick) controller?.handleAction("close-guide");
+        return;
+      }
+      const clearFilterBtn = event.target.closest<HTMLElement>("[data-file-filter-clear]");
+      if (clearFilterBtn && root.current?.contains(clearFilterBtn)) {
+        const input = root.current.querySelector<HTMLInputElement>("input[data-file-filter]");
+        if (input) {
+          input.value = "";
+          captureFiles(root.current, files.current, input);
+          filterFiles(root.current, files.current);
+          input.focus();
+        }
         return;
       }
       const diagramBtn = event.target.closest<HTMLElement>("[data-diagram-action]");
@@ -607,6 +640,14 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
           event.target.value = "";
           captureFiles(root.current, files.current, event.target);
           filterFiles(root.current, files.current);
+        } else if (event.key === "Enter" && root.current) {
+          const firstMatch = root.current.querySelector<HTMLButtonElement>(
+            ".artifactButton:not([hidden]):not([disabled])"
+          );
+          if (firstMatch?.dataset.path) {
+            event.preventDefault();
+            controller.handleAction("open-artifact", firstMatch.dataset);
+          }
         }
         return;
       }
@@ -642,6 +683,21 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         if (focusedSvg) {
           event.preventDefault();
           clearSvgFocus(focusedSvg);
+          return;
+        }
+        const clearBtn = root.current.querySelector<HTMLElement>('[data-action="clear-selection"]');
+        if (clearBtn) {
+          event.preventDefault();
+          controller.handleAction("clear-selection");
+          return;
+        }
+      }
+      if (event.key === "/" && root.current) {
+        const filterInput = root.current.querySelector<HTMLInputElement>("input[data-file-filter]");
+        if (filterInput) {
+          event.preventDefault();
+          filterInput.focus();
+          filterInput.select();
           return;
         }
       }
@@ -684,6 +740,15 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
     React.useEffect(function setupDiagramPanAndWheelZoom() {
       return root.current ? bindDiagramPanAndWheelZoom(root.current) : undefined;
     }, []);
+    function onDoubleClick(event: { target: EventTarget | null }): void {
+      if (!(event.target instanceof Element) || !root.current) return;
+      if (event.target.closest("button, a, input, select, [role='tab']")) return;
+      if (!event.target.closest(".stickyHeader")) return;
+      const body = root.current.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])");
+      if (!body) return;
+      const reduced = root.current.querySelector(".root")?.getAttribute("data-reduced-motion") === "true";
+      body.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+    }
     return h(
       "div",
       {
@@ -695,6 +760,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         ref: root,
         style: { flex: "1 1 auto", minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column" },
         onClick: click,
+        onDoubleClick,
         onKeyDown: keyDown,
         onInput,
         dangerouslySetInnerHTML: markup,

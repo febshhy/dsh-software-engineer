@@ -106,7 +106,8 @@ export function renderWorkerRow(a: UiAttemptView, ctx: PhaseRenderContext): stri
     ? `<button type="button" class="commandChip workerAction" data-action="open-artifact" data-path="${escapeHtml(a.outputFile)}" aria-label="${ctx.label("openOutput", { path: a.outputFile })}">${ctx.label("open")}</button>`
     : "";
   const summaryLine = a.summary ? `<div class="sectionMeta"><code>${escapeHtml(a.summary)}</code></div>` : "";
-  return `<li class="workerRow"><div class="bandRow"><span>${glyphSpan(glyph)} <strong>${escapeHtml(a.nodeId)}</strong> <code>${escapeHtml(a.role)}</code></span><span class="${statusCls}">${escapeHtml(statusLabel)}</span></div><div class="workerMeta">${scopePill}${route}${contentBadge}${invalidated}${openBtn}</div>${summaryLine}</li>`;
+  const rowCls = `workerRow${a.status === "running" ? " workerRowRunning" : ""}${a.invalidated ? " workerRowInvalidated" : ""}`;
+  return `<li class="${rowCls}"><div class="bandRow"><span>${glyphSpan(glyph)} <strong>${escapeHtml(a.nodeId)}</strong> <code>${escapeHtml(a.role)}</code></span><span class="${statusCls}">${escapeHtml(statusLabel)}</span></div><div class="workerMeta">${scopePill}${route}${contentBadge}${invalidated}${openBtn}</div>${summaryLine}</li>`;
 }
 
 function renderWorkersSection(attempts: readonly UiAttemptView[], ctx: PhaseRenderContext): string {
@@ -188,7 +189,8 @@ function renderWriteScopeMap(snap: WorkflowUiSnapshot, ctx: PhaseRenderContext):
           return `${pill}${lockTag}`;
         })
         .join("");
-      return `<div class="scopeRow"><strong class="scopeUnitId">${escapeHtml(u.id)}</strong><div class="scopePaths">${paths}</div></div>`;
+      const isActiveUnit = snap.unitId === u.id;
+      return `<div class="scopeRow${isActiveUnit ? " scopeRowActive" : ""}"><strong class="scopeUnitId">${escapeHtml(u.id)}</strong><div class="scopePaths">${paths}</div></div>`;
     })
     .join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${ctx.prefix}-scopes-title"><div class="sectionHeader"><h3 id="${ctx.prefix}-scopes-title" class="sectionTitle">${ctx.label("writeScopeMap")}</h3><span class="sectionMeta">${unitsWithPaths.length}</span></div><div class="scopeList">${rows}</div></section>`;
@@ -336,7 +338,7 @@ function renderProblemNotesHtml(text: string): string {
 export function renderContextPhase(snap: WorkflowUiSnapshot | null, ctx: PhaseRenderContext): PhaseWorkspaceSlices {
   if (!snap) {
     return {
-      primary: `<section class="emptyState graphSpanFull"><p class="alertDetail">${ctx.label("empty")}</p></section>`,
+      primary: `<section class="emptyState graphSpanFull"><p class="alertDetail">${ctx.label("empty")}</p><button type="button" class="commandChip" data-action="open-guide">${ctx.label("commandGuide")}</button></section>`,
       visual: "",
       secondary: "",
     };
@@ -360,7 +362,7 @@ export function renderContextPhase(snap: WorkflowUiSnapshot | null, ctx: PhaseRe
   const insightsHtml = renderWaveInsightsSection(snap, ctx.message, ctx.prefix);
   if (!primaryParts.length && !visualParts.length && !insightsHtml) {
     return {
-      primary: `<section class="emptyState graphSpanFull"><p class="alertDetail">${ctx.label("phaseEmptyContext")}</p></section>`,
+      primary: `<section class="emptyState graphSpanFull"><p class="alertDetail">${ctx.label("phaseEmptyContext")}</p><button type="button" class="commandChip" data-action="open-guide">${ctx.label("commandGuide")}</button></section>`,
       visual: "",
       secondary: "",
     };
@@ -464,9 +466,11 @@ export function renderImplPhase(
             ? "continuationFinal"
             : undefined;
     const contPill = contKey ? `<span class="stagePill">${ctx.label(contKey)}</span>` : "";
-    primaryParts.push(
-      `<div class="bandRow graphSpanFull"><span class="sectionMeta">${progress}</span>${contPill}</div>`
-    );
+    const handoffPath = snap.slotDir ? `${snap.slotDir}/${snap.handoffFile}` : undefined;
+    const progressEl = handoffPath
+      ? `<button type="button" class="stagePill slotLink" data-action="open-artifact" data-path="${escapeHtml(handoffPath)}" title="${escapeHtml(handoffPath)}">${progress}</button>`
+      : `<span class="sectionMeta">${progress}</span>`;
+    primaryParts.push(`<div class="bandRow graphSpanFull">${progressEl}${contPill}</div>`);
   }
 
   if (snap.handoffUnits.length > 0) {
@@ -629,12 +633,12 @@ export function renderFilesPhase(snap: WorkflowUiSnapshot | null, ctx: PhaseRend
       })
       .join("");
     sections.push(
-      `<details open class="panelCard graphSpanFull" data-wave-group="${key}"><summary data-focus-key="files-${key}">${heading}</summary>${buttons}</details>`
+      `<details open class="panelCard graphSpanFull" data-wave-group="${key}"><summary data-focus-key="files-${key}">${heading} <span class="sectionMeta waveGroupCount" data-wave-group-count="${key}">(${items.length})</span></summary>${buttons}</details>`
     );
   }
   return {
-    primary: `<input type="search" class="fileFilter graphSpanFull" data-file-filter data-focus-key="file-filter" aria-label="${ctx.label("filterFiles")}" placeholder="${ctx.label("filterFiles")}">${updated}`,
-    visual: `${sections.join("")}<p class="alertDetail graphSpanFull" role="status" data-no-matches hidden>${ctx.label("noMatches")}</p>`,
+    primary: `<div class="fileFilterBar graphSpanFull"><input type="search" class="fileFilter" data-file-filter data-focus-key="file-filter" aria-label="${ctx.label("filterFiles")}" placeholder="${ctx.label("filterFiles")}"><span class="fileFilterMeta" data-file-filter-count aria-live="polite">${artifacts.length}</span><button type="button" class="iconButton compactIcon fileFilterClear" data-file-filter-clear aria-label="${ctx.label("clearFilter")}" hidden>${glyphSpan("✕")}</button></div>${updated}`,
+    visual: `${sections.join("")}<div class="emptyState graphSpanFull" role="status" data-no-matches hidden><p class="alertDetail">${ctx.label("noMatches")}</p><button type="button" class="commandChip" data-file-filter-clear>${ctx.label("clearFilter")}</button></div>`,
     secondary: "",
   };
 }

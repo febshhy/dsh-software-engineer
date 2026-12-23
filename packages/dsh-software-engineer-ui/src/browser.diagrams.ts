@@ -122,7 +122,7 @@ function toggleFitZoom(frame: HTMLElement, svg: SVGSVGElement, wrap: HTMLElement
   applyDiagramZoom(frame, svg, toggleToOne ? 1 : fit, !toggleToOne);
 }
 
-type DiagramToolbarAction = "zoom-in" | "zoom-out" | "zoom-fit" | "expand" | "copy-svg";
+type DiagramToolbarAction = "zoom-in" | "zoom-out" | "zoom-reset" | "zoom-fit" | "expand" | "copy-svg";
 type DiagramToolbarCtx = {
   readonly frame: HTMLElement;
   readonly wrap: HTMLElement;
@@ -135,6 +135,10 @@ type DiagramToolbarCtx = {
 const diagramToolbarTraits: Readonly<Record<DiagramToolbarAction, (ctx: DiagramToolbarCtx) => void>> = {
   "zoom-in": ({ current, wrap, applyZoom }) => applyZoom(current * 1.2, false, { wrap }),
   "zoom-out": ({ current, wrap, applyZoom }) => applyZoom(current / 1.2, false, { wrap }),
+  "zoom-reset": ({ frame, svg, wrap, current, applyZoom }) => {
+    if (Math.abs(current - 1) < 0.04) toggleFitZoom(frame, svg, wrap);
+    else applyZoom(1, false, { wrap });
+  },
   "zoom-fit": ({ frame, svg, wrap }) => toggleFitZoom(frame, svg, wrap),
   expand: ({ frame, wrap, svg }) => {
     const willExpand = !frame.classList.contains("diagramFrameExpanded");
@@ -200,14 +204,13 @@ export function bindDiagramPanAndWheelZoom(container: HTMLElement): () => void {
     { capture: true, signal: lifetime.signal }
   );
 
-  // Close fullscreen diagram when clicking on the dimmed backdrop margin inside the workflow root.
+  // Close fullscreen diagram when clicking anywhere on the dimmed backdrop outside the expanded frame.
   window.addEventListener(
     "pointerdown",
     (event) => {
       const expanded = container.querySelector<HTMLElement>(".diagramFrameExpanded");
       if (!expanded || !(event.target instanceof Element)) return;
       if (expanded.contains(event.target)) return;
-      if (!container.contains(event.target)) return;
       event.stopPropagation();
       event.preventDefault();
       collapseExpandedDiagram(expanded, true);
@@ -270,7 +273,13 @@ export function bindDiagramPanAndWheelZoom(container: HTMLElement): () => void {
     "dblclick",
     (event) => {
       if (!(event.target instanceof Element)) return;
-      if (event.target.closest("button, a, input, select, .diagramToolbar, [data-graph-node], [data-graph-edge]")) {
+      if (event.target.closest("button, a, input, select, [data-graph-node], [data-graph-edge]")) {
+        return;
+      }
+      const toolbar = event.target.closest<HTMLElement>(".diagramToolbar");
+      if (toolbar) {
+        const expandBtn = toolbar.querySelector<HTMLElement>('[data-diagram-action="expand"]');
+        if (expandBtn) handleDiagramToolbarAction(expandBtn, () => {});
         return;
       }
       const wrap = event.target.closest<HTMLElement>(".protocolSvgWrap");
@@ -312,6 +321,20 @@ export function bindDiagramPanAndWheelZoom(container: HTMLElement): () => void {
       const svg = wrap?.querySelector<SVGSVGElement>("svg");
       if (!wrap || !svg) return;
       const current = Number(frame.dataset.zoom) || 1;
+      const ARROW_PAN: Readonly<Record<string, readonly [number, number]>> = {
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+      };
+      const panDir = event.target === wrap ? ARROW_PAN[event.key] : undefined;
+      if (panDir) {
+        const step = event.shiftKey ? 160 : 48;
+        wrap.scrollLeft += panDir[0] * step;
+        wrap.scrollTop += panDir[1] * step;
+        event.preventDefault();
+        return;
+      }
       if (event.key === "+" || event.key === "=") {
         event.preventDefault();
         applyDiagramZoom(frame, svg, current * 1.2, false, { wrap });

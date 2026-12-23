@@ -155,6 +155,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     const shortcuts: readonly (readonly [string, MsgKey])[] = [
       ["1 / 2 / 3", "shortcutNavPhases"],
       ["F", "shortcutNavFiles"],
+      ["/ · Enter", "shortcutFilterFiles"],
       ["?", "shortcutNavGuide"],
       ["Esc", "shortcutNavEsc"],
       ["+ / − / 0", "shortcutDiagramZoom"],

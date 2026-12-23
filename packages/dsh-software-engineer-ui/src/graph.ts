@@ -77,7 +77,7 @@ export function renderPipelineGraph(
   const selectedBand = selection.tag === "Band" ? selection.band : null;
 
   const columns = waves
-    .map((wave, colIdx) => {
+    .map(function renderWaveColumn(wave, colIdx) {
       const waveBands = snap.bands.filter((b) => b.wave === wave);
       const waveDone = waveBands.filter((b) => b.completed).length;
       const isCurrentWave = snap.wave === wave && snap.stateTag === "Pipeline";
@@ -110,7 +110,9 @@ export function renderPipelineGraph(
           ? `<div class="waveBridge" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" focusable="false"><path d="M2 12h18m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`
           : "";
 
-      return `${waveConnector}<div class="waveCol${isCurrentWave ? " waveColActive" : ""}" data-wave="${wave}"><div class="waveColHeader"><span class="waveTag">W${wave}</span><span class="waveRatio">${waveDone}/${waveBands.length}</span></div><div class="waveColNodes" role="group" aria-label="${escapeHtml(msg("bandWave", { wave }))}">${bandNodes}</div>${signOffMarker}</div>`;
+      const wavePct = waveBands.length > 0 ? Math.round((waveDone / waveBands.length) * 100) : 0;
+      const waveProgress = `<div class="waveProgressBar" aria-hidden="true"><div class="waveProgressFill" style="width:${wavePct}%"></div></div>`;
+      return `${waveConnector}<div class="waveCol${isCurrentWave ? " waveColActive" : ""}" data-wave="${wave}"><div class="waveColHeader"><span class="waveTag">W${wave}</span><span class="waveRatio">${waveDone}/${waveBands.length}</span></div>${waveProgress}<div class="waveColNodes" role="group" aria-label="${escapeHtml(msg("bandWave", { wave }))}">${bandNodes}</div>${signOffMarker}</div>`;
     })
     .join("");
 
@@ -126,14 +128,14 @@ export function renderPipelineGraph(
         skipped: "statusSkipped",
       };
       const statusText = msg(STATUS_KEYS[info.status] ?? "statusPending");
-      const badgeCls =
-        info.status === "done" || info.status === "running"
-          ? "badge badgeActive"
-          : info.status === "failed"
-            ? "badge badgeDanger"
-            : info.status === "skipped"
-              ? "badge badgeWarning"
-              : "badge";
+      const STATUS_BADGE_CLASSES: Readonly<Record<BandVisualStatus, string>> = {
+        done: "badge badgeSuccess",
+        running: "badge badgeActive",
+        failed: "badge badgeDanger",
+        skipped: "badge badgeWarning",
+        pending: "badge",
+      };
+      const badgeCls = STATUS_BADGE_CLASSES[info.status];
       const skipLine = band.skipReason
         ? `<p class="alertDetail">${escapeHtml(msg("bandSkipped", { reason: band.skipReason }))}</p>`
         : "";
