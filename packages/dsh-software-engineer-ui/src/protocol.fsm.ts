@@ -470,7 +470,10 @@ export type ProtocolDiagnosticCode =
   | "unspecified-reception"
   | "dangling-effect"
   | "idempotency-violation"
-  | "live-port-in-test";
+  | "live-port-in-test"
+  | "fact-rejected"
+  | "error-atomicity-violation"
+  | "direct-cross-node-call";
 
 export interface ProtocolDiagnostic {
   readonly code: ProtocolDiagnosticCode;
@@ -599,14 +602,12 @@ export function lintParsedProtocol(
   options?: { readonly isTestTrace?: boolean }
 ): readonly ProtocolDiagnostic[] {
   const diags: ProtocolDiagnostic[] = [];
+  const pushDiag = (code: ProtocolDiagnosticCode, severity: "warn" | "error", node: string, message: string): void => {
+    diags.push({ code, severity, node, message });
+  };
 
   for (const syntaxErr of parsed.ast.diagnostics ?? []) {
-    diags.push({
-      code: "indentation-error",
-      severity: "error",
-      node: `line ${syntaxErr.line}`,
-      message: syntaxErr.reason,
-    });
+    pushDiag("indentation-error", "error", `line ${syntaxErr.line}`, syntaxErr.reason);
   }
 
   const machineByName = new Map<string, ProtocolMachine>();
@@ -636,12 +637,7 @@ export function lintParsedProtocol(
       }
       for (const s of m.states) {
         if (!reachable.has(s)) {
-          diags.push({
-            code: "unreachable-state",
-            severity: "warn",
-            node: m.name,
-            message: `State '${s}' is unreachable from initial state '${start}'`,
-          });
+          pushDiag("unreachable-state", "warn", m.name, `State '${s}' is unreachable from initial state '${start}'`);
         }
       }
     }
@@ -652,22 +648,48 @@ export function lintParsedProtocol(
       { readonly from: string; readonly trigger: string; readonly targets: Set<string> }
     >();
     for (const tr of m.transitions) {
-      if (tr.triggerKind === "duplicate") {
+      if (tr.triggerKind === "fact" && tr.error) {
+        pushDiag(
+          "fact-rejected",
+          "error",
+          m.name,
+          `External Fact '${tr.trigger ?? ""}' cannot be rejected with Err: ${tr.error}`
+        );
+      }
+      if (tr.error) {
         if (tr.from !== tr.to) {
-          diags.push({
-            code: "idempotency-violation",
-            severity: "error",
-            node: m.name,
-            message: `Duplicate input '${tr.trigger ?? ""}' mutates state ${tr.from} -> ${tr.to}`,
-          });
+          pushDiag(
+            "error-atomicity-violation",
+            "error",
+            m.name,
+            `Error '${tr.error}' mutates state ${tr.from} -> ${tr.to}`
+          );
         }
         if ((tr.effectIds?.length ?? 0) > 0) {
-          diags.push({
-            code: "idempotency-violation",
-            severity: "error",
-            node: m.name,
-            message: `Duplicate input '${tr.trigger ?? ""}' emits ${tr.effectIds!.length} effect(s)`,
-          });
+          pushDiag(
+            "error-atomicity-violation",
+            "error",
+            m.name,
+            `Error '${tr.error}' emits ${tr.effectIds!.length} side effect(s)`
+          );
+        }
+      }
+      if (tr.triggerKind === "duplicate") {
+        if (tr.from !== tr.to) {
+          pushDiag(
+            "idempotency-violation",
+            "error",
+            m.name,
+            `Duplicate input '${tr.trigger ?? ""}' mutates state ${tr.from} -> ${tr.to}`
+          );
+        }
+        if ((tr.effectIds?.length ?? 0) > 0) {
+          pushDiag(
+            "idempotency-violation",
+            "error",
+            m.name,
+            `Duplicate input '${tr.trigger ?? ""}' emits ${tr.effectIds!.length} effect(s)`
+          );
         }
       }
       if (!tr.error && tr.from !== "*" && tr.to !== "*" && tr.trigger) {
@@ -693,12 +715,7 @@ export function lintParsedProtocol(
   // 3. CFSM checks: dangling send, Brand-Zafiropulo unspecified reception, test port hygiene
   for (const fx of parsed.effects) {
     if (!fx.port && !fx.toNode) {
-      diags.push({
-        code: "dangling-effect",
-        severity: "warn",
-        node: fx.fromNode,
-        message: `Effect '${fx.intent}' has no target port or node`,
-      });
+      pushDiag("dangling-effect", "warn", fx.fromNode, `Effect '${fx.intent}' has no target port or node`);
     }
     if (fx.toNode && fx.toInput) {
       const target = machineByName.get(fx.toNode);
@@ -708,24 +725,35 @@ export function lintParsedProtocol(
           target.transitions.some((tr) => tr.trigger && normalizeInputLabel(tr.trigger) === want) ||
           target.queries.some((q) => normalizeInputLabel(q.query) === want);
         if (!handled) {
-          diags.push({
-            code: "unspecified-reception",
-            severity: "warn",
-            node: fx.toNode,
-            message: `Unspecified reception: '${fx.fromNode}' sends '${want}' but '${fx.toNode}' defines no handler`,
-          });
+          pushDiag(
+            "unspecified-reception",
+            "warn",
+            fx.toNode,
+            `Unspecified reception: '${fx.fromNode}' sends '${want}' but '${fx.toNode}' defines no handler`
+          );
         }
       }
     }
     if (options?.isTestTrace && fx.portMode === "live") {
-      diags.push({
-        code: "live-port-in-test",
-        severity: "error",
-        node: fx.fromNode,
-        message: `Test trace uses live port '${fx.port}'`,
-      });
+      pushDiag("live-port-in-test", "error", fx.fromNode, `Test trace uses live port '${fx.port}'`);
     }
   }
+  // 4. Subsystem boundary isolation: cross-node calls must go through Fx, Query, or Port
+  function checkDirectCrossNode(node: ProtocolAstNode, curMachine: string | undefined, viaBoundary: boolean): void {
+    const machine = node.node ?? curMachine;
+    if (node.node && curMachine && node.node !== curMachine && !viaBoundary) {
+      pushDiag(
+        "direct-cross-node-call",
+        "error",
+        curMachine,
+        `Direct cross-node call to '[${node.node}]' without an intervening Fx or Query`
+      );
+    }
+    const isBound = node.kind === "Fx" || node.kind === "Query" || node.kind === "Port";
+    for (const ch of node.children) checkDirectCrossNode(ch, machine, isBound ? true : node.node ? false : viaBoundary);
+  }
+  for (const root of parsed.ast.roots) checkDirectCrossNode(root, undefined, false);
+
   return diags;
 }
 

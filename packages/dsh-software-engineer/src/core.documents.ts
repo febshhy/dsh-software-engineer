@@ -128,9 +128,7 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
   let currentObject: {
     domain: string;
     object: string;
-    hasState: boolean;
-    hasBehaviour: boolean;
-    hasSideEffects: boolean;
+    hasContent: boolean;
   } | null = null;
   let activeFacet: "state" | "behaviour" | "sideEffects" | null = null;
   let inFence = false;
@@ -139,12 +137,8 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
 
   function finalizeObject(): string | null {
     if (!currentObject) return null;
-    const missing: string[] = [];
-    if (!currentObject.hasState) missing.push("State");
-    if (!currentObject.hasBehaviour) missing.push("Behaviour");
-    if (!currentObject.hasSideEffects) missing.push("Side Effects");
-    if (missing.length > 0) {
-      return `Invalid .context format: Object '${currentObject.domain}.${currentObject.object}' is missing facet(s): ${missing.join(", ")}.`;
+    if (!currentObject.hasContent) {
+      return `Invalid .context format: Object '${currentObject.domain}.${currentObject.object}' must include a message-protocol block (or 'none').`;
     }
     return null;
   }
@@ -152,11 +146,17 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
   for (const line of lines) {
     if (inFence) {
       if (/^[ \t]*```[ \t]*$/.test(line)) {
-        if (currentObject && (activeFacet === "behaviour" || activeFacet === "sideEffects")) {
+        if (currentObject) {
+          currentObject.hasContent = true;
+          const block = dedentFenceLines(fenceLines, fenceIndent);
+          if (/\b(?:Before|After)\b/.test(block) && /(?:State:|->)/.test(block)) {
+            return `Invalid .context format: '${currentObject.domain}.${currentObject.object}' State must use concrete domain state names, never generic 'Before' or 'After'.`;
+          }
+          const facetLabel = activeFacet === "behaviour" || activeFacet === "sideEffects" ? activeFacet : "protocol";
           const errMsg = validateContextProtocolBlock(
             `${currentObject.domain}.${currentObject.object}`,
-            activeFacet,
-            dedentFenceLines(fenceLines, fenceIndent)
+            facetLabel,
+            block
           );
           if (errMsg) return errMsg;
         }
@@ -208,9 +208,7 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
       currentObject = {
         domain: currentDomain,
         object: objectName,
-        hasState: false,
-        hasBehaviour: false,
-        hasSideEffects: false,
+        hasContent: false,
       };
       activeFacet = null;
       continue;
@@ -219,10 +217,10 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
     if (currentObject) {
       const facetMatch = FACET_BULLET.exec(line);
       if (facetMatch) {
+        currentObject.hasContent = true;
         const rawFacet = facetMatch[1]!.toLowerCase();
         const inlineValue = facetMatch[2]!.trim();
         if (rawFacet.startsWith("state")) {
-          currentObject.hasState = true;
           activeFacet = "state";
           const tokens = inlineValue
             .replace(/`/g, "")
@@ -232,7 +230,6 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
             return `Invalid .context format: '${currentObject.domain}.${currentObject.object}' State must use concrete domain state names, never generic 'Before' or 'After'.`;
           }
         } else if (rawFacet.startsWith("behav")) {
-          currentObject.hasBehaviour = true;
           activeFacet = "behaviour";
           if (inlineValue) {
             const errMsg = validateContextProtocolBlock(
@@ -243,7 +240,6 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
             if (errMsg) return errMsg;
           }
         } else {
-          currentObject.hasSideEffects = true;
           activeFacet = "sideEffects";
           if (inlineValue) {
             const errMsg = validateContextProtocolBlock(
@@ -257,14 +253,17 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
         continue;
       }
 
-      if ((activeFacet === "behaviour" || activeFacet === "sideEffects") && line.trim()) {
-        const itemText = line.trim().replace(/^-\s+/, "");
-        const errMsg = validateContextProtocolBlock(
-          `${currentObject.domain}.${currentObject.object}`,
-          activeFacet,
-          itemText
-        );
-        if (errMsg) return errMsg;
+      if (line.trim()) {
+        currentObject.hasContent = true;
+        if (activeFacet === "behaviour" || activeFacet === "sideEffects") {
+          const itemText = line.trim().replace(/^-\s+/, "");
+          const errMsg = validateContextProtocolBlock(
+            `${currentObject.domain}.${currentObject.object}`,
+            activeFacet,
+            itemText
+          );
+          if (errMsg) return errMsg;
+        }
       }
     }
   }

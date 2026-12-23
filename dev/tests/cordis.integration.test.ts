@@ -1155,12 +1155,11 @@ test("Idle CONTEXT, EXECUTE, IMPL, and MIGRATION_MAP turns enforce pre-activatio
           "",
           "### Domain: Auth",
           "#### Object: Session",
-          "- **State**: `Anonymous`, `Active`, `Expired`",
-          "- **Behaviour**:",
-          "  ```text",
-          "  [Auth.Session] In: Login -> Anonymous -> Active",
-          "  ```",
-          "- **Side Effects**: none",
+          "```text",
+          "[Auth.Session] State: Anonymous",
+          "  → In: Login -> Anonymous -> Active",
+          "  → In: Expire -> Active -> Expired",
+          "```",
         ].join("\n") + "\n";
       // Allowed during CONTEXT turn: mkdir .wave/<slug>, valid structured .wave/<slug>/.context, read-only GetRun
       assert.equal(
@@ -1463,10 +1462,7 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
       const injected = preStep1.messages?.filter((m) => m.source?.kind === "dsh-software-engineer-guard") ?? [];
       assert.equal(injected.length, 1);
       const directiveText = typeof injected[0]?.content[0]?.text === "string" ? injected[0].content[0].text : "";
-      assert.match(
-        directiveText,
-        /ONLY permitted output in this turn is creating or updating `\.wave\/<slug>\/\.context`/
-      );
+      assert.match(directiveText, /ONLY permitted file output is creating or updating `\.wave\/<slug>\/\.context`/);
 
       // Second step in the same turn does not duplicate the injected directive
       const preStep2 = await h.dispatchPreStep({
@@ -1545,16 +1541,12 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
           "Radio frequency telemetry acquisition boundary.",
           "",
           "#### Object: RfSampler",
-          "- **State**: `Idle`, `Sampled`",
-          "- **Behaviour**:",
-          "  ```text",
-          "  [Rf.RfSampler] In: Tick -> Idle -> Sampled",
-          "  ```",
-          "- **Side Effects**:",
-          "  ```text",
-          "  [Rf.RfSampler]",
+          "```text",
+          "[Rf.RfSampler] State: Idle",
+          "  → In: Tick",
+          "    → Idle -> Sampled",
           "    → Fx: ReadNl80211Counters -> nl80211Port -> [Rf.RfSampler] In: SampleReady",
-          "  ```",
+          "```",
         ].join("\n") + "\n";
       assert.equal(
         h.checkGuard({
@@ -1608,13 +1600,12 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
                 "## Domains",
                 "### Domain: Rf",
                 "#### Object: RfSampler",
-                "- **State**: `Idle`",
               ].join("\n"),
             },
           },
           agent: root.agent,
         })?.reason ?? "",
-        /missing facet\(s\): Behaviour, Side Effects/
+        /must include a message-protocol block/
       );
 
       // Partial edit_file on .context allows normal prose/object edits but blocks OOP wrappers & mermaid

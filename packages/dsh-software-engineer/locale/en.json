@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Software engineer orchestrator",
-    "description": "Stop fixing AI-generated architectural mistakes. Forces a reviewed, human-approved design before writing code, then verifies every change with edge-case stress testing, security checks, and formal proofs.",
+    "description": "Stop fixing AI architectural mistakes. Models explicit FSMs, clean boundaries, and ADRs for your sign-off before coding, then verifies every change with property tests, formal proofs, fitness checks, and security/perf gates.",
     "detail": "docs/DETAIL.md"
   }
 }

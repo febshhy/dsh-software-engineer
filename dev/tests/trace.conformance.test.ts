@@ -434,7 +434,7 @@ test("Conformance TRACE-12: shared protocol lexer, quote-aware line parser, and 
 });
 
 test("Conformance TRACE-13: host mechanically enforces message-protocol on .context and .md design deliverables", () => {
-  const makeContext = (behaviourBlock: string, sideEffectsBlock = "none") =>
+  const makeUnifiedContext = (protocolBlock: string) =>
     [
       "# Context: checkout",
       "",
@@ -445,30 +445,32 @@ test("Conformance TRACE-13: host mechanically enforces message-protocol on .cont
       "",
       "### Domain: Orders",
       "#### Object: Order",
-      "- **State**: `Draft`, `Paid`",
-      "- **Behaviour**:",
       "```text",
-      behaviourBlock,
+      protocolBlock,
       "```",
-      "- **Side Effects**:",
-      ...(sideEffectsBlock === "none" ? ["  none"] : ["```text", sideEffectsBlock, "```"]),
     ].join("\n");
 
-  const validTabTrace = "[Orders.Order] State: Draft\n\t→ In: Submit\n\t\t→ Draft -> Paid";
-  assert.equal(validateContextTemplate(makeContext(validTabTrace)), null);
+  const validUnified = [
+    "[Orders.Order] State: Draft",
+    "\t→ In: Submit",
+    "\t\t→ Draft -> AwaitingPayment",
+    "\t\t→ Fx: ChargeCard -> paymentPort.live",
+    "\t\t→ Fx: ReserveStock -> [Inventory.Stock] In: Reserve -> Available -> Reserved",
+  ].join("\n");
+  assert.equal(validateContextTemplate(makeUnifiedContext(validUnified)), null);
 
   const badMixedContext = validateContextTemplate(
-    makeContext("[Orders.Order] In: Submit\n\t→ Draft -> Paid\n  → Fx: Mixed")
+    makeUnifiedContext("[Orders.Order] In: Submit\n\t→ Draft -> Paid\n  → Fx: Mixed")
   );
-  assert.match(badMixedContext ?? "", /Orders\.Order\.behaviour.*do not mix tabs and spaces/);
+  assert.match(badMixedContext ?? "", /Orders\.Order\.protocol.*do not mix tabs and spaces/);
 
-  const badDomainObj = validateContextTemplate(makeContext("[Orders.Order] In: Submit\n  Draft -> Paid"));
-  assert.match(badDomainObj ?? "", /Orders\.Order\.behaviour.*indented lines must start with '→ '/);
+  const badArrowContext = validateContextTemplate(makeUnifiedContext("[Orders.Order] In: Submit\n  Draft -> Paid"));
+  assert.match(badArrowContext ?? "", /Orders\.Order\.protocol.*indented lines must start with '→ '/);
 
-  const badSideEffect = validateContextTemplate(
-    validTabTrace ? makeContext(validTabTrace, "[Orders.Order]\n  Fx: MissingArrow") : ""
+  const badPlaceholderState = validateContextTemplate(
+    makeUnifiedContext("[Orders.Order] State: Before\n  → In: Submit -> Before -> After")
   );
-  assert.match(badSideEffect ?? "", /Orders\.Order\.sideEffects.*indented lines must start with '→ '/);
+  assert.match(badPlaceholderState ?? "", /never generic 'Before' or 'After'/);
 
   // .md design artifacts: valid spaces and tabs pass; bad indentation and mermaid fail
   const validDesign = `# Overview\n## Invariants\n- inv1\n\`\`\`text\n${CHECKOUT_PRODUCTION}\n\`\`\`\n`;

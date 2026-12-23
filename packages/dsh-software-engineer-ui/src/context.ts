@@ -56,7 +56,7 @@ export function normalizeDomainBehaviourTrace(scopeName: string, line: string): 
   const preserved = stripBlankEdgeLines(line);
   if (/^\[[\w.-]+\.[\w.-]+\]/.test(preserved)) return preserved;
   const trimmed = preserved.trim();
-  if (/^(?:In|Fx|Err|View|Sub|Note):/i.test(trimmed)) return `[${scopeName}] ${trimmed}`;
+  if (/^(?:State|In|Fx|Err|View|Sub|Note):/i.test(trimmed)) return `[${scopeName}] ${trimmed}`;
   const colonIdx = trimmed.indexOf(":");
   if (colonIdx > 0 && trimmed.includes("->")) {
     const event = trimmed.slice(0, colonIdx).trim();
@@ -157,8 +157,8 @@ export function parseMarkdownContextParts(text: string): {
       if (/^[ \t]*```[ \t]*$/.test(line)) {
         const block = dedentFence(fenceLines, fenceIndent);
         if (currentObj && block && !MD_EMPTY_PLACEHOLDER.test(block)) {
-          if (activeFacet === "behaviour") currentObj.behaviour.push(block);
-          else if (activeFacet === "sideEffects") currentObj.sideEffects.push(block);
+          if (activeFacet === "sideEffects") currentObj.sideEffects.push(block);
+          else currentObj.behaviour.push(block);
         }
         inFence = false;
         fenceIndent = "";

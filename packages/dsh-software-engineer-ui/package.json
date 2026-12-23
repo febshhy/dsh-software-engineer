@@ -1,6 +1,6 @@
 {
   "name": "dsh-software-engineer-ui",
-  "version": "0.0.400",
+  "version": "0.0.410",
   "type": "module",
   "main": "./dist/src/index.js",
   "exports": {
@@ -46,7 +46,7 @@
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"
   },
-  "description": "Optional read-only Cordis conversation view for DSH Software Engineer.",
+  "description": "Read-only DeepSeek Harness sidebar inspector for live FSM/sequence diagrams, gate evidence reports, design artifacts, and prompt guidance.",
   "license": "MIT",
   "repository": {
     "type": "git",

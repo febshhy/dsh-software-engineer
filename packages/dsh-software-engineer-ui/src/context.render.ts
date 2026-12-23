@@ -4,9 +4,11 @@ import { contextCfsmLayoutKey, contextMachineLayoutKey, domainToneClass } from "
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 import {
   lintParsedProtocol,
+  mergeParsedProtocols,
   parseMessageProtocol,
   renderCausalEffectGraphSvg,
   renderStateDiagramSvg,
+  type ParsedProtocol,
   type ProtocolDiagnostic,
   type ProtocolEffectLink,
   type ProtocolMachine,
@@ -128,7 +130,12 @@ export function extractContextDiagrams(domainObjects: readonly ContextDomainObje
       if (
         d.code !== "indentation-error" &&
         d.code !== "idempotency-violation" &&
-        d.code !== "non-deterministic-transition"
+        d.code !== "non-deterministic-transition" &&
+        d.code !== "unreachable-state" &&
+        d.code !== "unspecified-reception" &&
+        d.code !== "fact-rejected" &&
+        d.code !== "error-atomicity-violation" &&
+        d.code !== "direct-cross-node-call"
       ) {
         continue;
       }
@@ -139,6 +146,7 @@ export function extractContextDiagrams(domainObjects: readonly ContextDomainObje
     }
   }
   const unifiedDomainEffects: ProtocolEffectLink[] = [];
+  const parsedBlocks: ParsedProtocol[] = [];
   for (const obj of domainObjects) {
     const scopeName = `${obj.domain}.${obj.object}`;
     const scope = getOrCreateScope(scopes, scopeName);
@@ -152,7 +160,7 @@ export function extractContextDiagrams(domainObjects: readonly ContextDomainObje
       const parsed = parseMessageProtocol(normalizeDomainBehaviourTrace(scopeName, beh));
       if ((budget -= parsed.steps.length) < 0)
         return { scopes: [], notes, cfsmEntries: [], diagnostics: [], overflow: true };
-      collectDiags(scopeName, lintParsedProtocol(parsed));
+      parsedBlocks.push(parsed);
       mergeMachines(scopes, parsed.machines);
       if (parsed.effects.length) unifiedDomainEffects.push(...parsed.effects);
       for (const noteLine of collectCleanTraceNotes(beh)) labels.add(noteLine);
@@ -164,10 +172,13 @@ export function extractContextDiagrams(domainObjects: readonly ContextDomainObje
       const parsed = parseMessageProtocol(fxTrace);
       if ((budget -= parsed.steps.length) < 0)
         return { scopes: [], notes, cfsmEntries: [], diagnostics: [], overflow: true };
-      collectDiags(scopeName, lintParsedProtocol(parsed));
+      parsedBlocks.push(parsed);
       if (parsed.effects.length) unifiedDomainEffects.push(...parsed.effects);
     }
     if (labels.size > 0 || scope.states.length > 0) notes.set(scopeName, labels);
+  }
+  if (parsedBlocks.length > 0) {
+    collectDiags("context", lintParsedProtocol(mergeParsedProtocols(parsedBlocks)));
   }
   if (unifiedDomainEffects.length > 0) {
     pushCfsm("context-domains", unifiedDomainEffects, "Domains");

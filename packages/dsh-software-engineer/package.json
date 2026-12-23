@@ -1,6 +1,6 @@
 {
   "name": "dsh-software-engineer-core",
-  "version": "0.0.400",
+  "version": "0.0.410",
   "type": "module",
   "main": "./dist/src/index.js",
   "exports": {
@@ -36,7 +36,7 @@
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"
   },
-  "description": "Standalone dependency-free DSH Software Engineer workflow orchestrator.",
+  "description": "Design-first DeepSeek Harness workflow orchestrator with explicit FSM modeling, ADR sign-off, formal proofs, and automated quality gates.",
   "license": "MIT",
   "repository": {
     "type": "git",
