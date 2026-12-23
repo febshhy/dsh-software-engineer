@@ -36,7 +36,7 @@
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"
   },
-  "description": "Standalone dependency-free DSH Software Engineer workflow orchestrator.",
+  "description": "Design-first DeepSeek Harness workflow orchestrator with explicit FSM modeling, ADR sign-off, formal proofs, and automated quality gates.",
   "license": "MIT",
   "repository": {
     "type": "git",

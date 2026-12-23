@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Software engineer monitor",
-    "description": "Never fly blind during autonomous engineering. Watch live progress, quality gates, and design artifacts in your sidebar—with a built-in prompt guide to steer runs effortlessly."
+    "description": "Inspect live FSM and sequence diagrams, clickable PASS/FAIL gate evidence, and design/ADR artifacts in your sidebar, with a built-in prompt guide to steer runs without interrupting them."
   }
 }

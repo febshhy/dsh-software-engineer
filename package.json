@@ -73,7 +73,7 @@
     "typescript": "^5.7.0"
   },
   "packageManager": "pnpm@12.26.0",
-  "description": "Stop fixing AI-generated architectural mistakes. Design-first, human-approved software engineering with proof-grade verification and a live sidebar monitor for DeepSeek Harness.",
+  "description": "DeepSeek Harness plugin that designs before it codes. Models explicit FSMs, clean boundaries, and ADRs for your sign-off, then verifies every change with property tests, formal proofs, fitness checks, and security/perf gates.",
   "license": "MIT",
   "repository": {
     "type": "git",
