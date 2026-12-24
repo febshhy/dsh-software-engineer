@@ -105,26 +105,30 @@ flowchart LR
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#EEF2FF", "primaryTextColor": "#1E1B4B", "primaryBorderColor": "#4F46E5", "lineColor": "#64748B", "secondaryColor": "#ECFDF5", "tertiaryColor": "#FEF3C7", "actorBkg": "#EEF2FF", "actorBorder": "#4F46E5", "actorTextColor": "#1E1B4B", "noteBkgColor": "#FEF3C7", "noteBorderColor": "#D97706", "noteTextColor": "#451A03"}}}%%
 sequenceDiagram
   autonumber
-  participant Spec as Approved Spec & Invariants
-  participant Code as Code Author
+  participant Spec as Spec & Invariants
+  participant PoC as Clean-Room PoC (Codegen #1)
+  participant Code as Real Code (Codegen #2)
   participant Tests as Clean-Room Tests
-  participant Proofs as Quint / Bend2
   participant Gates as 5 Read-Only Gates
 
-  par Isolated Code
-    Spec->>Code: Requirements & write scope
+  loop Design Falsification Loop (Pre-Sign-Off)
+    Spec->>PoC: Invariants & untrusted boundaries
+    PoC-->>Spec: Counterexample (rewind) or PROVED
+  end
+  par Isolated Production Build (Post-Sign-Off)
+    Spec->>Code: Approved spec & write scope (blind to PoC)
   and Isolated Tests
     Spec->>Tests: Spec & invariants only (blind to code)
-  and Formal Proofs
-    Spec->>Proofs: High-stakes formal invariants
   end
   Code->>Gates: Production changes
   Tests->>Gates: Conformance · PBT/MBT · Fuzz · Integration · Smoke
-  Proofs->>Gates: Machine-checked proof verdicts
+  loop Gate Repair Loop
+    Gates-->>Code: FAIL + reproducer -> Targeted Repair
+  end
   Note over Gates: BEH ∥ PERF ∥ RUN ∥ SEC ∥ DOCS<br/>Zero mocks · No pass-with-notes
 ```
 
-- **Clean-Room Tests:** Derived strictly from the specification at public module boundaries, never mocking internal collaborators.
+- **Two-Stage Clean-Room Code Generation:** **Codegen #1 (Clean-Room PoC)** falsifies invariants early with throwaway PBT, boundary fuzzing, and **Quint / Bend2** proofs, looping counterexamples back to design before sign-off. **Codegen #2 (Real Implementation)** writes production code fresh from the approved spec (completely blind to PoC scratch code) in parallel with isolated clean-room tests.
 - **Property-Based, Model-Based & Fuzz Testing:** Randomized `(S, In)` sequences with shrinking verify invariants against reference oracles; every `Parse(Raw)` boundary gets coverage-guided crash fuzzing.
 - **Targeted Formal Verification:** High-stakes invariants (irreversible corruption, deadlocks, auth/crypto bypasses, financial loss) are mathematically checked with **Quint** (stateful/concurrent protocols) or **Bend (`bend2`)** (pure algebraic logic).
 - **Live Runtime & UI Verification:** Real OS smoke tests verify cold boot, startup latency, memory footprint, and clean `SIGTERM` shutdown. Web UIs run **Playwright** E2E, **`axe-core`** WCAG audits, and **Bombadil** autonomous property-based exploration.

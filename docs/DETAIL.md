@@ -5,25 +5,30 @@
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"lineColor": "#64748B", "primaryColor": "#EEF2FF", "primaryBorderColor": "#4F46E5", "primaryTextColor": "#1E1B4B"}}}%%
 flowchart LR
-  Req["1. Context & Execute<br/>Problem + world model"]:::neutral --> Design["2. Design & Verify<br/>FSMs · PBT/Fuzz · Quint/Bend2"]:::step
-  Design --> SignOff{"3. Your Sign-Off"}:::human
+  Req["1. Context & Research<br/>World-model .context"]:::neutral --> Design["2. Design & FSMs<br/>Specs & Invariants"]:::step
+  Design --> PoC["3. Clean-Room PoC (Codegen #1)<br/>PBT · Fuzz · Quint/Bend2"]:::step
+  PoC -->|"COUNTEREXAMPLE"| Design
+  PoC -->|"PROVED"| SignOff{"4. Your Sign-Off"}:::human
   SignOff -->|"REVISE"| Design
-  SignOff -->|"GO"| Handoff["4. ADRs & Handoff<br/>Versioned, session-safe"]:::step
-  Handoff --> Impl["5. Clean-Room Build<br/>Code ∥ Isolated Tests"]:::step
-  Impl --> Gates["6. Five Independent Gates<br/>BEH · PERF · RUN · SEC · DOCS"]:::step
+  SignOff -->|"GO"| Handoff["5. ADRs & Handoff<br/>Versioned, session-safe"]:::step
+  Handoff --> Impl["6. Real Impl (Codegen #2)<br/>Code ∥ Isolated Tests"]:::step
+  Impl --> Gates{"7. Five Read-Only Gates<br/>BEH · PERF · RUN · SEC · DOCS"}:::step
+  Gates -->|"FAIL"| Repair["Targeted Repair"]:::error
+  Repair --> Gates
   Gates -->|"PASS"| Commit["Verified Commit"]:::verified
 
   classDef step fill:#EEF2FF,stroke:#4F46E5,color:#1E1B4B,stroke-width:1.5px
   classDef human fill:#FEF3C7,stroke:#D97706,color:#451A03,stroke-width:1.5px
   classDef verified fill:#ECFDF5,stroke:#059669,color:#064E3B,stroke-width:1.5px
+  classDef error fill:#FFF1F2,stroke:#E11D48,color:#4C0519,stroke-width:1.5px
   classDef neutral fill:#F8FAFC,stroke:#64748B,color:#0F172A,stroke-width:1.5px
 ```
 
 ## What Makes It Different
 
-- **Architecture before edits**: Models explicit Finite State Machines (FSMs), clean module boundaries, and ADRs, then pauses for your **`GO`** or **`REVISE`** before touching production code.
-- **Clean-room verification**: Code and tests are authored in parallel isolation from the approved spec, backed by property/fuzz tests, AST fitness rules, and targeted formal proofs (**Quint** and **Bend2**).
-- **Five independent quality gates**: Every unit passes read-only checks for behavior, performance budgets, live OS/UI runtime, security, and docs, with clickable **PASS** / **FAIL** evidence in your sidebar.
+- **Two-stage code generation with feedback loops**: First builds a throwaway **Clean-Room PoC (Codegen #1)** (`PBT`, boundary fuzz, **Quint**/**Bend2**) to falsify the design before you sign off (`GO` / `REVISE`). Only then builds the **Real Implementation (Codegen #2)** from scratch, blind to the PoC.
+- **Clean-room verification**: Production code and tests are authored in parallel isolation from the approved spec, backed by property/fuzz tests and AST fitness rules.
+- **Five independent quality gates with repair loops**: Every unit loops through read-only behavior, performance, live OS/UI runtime, security, and docs gates until all 5 are machine-verified **PASS**, with clickable evidence in your sidebar.
 - **Zero context rot**: Saves versioned `.context`, specs, ADRs, and handoffs so you can pause, resume, or switch sessions cleanly.
 
 Read **[Engineering Principles](ENGINEERING.md)** for the full architecture and CS foundations.
