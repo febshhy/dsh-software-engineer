@@ -61,23 +61,23 @@ stateDiagram-v2
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'lineColor': '#64748B', 'primaryColor': '#EEF2FF', 'primaryBorderColor': '#4F46E5', 'primaryTextColor': '#1E1B4B'}}}%%
 flowchart LR
-  Raw["Untrusted Input\nHTTP · CLI · Queue · DB · API"]:::neutral --> Parse["Boundary Smart Constructor\nParse(Raw)"]:::human
-  Parse -- "Err" --> PE["ParseError\nField + constraint"]:::error
+  Raw["Untrusted Input<br/>HTTP · CLI · Queue · DB · API"]:::neutral --> Parse["Boundary Smart Constructor<br/>Parse(Raw)"]:::human
+  Parse -->|"Err"| PE["ParseError<br/>Field + constraint"]:::error
 
   subgraph CoreBox["Pure Functional Core (Zero I/O · Zero Async · Zero Clock/RNG)"]
-    Core["Step(S, In[, Ctx])\nFlat guard clauses · Total · Idempotent"]:::step
+    Core["Step(S, In[, Ctx])<br/>Flat guard clauses · Total · Idempotent"]:::step
   end
 
-  Parse -- "Ok(In)" --> Core
-  Core -- "Err" --> DE["DomainError\nTagged reason + context\nS unchanged · Fx = []"]:::error
+  Parse -->|"Ok(In)"| Core
+  Core -->|"Err"| DE["DomainError<br/>Tagged reason + context<br/>S unchanged · Fx = []"]:::error
 
   subgraph ShellBox["Thin Imperative Shell & Narrow Ports"]
-    Shell["Save S' + Pending Fx\nDispatch via Capability Ports"]:::verified
+    Shell["Save S' + Pending Fx<br/>Dispatch via Capability Ports"]:::verified
   end
 
-  Core -- "Ok(S', Fx[])" --> Shell
-  Shell -- "Feedback Fact" --> Parse
-  Shell -- "I/O Failure" --> IE["InfraError\nPort · retryable · cause"]:::error
+  Core -->|"Ok(S', Fx[])"| Shell
+  Shell -->|"Feedback Fact"| Parse
+  Shell -->|"I/O Failure"| IE["InfraError<br/>Port · retryable · cause"]:::error
 
   classDef step fill:#EEF2FF,stroke:#4F46E5,color:#1E1B4B,stroke-width:1.5px
   classDef human fill:#FEF3C7,stroke:#D97706,color:#451A03,stroke-width:1.5px
@@ -111,15 +111,17 @@ sequenceDiagram
   participant Proofs as Quint / Bend2
   participant Gates as 5 Read-Only Gates
 
-  par Isolated Implementation & Verification
+  par Isolated Code
     Spec->>Code: Requirements & write scope
+  and Isolated Tests
     Spec->>Tests: Spec & invariants only (blind to code)
+  and Formal Proofs
     Spec->>Proofs: High-stakes formal invariants
   end
   Code->>Gates: Production changes
   Tests->>Gates: Conformance · PBT/MBT · Fuzz · Integration · Smoke
   Proofs->>Gates: Machine-checked proof verdicts
-  Note over Gates: BEH ∥ PERF ∥ RUN ∥ SEC ∥ DOCS\nZero mocks · No pass-with-notes
+  Note over Gates: BEH ∥ PERF ∥ RUN ∥ SEC ∥ DOCS<br/>Zero mocks · No pass-with-notes
 ```
 
 - **Clean-Room Tests:** Derived strictly from the specification at public module boundaries, never mocking internal collaborators.

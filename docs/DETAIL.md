@@ -5,13 +5,13 @@
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'lineColor': '#64748B', 'primaryColor': '#EEF2FF', 'primaryBorderColor': '#4F46E5', 'primaryTextColor': '#1E1B4B'}}}%%
 flowchart LR
-  Req["1. Context & Execute\nProblem + world model"]:::neutral --> Design["2. Design & Verify\nFSMs · PBT/Fuzz · Quint/Bend2"]:::step
+  Req["1. Context & Execute<br/>Problem + world model"]:::neutral --> Design["2. Design & Verify<br/>FSMs · PBT/Fuzz · Quint/Bend2"]:::step
   Design --> SignOff{"3. Your Sign-Off"}:::human
-  SignOff -- "REVISE" --> Design
-  SignOff -- "GO" --> Handoff["4. ADRs & Handoff\nVersioned, session-safe"]:::step
-  Handoff --> Impl["5. Clean-Room Build\nCode ∥ Isolated Tests"]:::step
-  Impl --> Gates["6. Five Independent Gates\nBEH · PERF · RUN · SEC · DOCS"]:::step
-  Gates -- "PASS" --> Commit["Verified Commit"]:::verified
+  SignOff -->|"REVISE"| Design
+  SignOff -->|"GO"| Handoff["4. ADRs & Handoff<br/>Versioned, session-safe"]:::step
+  Handoff --> Impl["5. Clean-Room Build<br/>Code ∥ Isolated Tests"]:::step
+  Impl --> Gates["6. Five Independent Gates<br/>BEH · PERF · RUN · SEC · DOCS"]:::step
+  Gates -->|"PASS"| Commit["Verified Commit"]:::verified
 
   classDef step fill:#EEF2FF,stroke:#4F46E5,color:#1E1B4B,stroke-width:1.5px
   classDef human fill:#FEF3C7,stroke:#D97706,color:#451A03,stroke-width:1.5px
