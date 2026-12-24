@@ -108,7 +108,7 @@ MODE = pipeline (W0 → W3 → [GO] → W4; W5 only with worktreeStage=all)
   ══ AdvanceWave(1) ══  (closes scratchs/; global ref/ persists)
     → W1    [DESIGN_CORE]                        → .wave/<NAME>/designs/01-system-overview.md
   ══ AdvanceWave(2) ══  (closes researchs/)
-    → W2.1  [FV1 ∥ ... ∥ FVk] (FV_REQUIRED: quint XOR bend2) → provness/<NAME>/<invariant>/v<N>/result.md
+    → W2.1  [FV1 ∥ ... ∥ FVk] (FV: quint XOR bend2; non-FV: ADT/Core PBT + boundary fuzz) → provness/<NAME>/<invariant>/v<N>/result.md
     → W2.2  [APP_DESIGN]                         → .wave/<NAME>/designs/02-app-architecture.md
     → W2.3  [S1 ∥ ... ∥ Ss] (GUI; surface_from_app) → .wave/<NAME>/designs/03..0N-<type>-surface.md
     → W2.4  [PERF_HARNESS ∥ FITNESS_HARNESS]
@@ -203,7 +203,7 @@ DERIVED AT RUNTIME (Step 0b & pipeline):
   FUZZ_BUDGET_SEC   : 30
   C_NODE_COUNT      : >= 1
   M_THREAD_COUNT    : 1..C_NODE_COUNT   (post-W0.2 via synth_from_refs)
-  FV_NODE_COUNT     : len(FV_REQUIRED)  (post-W1; 0 = skip FVi)
+  FV_NODE_COUNT     : len(INVARIANTS)   (post-W1; FV_REQUIRED -> quint XOR bend2, non-FV -> ADT/Core PBT + boundary fuzz; 0 = skip FVi)
   S_NODE_COUNT      : rows in §Surface Inventory (post-W2.2; 0 if !GUI_PRESENT)
   APP_FV_COUNT      : cross-cutting App <-> Surface FV_REQUIRED count (post-W2.3; 0 = skip AFVi)
   P_NODE_COUNT      : >= 2              (post-W2.4)
@@ -254,7 +254,7 @@ TOOL_TIER_REGISTRY (Opinionated Target-Env Defaults — zero AI discretion; abse
 Back-arc & proof contracts (`PASS_WITH_NOTES = FAIL`):
 - `RewindPipeline(runId,wave:0|2,reason,affectedNodeIds?)`: pass 1..128 unique existing IDs ONLY for localized fixes with unchanged topology/dependencies; omit IDs for full rewind (new nodes, changed premises/model/shared inputs, or uncertainty).
 - After rewind call `GetRun`: skip completed bands, `ConfigureBand` only absent bands, skip `bands[band].reusedNodeIds` and settled successes, run remaining nodes, then `CompleteBand`. W3 is always fresh; reuse only matching `PROVED` evidence.
-- **W2 rewind (`wave:2`):** rerun affected `FVi` BEFORE `APP_DESIGN`, then revalidate surfaces, harnesses, and W3. Never clear `COUNTEREXAMPLE` with prose. Keep invariant statement + versioned assumptions (premise/invariant change → `wave:0` rewind + W1 re-synthesis). Write attempts to `provness/<NAME>/<invariant>/v<version>/` (`laws.*`, `proof.*` (`quint` XOR `bend2`), `result.md` with design digest/version, statement, assumptions, command, exit status, prior ref; preserve old counterexamples). Pass ONLY latest matching-version `result.md`.
+- **W2 rewind (`wave:2`):** rerun affected `FVi` BEFORE `APP_DESIGN`, then revalidate surfaces, harnesses, and W3. Never clear `COUNTEREXAMPLE` with prose. Keep invariant statement + versioned assumptions (premise/invariant change → `wave:0` rewind + W1 re-synthesis). Write attempts to `provness/<NAME>/<invariant>/v<version>/` (`laws.*`, `proof.*` (`quint` XOR `bend2` for FV; ADT/Core PBT + boundary fuzz for non-FV), `result.md` with design digest/version, statement, assumptions, command, exit status, prior ref; preserve old counterexamples). Pass ONLY latest matching-version `result.md`.
 - **W0 rewind (`wave:0`) for new topics:** append `Ci` after prior max index → derive `RCi` + `RSi` → re-synthesize `DESIGN_CORE` from all valid old + new `researchs/*.md` → revalidate invalidated downstream bands.
 
 ### Boundary Rules (Absolute Context Firewall)
@@ -400,10 +400,10 @@ WAVES:
   W0.3a : [REFS]                                                → ref/INDEX.md
   W0.3b : [RS1 ∥ ... ∥ RSm] (m derived post-W0.2)               → .wave/<NAME>/researchs/01..0m-<slug>.md
   W1    : [DESIGN_CORE]                                         → .wave/<NAME>/designs/01-system-overview.md
-  W2.1  : [FV1 ∥ ... ∥ FVk] (FV: quint XOR bend2; 0 = skip)       → provness/<NAME>/<invariant>/v<version>/result.md
+  W2.1  : [FV1 ∥ ... ∥ FVk] (FV: quint XOR bend2; non-FV: ADT/Core PBT + boundary fuzz) → provness/<NAME>/<invariant>/v<version>/result.md
   W2.2  : [APP_DESIGN]                                          → .wave/<NAME>/designs/02-app-architecture.md
   W2.3  : [S1 ∥ ... ∥ Ss] (GUI only; s from §Surface Inventory) → .wave/<NAME>/designs/03..0N-<type>-surface.md
-  W2.4  : [PERF_HARNESS ∥ FITNESS_HARNESS]                      → benchmarks/, fitness/ (perm; zero Phase-1 PBT)
+  W2.4  : [PERF_HARNESS ∥ FITNESS_HARNESS]                      → benchmarks/, fitness/ (perm)
   W3.0  : [AFV1 ∥ ... ∥ AFVa] (a = APP_FV_COUNT; 0 = skip)      → provness/<NAME>/app-<invariant>/v<version>/result.md
   W3.1  : [P1 ∥ ... ∥ Pp] (p >= 1)                              → .wave/<NAME>/scratchs/p<i>_review_<slug>.md
   W3.2  : [REVIEW]                                              → .wave/<NAME>/REVIEW.md
@@ -437,7 +437,7 @@ For each absent band only, call `ConfigureBand(runId,band,nodes:[{nodeId,role,de
 Rules:
 - Use actual node IDs in `dependsOn`: RCi depends on its Ci; REFS on all RCi; RSi on REFS and assigned RCi; DESIGN_CORE on all RSi; FVi on DESIGN_CORE; APP_DESIGN on DESIGN_CORE and all FVi; Si on APP_DESIGN.
 - `HARNESS`: declare both disjoint permanent nodes (`PERF_HARNESS`, `FITNESS_HARNESS`). `Pi`: declare `>= 2` nodes.
-- Only `FVi` (no `FV_REQUIRED`), `Si` (`!GUI_PRESENT`), `HARNESS` (no perf/fitness harness needed), and `AFVi` (`!GUI_PRESENT` or `APP_FV_COUNT=0`) may be empty → `ConfigureBand(..., nodes:[], skipReason)` + `CompleteBand`.
+- Only `FVi` (no `INVARIANTS`), `Si` (`!GUI_PRESENT`), `HARNESS` (no perf/fitness harness needed), and `AFVi` (`!GUI_PRESENT` or `APP_FV_COUNT=0`) may be empty → `ConfigureBand(..., nodes:[], skipReason)` + `CompleteBand`.
 - After all attempts settle + validate → `CompleteBand(runId,band)`. Never substitute `AdvanceWave` for `CompleteBand`.
 - On rewind use the host reuse protocol above; never reconfigure retained bands.
 
@@ -710,8 +710,8 @@ TASK
    ## 2. State, Input, Effect & Error Semantics
    <Async Rule (waits = explicit states + Fx + follow-up Facts), In (Requests vs Facts),
     pure total exhaustive Step(S, In[, Ctx]) -> Ok(S', Fx[]) | Err(DomainError),
-    idempotency (Ok(S, [])), 1 In = 1 tx, boundary smart constructors (unknown -> Ok(In) | Err(ParseError)),
-    Read (Parse -> Query -> Return) vs Write (Parse -> Load -> Step -> Save -> Dispatch),
+    idempotency (Ok(S, [])), 1 In = 1 tx, boundary smart constructors Parse(Raw) -> Ok(In | Q) | Err(ParseError),
+    Read (Parse -> Query(Q) -> Ok(ReadView?) | Err(InfraError)) vs Write (Parse -> Load -> Step -> Save -> Dispatch),
     4 isolated error buckets (ParseError | DomainError | InfraError | Defect).>
 
    ## 3. Message Protocol
@@ -737,10 +737,10 @@ TASK
      VERIFIABILITY : concrete PBT generator domain + property predicate + boundary fuzz target (tier: pbt_fuzz)
      SECURITY      : tag trust-boundary / capability-transition invariants SEC
    List 3..12 lexicographically sorted INVARIANTS (invariant name, statement, derivation, SEC tag).
-   Declare sorted FV_REQUIRED:
-   - `VERIFICATION_TIER=fv_fuzz`: ALL invariants in `INVARIANTS` are `FV_REQUIRED` (non-empty `FVi` + fuzz in `provness/` and W2.4).
-   - `VERIFICATION_TIER=targeted_fv`: subset ONLY for irreversible corruption, concurrency/protocol deadlock, auth/crypto bypass, or financial/safety loss (∀ x. P(x) -> Q(x) + 1-line justification).
-   - `VERIFICATION_TIER=pbt_fuzz`: `[]` unless an invariant explicitly requires formal proof.
+   Declare sorted FV_REQUIRED (formal proof via `quint` XOR `bend2`; all remaining `INVARIANTS` run as executable **ADT/Core PBT + boundary fuzz** in `W2.1 FVi` so counterexamples iterate before `W3 REVIEW`):
+   - `VERIFICATION_TIER=fv_fuzz`: ALL invariants in `INVARIANTS` are `FV_REQUIRED` (non-empty `FVi` + boundary fuzz).
+   - `VERIFICATION_TIER=targeted_fv`: subset ONLY for irreversible corruption, concurrency/protocol deadlock, auth/crypto bypass, or financial/safety loss (∀ x. P(x) -> Q(x) + 1-line justification); all other invariants run ADT/Core PBT + boundary fuzz in `W2.1 FVi`.
+   - `VERIFICATION_TIER=pbt_fuzz`: `[]` unless an invariant explicitly requires formal proof; all `INVARIANTS` run ADT/Core PBT + boundary fuzz in `W2.1 FVi`.
 
    ## Open Questions
    <Unresolved, resolved (how), or explicitly deferred.>
@@ -759,27 +759,28 @@ RETURN (---RESULT--- / ---END---):
 ```
 <!-- PROMPT:ROLE:W1.DESIGN_CORE:END -->
 
-**Gate:** `CompleteBand(DESIGN_CORE)` → `FV_NODE_COUNT = len(FV_REQUIRED)` → `AdvanceWave(2)`.
+**Gate:** `CompleteBand(DESIGN_CORE)` → `FV_NODE_COUNT = len(INVARIANTS)` → `AdvanceWave(2)`.
 
-## W2 — Targeted FV, App Arch, Surfaces & Harnesses
+## W2 — Pre-Impl Verification, App Arch, Surfaces & Harnesses
 
-### W2.1 — Pre-Impl Formal Verification (`FV1..FVk`, Parallel — `quint` XOR `bend2` for `FV_REQUIRED`)
+### W2.1 — Pre-Impl Verification (`FV1..FVk`, Parallel — `quint` XOR `bend2` for `FV_REQUIRED`; ADT/Core PBT + Boundary Fuzz for non-FV)
 
-`FV_NODE_COUNT == 0` → `ConfigureBand(FVi, nodes:[], skipReason:"no FV_REQUIRED")` + `CompleteBand(FVi)` → W2.2.
+`FV_NODE_COUNT == 0` → `ConfigureBand(FVi, nodes:[], skipReason:"no INVARIANTS")` + `CompleteBand(FVi)` → W2.2.
 Else `ConfigureBand(FVi)` → `PrepareWorker(fv<i>, W2.FVi, Prefixes:[provness/<NAME>/<invariant-i>/v<version>])` → spawn all `k` in parallel:
 
 <!-- PROMPT:ROLE:W2.FVi:BEGIN -->
 ```text
 ═══════════════════════════════════════════════════
-AGENT SUBGRAPH — Targeted FV Node FVi
+AGENT SUBGRAPH — Pre-Impl Verifier Node FVi
 ═══════════════════════════════════════════════════
 ROLE           : W2.FVi
 INVARIANT_NAME : <invariant-i from 01-system-overview.md §Invariants>
 INVARIANT_STMT : <statement-i>
+VERIFY_MODE    : <fv_quint | fv_bend2 | pbt_fuzz>
 ALLOWED_INPUTS : [.wave/<CURRENT_NAME>/designs/01-system-overview.md; W2 rewind only: frozen 02-app-architecture.md model version + prior proof result for same obligation]
 FORBIDDEN      : [.wave/<CURRENT_NAME>/scratchs/, .wave/<CURRENT_NAME>/researchs/]
 WRITE_SCOPE    : provness/<CURRENT_NAME>/<invariant-i>/v<version>/**
-VERIFY_CMD     : <FV_CMD>
+VERIFY_CMD     : <FV_OR_PBT_FUZZ_CMD>
 
 TASK
 ────
@@ -788,12 +789,13 @@ TASK
    - W2 rewind: verify original invariant obligation against frozen revised 02-app-architecture.md model;
      snapshot allowed model inputs inside WRITE_SCOPE. Never alter or weaken the original invariant obligation.
 2. Write versioned artifacts under WRITE_SCOPE (fresh v<version>/ dir; never overwrite prior versions):
-   - `laws.*`  : formal invariant or architecture-assumption specification (single source of truth)
-   - `proof.*` : formal verification model (`quint` spec OR `bend2` proof — never combine with PBT or separate ordinary fuzzing)
+   - `laws.*`  : formal invariant spec (FV) OR executable ADT + pure `Step(S, In[, Ctx])` + `Parse(Raw)` model (non-FV `pbt_fuzz`)
+   - `proof.*` : `quint` spec OR `bend2` proof (for `FV_REQUIRED`) OR executable ADT/Core PBT + boundary fuzz harness (for non-FV `pbt_fuzz`)
    Record: source design digest/version, statement, assumptions, prior evidence ref, VERIFY_CMD, exit status.
-3. Deterministic Phase-1 (Architecture/Design) FV tool binding — strict `quint` XOR `bend2` per invariant (NO PBT and NO separate ordinary fuzzing on FV invariants; log `TOOL_MISSING:<bin>` if absent):
-   - Stateful / protocol / concurrent (`Fx -> In`, multi-step FSM, distributed): `quint` ONLY — IF `command -v quint` → MUST run `quint run` (Rust simulator already simulates/fuzzes random traces; `quint verify` only when `VERIFICATION_TIER=fv_fuzz` and Apalache is installed); ELSE record `TOOL_MISSING:quint`.
-   - Pure / algebraic (`pure -> pure`, no I/O or state machine): `bend2` ONLY — IF `command -v bend2` → MUST run `bend2` on `proof.*` (proves all inputs; fuzzing redundant); ELSE record `TOOL_MISSING:bend2`.
+3. Deterministic Phase-1 tool binding (log `TOOL_MISSING:<bin>` if absent):
+   - `fv_quint` (stateful / protocol / concurrent `FV_REQUIRED`): `quint` ONLY — IF `command -v quint` → MUST run `quint run` (`quint verify` when `VERIFICATION_TIER=fv_fuzz` and Apalache installed); ELSE `TOOL_MISSING:quint`.
+   - `fv_bend2` (pure / algebraic `FV_REQUIRED`): `bend2` ONLY — IF `command -v bend2` → MUST run `bend2` on `proof.*`; ELSE `TOOL_MISSING:bend2`.
+   - `pbt_fuzz` (all non-FV `INVARIANTS`): MUST run executable **ADT/Core PBT** (repo PBT -> `hegel` -> `fast-check`/`proptest`/`hypothesis`) over random valid & adversarial `(S, In)` sequences with shrinking (checking closed `S`, Request refusals, non-rejectable Facts, idempotent duplicates) AND **boundary fuzzing** over every `Parse(Raw)` smart constructor (malformed/empty/oversized/unicode/injection/extreme inputs) within `FUZZ_BUDGET_SEC`. Iterate on failures: any failing property or boundary crash = `COUNTEREXAMPLE` (shrunk reproducer) that forces `APP_DESIGN` revision and W2 rewind until `PROVED`.
 4. Run VERIFY_CMD → classify: PROVED | UNVERIFIED | COUNTEREXAMPLE.
 5. Write `provness/<CURRENT_NAME>/<invariant-i>/v<version>/result.md`:
    # <invariant-i>
@@ -846,8 +848,8 @@ TASK
      §2 S first   : closed variants only (no boolean soup), implicit state machine audit, Async Rule (waits = explicit S + Fx + feedback Facts).
      §3 B second  : total exhaustive pure Step(S, In[, Ctx]) -> Ok(S', Fx[]) | Err(E); Requests rejectable, Facts never refused; idempotent (duplicate -> Ok(S, [])); variant-narrowed helpers.
      §4 Fx third  : declarative Fx data (fire-and-forget vs feedback -> next In); 1 In = 1 tx (commit S' before dispatch).
-     §5 Boundary  : smart constructors `unknown -> Ok(In) | Err(ParseError)` at every untrusted edge; revise on COUNTEREXAMPLE.
-     §6 Shell     : split Reads (`Parse -> Query -> Return`, skip Step) from Writes (`Parse -> Load -> Step -> Save -> Dispatch`); Read-before-decide via immutable Ctx.
+     §5 Boundary  : smart constructors `Parse(Raw) -> Ok(In | Q) | Err(ParseError)` at every untrusted edge; revise on COUNTEREXAMPLE.
+     §6 Shell     : split Reads (`Parse -> Query(Q) -> Ok(ReadView?) | Err(InfraError)`, skip Step) from Writes (`Parse -> Load -> Step -> Save -> Dispatch`); Read-before-decide via immutable Ctx.
      §7 Errors    : 4 isolated buckets (`ParseError | DomainError | InfraError | Defect`); every COUNTEREXAMPLE -> DomainError or boundary rule.
      §8 Scope     : tx lifecycle in Shell only; atomic S' + pending Fx when required; bounded conflict retry via pure Step reload.
      §9 Ports     : narrow capability-scoped ports (no generic `IRepository<T>`), orthogonal wrappers (retry, timeout, circuit breaker, cache, logging, tracing), swappable test fakes.
@@ -934,12 +936,12 @@ TASK
    Apply gui-design-graph §§1–10 for SURFACE_TYPE:
      §1 Lifetimes  : classify every datum into Remote, Navigation/Location, Persistent UI, or Ephemeral/Widget.
      §2 S first    : closed variants (Loading|Empty|Ready|Failed), implicit machine audit, keyed Map<EntityId, ItemState>, deep-link rebuild, pure derived state.
-     §3 Presence   : 4 modes (Foreground|Inert|Hidden-Preserved|Unmounted) + exit lifecycle (`Unmounted -> Entering -> Active -> Exiting -> Unmounted`, mid-exit re-open, reduced-motion).
+     §3 Presence   : 4 modes (Foreground|Inert|Hidden(Preserved)|Unmounted + Overlay) + exit lifecycle (`Unmounted -> Entering -> Active -> Exiting -> Unmounted`, mid-exit re-open, reduced-motion).
      §4 Affordances: lock View(S) rendered content to legal In per mode (zero affordance drift; Escape/Back/close guards).
      §5 In         : closed parsed User, Host/OS, and Async inputs — total and idempotent `Step(S, In) -> (S', Fx[])`.
-     §6 Fx & Sub   : cancellable keyed `Fx(key)`, pure `Sub(S)` listeners, imperative `HostCommand` Fx.
+     §6 Fx & Sub   : cancellable keyed `Fx(key)`, pure `Sub(S) -> Listener[]`, imperative `HostCommand` Fx.
      §7 One-Offs   : acked queued state for rendered one-offs (`ToastQueued`/`ToastDismissed`) + overlay focus `Enter/Trap/Restore`.
-     §8 Optimistic : `{ pendingOp, baseSnapshot }` rollback without clobbering unrelated edits + offline queue/replay & conflict handling.
+     §8 Optimistic : `{ confirmed, pendingOps[] }` fold/drop rollback without clobbering unrelated edits + offline queue/replay & conflict handling.
      §9 Scoping    : 1-to-1 lifetime ownership across Widget (Ephemeral) / Feature (Persistent UI + keyed entities) / App (Location + shared Remote + global overlays).
      §10 Split     : Core (pure Step + Sub + View projection, zero DOM/OS/I/O) / View (thin render) / Shell (host runtime).
    </thinking>
@@ -976,7 +978,7 @@ RETURN (---RESULT--- / ---END---):
 
 ### W2.4 — Harnesses (`W2.HARNESS`, 2 Parallel Disjoint Permanent Workers, `<600KB`)
 
-`ConfigureBand(HARNESS)` with 2 disjoint permanent nodes (`PERF_HARNESS`, `FITNESS_HARNESS`) → prepare + spawn both in parallel (NO Phase-1 throwaway PBT prototypes; non-FV Core PBT runs directly against real Core in clean-room W5 `Ui.tests`):
+`ConfigureBand(HARNESS)` with 2 disjoint permanent nodes (`PERF_HARNESS`, `FITNESS_HARNESS`) → prepare + spawn both in parallel (permanent ADT/Core PBT + boundary fuzz proof models live in `W2.1 FVi` `provness/`; clean-room implementation PBT + boundary fuzzing runs against real code in W5 `Ui.tests`):
 
 <!-- PROMPT:ROLE:W2.HARNESS:BEGIN -->
 ```text
@@ -1266,7 +1268,7 @@ TASK
    5. `>= 1` unit; acyclic topological `U1..UN`.
    6. Actionable role-scoped requirements, test cases, gate inputs; minimal permanent `writePaths`.
    7. Unit contract (`domainShapes`, `errorTypes`, `portDeps`, `invariantSlugs`) and public module/export signatures come strictly from the final verified solution (`designs/*`, `adr/`, `provness/`) so `Ui.code` and `Ui.tests` can build in parallel without reading each other.
-   8. Test inputs follow deterministic boundary triggers (zero discretion; zero unit-test or contract-test paths): ALWAYS `tests/<domain>.conformance.test.*` (black-box spec/laws); IF Core invariant NOT covered by FV → MUST add clean-room `tests/<domain>.pbt.test.*` or `tests/<domain>.mbt.test.*` (differential reference oracle / metamorphic relations + `ddmin` shrinking); IF untrusted external byte/string parser/decoder exists → MUST add structure-aware, coverage-guided `tests/<domain>.fuzz.test.*` (minimized corpus); IF real external boundary exists (DB, filesystem, OS process, network/HTTP, host runtime, external SDK) → MUST add real-port `tests/<domain>.integration.test.*` (zero internal mocks; systematic $N$-th fault injection / torn-write crash recovery + linearizability/`loom`/sanitizers when concurrent/native); IF runnable entrypoint or shippable package exists (CLI, server, plugin, library, GUI) → MUST add hermetic consumer-artifact `tests/<domain>.smoke.test.*` (`npm pack`/`wheel`/`cargo package` install, cold boot, live path, clean shutdown); IF exact serialized output is an external contract (wire/file format, CLI output, codegen) → MUST add `tests/<domain>.golden.test.*`; IF fixing a real defect/fuzz crash or locking existing-repo backwards compatibility → MUST add `tests/<domain>.regression.test.*` (never speculative upfront on greenfield).
+   8. Test inputs follow deterministic boundary triggers (zero discretion; zero unit-test or contract-test paths): ALWAYS `tests/<domain>.conformance.test.*` (single deep-module public-boundary tests); IF Core invariant NOT covered by FV → MUST add clean-room `tests/<domain>.pbt.test.*` or `tests/<domain>.mbt.test.*` (ADT/Core `Step(S, In)` differential reference oracle / metamorphic relations + `ddmin` shrinking); ALWAYS for every untrusted boundary (`Parse(Raw) -> Ok(In|Q) | Err(ParseError)` across CLI, HTTP, JSON, config, files, queues, webhooks, cross-subsystem messages) → MUST add structure-aware, coverage-guided `tests/<domain>.fuzz.test.*` (minimized corpus); IF real external boundary exists (DB, filesystem, OS process, network/HTTP, host runtime, external SDK) → MUST add real-port `tests/<domain>.integration.test.*` (zero internal mocks; systematic $N$-th fault injection / torn-write crash recovery + linearizability/`loom`/sanitizers when concurrent/native); IF runnable entrypoint or shippable package exists (CLI, server, plugin, library, GUI) → MUST add hermetic consumer-artifact `tests/<domain>.smoke.test.*` (`npm pack`/`wheel`/`cargo package` install, cold boot, live path, clean shutdown); IF exact serialized output is an external contract (wire/file format, CLI output, codegen) → MUST add `tests/<domain>.golden.test.*`; IF fixing a real defect/fuzz crash or locking existing-repo backwards compatibility → MUST add `tests/<domain>.regression.test.*` (never speculative upfront on greenfield).
    9. Traceable invariants; slices fit host bounds + model byte cap.
    10. Zero `.wave/`, `designs/`, `researchs/`, `scratchs/`, `ref/INDEX.md` back-references in unit data.
 
@@ -1641,7 +1643,7 @@ benchmarks/                           # Numeric perf budget assertions
 adr/ADR-NNN.md                        # Append-only Architecture Decision Records
 provness/<CURRENT_NAME>/<invariant>/v<N>/  # Versioned pre-impl verification per invariant/assumption
   laws.*                              # Formal invariant or architecture assumption spec
-  proof.*                             # FV model/proof (quint XOR bend2; zero Phase-1 PBT)
+  proof.*                             # FV proof (quint XOR bend2) or ADT/Core PBT + boundary fuzz harness
   fuzz.*                              # Adversarial fuzzing of the FV model and/or PBT harness
   result.md                           # Immutable verdict, command, exit status, counterexamples
 ```
@@ -1689,7 +1691,7 @@ TASK
 1. Clean-room black-box authoring (parallel with `Ui.code`; NEVER read `code.writePaths` or implementation internals). Derive tests strictly from `VERIFIED_CONTRACT`, `adr/`, `provness/`, and `tests.cases`. Treat each deep module as a black box tested strictly through its public boundary — never per-class/per-function tests that mock internal collaborators.
 2. Flat dot-separated suites only (never `tests/conformance/` or `tests/contract/` subfolders; never delete existing repo tests or commit W2 scratch):
    - Always required: `tests/<domain>.conformance.test.*` (single deep-module public-boundary tests — everything inside the module runs for real with zero internal mocks; substitute only slow/external I/O ports; never mix PBT/fuzz/FV engines here).
-   - Triggered only when applicable: `*.pbt.test.*` / `*.mbt.test.*` (Core invariant not covered by FV — use repo PBT framework, else `hegel`, else `fast-check` when C-ABI is forbidden; no hand-rolled random loops); `*.fuzz.test.*` (untrusted external byte/string parser/decoder); `*.integration.test.*` (cross-boundary seam tests against real DB/FS/queue/OS/network/runtime verifying data shapes, error semantics, serialization, timeouts, and real I/O without re-testing internal edge cases or mocking internals); `*.smoke.test.*` (runnable CLI/server/plugin/GUI entrypoint — cold boot, live path, clean shutdown); `*.golden.test.*` (exact serialized external contract — no internal state/DOM snapshots); `*.regression.test.*` (real defect/fuzz crash or existing-repo compat — never speculative on greenfield).
+   - Triggered only when applicable: `*.pbt.test.*` / `*.mbt.test.*` (ADT/Core invariant not covered by FV — use repo PBT framework, else `hegel`, else `fast-check` when C-ABI is forbidden; no hand-rolled random loops); `*.fuzz.test.*` (ALL untrusted boundaries — every `Parse(Raw)` smart constructor across CLI, HTTP, JSON, config, files, queues, webhooks, cross-subsystem inputs); `*.integration.test.*` (cross-boundary seam tests against real DB/FS/queue/OS/network/runtime verifying data shapes, error semantics, serialization, timeouts, and real I/O without re-testing internal edge cases or mocking internals); `*.smoke.test.*` (runnable CLI/server/plugin/GUI entrypoint — cold boot, live path, clean shutdown); `*.golden.test.*` (exact serialized external contract — no internal state/DOM snapshots); `*.regression.test.*` (real defect/fuzz crash or existing-repo compat — never speculative on greenfield).
    - Banned: `tests/unit/**`, `*.unit.*`, `tests/contract/**`, `*.contract.*` (fold single-module boundary tests into `*.conformance.test.*`), per-class internal mocking, post-hoc code-vs-self PBT, internal mock-chained integration tests.
 3. Cover `¬P` preconditions, boundaries, reachable states, duplicates, stale/cancelled effects, trust boundaries, and GUI lifecycles. Core = zero mocks; Shell = in-memory port fakes. If `VERIFIED_CONTRACT.protocolTraces.tag === "Traces"`, run each flow via fake ports and write its canonical `[Subsystem.Node]` trace to `.dsh-traces/<flow.id>.trace` for host diffing at `GATE_BEH`:
    - `npm` (Node/TS): `fs.mkdirSync(".dsh-traces", { recursive: true }); fs.writeFileSync(\`.dsh-traces/\${flowId}.trace\`, recorded, "utf8")` inside the `*.conformance.test.*` flow.
