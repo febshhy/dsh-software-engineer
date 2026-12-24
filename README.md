@@ -2,17 +2,23 @@
 
 **Stop fixing AI architectural mistakes.** Turn complex engineering tasks into human-approved designs and proof-grade code inside [DeepSeek Harness](https://github.com/deepseek-ai).
 
-Most AI coding tools rush straight into editing files—leaving you to untangle broken state machines, happy-path tests that mirror the author's bugs, and drifting chat history. **DSH Software Engineer** enforces real engineering discipline on both greenfield and existing codebases.
+Most AI coding tools rush straight into editing files, leaving you to untangle broken state machines, happy-path tests that mirror the author's bugs, and drifting chat history. **DSH Software Engineer** enforces real engineering discipline on both greenfield and existing codebases.
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'lineColor': '#64748B', 'primaryColor': '#EEF2FF', 'primaryBorderColor': '#4F46E5', 'primaryTextColor': '#1E1B4B'}}}%%
 flowchart LR
-  Req["1. Context & Execute\nProblem + world model"] --> Design["2. Design & Verify\nFSMs · PBT/Fuzz · Quint/Bend2"]
-  Design --> SignOff{"3. Your Sign-Off"}
+  Req["1. Context & Execute\nProblem + world model"]:::neutral --> Design["2. Design & Verify\nFSMs · PBT/Fuzz · Quint/Bend2"]:::step
+  Design --> SignOff{"3. Your Sign-Off"}:::human
   SignOff -- "REVISE" --> Design
-  SignOff -- "GO" --> Handoff["4. ADRs & Handoff\nVersioned, session-safe"]
-  Handoff --> Impl["5. Clean-Room Build\nCode ∥ Isolated Tests"]
-  Impl --> Gates["6. Five Independent Gates\nBEH · PERF · RUN · SEC · DOCS"]
-  Gates -- "PASS" --> Commit["Verified Commit"]
+  SignOff -- "GO" --> Handoff["4. ADRs & Handoff\nVersioned, session-safe"]:::step
+  Handoff --> Impl["5. Clean-Room Build\nCode ∥ Isolated Tests"]:::step
+  Impl --> Gates["6. Five Independent Gates\nBEH · PERF · RUN · SEC · DOCS"]:::step
+  Gates -- "PASS" --> Commit["Verified Commit"]:::verified
+
+  classDef step fill:#EEF2FF,stroke:#4F46E5,color:#1E1B4B,stroke-width:1.5px
+  classDef human fill:#FEF3C7,stroke:#D97706,color:#451A03,stroke-width:1.5px
+  classDef verified fill:#ECFDF5,stroke:#059669,color:#064E3B,stroke-width:1.5px
+  classDef neutral fill:#F8FAFC,stroke:#64748B,color:#0F172A,stroke-width:1.5px
 ```
 
 ## Why Developers Switch
@@ -64,9 +70,10 @@ REVISE Keep the SQLite schema single-table and drop FTS5 for now.
 
 ## How Verification Actually Works (No Cheating)
 
-Code authors never write their own tests, and gates are strictly read-only—so every merge is backed by independent, machine-measured evidence:
+Code authors never write their own tests, and gates are strictly read-only, so every merge is backed by independent, machine-measured evidence:
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#EEF2FF', 'primaryTextColor': '#1E1B4B', 'primaryBorderColor': '#4F46E5', 'lineColor': '#64748B', 'secondaryColor': '#ECFDF5', 'tertiaryColor': '#FEF3C7', 'actorBkg': '#EEF2FF', 'actorBorder': '#4F46E5', 'actorTextColor': '#1E1B4B', 'noteBkgColor': '#FEF3C7', 'noteBorderColor': '#D97706', 'noteTextColor': '#451A03'}}}%%
 sequenceDiagram
   autonumber
   actor You as You
@@ -94,7 +101,7 @@ Open **Workflow** at the top of your DSH conversation to inspect runs without in
 - **Live Architecture Diagrams**: Interactive FSM state graphs, sequence/protocol flows, unit dependencies, and active write scopes.
 - **One-Click Evidence**: Click any **PASS** or **FAIL** gate badge to inspect exact command outputs, benchmarks, and security scan results.
 - **Artifact Explorer & Revision Tracking**: Open `.context`, designs, proofs, ADRs, and handoffs from **Workflow** or **Files**, with **Updated** badges after `REVISE`.
-- **Built-In Prompt Guide**: Press `?` (or select **Prompt guide**) anytime to copy ready-to-edit prompts—copying never auto-submits.
+- **Built-In Prompt Guide**: Press `?` (or select **Prompt guide**) anytime to copy ready-to-edit prompts. Copying never auto-submits.
 
 Want the deeper CS & architecture rationale (TyDD, Functional Core/Imperative Shell, MVU, Quint/Bend2, relational & distributed laws)? Read **[Engineering Principles](docs/ENGINEERING.md)**.
 
@@ -207,5 +214,5 @@ done
 
 ## Documentation
 
-- **[In-App Reference](docs/DETAIL.md)** — Quick-reference guide bundled inside DeepSeek Harness.
-- **[Engineering Principles](docs/ENGINEERING.md)** — Architecture, formal verification, data modeling, and performance foundations.
+- **[In-App Reference](docs/DETAIL.md)**: Quick-reference guide bundled inside DeepSeek Harness.
+- **[Engineering Principles](docs/ENGINEERING.md)**: Architecture, formal verification, data modeling, and performance foundations.

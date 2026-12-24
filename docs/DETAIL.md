@@ -3,21 +3,27 @@
 **Design before code. Verify before commit.** Turn complex engineering requests into human-approved architectures, clean-room tests, and evidence-backed commits inside DeepSeek Harness.
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'lineColor': '#64748B', 'primaryColor': '#EEF2FF', 'primaryBorderColor': '#4F46E5', 'primaryTextColor': '#1E1B4B'}}}%%
 flowchart LR
-  Req["1. Context & Execute\nProblem + world model"] --> Design["2. Design & Verify\nFSMs · PBT/Fuzz · Quint/Bend2"]
-  Design --> SignOff{"3. Your Sign-Off"}
+  Req["1. Context & Execute\nProblem + world model"]:::neutral --> Design["2. Design & Verify\nFSMs · PBT/Fuzz · Quint/Bend2"]:::step
+  Design --> SignOff{"3. Your Sign-Off"}:::human
   SignOff -- "REVISE" --> Design
-  SignOff -- "GO" --> Handoff["4. ADRs & Handoff\nVersioned, session-safe"]
-  Handoff --> Impl["5. Clean-Room Build\nCode ∥ Isolated Tests"]
-  Impl --> Gates["6. Five Independent Gates\nBEH · PERF · RUN · SEC · DOCS"]
-  Gates -- "PASS" --> Commit["Verified Commit"]
+  SignOff -- "GO" --> Handoff["4. ADRs & Handoff\nVersioned, session-safe"]:::step
+  Handoff --> Impl["5. Clean-Room Build\nCode ∥ Isolated Tests"]:::step
+  Impl --> Gates["6. Five Independent Gates\nBEH · PERF · RUN · SEC · DOCS"]:::step
+  Gates -- "PASS" --> Commit["Verified Commit"]:::verified
+
+  classDef step fill:#EEF2FF,stroke:#4F46E5,color:#1E1B4B,stroke-width:1.5px
+  classDef human fill:#FEF3C7,stroke:#D97706,color:#451A03,stroke-width:1.5px
+  classDef verified fill:#ECFDF5,stroke:#059669,color:#064E3B,stroke-width:1.5px
+  classDef neutral fill:#F8FAFC,stroke:#64748B,color:#0F172A,stroke-width:1.5px
 ```
 
 ## What Makes It Different
 
-- **Architecture before edits**: Models explicit Finite State Machines (FSMs), clean module boundaries, and ADRs—then pauses for your **`GO`** or **`REVISE`** before touching production code.
+- **Architecture before edits**: Models explicit Finite State Machines (FSMs), clean module boundaries, and ADRs, then pauses for your **`GO`** or **`REVISE`** before touching production code.
 - **Clean-room verification**: Code and tests are authored in parallel isolation from the approved spec, backed by property/fuzz tests, AST fitness rules, and targeted formal proofs (**Quint** and **Bend2**).
-- **Five independent quality gates**: Every unit passes read-only checks for behavior, performance budgets, live OS/UI runtime, security, and docs—with clickable **PASS** / **FAIL** evidence in your sidebar.
+- **Five independent quality gates**: Every unit passes read-only checks for behavior, performance budgets, live OS/UI runtime, security, and docs, with clickable **PASS** / **FAIL** evidence in your sidebar.
 - **Zero context rot**: Saves versioned `.context`, specs, ADRs, and handoffs so you can pause, resume, or switch sessions cleanly.
 
 Read **[Engineering Principles](ENGINEERING.md)** for the full architecture and CS foundations.
@@ -64,7 +70,7 @@ Select **Workflow** at the top of your conversation. The sidebar is read-only an
 - **Workflow**: Inspect live FSM state diagrams, sequence/protocol flows, implementation unit dependencies, and active write scopes.
 - **Files**: Filter and open `.context`, designs, proofs, reviews, ADRs, and handoffs directly. Files changed after `REVISE` show an **Updated** badge.
 - **Evidence**: Click any **PASS** / **FAIL** gate badge to read the full machine-measured report.
-- **Prompt guide (`?`)**: Available anytime (even when idle). Copy a template, tweak it in chat, and send—copying never auto-submits.
+- **Prompt guide (`?`)**: Available anytime (even when idle). Copy a template, tweak it in chat, and send. Copying never auto-submits.
 
 ## Copy-Paste Recipes
 
