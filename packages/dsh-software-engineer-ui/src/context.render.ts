@@ -1,4 +1,4 @@
-import { normalizeDomainBehaviourTrace, normalizeDomainSideEffectTrace, type ContextDomainObject } from "./context.js";
+import type { ContextDomainObject } from "./context.js";
 import type { PrecomputedGraphLayout } from "./extract.js";
 import { contextCfsmLayoutKey, contextMachineLayoutKey, domainToneClass } from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
@@ -86,16 +86,12 @@ function mergeMachines(scopes: Map<string, MutableScope>, machines: readonly Pro
   }
 }
 
-function collectCleanTraceNotes(raw: string, fallbackPrefix?: string): string[] {
+function collectCleanTraceNotes(raw: string): string[] {
   const out: string[] = [];
   for (const rawLine of raw.split(/\r?\n/)) {
     const trimmed = rawLine.trim().replace(/^→\s*/, "");
     if (!trimmed || /^\[[\w.-]+\.[\w.-]+\]$/.test(trimmed)) continue;
-    if (fallbackPrefix && !/^(?:Fx(?:\([^)]*\))?:|\[)/i.test(trimmed)) {
-      out.push(`${fallbackPrefix}${trimmed}`);
-    } else {
-      out.push(trimmed);
-    }
+    out.push(trimmed);
   }
   return out;
 }
@@ -152,27 +148,13 @@ export function extractContextDiagrams(domainObjects: readonly ContextDomainObje
     const scopeName = `${obj.domain}.${obj.object}`;
     const scope = getOrCreateScope(scopes, scopeName);
     const labels = notes.get(scopeName) ?? new Set<string>();
-    for (const state of obj.states) {
-      if (state === "Before" || state === "After") continue;
-      if (!scope.initialState) scope.initialState = state;
-      addUniqueState(scope.states, state);
-    }
-    for (const beh of obj.behaviour) {
-      const parsed = parseMessageProtocol(normalizeDomainBehaviourTrace(scopeName, beh));
+    for (const block of obj.protocols) {
+      const parsed = parseMessageProtocol(block);
       if ((budget -= parsed.steps.length) < 0)
         return { scopes: [], notes, effects: [], cfsmEntries: [], diagnostics: [], overflow: true };
       parsedBlocks.push(parsed);
       mergeMachines(scopes, parsed.machines);
-      for (const noteLine of collectCleanTraceNotes(beh)) labels.add(noteLine);
-    }
-    for (const fx of obj.sideEffects) {
-      for (const noteLine of collectCleanTraceNotes(fx, "Fx: ")) labels.add(noteLine);
-      const fxTrace = normalizeDomainSideEffectTrace(scopeName, fx);
-      if (!fxTrace) continue;
-      const parsed = parseMessageProtocol(fxTrace);
-      if ((budget -= parsed.steps.length) < 0)
-        return { scopes: [], notes, effects: [], cfsmEntries: [], diagnostics: [], overflow: true };
-      parsedBlocks.push(parsed);
+      for (const noteLine of collectCleanTraceNotes(block)) labels.add(noteLine);
     }
     if (labels.size > 0 || scope.states.length > 0) notes.set(scopeName, labels);
   }

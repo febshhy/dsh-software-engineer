@@ -511,9 +511,9 @@ export function renderWaveInsightsSection(
       .map((d) => {
         const key = `${d.domain}.${d.object}`;
         const scope = scopeByName.get(key);
-        const stateCount = scope ? scope.states.length : d.states.length;
-        const txCount = scope ? scope.transitions.length : d.behaviour.length;
-        const fxCount = fxCountByNode.get(key) ?? d.sideEffects.length;
+        const stateCount = scope?.states.length ?? 0;
+        const txCount = scope?.transitions.length ?? 0;
+        const fxCount = fxCountByNode.get(key) ?? 0;
         return `<li><strong>${escapeHtml(key)}</strong> — ${stateCount} states · ${txCount} transitions · ${fxCount} fx</li>`;
       })
       .join("")}</ul></div>`;
