@@ -27,7 +27,7 @@ import {
   renderProtocolVisualizer,
 } from "../src/protocol.js";
 import { parseProtocolLine } from "../src/protocol.syntax.js";
-import { parseGateObserveMetrics } from "../src/extract.js";
+import { parseContextDocument, parseGateObserveMetrics } from "../src/extract.js";
 import { extractProtocolBlocksFromMarkdown, lexMarkedSections } from "../src/indexer.markdown.js";
 import { computeElkGraphLayout, precomputeSnapshotLayouts } from "../src/indexer.elk.js";
 import { machineLayoutKey, protocolBlockKey } from "../src/layout.js";
@@ -1674,7 +1674,10 @@ test("WaitingSignOff renders protocol visualizer without injecting command butto
   assert.match(html, /<details open class="protocolMachine"><summary/);
   assert.match(html, /class="protocolSvgWrap" tabindex="0"/);
   assert.match(html, /aria-label="Web\.Checkout state diagram"[^]*?>Click\(Submit\)<\/text>/);
-  assert.match(html, /aria-label="Object interactions"[^]*?<title>Orders\.Order → Web\.Checkout: Notify<\/title>/);
+  assert.match(
+    html,
+    /aria-label="Object interactions"[^]*?<title>Orders\.Order → Web\.Checkout: Notify \/ In: Done<\/title>/
+  );
   assert.match(html, />LIVE</);
   c.dispose();
 });
@@ -3200,4 +3203,112 @@ test("indentation-sensitive protocol readers and formal EFSM/CFSM lint checks (r
     (k) => k
   );
   assert.match(contextDiagHtml, /unspecified-reception/);
+});
+
+test("Unified world-model .context (>512 chars) renders accurate counts, subheadings, FSMs, and CFSM In: labels", async () => {
+  const richOrderBlock = [
+    "[Orders.Order] State: Draft",
+    "  → In: Submit",
+    "    → Draft -> AwaitingPayment",
+    "    → Fx: ChargeCard -> [Billing.Charge] In: Create",
+    "  → In: Submit -> Err: EmptyOrder (S unchanged, Fx = [])",
+    "  → In: Cancel",
+    "    → Draft -> Cancelled",
+    "",
+    "[Orders.Order] State: AwaitingPayment",
+    "  → In: PaymentSucceeded (Fact)",
+    "    → AwaitingPayment -> Paid",
+    "    → Fx: ReserveStock -> [Inventory.Stock] In: Reserve",
+    "    → Fx: SendReceipt",
+    "  → In: PaymentSucceeded (Fact, duplicate)",
+    "    → Paid -> Paid (Fx = [])",
+    "  → In: PaymentFailed (Fact)",
+    "    → AwaitingPayment -> Failed",
+    "    → Fx: ReleaseHold -> [Billing.Charge] In: Void",
+  ].join("\n");
+  assert.ok(richOrderBlock.length > 512, "fixture must exceed legacy 512-char limit");
+
+  const contextMd = [
+    "# Context: checkout-world",
+    "",
+    "## Problem, Goals & Constraints",
+    "### Problem",
+    "Duplicate payment webhooks currently reserve inventory twice.",
+    "### Goals",
+    "- Order transitions cleanly from Draft to Paid and reserves Stock once.",
+    "### Constraints",
+    "- Duplicate PaymentSucceeded facts must be idempotent no-ops.",
+    "",
+    "## Domains",
+    "",
+    "### Domain: Orders",
+    "Order lifecycle rules.",
+    "",
+    "#### Object: Order",
+    "```text",
+    richOrderBlock,
+    "```",
+    "",
+    "### Domain: Inventory",
+    "Stock reservation rules.",
+    "",
+    "#### Object: Stock",
+    "```text",
+    "[Inventory.Stock] State: Available",
+    "  → In: Reserve",
+    "    → Available -> Reserved",
+    "```",
+  ].join("\n");
+
+  const summary = parseContextDocument(contextMd);
+  assert.equal(summary.domainObjects.length, 2, "must not drop >512-char unified Domain Object");
+  const precomputedLayouts = await precomputeSnapshotLayouts({ contextDomainObjects: summary.domainObjects });
+  const snap: WorkflowUiSnapshot = {
+    schemaVersion: 1,
+    sequence: 1,
+    runId: "run-world",
+    stateTag: "Pipeline",
+    slotDir: ".wave/checkout-world",
+    worktreeStage: "all",
+    requiredGates: [],
+    passedGates: [],
+    bands: [],
+    attempts: [],
+    handoffUnits: [],
+    artifacts: [],
+    activeScopes: [],
+    failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+    contextSummary: summary,
+    precomputedLayouts,
+  };
+  const c = createUiController("session-world", {
+    rpc: {
+      fetchSnapshot: async () => snap,
+      subscribe: () => () => {},
+    },
+  });
+  await flush();
+  c.dispatch({ tag: "SelectPhase", phase: "context" });
+  const html = c.renderHtml();
+  c.dispose();
+
+  // 1. Accurate Phase 0 heading and structured subheadings (no raw ###)
+  assert.match(html, /Phase 0 · Problem, Goals &amp; Constraints/);
+  assert.match(html, /<h4 class="guidePhaseHeading">Problem<\/h4>/);
+  assert.match(html, /<h4 class="guidePhaseHeading">Goals<\/h4>/);
+  assert.match(html, /<h4 class="guidePhaseHeading">Constraints<\/h4>/);
+  assert.doesNotMatch(html, /### Problem/);
+
+  // 2. Real parsed state/transition/fx counts in Insights (never 0 states · 1 behaviour · 0 fx)
+  assert.match(html, /Orders\.Order<\/strong> — 5 states · 6 transitions · 4 fx/);
+  assert.match(html, /Inventory\.Stock<\/strong> — 2 states · 1 transitions · 0 fx/);
+
+  // 3. ELK state machine diagrams + error chip + CFSM causal graph with target In: labels
+  assert.match(html, /data-layout-engine="elk"/);
+  assert.match(html, /Err: EmptyOrder/);
+  assert.match(html, /Object interactions · Domains/);
+  assert.match(html, /ReserveStock/);
+  assert.match(html, /In: Reserve/);
+  assert.match(html, /ChargeCard/);
+  assert.match(html, /In: Create/);
 });

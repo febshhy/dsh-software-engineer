@@ -325,6 +325,9 @@ function renderProblemNotesHtml(text: string): string {
     }
     if (/^[-*]\s+/.test(trimmed)) {
       bullets.push(trimmed.replace(/^[-*]\s+/, ""));
+    } else if (/^#{3,4}\s+/.test(trimmed)) {
+      flushBullets();
+      parts.push(`<h4 class="guidePhaseHeading">${escapeHtml(trimmed.replace(/^#{3,4}\s+/, ""))}</h4>`);
     } else {
       flushBullets();
       parts.push(`<p class="alertDetail">${escapeHtml(trimmed)}</p>`);

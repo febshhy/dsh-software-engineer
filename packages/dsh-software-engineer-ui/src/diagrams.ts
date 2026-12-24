@@ -1,5 +1,6 @@
 // Pure Wave 0..5 diagrams & structured insight renderers (Zero DOM, Zero I/O, Zero Async).
 
+import { extractContextDiagrams } from "./context.render.js";
 import type {
   UiArchitectureDigest,
   UiContextSummary,
@@ -499,12 +500,22 @@ export function renderWaveInsightsSection(
 
   if (data.contextSummary && data.contextSummary.domainObjects.length > 0) {
     const objs = data.contextSummary.domainObjects;
+    const extracted = extractContextDiagrams(objs);
+    const scopeByName = new Map(extracted.scopes.map((s) => [s.name, s]));
+    const fxCountByNode = new Map<string, number>();
+    for (const fx of extracted.effects) {
+      fxCountByNode.set(fx.fromNode, (fxCountByNode.get(fx.fromNode) ?? 0) + 1);
+    }
     const domainList = `<div class="insightBlock"><strong class="insightSubTitle">Domains (${objs.length})</strong><ul class="contextTraces">${objs
       .slice(0, 12)
-      .map(
-        (d) =>
-          `<li><strong>${escapeHtml(d.domain)}.${escapeHtml(d.object)}</strong> — ${d.states.length} states · ${d.behaviour.length} behaviour · ${d.sideEffects.length} fx</li>`
-      )
+      .map((d) => {
+        const key = `${d.domain}.${d.object}`;
+        const scope = scopeByName.get(key);
+        const stateCount = scope ? scope.states.length : d.states.length;
+        const txCount = scope ? scope.transitions.length : d.behaviour.length;
+        const fxCount = fxCountByNode.get(key) ?? d.sideEffects.length;
+        return `<li><strong>${escapeHtml(key)}</strong> — ${stateCount} states · ${txCount} transitions · ${fxCount} fx</li>`;
+      })
       .join("")}</ul></div>`;
     blocks.push(
       `<details class="protocolBlock"><summary class="protocolSummary" data-focus-key="insight-context:${prefix}"><span>${escapeHtml(msg("contextScope"))}</span><span class="sectionMeta"><span class="stagePill">${objs.length} objects</span></span></summary><div class="protocolBody insightGrid">${domainList}</div></details>`

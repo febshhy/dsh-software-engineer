@@ -459,6 +459,18 @@ export function renderStateDiagramSvg(
   );
 }
 
+export function formatEffectTargetHint(fx: ProtocolEffectLink): string | undefined {
+  const parts: string[] = [];
+  if (fx.toNode && fx.port) {
+    parts.push(`via ${fx.port}${fx.portAnnotations?.length ? ` (${fx.portAnnotations.join(", ")})` : ""}`);
+  }
+  if (fx.toNode && fx.toInput) {
+    const kindTag = fx.toInputKind === "fact" ? " (Fact)" : fx.toInputKind === "duplicate" ? " (dup)" : "";
+    parts.push(`In: ${fx.toInput}${kindTag}`);
+  }
+  return parts.length > 0 ? parts.join(" → ") : undefined;
+}
+
 /** Render a CFSM Causal Effect Graph (machines clustered by domain + leaf ports + directed Fx edges). */
 export function renderCausalEffectGraphSvg(
   key: string,
@@ -471,15 +483,12 @@ export function renderCausalEffectGraphSvg(
     const target = fx.toNode ?? fx.port;
     if (!target) continue;
     const trigger = fx.key ? `Fx(${fx.key}): ${fx.intent}` : fx.intent;
-    const portHint =
-      fx.toNode && fx.port
-        ? `via ${fx.port}${fx.portAnnotations?.length ? ` (${fx.portAnnotations.join(", ")})` : ""}`
-        : undefined;
+    const targetHint = formatEffectTargetHint(fx);
     transitions.push({
       from: fx.fromNode,
       to: target,
       trigger,
-      ...(portHint ? { output: portHint } : {}),
+      ...(targetHint ? { output: targetHint } : {}),
     });
   }
   if (transitions.length === 0) return "";

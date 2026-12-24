@@ -168,7 +168,7 @@ function safeJsonParse(raw: string | undefined): unknown {
 
 export function parseContextDocument(text: string): UiContextSummary {
   const { problemText, domainObjects } = parseMarkdownContextParts(text);
-  const problem = str(problemText, 1200);
+  const problem = str(problemText, 2400);
   return {
     ...(problem ? { problem } : {}),
     domainObjects,
