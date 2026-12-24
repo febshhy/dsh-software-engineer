@@ -2,18 +2,22 @@
 name: gui-design-graph
 description: >
   Language-agnostic GUI/FE specification methodology (Step(S, In) -> (S', Fx[]) + View(S) ->
-  Screen, 4 state lifetimes, keyed Map<EntityId, ItemState>, 4 presence modes + exit lifecycle,
-  affordances, cancellable Fx(key), Sub(S), acked one-offs, focus Enter/Trap/Restore,
-  optimistic/offline replay). Load alongside design-thinking for GUI/FE subsystems.
+  Screen + Sub(S) -> Listener[], 4 state lifetimes, keyed Map<EntityId, ItemState>, 4 presence
+  modes + exit lifecycle, affordances, cancellable Fx(key), acked one-offs, focus
+  Enter/Trap/Restore, optimistic/offline replay). Load alongside design-thinking for GUI/FE subsystems.
 ---
 
 # GUI Design Graph
 
 ```text
-X -> Types -> Step(S, In) -> (S', Fx[])  +  View(S) -> Screen
+Parse(Raw)   -> Ok(In) | Err(ParseError)                  (§5)
+Step(S, In)  -> (S', Fx[])     (total; failures live in S)(§2, §5–§6, §8)
+View(S)      -> Screen         (presence + affordances)   (§3–§4)
+Sub(S)       -> Listener[]     (active subscriptions)     (§6)
+
   §1  Lifetimes   remote, route, persistent UI, ephemeral widget state
   §2  S           closed modes, implicit machine audit, keyed Map<Id, S>, deep-link rebuild
-  §3  Presence    Foreground | Inert | Hidden(Preserved) | Unmounted (+ exit lifecycle)
+  §3  Presence    Foreground | Inert | Hidden(Preserved) | Unmounted (+ Overlay & exit lifecycle)
   §4  Affordances lock View(S) controls to legal In (zero affordance drift)
   §5  In          parsed User, Host/OS, and Async inputs (total + idempotent)
   §6  Fx & Sub    cancellable Fx(key), state-driven Sub(S), imperative host commands
@@ -23,7 +27,7 @@ X -> Types -> Step(S, In) -> (S', Fx[])  +  View(S) -> Screen
   §10 Code        Core (pure) / View (thin render) / Shell (host runtime)
 ```
 
-If the UI can trigger an unhandled input, drop preserved state, or disagree with `View(S)` and message-protocol, the implementation is wrong.
+If the UI can trigger an unhandled input, drop preserved state, or disagree with `View(S)`, `Sub(S)`, or message-protocol, the implementation is wrong.
 
 ## 1. Four State Lifetimes
 
@@ -40,22 +44,23 @@ On reload/process death, only Location, cached Remote, and persisted UI drafts s
 S = Loading | Empty | Ready(items, filter) | Failed(reason, canRetry)
 ```
 
-- **Closed variants**: never combine `isLoading`, `isError`, and nullable `data`.
+- **Closed variants**: never combine `isLoading`, `isError`, and nullable `data`; model failures in `S` rather than returning `Err(E)`.
 - **Implicit state machine audit**: promote boolean flags (`isOpen`, `isAnimating`, `isDirty`, `isSubmitting`), nullable selection markers, timers, and reactive hook chains into explicit `S` variants.
 - **Keyed multi-entity state**: model independent rows/tabs/uploads as `Map<EntityId, ItemState>` with keyed `Fx(entityId)` so one item never locks siblings.
 - **Deep-link reconstruction**: every externally reachable screen constructs valid initial `S` and back-stack from route params alone.
 - **Pure derived state**: compute `canSubmit`, `filteredItems`, `selectedCount`, `total` purely from `S`, never as stored mutable flags.
 
-## 3. Presence (`View(S) -> Screen`) & Affordances
+## 3. Map Content Presence (`View(S) -> Screen`)
 
-- **Foreground**: rendered & interactive (pointer, touch, keyboard, screen reader).
+- **Foreground**: rendered & interactive (pointer, touch, keyboard, screen reader); **Overlay** = foreground modal/drawer/popover layered over an **Inert** background.
 - **Inert**: rendered behind an overlay; dimmed; blocks pointer and keyboard focus.
 - **Hidden(Preserved)**: inactive tab, offscreen virtualized item, backgrounded screen; timers/effects paused while local state survives.
 - **Unmounted**: destroyed; state discarded or serialized before process death.
 - **Exit lifecycle**: `Unmounted -> Entering -> Active -> Exiting -> Unmounted`. Handle mid-exit re-open (`Exiting -> Entering`) and reduced-motion (`Active -> Unmounted` directly so it never stalls on animation-end).
-- **Affordance lock**: every mode pairs what is rendered with legal actions (enabled/disabled controls, shortcuts, `Escape`/`Back`/dirty-close guards). If `Submit` is illegal in `Submitting`, disable it in `View(S)` AND ignore it in `Step(S, In)`.
 
-## 4. Message Protocol (GUI)
+## 4. Lock Affordances & Message Protocol
+
+Every mode pairs what is rendered with legal actions (enabled/disabled controls, shortcuts, `Escape`/`Back`/dirty-close guards). If `Submit` is illegal in `Submitting`, disable it in `View(S)` AND ignore it in `Step(S, In)`.
 
 ```text
 [Web.Checkout] State: Ready(tab = Payment)
@@ -68,28 +73,41 @@ S = Loading | Empty | Ready(items, filter) | Failed(reason, canRetry)
       → apiPort.live -> [Web.Checkout] In: ChargeOk(id) (Fact)
         → Submitting -> Done
         → Fx: Navigate(/receipt/:id) -> routerPort.live
-  → In: Click(Submit) (duplicate) -> Submitting -> Submitting (Fx = [])
+
+[Web.Checkout] In: Click(Submit) (duplicate) -> Submitting -> Submitting (Fx = [])
 ```
 
-## 5. Inputs (`In`), `Fx(key)` & `Sub(S)`
+## 5. Classify & Parse All Inputs (`In`)
 
-- **Input sources**: User (clicks, edits, shortcuts), Host/OS (route, Back, resize, close, online/offline, reduced-motion), Async (`FetchOk`/`FetchErr`, timer, animation-end, socket). Parse untrusted payloads at Shell boundary; `Step` is total and idempotent (stale/duplicate inputs -> `(S, [])`).
+- **Sources**: User (clicks, edits, shortcuts), Host/OS (route, Back, resize, close, online/offline, reduced-motion), Async (`FetchOk`/`FetchErr`, timer, animation-end, socket).
+- Parse untrusted payloads at Shell boundary (`Parse(Raw) -> Ok(In) | Err(ParseError)`); `Step(S, In) -> (S', Fx[])` is total and idempotent (stale/duplicate inputs -> `(S, [])`).
+
+## 6. Cancel, Supersede & Subscribe (`Fx(key)` & `Sub(S)`)
+
 - **Cancellable `Fx(key)`**: key async work (`Search(reqId)`, `SaveItem(id)`); superseding or leaving a screen cancels prior `Fx` and drops stale responses.
-- **Subscriptions `Sub(S)`**: derive listeners (shortcuts, resize, route, sockets, timers) purely from `S`; Shell reconciles subscribe/unsubscribe automatically.
+- **Subscriptions `Sub(S) -> Listener[]`**: derive long-lived listeners (shortcuts, resize, route, sockets, timers) purely from `S`; Shell reconciles subscribe/unsubscribe automatically.
 - **Host commands (`Fx`)**: imperative platform actions (`Focus(target)`, `ScrollTo(pos)`, `Navigate(route)`, `SetWindowTitle`); route changes feed `RouteChanged` back into `Step`.
 
-## 6. Rendered One-Offs, Focus, Optimistic & Offline
+## 7. Rendered One-Offs & Focus Ownership
 
 - **Rendered one-offs** (toasts/banners): model as queued state (`ToastQueued(id, msg)`) cleared only on explicit `ToastDismissed(id)` — never unacknowledged flags or unbuffered streams.
 - **Overlay focus**: declare **Enter** (focus overlay), **Trap** (`Tab`/`Shift+Tab` inside while background is **Inert**), and **Restore** (on `Escape`/`Back`/close, return focus to opener or defined fallback if opener was removed).
+
+## 8. Optimistic Updates & Offline Queue
+
 - **Optimistic mutations**: store `{ pendingOp, baseSnapshot }` in `S`; promote on `MutationOk`; on `MutationErr`, roll back only the failed op or expose retry without wiping unrelated edits.
 - **Offline queue**: on `Offline`, reflect in `S` and queue writes as pending `Fx`; replay in order on `Online`, feeding conflicts back as `MutationErr`.
 
-## 7. Subsystem Ownership & Module Split
+## 9. Scope by Subsystem Tree
 
 - **Widget scope**: Ephemeral state. **Feature/Screen scope**: Persistent UI, keyed items, local modals, screen `Fx`. **App/Root scope**: Navigation, shared Remote cache, auth, global overlays/toasts.
 - Features never touch sibling `S`; communicate via `Fx -> In` routed through App Shell (`[Checkout.Screen] -> Fx: ClearCart -> [Cart.Store] In: Clear`).
-- **Core**: `S`, `In`, `Fx`, pure `Step`, `Sub(S)`, pure `View(S)` (zero DOM/OS/timer/network). **View**: thin declarative render + `In` forwarding. **Shell**: host runtime, ports, boundary parsing, `Fx(key)` cancellation, `Sub(S)` reconciliation, host commands.
+
+## 10. Separate Core, View & Shell
+
+- **Core**: `S`, `In`, `Fx`, pure `Step(S, In) -> (S', Fx[])`, pure `Sub(S) -> Listener[]`, pure `View(S) -> Screen` (zero DOM/OS/timer/network).
+- **View**: thin declarative render + `In` forwarding.
+- **Shell**: host runtime, ports, boundary parsing, `Fx(key)` cancellation, `Sub(S)` reconciliation, host commands.
 
 ### Verification
 
@@ -100,7 +118,7 @@ S = Loading | Empty | Ready(items, filter) | Failed(reason, canRetry)
 
 | § | Design Thinking | GUI Design Graph |
 | :--- | :--- | :--- |
-| Core | `Step(S, In) -> Ok(S', Fx[]) \| Err(E)` | `Step(S, In) -> (S', Fx[]) + View(S) -> Screen` |
+| Core | `Step(S, In[, Ctx]) -> Ok(S', Fx[]) \| Err(E)` | `Step(S, In) -> (S', Fx[])`, `View(S) -> Screen`, `Sub(S) -> Listener[]` |
 | 1–2 | IDs, closed `S` (`None`), implicit audit | 4 lifetimes, closed `S`, keyed `Map<Id, S>`, deep-link |
 | 3–4 | total `Step`, Requests vs Facts, `Fx`, 1 tx/`In` | 4 presence modes + exit, affordances locked to `View(S)` |
 | 5–6 | boundary parse, Read (`Query`) vs Write Shell | parsed User/Host/Async `In`, `Fx(key)`, `Sub(S)`, host cmds |

@@ -66,7 +66,7 @@ DomainError, Idempotency & Read:
 ```text
 [Orders.Order] In: Submit -> Err: EmptyOrder (S unchanged, Fx = [])
 [Orders.Order] In: PaymentSucceeded (duplicate) -> Paid -> Paid (Fx = [])
-[Orders.Order] Query: GetById -> readRepo.db -> OrderView
+[Orders.Order] Query: GetById -> readPort.db -> OrderView
 ```
 
 - Plain text only, no rendered diagrams

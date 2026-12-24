@@ -79,7 +79,7 @@ Execution DAGs describe scheduling only. Represent behaviour with message-protoc
 
 [Subsystem.Node] In: Request -> Err: Reason (S unchanged, Fx = [])
 [Subsystem.Node] In: Fact (duplicate) -> S -> S (Fx = [])
-[Subsystem.Node] Query: ReadName -> readRepo.db -> ReadView
+[Subsystem.Node] Query: ReadName -> readPort.db -> ReadView
 ```
 
 Rules:

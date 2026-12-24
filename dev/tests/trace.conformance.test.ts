@@ -57,7 +57,7 @@ const CHECKOUT_PRODUCTION = `[Web.Checkout] State: Ready(tab = Payment)
 
 const ERRORS = `[Orders.Order] In: Submit -> Err: EmptyOrder (S unchanged, Fx = [])
 [Orders.Order] In: PaymentSucceeded (duplicate) -> Paid -> Paid (Fx = [])
-[Orders.Order] Query: GetById -> readRepo.db -> OrderView`;
+[Orders.Order] Query: GetById -> readPort.db -> OrderView`;
 
 function parsed(text: string, mode: "tests" | "any" = "any"): Trace {
   const result = parseTrace(text, mode);

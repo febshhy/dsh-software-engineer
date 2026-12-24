@@ -10,10 +10,13 @@ description: >
 # Design Thinking
 
 ```text
-X -> Types -> Step(S, In) -> Ok(S', Fx[]) | Err(E)
-  §1  Shapes    IDs, State(None), Input(Request|Fact), Error, Fx
+Parse(Raw)         -> Ok(In) | Err(ParseError)                (§5)
+Step(S, In[, Ctx]) -> Ok(S', Fx[]) | Err(E)   (E=DomainError) (§1–§4, §6–§7)
+Query(Q)           -> ReadView                (skips Step)    (§6)
+
+  §1  Shapes    IDs, State(None), Input(Request|Fact), E(DomainError), Fx
   §2  S         closed modes; implicit state machine audit; waits = explicit states
-  §3  B         total pure Step(S, In); Requests rejectable, Facts never refused; idempotent
+  §3  B         total pure Step(S, In[, Ctx]); Requests rejectable, Facts never refused; idempotent
   §4  Fx        declarative side-effects: fire-and-forget or feedback (-> next In); 1 In = 1 tx
   §5  Boundary  smart constructors: unknown -> Ok(In) | Err(ParseError) at every edge
   §6  Shell     Read = Parse -> Query -> Return; Write = Parse -> Load -> Step -> Save -> Dispatch
@@ -48,7 +51,7 @@ S = None | Draft(items) | AwaitingPayment(items, total) | Paid(receiptId, paidAt
 - **Explicit `None`**: `Create` transitions `None -> Draft`; other inputs on `None` return `Err(NotFound)` inside `Step`.
 - **Async Rule**: never make `Step` async; model every wait as an explicit state (`AwaitingPayment`) + `Fx` (`ChargeCard`) + follow-up Fact (`PaymentSucceeded` | `PaymentFailed`).
 
-## 3. Think `B` Second (`Step(S, In) -> Ok(S', Fx[]) | Err(E)`)
+## 3. Think `B` Second (`Step(S, In[, Ctx]) -> Ok(S', Fx[]) | Err(E)`)
 
 - **Total & exhaustive**: handle every `(S, In)` pair explicitly (no catch-all default branch).
 - **Requests vs Facts**: Requests can return `Err(E)`. Facts already happened and cannot be refused (e.g., `PaymentSucceeded` on `Cancelled` emits `Fx: RefundCard` instead of `Err`).
