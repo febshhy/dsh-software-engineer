@@ -3,7 +3,7 @@
 **Design before code. Verify before commit.** Turn complex engineering requests into human-approved architectures, clean-room tests, and evidence-backed commits inside DeepSeek Harness.
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'lineColor': '#64748B', 'primaryColor': '#EEF2FF', 'primaryBorderColor': '#4F46E5', 'primaryTextColor': '#1E1B4B'}}}%%
+%%{init: {"theme": "base", "themeVariables": {"lineColor": "#64748B", "primaryColor": "#EEF2FF", "primaryBorderColor": "#4F46E5", "primaryTextColor": "#1E1B4B"}}}%%
 flowchart LR
   Req["1. Context & Execute<br/>Problem + world model"]:::neutral --> Design["2. Design & Verify<br/>FSMs · PBT/Fuzz · Quint/Bend2"]:::step
   Design --> SignOff{"3. Your Sign-Off"}:::human

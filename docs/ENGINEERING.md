@@ -24,7 +24,7 @@ Most AI coding tools optimize for speed-to-first-diff. That creates a predictabl
 **The failure it prevents:** Scattered boolean flags (`isPaid`, `isCancelled`, `isLoading`) and nullable fields inevitably drift into illegal combinations that only surface in production.
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'lineColor': '#64748B', 'primaryColor': '#EEF2FF', 'primaryBorderColor': '#4F46E5', 'primaryTextColor': '#1E1B4B'}}}%%
+%%{init: {"theme": "base", "themeVariables": {"lineColor": "#64748B", "primaryColor": "#EEF2FF", "primaryBorderColor": "#4F46E5", "primaryTextColor": "#1E1B4B"}}}%%
 stateDiagram-v2
   [*] --> None
   None --> Draft : Create(idempotencyKey)
@@ -59,7 +59,7 @@ stateDiagram-v2
 **The failure it prevents:** Business rules tangled with SQL, HTTP, clocks, and retries become slow to test, impossible to reason about, and fragile to refactor.
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'lineColor': '#64748B', 'primaryColor': '#EEF2FF', 'primaryBorderColor': '#4F46E5', 'primaryTextColor': '#1E1B4B'}}}%%
+%%{init: {"theme": "base", "themeVariables": {"lineColor": "#64748B", "primaryColor": "#EEF2FF", "primaryBorderColor": "#4F46E5", "primaryTextColor": "#1E1B4B"}}}%%
 flowchart LR
   Raw["Untrusted Input<br/>HTTP · CLI · Queue · DB · API"]:::neutral --> Parse["Boundary Smart Constructor<br/>Parse(Raw)"]:::human
   Parse -->|"Err"| PE["ParseError<br/>Field + constraint"]:::error
@@ -102,7 +102,7 @@ flowchart LR
 **The failure it prevents:** When the same author writes both code and tests, tests quietly encode the same blind spots and pass right up until production fails.
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#EEF2FF', 'primaryTextColor': '#1E1B4B', 'primaryBorderColor': '#4F46E5', 'lineColor': '#64748B', 'secondaryColor': '#ECFDF5', 'tertiaryColor': '#FEF3C7', 'actorBkg': '#EEF2FF', 'actorBorder': '#4F46E5', 'actorTextColor': '#1E1B4B', 'noteBkgColor': '#FEF3C7', 'noteBorderColor': '#D97706', 'noteTextColor': '#451A03'}}}%%
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#EEF2FF", "primaryTextColor": "#1E1B4B", "primaryBorderColor": "#4F46E5", "lineColor": "#64748B", "secondaryColor": "#ECFDF5", "tertiaryColor": "#FEF3C7", "actorBkg": "#EEF2FF", "actorBorder": "#4F46E5", "actorTextColor": "#1E1B4B", "noteBkgColor": "#FEF3C7", "noteBorderColor": "#D97706", "noteTextColor": "#451A03"}}}%%
 sequenceDiagram
   autonumber
   participant Spec as Approved Spec & Invariants

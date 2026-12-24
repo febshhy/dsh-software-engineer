@@ -5,7 +5,7 @@
 Most AI coding tools rush straight into editing files, leaving you to untangle broken state machines, happy-path tests that mirror the author's bugs, and drifting chat history. **DSH Software Engineer** enforces real engineering discipline on both greenfield and existing codebases.
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'lineColor': '#64748B', 'primaryColor': '#EEF2FF', 'primaryBorderColor': '#4F46E5', 'primaryTextColor': '#1E1B4B'}}}%%
+%%{init: {"theme": "base", "themeVariables": {"lineColor": "#64748B", "primaryColor": "#EEF2FF", "primaryBorderColor": "#4F46E5", "primaryTextColor": "#1E1B4B"}}}%%
 flowchart LR
   Req["1. Context & Execute<br/>Problem + world model"]:::neutral --> Design["2. Design & Verify<br/>FSMs · PBT/Fuzz · Quint/Bend2"]:::step
   Design --> SignOff{"3. Your Sign-Off"}:::human
@@ -73,7 +73,7 @@ REVISE Keep the SQLite schema single-table and drop FTS5 for now.
 Code authors never write their own tests, and gates are strictly read-only, so every merge is backed by independent, machine-measured evidence:
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#EEF2FF', 'primaryTextColor': '#1E1B4B', 'primaryBorderColor': '#4F46E5', 'lineColor': '#64748B', 'secondaryColor': '#ECFDF5', 'tertiaryColor': '#FEF3C7', 'actorBkg': '#EEF2FF', 'actorBorder': '#4F46E5', 'actorTextColor': '#1E1B4B', 'noteBkgColor': '#FEF3C7', 'noteBorderColor': '#D97706', 'noteTextColor': '#451A03'}}}%%
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#EEF2FF", "primaryTextColor": "#1E1B4B", "primaryBorderColor": "#4F46E5", "lineColor": "#64748B", "secondaryColor": "#ECFDF5", "tertiaryColor": "#FEF3C7", "actorBkg": "#EEF2FF", "actorBorder": "#4F46E5", "actorTextColor": "#1E1B4B", "noteBkgColor": "#FEF3C7", "noteBorderColor": "#D97706", "noteTextColor": "#451A03"}}}%%
 sequenceDiagram
   autonumber
   actor You as You
