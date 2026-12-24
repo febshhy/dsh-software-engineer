@@ -1320,7 +1320,7 @@ TOOLCHAIN: <toolchain>
 WRITE_SCOPE: <validated permanent write paths>
 SKILLS_TURN1: [<sorted skills>]
 VERIFIED_CONTRACT: <JSON-escaped {domainShapes, errorTypes, portDeps, invariantSlugs, protocolTraces} from ReadHandoff>
-VERIFIED_REFS: [<relevant permanent adr/ADR-*.md and provness/<NAME>/*/v<N>/{laws.*,result.md} paths>]
+VERIFIED_REFS: [<relevant permanent adr/ADR-*.md, provness/<NAME>/*/v<N>/{laws.*,result.md}, fitness/, and benchmarks/ paths>]
 ROLE_INPUT: <JSON-escaped code.requirements (for Ui.code) OR tests.cases (for Ui.tests)>
 ```
 
@@ -1346,7 +1346,7 @@ OBSERVE     : Derive `<changed_files>` via `git status --porcelain` (covers modi
   npm   : npm test 2>&1; repo typecheck (`npm run typecheck` or `npx tsc --noEmit`)
   python: pytest -q --tb=short 2>&1; ruff check . 2>&1 (if present)
   markers: check `<changed_files>` with DSH `grep` for comment markers (`TODO|FIXME|HACK|NOTE|// ---|@ts-ignore|eslint-disable|//nolint|# type: ignore|# noqa|#[allow(`); for code-level stubs/calls (`todo!()`, `unimplemented!()`, `throw new Error("not implemented")`, `NotImplementedError`) IF `command -v ast-grep || command -v sg` use `ast-grep run` (ELSE DSH `grep`).
-  all   : full test suite (flat tests/*.test.* + allowed existing tests) + fitness/ + FV_CMD on touched provness/ (if targeted_fv or fv_fuzz)
+  all   : full test suite (flat tests/*.test.* — conformance, pbt/mbt, fuzz, integration, smoke, regression + allowed existing tests) + fitness/ + touched provness/ verification (if modified)
 EMIT OBSERVE: TEST_PASSED | TEST_FAILED | TEST_IGNORED | REGRESSIONS | LINT_WARNS | RACE_DETECTED | DEAD_COMMENTS | LINT_SUPPRESSIONS
 FAIL IF     :
   1. Missing OBSERVE block, non-zero exit status, test failure, or workspace regression
@@ -1449,7 +1449,7 @@ TASK
 WRITE_SCOPE : ReadOnly
 UNIQUE SCOPE: no security vulnerabilities, fuzz crashes, or trust-boundary violations
 RULE        : PASS_WITH_NOTES = FAIL. Report any real-code fuzz crash reproducer in FAILURE_REASON so Ui.repair.sec locks it in as a permanent conformance, regression, or real-code boundary fuzz test.
-OBSERVE     : Derive `<changed_files>` via `git status --porcelain`; run bounded boundary crash fuzzing (FUZZ_BUDGET_SEC) strictly on untrusted external parsers/decoders (skip ordinary fuzzing on Core/FV logic) + toolchain security audit:
+OBSERVE     : Derive `<changed_files>` via `git status --porcelain`; run bounded boundary crash fuzzing (FUZZ_BUDGET_SEC) across ALL untrusted boundaries (`Parse(Raw)` smart constructors + `tests/*.fuzz.test.*`) + toolchain security audit:
   cargo : cargo audit 2>&1
   go    : govulncheck ./... 2>&1
   npm   : npm audit 2>&1
@@ -1650,8 +1650,7 @@ adr/ADR-NNN.md                        # Append-only Architecture Decision Record
 provness/<CURRENT_NAME>/<invariant>/v<N>/  # Versioned pre-impl verification per invariant/assumption
   laws.*                              # Formal invariant or architecture assumption spec
   proof.*                             # FV proof (quint XOR bend2) or ADT/Core PBT harness
-  fuzz.*                              # Mandatory boundary fuzz harness (ALL modes: quint, bend2, pbt_fuzz)
-  fuzz.*                              # Adversarial fuzzing of the FV model and/or PBT harness
+  fuzz.*                              # Mandatory model + Parse(Raw) boundary fuzz harness (ALL modes: quint, bend2, pbt_fuzz)
   result.md                           # Immutable verdict, command, exit status, counterexamples
 ```
 
@@ -1663,12 +1662,12 @@ provness/<CURRENT_NAME>/<invariant>/v<N>/  # Versioned pre-impl verification per
 AGENT SUBGRAPH — Implementation Unit Code (Ui.code)
 ═══════════════════════════════════════════════════
 ROLE           : Ui.code
-ALLOWED_INPUTS : [active unit VERIFIED_CONTRACT + code.requirements slice, VERIFIED_REFS (adr/, provness/), assigned permanent code paths]
+ALLOWED_INPUTS : [active unit VERIFIED_CONTRACT + code.requirements slice, VERIFIED_REFS (adr/, provness/, fitness/, benchmarks/), assigned permanent code paths]
 FORBIDDEN      : [ANY .wave/ path, other units, handoff paths, this unit's test writePaths (clean-room isolation)]
 WRITE_SCOPE    : <validated permanent code writePaths>
 
 TASK
-1. Read only the active unit VERIFIED_CONTRACT, VERIFIED_REFS (`adr/`, `provness/`), code requirements, and assigned permanent code paths (runs in parallel with `Ui.tests`; NEVER read this unit's `tests.writePaths`). Apply Code Philosophy: implement every assigned state, transition, `Fx`, `Err`, boundary smart constructor, and public interface contract from `VERIFIED_CONTRACT` (including `protocolTraces`) with real runtime behavior.
+1. Read only the active unit VERIFIED_CONTRACT, VERIFIED_REFS (`adr/`, `provness/`, `fitness/`, `benchmarks/`), code requirements, and assigned permanent code paths (runs in parallel with `Ui.tests`; NEVER read this unit's `tests.writePaths`). Apply Code Philosophy: implement every assigned state, transition, `Fx`, `Err`, boundary smart constructor, and public interface contract from `VERIFIED_CONTRACT` (including `protocolTraces`) with real runtime behavior that satisfies the architectural fitness rules (`fitness/`) and performance budgets (`benchmarks/`).
 2. Preserve existing functionality and unrelated edits. Stay strictly within WRITE_SCOPE; missing spec or out-of-scope requirement → STATUS=failed.
 3. Wire pure Core through Ports/Shell; enforce idempotency, atomic S' + Fx persistence, cancellation, 4-bucket error isolation. Zero stubs, fake counts, or core mocks.
 4. Mechanical refactors: for `>= 5` sites inside WRITE_SCOPE, IF `command -v ast-grep || command -v sg` preview with `ast-grep run -p '<old>' -r '<new>' <explicit WRITE_SCOPE files>` (never pass a directory), apply with `-U`, then run `git diff --stat` to verify zero out-of-scope files changed; for `1–4` sites use DSH `edit`.
