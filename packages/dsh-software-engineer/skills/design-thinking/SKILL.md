@@ -126,17 +126,17 @@ Wrap every external dependency behind narrow, capability-scoped ports (e.g., ato
 
 ```text
 PROBLEM
-  -> §1  Shapes    define IDs, S (with None), In (Request | Fact), E, Fx
-  -> §2  S         expose implicit state machines & waits into closed S
-  -> §3  B         total pure Step(S, In[, Ctx]); Requests vs Facts; idempotent
-  -> §4  Fx        declarative Fx data; 1 In = 1 tx; verify message-protocol
-  -> §5  Boundary  smart constructors Parse(Raw) -> Ok(In) | Err(ParseError)
-  -> §6  Shell     Read = Parse -> Query -> Return; Write = 5-step Shell
-  -> §7  Errors    isolate ParseError | DomainError | InfraError | Defect
-  -> §8  Scope     tx, atomic S' + pending Fx, bounded conflict retry in Shell
-  -> §9  Ports     narrow capability-scoped ports + orthogonal wrappers
-  -> §10 Code      Core (pure) / Ports / Shell / Subsystems (Fx -> In only)
-  -> CODE          Core IS Step; Shell IS the fixed wiring
+  1. What are the things?         -> closed IDs, S (with None), In (Request|Fact), E, Fx     (§1)
+  2. What modes exist?            -> kill booleans/nulls; make hidden states & waits explicit (§2)
+  3. What happens on each In?     -> total Step(S, In[, Ctx]); refuse Requests, handle Facts  (§3)
+  4. What runs outside?           -> emit Fx data; 1 In = 1 tx; trace in message-protocol     (§4)
+  5. Where does raw data enter?   -> Parse(Raw) -> Ok(In) | Err(ParseError) at every edge     (§5)
+  6. Read or Write?               -> Read = Parse -> Query; Write = Parse->Load->Step->Save->Fx (§6)
+  7. Where do failures stop?      -> ParseError | DomainError | InfraError | Defect           (§7)
+  8. What must stay atomic?       -> tx + pending Fx + bounded conflict retry in Shell        (§8)
+  9. What wraps unstable I/O?     -> narrow Ports + retry/timeout/cache/log wrappers          (§9)
+ 10. Does code match the split?   -> Core (pure) / Ports / Shell / Subsystems (Fx -> In only) (§10)
+  => CODE                         -> Core IS Step; Shell IS fixed wiring
 ```
 
 **If the code doesn't match the message-protocol, the implementation is wrong.**

@@ -124,17 +124,17 @@ Every mode pairs what is rendered with legal actions (enabled/disabled controls,
 
 ```text
 PROBLEM
-  -> §1  Lifetimes   split remote, route, persistent UI, ephemeral state
-  -> §2  S           expose implicit state machines; keyed Map<Id, S>; deep-link
-  -> §3  Presence    map Foreground | Inert | Hidden(Preserved) | Unmounted + exit
-  -> §4  Affordances lock View(S) controls to legal In; verify message-protocol
-  -> §5  In          parse User, Host/OS, Async inputs (total + idempotent)
-  -> §6  Fx & Sub    cancellable Fx(key), pure Sub(S), imperative host commands
-  -> §7  One-Offs    acked rendered one-offs + focus Enter / Trap / Restore
-  -> §8  Optimistic  pendingOp + baseSnapshot rollback; offline queue + replay
-  -> §9  Scoping     Widget / Feature / App ownership (Fx -> In across features)
-  -> §10 Code        Core (pure) / View (thin render) / Shell (host runtime)
-  -> CODE            Screen IS View(S); Behavior IS Step(S, In)
+  1. How long does data live?     -> split Remote, Route, Persistent UI, Ephemeral state      (§1)
+  2. What modes can a screen be?  -> closed S (no flags); keyed Map<Id, S>; deep-link rebuild (§2)
+  3. What is visible or paused?   -> Foreground | Inert | Hidden(Preserved) | Unmounted + exit (§3)
+  4. What can the user do now?    -> lock View(S) controls to legal In; trace message-protocol (§4)
+  5. What inputs can arrive?      -> parse User, Host/OS, Async In (total + idempotent)       (§5)
+  6. What runs or listens async?  -> cancellable Fx(key), pure Sub(S), host commands          (§6)
+  7. What shows once / owns focus?-> acked one-offs; overlay Enter / Trap / Restore           (§7)
+  8. What if slow or offline?     -> pendingOp + rollback snapshot; offline queue + replay    (§8)
+  9. Who owns each state slice?   -> Widget / Feature / App scopes (Fx -> In across features) (§9)
+ 10. Does code match the split?   -> Core (pure) / View (thin) / Shell (host runtime)         (§10)
+  => CODE                         -> Screen IS View(S); Behavior IS Step(S, In)
 ```
 
 **If the code doesn't match the message-protocol, the implementation is wrong.**
