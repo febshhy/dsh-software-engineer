@@ -10,9 +10,9 @@ description: >
 # Design Thinking
 
 ```text
-Parse(Raw)         -> Ok(In) | Err(ParseError)                (§5)
+Parse(Raw)         -> Ok(In | Q) | Err(ParseError)            (§5)
 Step(S, In[, Ctx]) -> Ok(S', Fx[]) | Err(E)   (E=DomainError) (§1–§4, §6–§7)
-Query(Q)           -> ReadView                (skips Step)    (§6)
+Query(Q)           -> Ok(ReadView?) | Err(InfraError)         (§6, skips Step)
 
   §1  Shapes    IDs, State(None), Input(Request|Fact), E(DomainError), Fx
   §2  S         closed modes; implicit state machine audit; waits = explicit states
@@ -48,7 +48,7 @@ S = None | Draft(items) | AwaitingPayment(items, total) | Paid(receiptId, paidAt
 
 - **No boolean soup**: replace flag combinations (`isPaid`, `isCancelled`) and nullable markers with closed variants so illegal states cannot be constructed.
 - **Implicit state machine audit**: promote hidden states (booleans, nullable timestamps, step/retry counters, sequential async chains where a crash leaves a halfway state) into explicit `S` variants.
-- **Explicit `None`**: `Create` transitions `None -> Draft`; other inputs on `None` return `Err(NotFound)` inside `Step`.
+- **Explicit `None`**: `Create` transitions `None -> Draft`; other **Requests** on `None` return `Err(NotFound)` inside `Step` (unexpected **Facts** on `None` still return `Ok`, e.g. `Ok(None, [])` or `Ok(None, [Fx: RefundOrphan])`).
 - **Async Rule**: never make `Step` async; model every wait as an explicit state (`AwaitingPayment`) + `Fx` (`ChargeCard`) + follow-up Fact (`PaymentSucceeded` | `PaymentFailed`).
 
 ## 3. Think `B` Second (`Step(S, In[, Ctx]) -> Ok(S', Fx[]) | Err(E)`)
@@ -130,7 +130,7 @@ PROBLEM
   2. What modes exist?            -> kill booleans/nulls; make hidden states & waits explicit (§2)
   3. What happens on each In?     -> total Step(S, In[, Ctx]); refuse Requests, handle Facts  (§3)
   4. What runs outside?           -> emit Fx data; 1 In = 1 tx; trace in message-protocol     (§4)
-  5. Where does raw data enter?   -> Parse(Raw) -> Ok(In) | Err(ParseError) at every edge     (§5)
+  5. Where does raw data enter?   -> Parse(Raw) -> Ok(In|Q) | Err(ParseError) at every edge   (§5)
   6. Read or Write?               -> Read = Parse -> Query; Write = Parse->Load->Step->Save->Fx (§6)
   7. Where do failures stop?      -> ParseError | DomainError | InfraError | Defect           (§7)
   8. What must stay atomic?       -> tx + pending Fx + bounded conflict retry in Shell        (§8)

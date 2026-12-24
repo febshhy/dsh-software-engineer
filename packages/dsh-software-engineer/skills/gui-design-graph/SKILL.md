@@ -22,7 +22,7 @@ Sub(S)       -> Listener[]     (active subscriptions)     (§6)
   §5  In          parsed User, Host/OS, and Async inputs (total + idempotent)
   §6  Fx & Sub    cancellable Fx(key), state-driven Sub(S), imperative host commands
   §7  One-Offs    acked rendered one-offs; overlay focus Enter / Trap / Restore
-  §8  Optimistic  pendingOp + baseSnapshot rollback; offline queue + conflict replay
+  §8  Optimistic  { confirmed, pendingOps[] } fold/drop rollback; offline queue + replay
   §9  Scoping     Widget / Feature / App 1-to-1 lifetime ownership (Fx -> In across features)
   §10 Code        Core (pure) / View (thin render) / Shell (host runtime)
 ```
@@ -95,7 +95,7 @@ Every mode pairs what is rendered with legal actions (enabled/disabled controls,
 
 ## 8. Optimistic Updates & Offline Queue
 
-- **Optimistic mutations**: store `{ pendingOp, baseSnapshot }` in `S`; promote on `MutationOk`; on `MutationErr`, roll back only the failed op or expose retry without wiping unrelated edits.
+- **Optimistic mutations**: store `{ confirmed, pendingOps[] }` in `S` and derive optimistic `View(S)` by folding `pendingOps` over `confirmed`. On `MutationOk`, advance `confirmed` and drop the acked op; on `MutationErr`, drop only the failed op (or mark retryable) so unrelated concurrent edits survive intact.
 - **Offline queue**: on `Offline`, reflect in `S` and queue writes as pending `Fx`; replay in order on `Online`, feeding conflicts back as `MutationErr`.
 
 ## 9. Scope by Subsystem Tree
@@ -106,7 +106,7 @@ Every mode pairs what is rendered with legal actions (enabled/disabled controls,
 ## 10. Separate Core, View & Shell
 
 - **Core**: `S`, `In`, `Fx`, pure `Step(S, In) -> (S', Fx[])`, pure `Sub(S) -> Listener[]`, pure `View(S) -> Screen` (zero DOM/OS/timer/network).
-- **View**: thin declarative render + `In` forwarding.
+- **View (Renderer)**: thin declarative layer mapping `Screen` to platform UI primitives and forwarding user interactions as `In`.
 - **Shell**: host runtime, ports, boundary parsing, `Fx(key)` cancellation, `Sub(S)` reconciliation, host commands.
 
 ### One Method, Two Materials
@@ -131,10 +131,10 @@ PROBLEM
   5. What inputs can arrive?      -> parse User, Host/OS, Async In (total + idempotent)       (§5)
   6. What runs or listens async?  -> cancellable Fx(key), pure Sub(S), host commands          (§6)
   7. What shows once / owns focus?-> acked one-offs; overlay Enter / Trap / Restore           (§7)
-  8. What if slow or offline?     -> pendingOp + rollback snapshot; offline queue + replay    (§8)
+  8. What if slow or offline?     -> { confirmed, pendingOps[] } fold; offline queue + replay (§8)
   9. Who owns each state slice?   -> Widget / Feature / App scopes (Fx -> In across features) (§9)
  10. Does code match the split?   -> Core (pure) / View (thin) / Shell (host runtime)         (§10)
-  => CODE                         -> Screen IS View(S); Behavior IS Step(S, In)
+  => CODE                         -> Screen IS View(S); Subs ARE Sub(S); Behavior IS Step(S,In)
 ```
 
 **If the code doesn't match the message-protocol, the implementation is wrong.**
