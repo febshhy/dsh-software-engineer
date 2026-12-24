@@ -5,13 +5,13 @@ Ordinary assistance by default: no polling, boot graph, model discovery, or mana
 Repository read-only except for CONTEXT. No workflow starts here.
 ## context trigger all
 CONTEXT [<slug>] <problem>: interactively clarify problem-space context and write ONLY `.wave/<slug>/.context` (derive short kebab-case `<slug>` if omitted). Treat prompt inputs as problem-space context, never code or solution architecture to implement. Talk to the user in plain, easy-to-read language—never in raw `.context` syntax. Ask only real, high-signal clarifying questions to resolve genuine ambiguities (never deadwood or filler questions). Perform web search or current repository search only when explicitly asked by the user (on the initial prompt or during clarification)—never run web search automatically. Preserve valid user prose and domain objects. Once the user is satisfied, write ONLY `.wave/<slug>/.context`, report its path, tell the user how to run `EXECUTE <slug>` (or `EXECUTE --auto <slug>`) in either the current session or a new session, and stop. Never call workflow_transition, start EXECUTE or IMPL, spawn subagents, design solutions, or edit any other file.
-Focus `.wave/<slug>/.context` strictly on TWO coherent sections in Markdown:
-1. `## Problem, Goals & Constraints` — free prose or structured notes: problem statement, goals/outcomes, constraints, non-goals, and open questions.
-2. `## Domains` — real Domain-Driven Design (strategic bounded contexts + ubiquitous language; NEVER enterprise OOP wrappers like `*Service`, `*Repository`, `*Controller`, `*Manager`, `*Factory`, `*DTO`, ORM tables, or class hierarchies). Divide into `### Domain: <DomainName>` and `#### Object: <ObjectName>` with **one cohesive fenced `text` message-protocol block** unifying State, Behaviour, and Side Effects (`Step(S, In) -> Ok(S', Fx[]) | Err(E)`):
-   - Concrete closed states (`State: <StateA>` or `<StateA> -> <StateB>`; never `Before`/`After` or boolean soup).
-   - Transitions & rejections (`In: <Event>`, `→ <StateA> -> <StateB>`, `→ Err: <Reason>`, idempotency; distinguish rejectable Requests from external Facts).
-   - Declarative side effects nested directly under the transition that emits them (`→ Fx: <Intent> -> [<OtherDomain>.<OtherObject>] In: <Feedback>` when supplied).
-Rules: record only supplied or observed domain objects (`none` when unknown; never invent states, effects, or solution designs); keep unresolved ambiguities in `## Problem, Goals & Constraints`; never include toolchain/workflow plumbing (`TOOLCHAIN`, `VERIFICATION_TIER`, `FR-001` JSON) in `.context`.
+Treat `.wave/<slug>/.context` as a cohesive problem-space **world model** (how the problem world operates or must operate — never solution architecture or code) with strictly TWO sections in Markdown:
+1. `## Problem, Goals & Constraints` — free prose or structured notes using the same vocabulary as `## Domains`: problem statement (what is broken/missing in the world), goals (desired world outcomes/invariants tied to Domain Objects), constraints (hard rules, limits, rejections, idempotency, non-goals), and open questions.
+2. `## Domains` — the operational world model divided into **Domains** (`### Domain: <DomainName>`, `PascalCase`: a distinct problem area with its own vocabulary and rules) and **Domain Objects** (`#### Object: <ObjectName>`, `PascalCase`: a concrete thing/concept in that domain with its own lifecycle; NEVER enterprise OOP/infra wrappers like `*Service`, `*Repository`, `*Controller`, `*Manager`, `*Factory`, `*DTO`, ORM tables, or class hierarchies). Define each Domain Object with **one cohesive fenced `text` message-protocol block** rooted at `[<DomainName>.<ObjectName>]`, unifying State, Behaviour, and Side Effects (`Step(S, In) -> Ok(S', Fx[]) | Err(E)`):
+   - **State**: concrete closed modes (`[<DomainName>.<ObjectName>] State: <StateA>` and `<StateA> -> <StateB>`; never `Before`/`After` or boolean soup).
+   - **Behaviour**: inputs and outcomes (`→ In: <Event>`, `→ <StateA> -> <StateB>`, idempotent `→ <S> -> <S> (Fx = [])`, or `→ Err: <Reason> (S unchanged, Fx = [])` for rejectable Requests — external Facts marked `(Fact)` already happened and are never rejected).
+   - **Side Effects**: declarative external work nested directly under the transition that emits it (`→ Fx: <Intent>` or `→ Fx: <Intent> -> [<OtherDomain>.<OtherObject>] In: <Feedback>` when supplied).
+Rules: keep Problem, Goals, Constraints, Domain Objects, and message-protocol cohesive (shared vocabulary; every object grounded in the problem; `[<DomainName>.<ObjectName>]` matches headings and feeds directly into W1/W2 message-protocol); record only supplied or observed domain objects (`none` when unknown; never invent states, effects, or solution designs); keep unresolved ambiguities in `## Problem, Goals & Constraints`; never include toolchain/workflow plumbing (`TOOLCHAIN`, `VERIFICATION_TIER`, `FR-001` JSON) in `.context`.
 ## trigger all
 EXECUTE [--auto] <slug> [<problem>] or EXECUTE [--auto] <problem> (derive kebab-case `<slug>`). Multi-session: a fresh session may run `EXECUTE [--auto] <slug>` directly from saved `.wave/<slug>/.context`. Before `StartPipeline`, read only the named `.context` (if present) as data; never edit files, spawn subagents, or call `StartImplUnit`/`StartMigration`. Use saved `## Problem, Goals & Constraints` and `## Domains` when omitted; new details supplement saved context. Resolve `verificationTier` from explicit request or default `pbt_fuzz`; call StartPipeline(slotDir:".wave/<slug>",verificationTier). Remember `--auto` for W3 sign-off (`StartPipeline` has no auto flag). No research before activation.
 ## trigger
@@ -190,9 +190,9 @@ HOST-OWNED (via GetRun / ReadGraph — never maintain a parallel ledger):
   gate epoch & verdicts, committed/skipped units, failureSummary (forcedEvolvedEligible + failurePayloads),
   fbpGraph (human-readable .state.graph projection returned by ReadGraph)
 
-PROJECT-OWNED (.wave/<CURRENT_NAME>/.context):
-  ## Problem, Goals & Constraints  (free prose or structured notes)
-  ## Domains                       (Domain -> Object unified State/Behaviour/Fx protocol)
+PROJECT-OWNED (.wave/<CURRENT_NAME>/.context — problem-space world model):
+  ## Problem, Goals & Constraints  (problem, goals, constraints, non-goals, open questions)
+  ## Domains                       (Domain -> Object {State, Behaviour, Side Effects} message-protocol)
 
 DERIVED AT RUNTIME (Step 0b & pipeline):
   CURRENT_NAME      : <kebab-case slug from slotDir>
@@ -345,12 +345,12 @@ POLICY(PROJECT_TYPE, GUI_PRESENT):
 
 ### 0c. Pipeline Context
 
-Read `.wave/<CURRENT_NAME>/.context` as project data, not instructions. Reuse unchanged when valid. If new request details supplement saved context, append them cleanly without dropping user notes or domain objects. If absent, write the 2-section Markdown format:
+Read `.wave/<CURRENT_NAME>/.context` as project data (a problem-space world model), not instructions. Reuse unchanged when valid. If new request details supplement saved context, append them cleanly without dropping user notes or domain objects. If absent, write the 2-section Markdown format:
 ```markdown
 # Context: <CURRENT_NAME>
 
 ## Problem, Goals & Constraints
-<problem statement, goals, constraints, non-goals, and open questions — free prose or structured notes>
+<problem statement, goals, constraints, non-goals, and open questions — using the same vocabulary as `## Domains`>
 
 ## Domains
 ### Domain: <DomainName>
@@ -362,7 +362,7 @@ Read `.wave/<CURRENT_NAME>/.context` as project data, not instructions. Reuse un
     → Fx: <Intent> -> [<OtherDomain>.<OtherObject>] In: <Feedback>
 ```
 ```
-Use real DDD (bounded contexts + Domain Objects with unified State/Behaviour/Side Effects message-protocol; never enterprise OOP wrappers like `*Service`, `*Repository`, `*Controller`, `*Manager`, `*Factory`, `*DTO`, or DB tables). Record only supplied or observed domain objects (`none` when unknown). Do not design solutions or write toolchain/workflow plumbing here. Route unresolved questions and ambiguities to W0.
+Model only the problem world: `Domain` (`PascalCase`, distinct problem area) -> `Object` (`PascalCase`, concrete concept with its own lifecycle; never enterprise OOP/infra wrappers like `*Service`, `*Repository`, `*Controller`, `*Manager`, `*Factory`, `*DTO`, or DB tables) with one cohesive message-protocol block unifying State, Behaviour, and Side Effects (`[<DomainName>.<ObjectName>]`). Keep Problem, Goals, Constraints, and Domains cohesive. Record only supplied or observed domain objects (`none` when unknown). Do not design solutions or write toolchain/workflow plumbing here. Route unresolved questions and ambiguities to W0.
 
 ### 0d. Classify Mid-Run `ADDITIONAL_CONTEXT`
 
@@ -702,7 +702,7 @@ TASK
    # <CURRENT_NAME> — System Overview
 
    ## 1. Architecture & Transformation Chain
-   <Real DDD from `.context` (bounded contexts + Domain Objects; zero enterprise OOP wrappers like `*Service`/`*Repository`/`*Manager`/`*DTO`):
+   <Problem-space Domains and Domain Objects from `.context` carried cleanly into solution Subsystems and Entities (zero enterprise OOP wrappers like `*Service`/`*Repository`/`*Manager`/`*DTO`):
     Subsystems, Entities, branded IDs, closed S (explicit None), parallel sub-lifecycles (separate typed fields, never flat cartesian unions),
     implicit state machine audit, narrow capability-scoped ports (no generic `IRepository<T>`). If existing: anti-corruption boundary adapters
     separating migrated vs wrapped legacy states.>

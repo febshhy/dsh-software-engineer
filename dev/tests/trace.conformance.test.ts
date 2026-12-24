@@ -472,6 +472,21 @@ test("Conformance TRACE-13: host mechanically enforces message-protocol on .cont
   );
   assert.match(badPlaceholderState ?? "", /never generic 'Before' or 'After'/);
 
+  const badDomainName = validateContextTemplate(
+    makeUnifiedContext(validUnified).replace("### Domain: Orders", "### Domain: Order Management")
+  );
+  assert.match(badDomainName ?? "", /use a PascalCase identifier/);
+
+  const badRootMismatch = validateContextTemplate(
+    makeUnifiedContext("[Inventory.Stock] State: Available\n  → In: Reserve -> Available -> Reserved")
+  );
+  assert.match(badRootMismatch ?? "", /root address '\[Inventory\.Stock\]' must match '\[Orders\.Order\]'/);
+
+  const badProseFence = validateContextTemplate(makeUnifiedContext("Just some freeform prose without protocol"));
+  assert.match(badProseFence ?? "", /Orders\.Order\.protocol.*root line must start with a \[Subsystem\.Node\] address/);
+
+  assert.equal(validateContextTemplate(makeUnifiedContext("none")), null);
+
   // .md design artifacts: valid spaces and tabs pass; bad indentation and mermaid fail
   const validDesign = `# Overview\n## Invariants\n- inv1\n\`\`\`text\n${CHECKOUT_PRODUCTION}\n\`\`\`\n`;
   assert.equal(validateRoleArtifact("W1.DESIGN_CORE", validDesign).ok, true);

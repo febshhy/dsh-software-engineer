@@ -95,6 +95,7 @@ export const CONTEXT_FILE_PATTERN = /^\.wave\/[a-z0-9]+(?:-[a-z0-9]+)*\/\.contex
 
 const ENTERPRISE_OOP_SUFFIX =
   /(?:Service|Repository|Controller|Manager|Factory|Helper|Utils?|DTO|DAO|ViewModel|Presenter|Handler|Adapter|Middleware)$/i;
+const PROTOCOL_IDENT = /^[A-Z][A-Za-z0-9]*$/;
 
 const PROBLEM_HEADING = /^##[ \t]+Problem,[ \t]*Goals[ \t]*&[ \t]*Constraints[ \t]*$/i;
 const DOMAINS_HEADING = /^##[ \t]+Domains[ \t]*$/i;
@@ -110,7 +111,12 @@ function dedentFenceLines(lines: readonly string[], fenceIndent: string): string
 function validateContextProtocolBlock(scopeLabel: string, facet: string, rawBlock: string): string | null {
   const preserved = stripBlankEdgeLines(rawBlock);
   if (!preserved) return null;
-  if (/^\s*(?:→|\[)/.test(preserved) || /\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\]/.test(preserved)) {
+  if (facet === "protocol" && /^none$/i.test(preserved)) return null;
+  if (
+    facet === "protocol" ||
+    /^\s*(?:→|\[)/.test(preserved) ||
+    /\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\]/.test(preserved)
+  ) {
     const normalized =
       facet === "sideEffects"
         ? preserved.replace(/^(\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\])[ \t]*$/gm, "$1 State: _")
@@ -118,6 +124,15 @@ function validateContextProtocolBlock(scopeLabel: string, facet: string, rawBloc
     const parsedTrace = parseTrace(normalized, "any");
     if (!parsedTrace.ok) {
       return `Invalid .context message-protocol in ${scopeLabel}.${facet} (line ${parsedTrace.error.line}): ${parsedTrace.error.reason}`;
+    }
+    if (facet === "protocol") {
+      for (const root of parsedTrace.value.roots) {
+        const rootNode =
+          root.step.kind === "State" || root.step.kind === "In" || root.step.kind === "Query" ? root.step.node : null;
+        if (rootNode && rootNode !== scopeLabel) {
+          return `Invalid .context message-protocol in ${scopeLabel}.${facet}: root address '[${rootNode}]' must match '[${scopeLabel}]'.`;
+        }
+      }
     }
   }
   return null;
@@ -189,6 +204,9 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
       activeFacet = null;
       const domainName = domainMatch[1]!.trim();
       if (!domainName) return "Invalid .context format: '### Domain:' must include a domain name.";
+      if (!PROTOCOL_IDENT.test(domainName)) {
+        return `Invalid .context domain '${domainName}': use a PascalCase identifier (e.g. 'Orders') matching [DomainName.ObjectName] message-protocol addressing.`;
+      }
       currentDomain = domainName;
       continue;
     }
@@ -202,8 +220,11 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
       }
       const objectName = objectMatch[1]!.trim();
       if (!objectName) return "Invalid .context format: '#### Object:' must include an object name.";
+      if (!PROTOCOL_IDENT.test(objectName)) {
+        return `Invalid .context domain object '${currentDomain}.${objectName}': use a PascalCase identifier (e.g. 'Order') matching [DomainName.ObjectName] message-protocol addressing.`;
+      }
       if (ENTERPRISE_OOP_SUFFIX.test(objectName)) {
-        return `Invalid .context domain object '${currentDomain}.${objectName}': use real DDD domain concepts, not enterprise OOP/infra wrappers (*Service, *Repository, *Controller, *Manager, *Factory, *DTO).`;
+        return `Invalid .context domain object '${currentDomain}.${objectName}': name concrete problem-space domain objects, not software/enterprise OOP wrappers (*Service, *Repository, *Controller, *Manager, *Factory, *DTO).`;
       }
       currentObject = {
         domain: currentDomain,
@@ -344,7 +365,7 @@ export function validateContextFragment(fragment: string): string | null {
     }
     const objMatch = OBJECT_SUBHEADING.exec(line);
     if (objMatch && ENTERPRISE_OOP_SUFFIX.test(objMatch[1]!.trim())) {
-      return `Invalid .context domain object '${objMatch[1]!.trim()}': use real DDD domain concepts, not enterprise OOP/infra wrappers (*Service, *Repository, *Controller, *Manager, *Factory, *DTO).`;
+      return `Invalid .context domain object '${objMatch[1]!.trim()}': name concrete problem-space domain objects, not software/enterprise OOP wrappers (*Service, *Repository, *Controller, *Manager, *Factory, *DTO).`;
     }
     const facetMatch = FACET_BULLET.exec(line);
     if (facetMatch && facetMatch[1]!.toLowerCase().startsWith("state")) {

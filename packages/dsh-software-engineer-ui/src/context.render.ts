@@ -114,7 +114,7 @@ export interface ExtractedContextDiagrams {
   readonly overflow: boolean;
 }
 
-// Context is problem-space DDD evidence (Domain -> Object {State, Behaviour, Side Effects}).
+// Context is a problem-space world model (Domain -> Object {State, Behaviour, Side Effects}).
 export function extractContextDiagrams(domainObjects: readonly ContextDomainObject[] = []): ExtractedContextDiagrams {
   const scopes = new Map<string, MutableScope>();
   const notes = new Map<string, Set<string>>();
