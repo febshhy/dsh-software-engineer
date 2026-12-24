@@ -70,7 +70,7 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
     invMap.set(inv.id, {
       id: `inv:${inv.id}`,
       label: inv.id,
-      sub: `${inv.version} · ${inv.status}`,
+      sub: [inv.version, inv.tool, inv.status].filter(Boolean).join(" · "),
       tone: inv.status === "PROVED" ? "protocolTone-1" : inv.status === "FAILED" ? "protocolTone-2" : "protocolTone-3",
     });
   }

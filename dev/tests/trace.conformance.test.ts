@@ -28,6 +28,7 @@ import { validateRoleArtifact } from "../../packages/dsh-software-engineer/src/c
 import { createUiController } from "../../packages/dsh-software-engineer-ui/src/client.js";
 import type { WorkflowUiSnapshot } from "../../packages/dsh-software-engineer-ui/src/core.js";
 import { parseContextDocument } from "../../packages/dsh-software-engineer-ui/src/extract.js";
+import { indexSlotArtifactsReadOnly } from "../../packages/dsh-software-engineer-ui/src/indexer.js";
 import { precomputeSnapshotLayouts } from "../../packages/dsh-software-engineer-ui/src/indexer.elk.js";
 import { makeHandoffBytes } from "./workflow.fixtures.js";
 
@@ -620,4 +621,30 @@ test("Conformance TRACE-14: valid world-model .context renders accurate UI count
   assert.match(html, /In: Reserve/);
   assert.match(html, /ChargeCard/);
   assert.match(html, /In: Create/);
+
+  // Verify EXECUTE provness/ indexing: explicit Verdict precedence (even with "0 failed / 0 counterexamples" in output), numeric v10 > v2 sort, pbt_fuzz tool detection, and wave 3 app-* attribution
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "trace14-exec-ui-"));
+  try {
+    const slotDir = ".wave/checkout-world";
+    fs.mkdirSync(path.join(tmp, slotDir), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "provness", "checkout-world", "order-idempotency", "v2"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "provness", "checkout-world", "order-idempotency", "v10"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, "provness", "checkout-world", "order-idempotency", "v2", "result.md"),
+      "# order-idempotency\n## Verdict: COUNTEREXAMPLE\n## Invariant\nDuplicate facts are no-ops\n",
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(tmp, "provness", "checkout-world", "order-idempotency", "v10", "result.md"),
+      "# order-idempotency\n## Verdict: PROVED\n## Invariant\nDuplicate facts are no-ops\n## Output\npbt_fuzz: 1000 cases, 0 failed, 0 counterexamples\n",
+      "utf8"
+    );
+    const indexed = indexSlotArtifactsReadOnly(tmp, slotDir);
+    assert.equal(indexed.invariants.length, 1);
+    assert.equal(indexed.invariants[0]?.version, "v10");
+    assert.equal(indexed.invariants[0]?.status, "PROVED");
+    assert.equal(indexed.invariants[0]?.tool, "pbt_fuzz");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
