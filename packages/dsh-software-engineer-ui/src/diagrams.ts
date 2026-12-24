@@ -435,7 +435,6 @@ export function renderTimelineAndTelemetry(
     const items = timeline.slice(-24);
     const stepW = 92;
     const padX = 18;
-    const padY = 22;
     const width = padX * 2 + items.length * stepW;
     const height = 74;
     const nodes = items

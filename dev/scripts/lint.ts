@@ -195,14 +195,13 @@ for (const file of allFiles) {
   // Comment & raw-source checks
   if (!isFitness) {
     const suppression = /\/\/\s*(?:@ts-ignore|@ts-nocheck|@ts-expect-error|eslint-disable)/g;
-    let m: RegExpExecArray | null;
-    while ((m = suppression.exec(src)) !== null) {
-      reportNode(rel, sf, m.index, "no-suppression", `Disallowed lint/TS suppression: ${m[0]}`);
+    for (const m of src.matchAll(suppression)) {
+      reportNode(rel, sf, m.index ?? 0, "no-suppression", `Disallowed lint/TS suppression: ${m[0]}`);
     }
     if (isProd) {
       const deadComment = /\/\/[^\n]*(?:\b(?:TODO|FIXME|HACK|NOTE)\b|---)/g;
-      while ((m = deadComment.exec(src)) !== null) {
-        reportNode(rel, sf, m.index, "no-dead-comments", `Dead comment marker or ASCII divider: ${m[0].trim()}`);
+      for (const m of src.matchAll(deadComment)) {
+        reportNode(rel, sf, m.index ?? 0, "no-dead-comments", `Dead comment marker or ASCII divider: ${m[0].trim()}`);
       }
     }
   }
@@ -789,6 +788,18 @@ for (const file of allFiles) {
           "no-throw-in-total-parsers",
           `Total function '${fnName}' must return Result/GuardDecision instead of throwing.`
         );
+      }
+      if (ts.isTryStatement(node)) {
+        const tryText = src.slice(node.tryBlock.getStart(sf), node.tryBlock.getEnd());
+        if (!/\b(?:JSON\.parse|TextDecoder)\b/.test(tryText)) {
+          reportNode(
+            rel,
+            sf,
+            node.getStart(sf),
+            "no-try-catch-in-pure-core",
+            "Pure core/guard modules must return Result values instead of using try/catch control flow (JSON.parse/TextDecoder excepted)."
+          );
+        }
       }
       if (/^step/.test(fnName) && ts.isDefaultClause(node)) {
         const text = src.slice(node.getStart(sf), node.getEnd());

@@ -150,8 +150,8 @@ export function extractContextDiagrams(domainObjects: readonly ContextDomainObje
     const labels = notes.get(scopeName) ?? new Set<string>();
     for (const block of obj.protocols) {
       const parsed = parseMessageProtocol(block);
-      if ((budget -= parsed.steps.length) < 0)
-        return { scopes: [], notes, effects: [], cfsmEntries: [], diagnostics: [], overflow: true };
+      budget -= parsed.steps.length;
+      if (budget < 0) return { scopes: [], notes, effects: [], cfsmEntries: [], diagnostics: [], overflow: true };
       parsedBlocks.push(parsed);
       mergeMachines(scopes, parsed.machines);
       for (const noteLine of collectCleanTraceNotes(block)) labels.add(noteLine);

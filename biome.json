@@ -10,7 +10,6 @@
       "packages/*/src/**/*.ts",
       "packages/*/src/**/*.css",
       "packages/*/scripts/**/*.ts",
-      "packages/*/tests/**/*.ts",
       "dev/**/*.ts",
       "package.json",
       "biome.json"
@@ -37,8 +36,12 @@
       "preset": "none",
       "correctness": {
         "noConstAssign": "error",
+        "noInvalidBuiltinInstantiation": "error",
+        "noSelfAssign": "error",
+        "noSwitchDeclarations": "error",
         "noUnreachable": "error",
         "noUnusedImports": "error",
+        "noUnusedVariables": "error",
         "useValidTypeof": "error"
       },
       "style": {
@@ -46,11 +49,17 @@
         "useImportType": "error"
       },
       "suspicious": {
+        "noAssignInExpressions": "error",
         "noDebugger": "error",
         "noDoubleEquals": "error",
         "noDuplicateCase": "error",
         "noDuplicateObjectKeys": "error",
+        "noDuplicateParameters": "error",
         "noExplicitAny": "error",
+        "noFallthroughSwitchClause": "error",
+        "noRedeclare": "error",
+        "noSelfCompare": "error",
+        "noShadowRestrictedNames": "error",
         "noVar": "error"
       },
       "security": {

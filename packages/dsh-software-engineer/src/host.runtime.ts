@@ -208,7 +208,8 @@ export function inspectHandoff(
   if (typeof candidate !== "string" || !HANDOFF_FILE_PATTERN.test(candidate) || candidate === ".00.impl") {
     deny("A numbered handoff such as .01.impl is required.");
   }
-  const readPlan = (cell.readPlan ??= createHandoffReader());
+  if (!cell.readPlan) cell.readPlan = createHandoffReader();
+  const readPlan = cell.readPlan;
   return { ...readPlan(cell.workspace, slot, candidate), fileName: candidate };
 }
 
