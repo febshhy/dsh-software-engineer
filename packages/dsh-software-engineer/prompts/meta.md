@@ -206,7 +206,7 @@ DERIVED AT RUNTIME (Step 0b & pipeline):
   FV_NODE_COUNT     : len(INVARIANTS)   (post-W1; FV_REQUIRED -> quint XOR bend2, non-FV -> ADT/Core PBT + boundary fuzz; 0 = skip FVi)
   S_NODE_COUNT      : rows in §Surface Inventory (post-W2.2; 0 if !GUI_PRESENT)
   APP_FV_COUNT      : cross-cutting App <-> Surface FV_REQUIRED count (post-W2.3; 0 = skip AFVi)
-  P_NODE_COUNT      : >= 2              (post-W2.4)
+  P_NODE_COUNT      : >= 1              (post-W2.4; >= 2 when multiple seams/subsystems exist)
 ```
 
 ### Registries (Closed Enums — Unknown → HALT)
@@ -436,7 +436,7 @@ For each absent band only, call `ConfigureBand(runId,band,nodes:[{nodeId,role,de
 
 Rules:
 - Use actual node IDs in `dependsOn`: RCi depends on its Ci; REFS on all RCi; RSi on REFS and assigned RCi; DESIGN_CORE on all RSi; FVi on DESIGN_CORE; APP_DESIGN on DESIGN_CORE and all FVi; Si on APP_DESIGN.
-- `HARNESS`: declare both disjoint permanent nodes (`PERF_HARNESS`, `FITNESS_HARNESS`). `Pi`: declare `>= 2` nodes.
+- `HARNESS`: declare both disjoint permanent nodes (`PERF_HARNESS`, `FITNESS_HARNESS`). `Pi`: declare `>= 1` node (`>= 2` when multiple seams/subsystems exist).
 - Only `FVi` (no `INVARIANTS`), `Si` (`!GUI_PRESENT`), `HARNESS` (no perf/fitness harness needed), and `AFVi` (`!GUI_PRESENT` or `APP_FV_COUNT=0`) may be empty → `ConfigureBand(..., nodes:[], skipReason)` + `CompleteBand`.
 - After all attempts settle + validate → `CompleteBand(runId,band)`. Never substitute `AdvanceWave` for `CompleteBand`.
 - On rewind use the host reuse protocol above; never reconfigure retained bands.
@@ -1222,7 +1222,7 @@ AGENT SUBGRAPH — Implementation Handoff (IMPL_PROMPT)
 ═══════════════════════════════════════════════════
 ROLE           : W4.IMPL_PROMPT
 ALLOWED_INPUTS : [01-system-overview.md, 02-app-architecture.md, ALL *-surface.md, adr/, latest verified provness/<NAME>/*/v<N>/{laws.*,result.md}]
-FORBIDDEN      : [other .wave/<CURRENT_NAME>/scratchs/, .wave/<CURRENT_NAME>/researchs/, .wave/<CURRENT_NAME>/REVIEW.md]
+FORBIDDEN      : [.wave/<CURRENT_NAME>/scratchs/, .wave/<CURRENT_NAME>/researchs/, .wave/<CURRENT_NAME>/REVIEW.md]
 WRITE_SCOPE    : .wave/<CURRENT_NAME>/.<NN>.impl   (exact zero-padded dotfile, starting at .01.impl)
 
 TASK
