@@ -35,7 +35,7 @@ Ontology: `Subsystem --owns--> Entity, Core, Port`; `Adapter --implements--> Por
 - **IDs & Constrained Values**: branded/bounded primitives (`OrderId`, `PositiveMoney`, `NonEmptyList`) — valid by construction, never bare strings/numbers.
 - **State (`S`)**: closed modes including `None` (absent); each variant holds only fields valid in that mode.
 - **Inputs (`In`)**: **Requests** (rejectable intents: `Create`, `Submit`, `Cancel`) vs **Facts** (external reality that already happened: `PaymentSucceeded`, `TimerExpired`).
-- **Errors (`E`)**: tagged, structured business rejections for Requests (`NotFound`, `EmptyOrder`, `InvalidTransition`) — never raw strings.
+- **Errors (`E`)**: tagged, structured business rejections for Requests carrying actionable context (`NotFound(id)`, `EmptyOrder(id)`, `InvalidTransition(from, in)`) — never raw strings.
 - **Side-Effects (`Fx`)**: plain declarative data (`ChargeCard`, `SendReceipt`, `ReserveStock`) — never callbacks or I/O functions.
 
 Wire signatures first so outputs plug into inputs; when a rule surfaces, tighten the type instead of adding runtime checks.
@@ -55,13 +55,13 @@ S = None | Draft(items) | AwaitingPayment(items, total) | Paid(receiptId, paidAt
 
 - **Total & exhaustive**: handle every `(S, In)` pair explicitly (no catch-all default branch).
 - **Requests vs Facts**: Requests can return `Err(E)`. Facts already happened and cannot be refused (e.g., `PaymentSucceeded` on `Cancelled` emits `Fx: RefundCard` instead of `Err`).
-- **Idempotency**: duplicate `In` when already in target state returns `Ok(S, [])` (zero state change, zero duplicate `Fx`).
-- **Variant-narrowed helpers**: pass exact state variants (`submitDraft(DraftOrder)`), never the full `S` union.
+- **Idempotency**: monotonic transitions dedupe by state (already in target state -> `Ok(S, [])`); non-monotonic/repeatable `In` (`Create`, `AddItem`, `Deposit`) carry a caller-supplied `IdempotencyKey` checked in `S` (or Shell dedup store) so retries return `Ok(S, [])` without re-applying.
+- **Flat main path & narrowed helpers**: use guard clauses / early `Err` returns and variant-narrowed helpers (`submitDraft(DraftOrder)`, never the full `S` union) so the happy path reads linearly down the left margin without nested `if` ladders.
 - **Atomic & pure**: either `Ok(S', Fx[])` or `Err(E)` with zero state change and zero `Fx`. No I/O, clock, or RNG — pass timestamps/IDs in via `In`.
 
 ## 4. Think `Fx` Third & Message Protocol
 
-- **Fire-and-forget** (`SendReceipt`) or **Feedback** (`ChargeCard` -> same entity `In`, `ReserveStock` -> another subsystem `In`).
+- **Fire-and-forget** (`SendReceipt`) or **Feedback** (`ChargeCard` -> same entity `In`, `ReserveStock` -> another subsystem `In`). Attach a deterministic `idempotencyKey` (derived from entity ID + transition/request key, never RNG in `Step`) to any at-least-once external `Fx`.
 - **1 `In` = 1 tx**: commit `S'` and release locks before dispatching `Fx`; never hold a transaction open across external I/O.
 
 ```text
@@ -82,7 +82,7 @@ S = None | Draft(items) | AwaitingPayment(items, total) | Paid(receiptId, paidAt
 
 ## 5. Trust at Boundary
 
-Smart constructors (`unknown -> Ok(In) | Err(ParseError)`) guard every untrusted edge (HTTP, CLI, queues, webhooks, env, DB rows, cross-subsystem messages). Keep raw constructors private; never re-validate constrained types inside `Step`.
+Smart constructors (`unknown -> Ok(In) | Err(ParseError)`) guard every untrusted edge (HTTP, CLI, queues, webhooks, env, DB rows, external port responses, cross-subsystem messages). Keep raw constructors private; never re-validate constrained types inside `Step`.
 
 ## 6. Split Reads from Writes (Shell)
 
@@ -98,16 +98,18 @@ Read:   Parse -> Query -> Return
 ## 7. Scope Errors by Layer
 
 ```text
-Inbound Edge -> ParseError  (malformed input; stopped before Step)
-Core Step    -> DomainError (Request refused; S unchanged, Fx = [])
-Outbound Port-> InfraError  (timeout/lock/5xx; retry, abort, or translate to Fact)
-Anywhere     -> Defect      (broken invariant/bug; crash fast, never catch into Result)
+Inbound Edge -> ParseError  (malformed input; stopped before Step — field/path + violated constraint)
+Core Step    -> DomainError (Request refused; S unchanged, Fx = [] — tagged reason + ID/state/limit)
+Outbound Port-> InfraError  (timeout/lock/5xx; retry, abort, or Fact — op/port + retryable + cause)
+Anywhere     -> Defect      (broken invariant/bug; crash fast with context, never catch into Result)
 ```
+
+Carry actionable diagnostic context in every error bucket (redacting secrets/PII) so callers, UI, and operators can recover or debug without guessing.
 
 ## 8. Scope Resources & Atomicity
 
 - Resource lifecycles (connections, tx, locks, handles) live strictly in Shell around `Load -> Step -> Save`.
-- **Atomic `S'` + `Fx[]`**: persist `S'` and pending `Fx[]` in one tx when crash drift is unacceptable; dispatch via worker.
+- **Atomic `S'` + `Fx[]`**: persist `S'` and pending `Fx[]` in one tx when crash drift is unacceptable; dispatch via at-least-once worker using each `Fx`'s deterministic `idempotencyKey`.
 - **Optimistic conflicts**: on version collision during `Save`, reload latest `S` and re-run pure `Step(S, In)` up to a bounded retry limit before returning `InfraError`.
 
 ## 9. Narrow Capability-Scoped Ports
