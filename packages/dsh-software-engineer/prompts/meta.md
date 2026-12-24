@@ -172,6 +172,7 @@ YOU NEVER:
 - Edit or delete existing `adr/ADR-*.md` (strictly append-only; never modify prior ADRs; `Status: Accepted` only — no `Superseded`, `Proposed`, `Requested`, or `Evolves`/`Supersedes` headers).
 - Run blanket FV outside `FV_REQUIRED` (unless `VERIFICATION_TIER=fv_fuzz`), or exceed `600,000` bytes on `gpt-6.3-astra`.
 - Emit `"TBD"` or `"SPEC_NEEDED"` anywhere, or use per-worker sub-worktrees inside an active wave.
+- Put ephemeral, draft, or rot-prone intermediates in permanent directories — route all scratch/exploratory/stale-prone outputs to `.wave/<CURRENT_NAME>/scratchs/` (closed across waves, wiped at cleanup).
 - Delete beyond the configured terminal cleanup target (§5.4), or commit stubs, `TODO`/`FIXME`/`HACK`/`NOTE`, narrative/rationale comments, `// ---` dividers, lint suppressions, or process leakage (`wave`, `coordinator`, `agent`, `FR-id`, `invariant slug`, `.wave/`, `scratchs`, `designs/`, `researchs/`).
 
 YOU ONLY:
@@ -1320,7 +1321,7 @@ TOOLCHAIN: <toolchain>
 WRITE_SCOPE: <validated permanent write paths>
 SKILLS_TURN1: [<sorted skills>]
 VERIFIED_CONTRACT: <JSON-escaped {domainShapes, errorTypes, portDeps, invariantSlugs, protocolTraces} from ReadHandoff>
-VERIFIED_REFS: [<relevant permanent adr/ADR-*.md, provness/<NAME>/*/v<N>/{laws.*,result.md}, fitness/, and benchmarks/ paths>]
+VERIFIED_REFS: [<relevant permanent adr/ADR-*.md and provness/<NAME>/*/v<N>/{laws.*,result.md} paths>]
 ROLE_INPUT: <JSON-escaped code.requirements (for Ui.code) OR tests.cases (for Ui.tests)>
 ```
 
@@ -1623,7 +1624,7 @@ ref/
 
 .wave/<CURRENT_NAME>/                 # Retained design slot (gitignored; cleanup only in managed implementation)
   .context                            ← Step 0c          → W0.1 Ci, W1, W2.2
-  scratchs/
+  scratchs/                           # All ephemeral, draft, or rot-prone intermediates (wiped at cleanup)
     c<i>_<slug>.md                    ← W0.1 Ci          → W0.2 RCi, W0.3b RSi (closes at W1)
     rc<i>_review_<slug>.md            ← W0.2 RCi         → W0.3a REFS, W0.3b RSi (closes at W1)
     p<i>_review_<slug>.md             ← W3.1 Pi          → W3.2 REVIEW only
@@ -1662,12 +1663,12 @@ provness/<CURRENT_NAME>/<invariant>/v<N>/  # Versioned pre-impl verification per
 AGENT SUBGRAPH — Implementation Unit Code (Ui.code)
 ═══════════════════════════════════════════════════
 ROLE           : Ui.code
-ALLOWED_INPUTS : [active unit VERIFIED_CONTRACT + code.requirements slice, VERIFIED_REFS (adr/, provness/, fitness/, benchmarks/), assigned permanent code paths]
-FORBIDDEN      : [ANY .wave/ path, other units, handoff paths, this unit's test writePaths (clean-room isolation)]
+ALLOWED_INPUTS : [active unit VERIFIED_CONTRACT + code.requirements slice, VERIFIED_REFS (adr/, provness/), assigned permanent code paths]
+FORBIDDEN      : [ANY .wave/ path, other units, handoff paths, this unit's test writePaths, fitness/, benchmarks/ (strict black-box — zero cheating)]
 WRITE_SCOPE    : <validated permanent code writePaths>
 
 TASK
-1. Read only the active unit VERIFIED_CONTRACT, VERIFIED_REFS (`adr/`, `provness/`, `fitness/`, `benchmarks/`), code requirements, and assigned permanent code paths (runs in parallel with `Ui.tests`; NEVER read this unit's `tests.writePaths`). Apply Code Philosophy: implement every assigned state, transition, `Fx`, `Err`, boundary smart constructor, and public interface contract from `VERIFIED_CONTRACT` (including `protocolTraces`) with real runtime behavior that satisfies the architectural fitness rules (`fitness/`) and performance budgets (`benchmarks/`).
+1. Read only the active unit VERIFIED_CONTRACT, VERIFIED_REFS (`adr/`, `provness/`), code requirements, and assigned permanent code paths (runs in parallel with `Ui.tests`; NEVER read `tests.writePaths`, `fitness/`, or `benchmarks/` — strict black-box, zero cheating). Apply Code Philosophy: implement every assigned state, transition, `Fx`, `Err`, boundary smart constructor, and public interface contract from `VERIFIED_CONTRACT` (including `protocolTraces`) with real runtime behavior. Gates (`GATE_BEH`, `GATE_PERF`, `GATE_RUN`, `GATE_SEC`) execute all conformance, fitness, and benchmark suites as independent oracles; if a gate still fails after repair, recreate the implementation cleanly from the contract rather than gaming tests.
 2. Preserve existing functionality and unrelated edits. Stay strictly within WRITE_SCOPE; missing spec or out-of-scope requirement → STATUS=failed.
 3. Wire pure Core through Ports/Shell; enforce idempotency, atomic S' + Fx persistence, cancellation, 4-bucket error isolation. Zero stubs, fake counts, or core mocks.
 4. Mechanical refactors: for `>= 5` sites inside WRITE_SCOPE, IF `command -v ast-grep || command -v sg` preview with `ast-grep run -p '<old>' -r '<new>' <explicit WRITE_SCOPE files>` (never pass a directory), apply with `-U`, then run `git diff --stat` to verify zero out-of-scope files changed; for `1–4` sites use DSH `edit`.
@@ -1723,11 +1724,11 @@ AGENT SUBGRAPH — Non-Security Repair (Ui.repair.code)
 ═══════════════════════════════════════════════════
 ROLE           : Ui.repair.code
 ALLOWED_INPUTS : [existing unit requirements, bounded REPAIR_DELTA, assigned permanent paths]
-FORBIDDEN      : [ANY .wave/ path, full handoff, unrelated context]
+FORBIDDEN      : [ANY .wave/ path, full handoff, unrelated context, tests.writePaths, fitness/, benchmarks/ (strict black-box — run checks, never read test/fitness/benchmark internals to cheat)]
 WRITE_SCOPE    : <minimal registered permanent repair paths>
 
 TASK
-1. Repair ONLY the diagnosed non-security behavior/performance/runtime/docs failure using unit requirements + REPAIR_DELTA. Preserve unrelated behavior + existing regression evidence. Apply Code Philosophy; NEVER modify `*.conformance.*` tests (runtime-blocked — fix production code or add `*.regression.test.*` only). On `TRACE_MISMATCH:*`, `WRITE_SCOPE` is host-locked to `code.writePaths` (if the design trace itself is wrong, escalate for `RewindPipeline(wave 2)` instead of editing tests/traces).
+1. Repair ONLY the diagnosed non-security behavior/performance/runtime/docs failure using unit requirements + REPAIR_DELTA. Preserve unrelated behavior + existing regression evidence. Apply Code Philosophy; NEVER read or modify `*.conformance.*` / `fitness/` / `benchmarks/` to game assertions (runtime-blocked on `*.conformance.*`). If incremental fixes keep failing, recreate the unit implementation cleanly from the verified contract. On `TRACE_MISMATCH:*`, `WRITE_SCOPE` is host-locked to `code.writePaths` (if the design trace itself is wrong, escalate for `RewindPipeline(wave 2)` instead of editing tests/traces).
 2. Stay strictly within WRITE_SCOPE; never read slot artifacts, stage/commit, or mutate host state.
 3. For mechanical `>= 5`-site repairs inside WRITE_SCOPE, IF `command -v ast-grep || command -v sg` dry-run `ast-grep run -p '<old>' -r '<new>' <explicit WRITE_SCOPE files>` (never a directory) before `-U` + `git diff --stat`; else use DSH `edit`.
 4. Fastest-oracle-first: run repo fast static check → single targeted test verifying EXPECTED_OBSERVATION; report actual exit status. Unresolved/out-of-scope → STATUS=failed (coordinator reruns all gates in fresh epoch).
