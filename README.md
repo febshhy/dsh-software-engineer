@@ -9,6 +9,17 @@ Most AI coding tools jump straight into editing files, leaving you to untangle f
 - **Live diagrams and gate evidence in your sidebar**: Inspect rendered FSM and sequence diagrams, clickable **PASS** / **FAIL** evidence reports, and design/ADR artifacts without interrupting the run.
 - **Zero context rot**: Saves versioned design docs, ADRs, and implementation handoffs so you can build cleanly across sessions without replaying long chat histories.
 
+```mermaid
+flowchart LR
+  Req["1. Context & Execute\nWorld-model .context"] --> Design["2. Design & Verify\nFSMs · PBT/Fuzz · Quint/Bend2"]
+  Design --> SignOff{"3. Human Sign-Off"}
+  SignOff -- "REVISE" --> Design
+  SignOff -- "GO" --> Handoff["4. ADRs & Handoff\nVersioned, session-safe"]
+  Handoff --> Impl["5. Clean-Room Impl\nCode ∥ Isolated Tests"]
+  Impl --> Gates["6. Five Independent Gates\nBEH · PERF · RUN · SEC · DOCS"]
+  Gates -- "PASS" --> Commit["Verified Commit"]
+```
+
 Read [Engineering Principles](docs/ENGINEERING.md) for the software engineering and computer science foundations behind the workflow.
 
 ## Install

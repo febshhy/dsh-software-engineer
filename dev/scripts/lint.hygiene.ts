@@ -105,7 +105,12 @@ export function runRepoHygieneChecks(root: string, report: ReportFn): void {
             "Internal mocking frameworks are forbidden in dev/ tests; test deep-module public boundaries or real seams."
           );
         }
-      } else if (!inDist && !rel.startsWith(".wave/") && entry.name.endsWith(".md")) {
+      } else if (
+        !inDist &&
+        !rel.startsWith(".wave/") &&
+        (rel.startsWith("packages/") || rel.startsWith("adr/")) &&
+        entry.name.endsWith(".md")
+      ) {
         const md = fs.readFileSync(full, "utf8");
         if (/^[ \t]*```mermaid\b/im.test(md)) {
           report(
@@ -113,7 +118,7 @@ export function runRepoHygieneChecks(root: string, report: ReportFn): void {
             1,
             1,
             "no-mermaid-in-docs",
-            "Mermaid fences are forbidden in .md files; use plain-text message-protocol."
+            "Mermaid fences are forbidden in prompts, skills, and ADRs; use plain-text message-protocol."
           );
         }
       } else if (/\.(?:mjs|cjs)$/.test(entry.name)) {

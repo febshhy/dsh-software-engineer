@@ -33,6 +33,17 @@ Catch flawed assumptions, missing edge cases, and broken state transitions while
 
 Make core domain logic easy to reason about, fast to test without flaky infrastructure, and safe to evolve without accidental regressions. When business rules have zero I/O dependencies and boundaries are mechanically enforced, tests run deterministically in milliseconds and architectural drift is caught automatically instead of relying on code-review memory.
 
+```mermaid
+flowchart LR
+  Raw["Untrusted Input\nHTTP · CLI · DB · Queue"] --> Parse["Boundary Parse"]
+  Parse -- "Err" --> PE["ParseError\nStopped at edge"]
+  Parse -- "Ok(In)" --> Core["Pure Functional Core\nStep(S, In) — zero I/O"]
+  Core -- "Err" --> DE["DomainError\nS unchanged, Fx = []"]
+  Core -- "Ok(S', Fx[])" --> Shell["Thin Shell & Narrow Ports\nSave S' · Dispatch Fx"]
+  Shell -- "Feedback Fact" --> Parse
+  Shell -- "I/O failure" --> IE["InfraError\nRetry · Bulkhead · Fact"]
+```
+
 - **Functional Core, Imperative Shell:** Business rules live in a pure, deterministic core that takes state and input and returns new state plus declarative side-effect intents. All I/O (databases, HTTP, clocks, filesystems) stays in a thin outer shell.
 - **Hexagonal Architecture (Ports & Adapters):** External dependencies sit behind narrow, capability-scoped interfaces (ports) rather than generic `Repository` CRUD wrappers that blur read/write boundaries. Cross-cutting concerns like retries, timeouts, caching, and logging wrap ports orthogonally.
 - **Command–Query Separation (CQS) & Explicit Message Protocols:** Reads never mutate state. Subsystems communicate through explicit, typed inputs and declarative effects rather than reaching into each other's internals, with idempotent handling so duplicate events never corrupt state.
@@ -45,6 +56,21 @@ Make core domain logic easy to reason about, fast to test without flaky infrastr
 ## Prove Correctness Through Adversarial Verification
 
 Replace "it passed a few happy-path tests" with high-confidence, measurable evidence that the system holds up under edge cases, concurrency, and real runtime conditions. Separating *writing* code from *proving* it works forces tests to challenge specifications, invariants, and live runtime behavior so subtle edge cases surface before users ever encounter them.
+
+```mermaid
+flowchart LR
+  Spec["Approved Spec & Invariants"] --> Code["Code Author"]
+  Spec --> Tests["Clean-Room Tests\nConformance · PBT · Fuzz"]
+  Spec --> Proofs["Targeted Formal Proofs\nQuint · Bend2"]
+  Code --> Gates["5 Read-Only Quality Gates"]
+  Tests --> Gates
+  Proofs --> Gates
+  Gates --> BEH["BEH\nTests & AST Fitness"]
+  Gates --> PERF["PERF\nBudgets & Flamegraphs"]
+  Gates --> RUN["RUN\nLive OS & UI Smoke"]
+  Gates --> SEC["SEC\nFuzz · SAST · Secrets"]
+  Gates --> DOCS["DOCS\nSpecs & ADRs in Sync"]
+```
 
 - **Clean-Room Testing:** Tests are derived from the specification rather than implementation internals, preventing tests from merely mirroring the author's assumptions.
 - **Property-Based & Model-Based Testing (PBT / MBT):** Instead of checking a few hardcoded examples, randomized inputs and action sequences verify invariants against a reference model, using differential testing, metamorphic testing, and shrinking to isolate minimal reproducers.
