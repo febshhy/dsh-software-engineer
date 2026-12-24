@@ -1007,9 +1007,13 @@ Execute ONLY the assigned NODE_ID specialization:
   Encode numeric budgets as executable assertions; capture baseline if PROJECT_TYPE=existing.
   Deterministic CLI binding: CLI target → IF `command -v hyperfine` MUST run `hyperfine --warmup 3 --export-json <tmp> ...` (ELSE `TOOL_MISSING:hyperfine` + `/usr/bin/time -v`); HTTP target → IF `command -v oha` MUST run `oha -z 5s --no-tui --output-format json <url>` (ELSE `TOOL_MISSING:oha`).
 - FITNESS_HARNESS (WRITE_SCOPE: fitness/**):
-  Encode import-graph acyclicity, Core zero-I/O/zero-async/zero-DOM purity, Shell zero-business-branching,
+  Encode import-graph acyclicity, Core zero-I/O/zero-async/zero-DOM/zero-clock/zero-RNG purity, Shell zero-business-branching,
   Subsystem isolation (Fx -> In only), GUI Core/View/Shell boundaries, flat dot-separated tests/ (no tests/conformance/, tests/unit/, tests/contract/, *.unit.*, *.contract.*), conformance purity (no PBT/fuzz/FV inside *.conformance.*),
-  **no multi-branch `if` dispatch chains** (`>= 4` `if/else-if` branches or `>= 3` sequential `if`s on the same discriminant — guide to a **Trait** / Type Class or dispatch map: Rust `trait`, Go small `interface` + map, TS generic trait interface / `Record<Tag, Handler>`, Python `Protocol` + dict), and **no N+1 / unbatched multi-query fan-out** (query calls inside loops or `>= 3` sequential unbatched queries in one handler — guide to a single batched projection on a narrow Read Port / Trait).
+  and language-agnostic structural fitness rules:
+  - **No multi-branch `if` dispatch** (`>= 4` `if/else-if` branches or `>= 3` sequential `if`s on the same discriminant -> **Trait** / Type Class or dispatch map: Rust `trait`, Go small `interface` + map, TS generic trait interface / `Record<Tag, Handler>`, Python `Protocol` + dict).
+  - **No deep nesting** (`>= 4` nested control-flow blocks -> guard clauses / early returns / variant helpers).
+  - **No loop-query explosions or multi-query fan-out** (any query/I/O inside a loop — catches `N+1`, `N+2`, `N+K`, `N*M` — or `>= 3` sequential unbatched queries in one handler -> single batched Read Port / Trait).
+  - **No boolean soup, CRUD facades, OOP inheritance ceremony, swallowed errors, unbounded caches/queues, shotgun/dynamic regexes, or uncancelled timers/async tasks** (closed `S` variants, CQS Read vs Write ports, 4-bucket `Result`, bounded collections, edge `Parse(Raw)`, keyed `Fx(key)`/`Sub(S)`).
   IF `command -v ast-grep || command -v sg` → encode structural/layer rules via language-agnostic Tree-sitter `ast-grep scan`; ELSE use native AST/import-graph checks.
   Ratchet Rule (PROJECT_TYPE=existing): scope strictly to new/touched subsystems.
 
@@ -1356,7 +1360,7 @@ FAIL IF     :
   3. Dead/unhandled state transition or broken duplicate-input idempotency
   4. Any TODO/FIXME/HACK/NOTE, section divider, stub, or lint suppression hit
   5. Any banned test path (`tests/unit/**`, `*.unit.*`, `tests/conformance/**`, `tests/contract/**`, `*.contract.*`), PBT/fuzz/FV mixed into `*.conformance.*`, internal mock-chained integration test, or zero-behavioral-content test (constructor/derive/getter-only)
-  6. Any multi-branch `if` dispatch chain (`>= 4` `if/else-if` or `>= 3` sequential discriminant `if`s — reject and guide to a **Trait** / Type Class or dispatch map) or N+1 / unbatched multi-query fan-out (query in loop or `>= 3` sequential unbatched queries in one handler — reject and guide to a single batched Read Port / Trait) caught by `fitness/` (`ast-grep`)
+  6. Any `fitness/` (`ast-grep`) structural violation: multi-branch `if` dispatch (`>= 4` `if/else-if` or `>= 3` sequential discriminant `if`s -> Trait / dispatch map), deep nesting (`>= 4` levels -> early returns / helpers), query-in-loop (`N+1`/`N+K`/`N*M`) or `>= 3` sequential unbatched queries (-> batched Read Port / Trait), boolean soup, CRUD facade, OOP inheritance ceremony, unbounded in-memory cache/queue, dynamic/shotgun regex, or uncancelled timer/async task
 RETURN (---RESULT--- / ---END---; OBSERVE = single-line JSON per Gate OBSERVE Schema):
 ---RESULT---
 STATUS: done | failed
