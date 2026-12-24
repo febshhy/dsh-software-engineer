@@ -794,10 +794,10 @@ Clean-room verification (spec-only, before production code exists): read ONLY AL
      - FV (`fv_quint` | `fv_bend2`): formal invariant & assumption spec (single source of truth).
      - Non-FV (`pbt_fuzz`): standalone, zero-I/O **ADT + pure Core `Step(S, In[, Ctx])` + `Parse(Raw)` reference model** derived strictly from the design spec (closed `S` with `None`, `In` Requests vs Facts, `Err`, `Fx` — NOT production `src/`).
    - `proof.*`:
-     - `fv_quint` (stateful / protocol / concurrent `FV_REQUIRED`): `quint` model of `S`, `In`, `Fx -> In`, concurrency/ordering — IF `command -v quint` → MUST run `quint run` (`quint verify` when `VERIFICATION_TIER=fv_fuzz` and Apalache installed); ELSE `TOOL_MISSING:quint`.
-     - `fv_bend2` (pure / algebraic `FV_REQUIRED`, `pure -> pure`): `bend2` proof over pure ADTs/functions — IF `command -v bend2` → MUST run `bend2` on `proof.*`; ELSE `TOOL_MISSING:bend2`.
+     - `fv_quint` (stateful / protocol / concurrent `FV_REQUIRED`): `quint` model of `S`, `In`, `Fx -> In`, concurrency/ordering — IF `command -v quint` → MUST run `quint run --max-samples=10000 --max-steps=50` (randomized trace fuzzing of the `quint` model itself; also run `quint verify` when `VERIFICATION_TIER=fv_fuzz` and Apalache is installed); ELSE `TOOL_MISSING:quint`.
+     - `fv_bend2` (pure / algebraic `FV_REQUIRED`, `pure -> pure`): `bend2` proof & executable algebraic model — IF `command -v bend2` → MUST run `bend2` check/proof on `proof.*` AND fuzz the `bend2` model with adversarial/edge inputs; ELSE `TOOL_MISSING:bend2`.
      - `pbt_fuzz` (all non-FV `INVARIANTS`): executable **ADT/Core PBT** (repo PBT -> `hegel` -> `fast-check`/`proptest`/`hypothesis`) driving random valid & adversarial `(S, In)` sequences with shrinking (checking closed `S`, Request refusals, non-rejectable Facts, idempotent duplicates).
-   - `fuzz.*` (**FORCE REQUIREMENT for ALL modes — `fv_quint`, `fv_bend2`, AND `pbt_fuzz`**): executable **boundary fuzz harness** over every `Parse(Raw)` smart constructor and untrusted edge feeding the modeled core/invariant (empty, malformed, oversized, unicode, injection, extreme values) within `FUZZ_BUDGET_SEC`. Formal proofs (`quint`/`bend2`) verify typed transitions/laws; `fuzz.*` is mandatory to catch untrusted-boundary crashes and parsing gaps.
+   - `fuzz.*` (**FORCE REQUIREMENT for ALL modes — `fv_quint`, `fv_bend2`, AND `pbt_fuzz`**): executable **fuzz harness** within `FUZZ_BUDGET_SEC` fuzzing (a) the `quint` / `bend2` / ADT model with randomized & adversarial edge inputs (`quint run` trace fuzzing + adversarial `bend2` / `Step` inputs) AND (b) every `Parse(Raw)` smart constructor and untrusted boundary (empty, malformed, oversized, unicode, injection, extreme values).
    Record: source design digest/version, statement, assumptions, prior evidence ref, VERIFY_CMD (proof/PBT + fuzz), exit statuses.
 3. Run VERIFY_CMD (both proof/PBT AND `fuzz.*`) → classify strictly:
    - `PROVED`: formal proof (`quint`/`bend2`) OR ADT/Core PBT passed **AND** mandatory `fuzz.*` boundary fuzz passed with 0 counterexamples/crashes.
@@ -1052,7 +1052,7 @@ TASK
 1. Read ONLY ALLOWED_INPUTS (02-app-architecture.md + *-surface.md).
 2. Model the cross-cutting App <-> Surface contract (affordance reachability, error-to-void-state mapping,
    state-transition soundness between app actions and surface views) with deterministic tool binding:
-   - Stateful/protocol contract (`quint` + mandatory boundary fuzz): IF `command -v quint` → MUST run `quint run` (Rust simulator first; `quint verify` when `VERIFICATION_TIER=fv_fuzz` and Apalache is installed); ELSE record `TOOL_MISSING:quint`.
+   - Stateful/protocol contract (`quint` trace-fuzzed + boundary fuzz): IF `command -v quint` → MUST run `quint run --max-samples=10000 --max-steps=50` (randomized trace fuzzing of the `quint` model; also run `quint verify` when `VERIFICATION_TIER=fv_fuzz` and Apalache is installed); ELSE record `TOOL_MISSING:quint`.
 3. Write `laws.*`, `proof.*` (`quint` spec), AND mandatory `fuzz.*` (boundary fuzzing over App <-> Surface untrusted inputs: route params, deep links, async payloads, persisted drafts within `FUZZ_BUDGET_SEC`) under WRITE_SCOPE; run both `quint` and `fuzz.*`; preserve prior counterexamples verbatim (never overwrite older v<K>/ directories). `PROVED` requires both `quint` and `fuzz.*` to pass with 0 counterexamples/crashes.
 4. Write `provness/<CURRENT_NAME>/app-<invariant>/v<version>/result.md`:
    # App-Surface Proof: <invariant> (v<version>)
