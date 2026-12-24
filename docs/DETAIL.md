@@ -1,180 +1,97 @@
 # Software Engineer
 
-**Stop fixing AI architectural mistakes.** Turn complex engineering requests into reviewed, human-approved designs and verified code in DeepSeek Harness.
-
-Most AI coding tools jump straight into editing files, leaving you to untangle flawed architecture, missed edge cases, and drifting chat context. **Software Engineer** enforces real engineering discipline on greenfield and legacy repos:
-
-- **Design before code, with your sign-off**: Models explicit Finite State Machines (FSMs), clean module boundaries, and ADRs, then pauses for your `GO` or `REVISE` before implementation begins.
-- **Proof-grade verification, not just happy-path tests**: Backs every change with clean-room property tests, automated architectural fitness checks, targeted formal proofs (**Quint** and **Bend2**), and security/performance gates.
-- **Live diagrams and gate evidence in your sidebar**: Inspect rendered FSM and sequence diagrams, clickable **PASS** / **FAIL** evidence reports, and design/ADR artifacts without interrupting the run.
-- **Zero context rot**: Saves versioned design docs, ADRs, and implementation handoffs so you can build cleanly across sessions without replaying long chat histories.
+**Design before code. Verify before commit.** Turn complex engineering requests into human-approved architectures, clean-room tests, and evidence-backed commits inside DeepSeek Harness.
 
 ```mermaid
 flowchart LR
-  Req["1. Context & Execute\nWorld-model .context"] --> Design["2. Design & Verify\nFSMs · PBT/Fuzz · Quint/Bend2"]
-  Design --> SignOff{"3. Human Sign-Off"}
+  Req["1. Context & Execute\nProblem + world model"] --> Design["2. Design & Verify\nFSMs · PBT/Fuzz · Quint/Bend2"]
+  Design --> SignOff{"3. Your Sign-Off"}
   SignOff -- "REVISE" --> Design
   SignOff -- "GO" --> Handoff["4. ADRs & Handoff\nVersioned, session-safe"]
-  Handoff --> Impl["5. Clean-Room Impl\nCode ∥ Isolated Tests"]
+  Handoff --> Impl["5. Clean-Room Build\nCode ∥ Isolated Tests"]
   Impl --> Gates["6. Five Independent Gates\nBEH · PERF · RUN · SEC · DOCS"]
   Gates -- "PASS" --> Commit["Verified Commit"]
 ```
 
-Read [Engineering Principles](ENGINEERING.md) for the software engineering and computer science foundations behind the workflow.
+## What Makes It Different
 
-## Install
+- **Architecture before edits**: Models explicit Finite State Machines (FSMs), clean module boundaries, and ADRs—then pauses for your **`GO`** or **`REVISE`** before touching production code.
+- **Clean-room verification**: Code and tests are authored in parallel isolation from the approved spec, backed by property/fuzz tests, AST fitness rules, and targeted formal proofs (**Quint** and **Bend2**).
+- **Five independent quality gates**: Every unit passes read-only checks for behavior, performance budgets, live OS/UI runtime, security, and docs—with clickable **PASS** / **FAIL** evidence in your sidebar.
+- **Zero context rot**: Saves versioned `.context`, specs, ADRs, and handoffs so you can pause, resume, or switch sessions cleanly.
 
-```sh
-dsh plugin --profile web add dsh-software-engineer
-```
-
-Enable the plugin in **Plugins** and reload DSH.
+Read **[Engineering Principles](ENGINEERING.md)** for the full architecture and CS foundations.
 
 ## Quick Start
 
-Add `.wave/` to `.gitignore`, start from a clean Git working tree, and run:
+1. Add `.wave/` to `.gitignore` and start from a clean Git working tree.
+2. Start a design run in chat:
 
 ```text
 EXECUTE scheduled-jobs
 Build a REST API for scheduled jobs with retries and webhook notifications.
 ```
 
-Approve the reviewed design:
+3. Inspect the live diagrams and review summary in the **Workflow** sidebar, then approve or redirect:
 
 ```text
 GO
 ```
 
-Or request changes before implementation:
-
 ```text
 REVISE Use SQLite instead of PostgreSQL for local job persistence.
 ```
 
-By default (`worktreeStage: trigger`), the run stops after writing the reviewed design, ADRs, and implementation handoff. Set `worktreeStage: impl` for managed implementation or `all` for end-to-end orchestration. To skip the approval pause in planning modes:
-
-```text
-EXECUTE --auto report-export
-Add CSV export to the reports endpoint with streaming for large datasets.
-```
+> By default (`worktreeStage: trigger`), runs stop cleanly after producing the reviewed design, ADRs, and handoff. Set `worktreeStage: impl` for managed implementation or `all` for end-to-end orchestration. Add `--auto` (`EXECUTE --auto ...`) to skip the approval pause in planning modes.
 
 ## Commands
 
 | Command | What It Does |
 | :--- | :--- |
-| `CONTEXT <slug> <problem>` | Inspects the project without modifying code and saves planning context. |
-| `EXECUTE [<slug>] <problem>` | Researches, designs, and reviews the plan, then waits for `GO` or `REVISE`. |
-| `EXECUTE --auto [<slug>] <problem>` | Skips the approval pause; still stops at handoff unless configured as `all`. |
+| `CONTEXT <slug> <problem>` | Inspects the repo read-only and saves a world-model `.context`. |
+| `EXECUTE [<slug>] <problem>` | Researches, designs, verifies invariants, and waits for `GO` or `REVISE`. |
+| `EXECUTE --auto [<slug>] <problem>` | Skips the approval pause; stops at handoff unless `worktreeStage: all`. |
 | `GO` | Approves the reviewed design and produces ADRs and the handoff. |
-| `REVISE <feedback>` | Rewinds from sign-off to incorporate review feedback before implementation. |
-| `IMPL <slug> [.01.impl]` | Uses the prepared plan. Managed verification and commits require `impl` or `all`. |
-| `ITERATE <change>` | Managed follow-up (`impl` or `all`). |
-| `MIGRATION_MAP:` | Managed file moves, renames, or deletions (`impl` or `all`). |
+| `REVISE <feedback>` | Rewinds from sign-off to incorporate feedback before implementation. |
+| `IMPL <slug> [.01.impl]` | Implements from a prepared handoff (managed gates/commits need `impl` or `all`). |
+| `ITERATE <change>` | Runs a managed follow-up change (`impl` or `all`). |
+| `MIGRATION_MAP:` | Executes guarded file moves, renames, or deletions (`impl` or `all`). |
 
-## Workflow UI
+## Using the Workflow Sidebar
 
-Select **Workflow** at the top of the conversation. The inspector is read-only: **Workflow** shows the active run and **Files** filters artifacts by name or path.
+Select **Workflow** at the top of your conversation. The sidebar is read-only and stays live throughout the run:
 
-**Prompt guide** is available in both views, even without an active run. Select it or press `?` while the inspector has focus. Copy an example, edit it in chat, and send it there. Copying never submits a prompt.
+- **Workflow**: Inspect live FSM state diagrams, sequence/protocol flows, implementation unit dependencies, and active write scopes.
+- **Files**: Filter and open `.context`, designs, proofs, reviews, ADRs, and handoffs directly. Files changed after `REVISE` show an **Updated** badge.
+- **Evidence**: Click any **PASS** / **FAIL** gate badge to read the full machine-measured report.
+- **Prompt guide (`?`)**: Available anytime (even when idle). Copy a template, tweak it in chat, and send—copying never auto-submits.
 
-- Inspect live FSM state diagrams, sequence diagrams, implementation unit dependencies, and active write scopes.
-- Open design docs, formal proofs, reviews, ADRs, and handoff files directly from the pipeline inspector or **Files**.
-- Click **PASS** / **FAIL** verification badges to open the full evidence report.
-- Track files modified after `REVISE` via **Updated** badges.
+## Copy-Paste Recipes
 
-## Requirements
-
-- **Node.js** `>= 24.9.0`
-- **DeepSeek Harness (DSH)** `>= 0.2.2-rc.5 < 0.3.0-0`
-- **Git**
-
-## Required Tools
-
-Install all required binaries on your `PATH`:
-
-**Homebrew (prebuilt binaries, macOS / Linux):**
-
-```sh
-brew install ast-grep gitleaks osv-scanner hyperfine oha samply
-brew install bendlang/bend/bend
-```
-
-**Official binary installers (Linux / macOS):**
-
-```sh
-curl -fsSL https://bend-lang.com/install.sh | sh
-curl -fsSL https://raw.githubusercontent.com/opengrep/opengrep/main/install.sh | bash
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/mstange/samply/releases/latest/download/samply-installer.sh | sh
-```
-
-**Node / npm CLIs and browser runtime:**
-
-```sh
-npm install -g @informalsystems/quint @antithesishq/bombadil playwright @axe-core/playwright
-npx playwright install chromium
-```
-
-**Direct prebuilt binary releases:**
-
-| Tool | Purpose | Binaries |
-| :--- | :--- | :--- |
-| `ast-grep` (`sg`) | Structural code search, outlines, and fitness checks | [Releases](https://github.com/ast-grep/ast-grep/releases) |
-| `gitleaks` | Secret scanning | [Releases](https://github.com/gitleaks/gitleaks/releases) |
-| `osv-scanner` | Dependency vulnerability auditing | [Releases](https://github.com/google/osv-scanner/releases) |
-| `hyperfine` | CLI benchmarking | [Releases](https://github.com/sharkdp/hyperfine/releases) |
-| `oha` | HTTP load and latency benchmarking | [Releases](https://github.com/hatoo/oha/releases) |
-| `bend` (`bend2`) | Pure and algebraic formal proofs | [Releases](https://github.com/bendlang/bend/releases) |
-| `quint` | Stateful and protocol formal verification | [Releases](https://github.com/informalsystems/quint/releases) |
-| `opengrep` | Static security analysis | [Releases](https://github.com/opengrep/opengrep/releases) |
-| `samply` | CPU and off-CPU flamegraph profiling | [Releases](https://github.com/mstange/samply/releases) |
-| `bombadil` | Autonomous property-based web UI exploration | [Releases](https://github.com/antithesishq/bombadil/releases) |
-| `playwright` + `@axe-core/playwright` | Web UI end-to-end and accessibility verification | Installed via `npm` above |
-
-**Verify:**
-
-```sh
-for cmd in git node ast-grep gitleaks osv-scanner hyperfine oha quint bend opengrep samply playwright bombadil; do
-  printf "%-14s %s\n" "$cmd" "$(command -v "$cmd" || echo 'MISSING')"
-done
-```
-
-## Examples
-
-### Prepare Context Before Planning
-
+**Explore first, plan in a fresh session**
 ```text
 CONTEXT oauth-pkce
 Inspect the auth and session modules for adding OAuth2 PKCE login.
 ```
-
 ```text
 EXECUTE oauth-pkce
 Add OAuth2 PKCE login and refresh token rotation while preserving existing API keys.
 ```
 
-### Focused Follow-Up Change
-
+**Scoped follow-up change**
 ```text
 ITERATE
 Add role-based access control to the admin routes while preserving existing session cookies.
 ```
 
-### Select a Model Family
-
+**Select a model family**
 ```text
 Use Gemini-only.
 EXECUTE log-dashboard
 Build an interactive terminal dashboard for log filtering.
 ```
 
-```text
-Use OpenAI-only.
-EXECUTE --auto dark-mode
-Add dark mode to the settings screen.
-```
-
-### Reorganize Files
-
+**Reorganize files safely**
 ```text
 MIGRATION_MAP:
 - src/legacy/parser.ts -> src/parser.ts
@@ -182,7 +99,59 @@ MIGRATION_MAP:
 - delete src/legacy/deprecated.ts
 ```
 
+## Install & Required Tools
+
+- **Node.js** `>= 24.9.0` · **DeepSeek Harness (DSH)** `>= 0.2.2-rc.5 < 0.3.0-0` · **Git**
+
+```sh
+dsh plugin --profile web add dsh-software-engineer
+```
+
+Install the verification and profiling CLIs on your `PATH`:
+
+```sh
+# Homebrew (macOS / Linux)
+brew install ast-grep gitleaks osv-scanner hyperfine oha samply
+brew install bendlang/bend/bend
+
+# Official installers (Linux / macOS)
+curl -fsSL https://bend-lang.com/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/opengrep/opengrep/main/install.sh | bash
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/mstange/samply/releases/latest/download/samply-installer.sh | sh
+
+# Formal verification & web UI gates
+npm install -g @informalsystems/quint @antithesishq/bombadil playwright @axe-core/playwright
+npx playwright install chromium
+```
+
+Verify your setup:
+
+```sh
+for cmd in git node ast-grep gitleaks osv-scanner hyperfine oha quint bend opengrep samply playwright bombadil; do
+  printf "%-14s %s\n" "$cmd" "$(command -v "$cmd" || echo 'MISSING')"
+done
+```
+
+<details>
+<summary>Direct binary release links & tool purposes</summary>
+
+| Tool | Purpose | Releases |
+| :--- | :--- | :--- |
+| `ast-grep` (`sg`) | Structural code search, outlines, and AST fitness checks | [Releases](https://github.com/ast-grep/ast-grep/releases) |
+| `gitleaks` | Secret scanning | [Releases](https://github.com/gitleaks/gitleaks/releases) |
+| `osv-scanner` | Dependency vulnerability auditing | [Releases](https://github.com/google/osv-scanner/releases) |
+| `hyperfine` | CLI latency benchmarking | [Releases](https://github.com/sharkdp/hyperfine/releases) |
+| `oha` | HTTP load and tail-latency benchmarking | [Releases](https://github.com/hatoo/oha/releases) |
+| `bend` (`bend2`) | Pure and algebraic formal proofs | [Releases](https://github.com/bendlang/bend/releases) |
+| `quint` | Stateful and protocol formal verification | [Releases](https://github.com/informalsystems/quint/releases) |
+| `opengrep` | Scoped static security analysis (SAST) | [Releases](https://github.com/opengrep/opengrep/releases) |
+| `samply` | CPU and off-CPU flamegraph profiling | [Releases](https://github.com/mstange/samply/releases) |
+| `bombadil` | Autonomous property-based web UI exploration | [Releases](https://github.com/antithesishq/bombadil/releases) |
+| `playwright` + `@axe-core/playwright` | Web UI E2E and WCAG accessibility audits | Installed via `npm` above |
+
+</details>
+
 ## Multi-Session & Advanced Usage
 
-- **Implementing a prepared handoff**: In a new session, ask to implement the plan using `.wave/<slug>/`. Start with `ReadHandoff` (supply `slotDir`, `fileName`, and optionally `unitId`, without a run ID). Consult the design, ADRs, or research only for gaps or changed requirements. Ordinary assistance uses the Harness model settings and needs no reset, copying within the same worktree, mandatory gates, commit, or cleanup. Active slots remain private until released.
-- **Localized revisions & cache retention**: `RewindPipeline` accepts `affectedNodeIds` in the target wave for localized revisions with unchanged dependencies (omit it for a full rewind). `GetRun` performs recovery and runs separately from parallel reads. In managed implementation, set `preserveDesignCache: true` to remove only `scratchs/` at terminal cleanup instead of the entire slot.
+- **Implementing a prepared handoff**: In a new session, reference `.wave/<slug>/` and start with `ReadHandoff` (supply `slotDir`, `fileName`, and optionally `unitId`, without a run ID). Consult designs, ADRs, or research only for gaps or changed requirements. Active slots stay private until released.
+- **Localized revisions & cache retention**: `RewindPipeline` accepts `affectedNodeIds` in the target wave for localized revisions with unchanged dependencies. Set `preserveDesignCache: true` in managed implementation to remove only `scratchs/` at terminal cleanup instead of the entire slot.
