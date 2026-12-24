@@ -26,7 +26,7 @@ Query(Q)           -> ReadView                (skips Step)    (§6)
   §10 Code      Core (pure) / Ports / Shell (flat) / Subsystems (Fx -> In only)
 ```
 
-Shrink what types allow until they match what the domain allows. If code disagrees with types, transitions, or message-protocol, the implementation is wrong.
+Shrink what types allow until they match what the domain allows. If the code doesn't match the message-protocol, the implementation is wrong.
 
 ## 1. Name the Shapes (`Type -> Define -> Refine`)
 
@@ -122,17 +122,21 @@ Wrap every external dependency behind narrow, capability-scoped ports (e.g., ato
 - **Subsystems**: isolated trust boundaries (`[Orders.Order]`, `[Inventory.Stock]`); no shared `S` or tables; communicate only via `Fx -> In` parsed at the receiving edge.
 - **Parallel sub-lifecycles**: compose independent lifecycles (e.g., payment + shipping) as separate typed fields on parent `S`, never a cartesian union; parent `Step` delegates and merges `Fx[]`.
 
-### Verification Discipline
+## The Pipeline
 
-Compiler proves shapes, brand safety, and exhaustiveness. If verifying a business rule requires mocking a DB, logic leaked out of Core.
-- **Single-Module Boundary (`tests/<domain>.conformance.test.*`)**: A unit is a **deep module**, not a class or function. Exercise it strictly through its public interface, treating internals as a black box so internal rewrites never break tests while the boundary contract holds. Everything inside runs for real (zero internal mocks); substitute only slow, non-deterministic, or external I/O ports (in-memory fakes, clocks). Core checks are pure data-in/data-out assertions on `Step(S, In)`.
-- **Cross-Boundary Integration (`tests/<domain>.integration.test.*`)**: Verify seams between modules or against real external boundaries (DB, filesystem, queue, OS kernel, network/HTTP, host runtime) to catch contract mismatches fakes miss (queries, serialization, transaction isolation, timeouts, config, torn-write crash recovery) without re-testing every internal edge case or chaining internal mocks.
+```text
+PROBLEM
+  -> §1  Shapes    define IDs, S (with None), In (Request | Fact), E, Fx
+  -> §2  S         expose implicit state machines & waits into closed S
+  -> §3  B         total pure Step(S, In[, Ctx]); Requests vs Facts; idempotent
+  -> §4  Fx        declarative Fx data; 1 In = 1 tx; verify message-protocol
+  -> §5  Boundary  smart constructors Parse(Raw) -> Ok(In) | Err(ParseError)
+  -> §6  Shell     Read = Parse -> Query -> Return; Write = 5-step Shell
+  -> §7  Errors    isolate ParseError | DomainError | InfraError | Defect
+  -> §8  Scope     tx, atomic S' + pending Fx, bounded conflict retry in Shell
+  -> §9  Ports     narrow capability-scoped ports + orthogonal wrappers
+  -> §10 Code      Core (pure) / Ports / Shell / Subsystems (Fx -> In only)
+  -> CODE          Core IS Step; Shell IS the fixed wiring
+```
 
-Deterministic 3-piece verification stack (zero discretion; log `TOOL_MISSING:<bin>` if absent):
-1. **FV-covered invariants (`targeted_fv` / `fv_fuzz`) — NO PBT, NO separate ordinary fuzzing**:
-   - Phase 1 (`W2–W3`): `quint` ONLY for stateful/protocol (`quint run`; `quint verify` only when `fv_fuzz` + Apalache installed) XOR `bend2` ONLY for pure/algebraic.
-   - Phase 2 (`W5`, `Ui.tests`): deterministic `tests/<domain>.conformance.test.*` from proved laws.
-2. **Non-FV Core invariants (`pbt_fuzz`) — NO Phase-1 PBT**:
-   - Phase 2 (`W5`, clean-room `Ui.tests`): `tests/<domain>.conformance.test.*` + `tests/<domain>.pbt.test.*` / `*.mbt.test.*` (repo PBT -> `hegel` -> `fast-check` iff C-ABI forbidden; zero hand-rolled random loops or post-hoc code-vs-self PBT).
-3. **Untrusted external parsers ONLY**: structure-aware boundary crash fuzzing (`tests/<domain>.fuzz.test.*` in `GATE_SEC`, minimized seed corpus).
-4. **High-signal oracles**: differential reference oracles + `ddmin` shrinking (`*.mbt.test.*`/`*.pbt.test.*`), metamorphic relations when no exact oracle exists, $N$-th fault injection / torn-write crash recovery & linearizability/`loom`/sanitizers (`*.integration.test.*`), hermetic consumer-artifact smoke (`*.smoke.test.*`), and diff-scoped AST Mutant Schemata in post-W5/CI.
+**If the code doesn't match the message-protocol, the implementation is wrong.**

@@ -27,7 +27,7 @@ Sub(S)       -> Listener[]     (active subscriptions)     (§6)
   §10 Code        Core (pure) / View (thin render) / Shell (host runtime)
 ```
 
-If the UI can trigger an unhandled input, drop preserved state, or disagree with `View(S)`, `Sub(S)`, or message-protocol, the implementation is wrong.
+If the UI can trigger an unhandled input, drop preserved state, or disagree with the message-protocol, the implementation is wrong.
 
 ## 1. Four State Lifetimes
 
@@ -109,11 +109,6 @@ Every mode pairs what is rendered with legal actions (enabled/disabled controls,
 - **View**: thin declarative render + `In` forwarding.
 - **Shell**: host runtime, ports, boundary parsing, `Fx(key)` cancellation, `Sub(S)` reconciliation, host commands.
 
-### Verification
-
-- **Core**: pure data-in/data-out boundary checks (`*.conformance.test.*`: stale out-of-order responses, double-submit guards, keyed item failures, deep-link reconstruction) with zero browser/device mocks.
-- **Live web UI gate (`GATE_RUN` when `GUI_PRESENT=true`, zero discretion)**: MUST run `Playwright` E2E + `axe-core` (`0` critical/serious violations); IF `command -v bombadil` MUST run time-boxed (`<= 45s`) `Bombadil` exploration, ELSE log `TOOL_MISSING:bombadil`.
-
 ### One Method, Two Materials
 
 | § | Design Thinking | GUI Design Graph |
@@ -124,3 +119,22 @@ Every mode pairs what is rendered with legal actions (enabled/disabled controls,
 | 5–6 | boundary parse, Read (`Query`) vs Write Shell | parsed User/Host/Async `In`, `Fx(key)`, `Sub(S)`, host cmds |
 | 7–8 | 4 error buckets, tx/pending `Fx`/conflict retry | acked one-offs, focus Enter/Trap/Restore, optimistic/offline |
 | 9–10 | narrow ports, Core/Ports/Shell/Subsystems | Widget/Feature/App scopes, Core/View/Shell |
+
+## The Pipeline
+
+```text
+PROBLEM
+  -> §1  Lifetimes   split remote, route, persistent UI, ephemeral state
+  -> §2  S           expose implicit state machines; keyed Map<Id, S>; deep-link
+  -> §3  Presence    map Foreground | Inert | Hidden(Preserved) | Unmounted + exit
+  -> §4  Affordances lock View(S) controls to legal In; verify message-protocol
+  -> §5  In          parse User, Host/OS, Async inputs (total + idempotent)
+  -> §6  Fx & Sub    cancellable Fx(key), pure Sub(S), imperative host commands
+  -> §7  One-Offs    acked rendered one-offs + focus Enter / Trap / Restore
+  -> §8  Optimistic  pendingOp + baseSnapshot rollback; offline queue + replay
+  -> §9  Scoping     Widget / Feature / App ownership (Fx -> In across features)
+  -> §10 Code        Core (pure) / View (thin render) / Shell (host runtime)
+  -> CODE            Screen IS View(S); Behavior IS Step(S, In)
+```
+
+**If the code doesn't match the message-protocol, the implementation is wrong.**
