@@ -7,17 +7,22 @@ Most AI coding tools rush straight into editing files, leaving you to untangle b
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"lineColor": "#64748B", "primaryColor": "#EEF2FF", "primaryBorderColor": "#4F46E5", "primaryTextColor": "#1E1B4B"}}}%%
 flowchart LR
-  Req["1. Context & Execute<br/>Problem + world model"]:::neutral --> Design["2. Design & Verify<br/>FSMs · PBT/Fuzz · Quint/Bend2"]:::step
-  Design --> SignOff{"3. Your Sign-Off"}:::human
+  Req["1. Context & Research<br/>World-model .context"]:::neutral --> Design["2. Design & FSMs<br/>Specs & Invariants"]:::step
+  Design --> PoC["3. Clean-Room PoC (Codegen #1)<br/>PBT · Fuzz · Quint/Bend2"]:::step
+  PoC -->|"COUNTEREXAMPLE"| Design
+  PoC -->|"PROVED"| SignOff{"4. Your Sign-Off"}:::human
   SignOff -->|"REVISE"| Design
-  SignOff -->|"GO"| Handoff["4. ADRs & Handoff<br/>Versioned, session-safe"]:::step
-  Handoff --> Impl["5. Clean-Room Build<br/>Code ∥ Isolated Tests"]:::step
-  Impl --> Gates["6. Five Independent Gates<br/>BEH · PERF · RUN · SEC · DOCS"]:::step
+  SignOff -->|"GO"| Handoff["5. ADRs & Handoff<br/>Versioned, session-safe"]:::step
+  Handoff --> Impl["6. Real Impl (Codegen #2)<br/>Code ∥ Isolated Tests"]:::step
+  Impl --> Gates{"7. Five Read-Only Gates<br/>BEH · PERF · RUN · SEC · DOCS"}:::step
+  Gates -->|"FAIL"| Repair["Targeted Repair"]:::error
+  Repair --> Gates
   Gates -->|"PASS"| Commit["Verified Commit"]:::verified
 
   classDef step fill:#EEF2FF,stroke:#4F46E5,color:#1E1B4B,stroke-width:1.5px
   classDef human fill:#FEF3C7,stroke:#D97706,color:#451A03,stroke-width:1.5px
   classDef verified fill:#ECFDF5,stroke:#059669,color:#064E3B,stroke-width:1.5px
+  classDef error fill:#FFF1F2,stroke:#E11D48,color:#4C0519,stroke-width:1.5px
   classDef neutral fill:#F8FAFC,stroke:#64748B,color:#0F172A,stroke-width:1.5px
 ```
 
@@ -25,9 +30,9 @@ flowchart LR
 
 | Typical AI Coding Agent | DSH Software Engineer |
 | :--- | :--- |
-| Jumps straight into editing files | Researches, models explicit FSMs, and pauses for your **`GO` / `REVISE`** |
-| Writes tests that copy the implementation's assumptions | Authors **code and clean-room tests in parallel isolation** from the same spec |
-| Declares "done" after a few happy-path checks | Requires **5 independent read-only gates** (behavior, perf, live runtime, security, docs) |
+| Jumps straight into editing production files | Runs a **graph workflow with feedback loops**: falsifies designs with a **Clean-Room PoC (Codegen #1)** before your **`GO` / `REVISE`** |
+| Writes tests that copy the implementation's assumptions | Builds **Real Implementation (Codegen #2)** and **clean-room tests in parallel isolation** from the approved spec |
+| Declares "done" after a few happy-path checks | Loops through **5 independent read-only gates** and targeted repair until every gate is machine-verified `PASS` |
 | Loses architectural decisions in long chat threads | Saves versioned **`.context`, specs, ADRs, and handoffs** across sessions |
 | Lets AI drift on legacy repos | Enforces **AST fitness checks with a ratchet rule** scoped to new/touched code |
 
@@ -83,16 +88,19 @@ sequenceDiagram
   participant Gates as 5 Read-Only Gates
 
   You->>Plan: EXECUTE slug + problem
-  Plan-->>You: Live FSM diagrams + Review + Proofs
+  Plan-->>You: Clean-Room PoC proofs + Live FSMs + Review
   You->>Plan: GO (or REVISE feedback)
-  par Isolated Code
-    Plan->>Code: Approved spec & write scope
+  par Codegen #2 (Isolated Code)
+    Plan->>Code: Approved spec & write scope (blind to PoC)
   and Isolated Tests
-    Plan->>Tests: Spec & invariants only (no code peeking)
+    Plan->>Tests: Spec & invariants only (blind to code)
   end
   Code->>Gates: Production diff
   Tests->>Gates: Conformance · PBT · Fuzz · Integration · Smoke
-  Gates-->>You: Machine-measured PASS / FAIL evidence
+  loop Until all 5 gates PASS
+    Gates-->>Code: FAIL + minimal reproducer -> Targeted Repair
+  end
+  Gates-->>You: Machine-measured PASS evidence -> Commit
 ```
 
 ## Live Visibility in the Workflow Sidebar
