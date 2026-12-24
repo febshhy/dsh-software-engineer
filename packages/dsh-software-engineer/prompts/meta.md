@@ -108,7 +108,7 @@ MODE = pipeline (W0 → W3 → [GO] → W4; W5 only with worktreeStage=all)
   ══ AdvanceWave(1) ══  (closes scratchs/; global ref/ persists)
     → W1    [DESIGN_CORE]                        → .wave/<NAME>/designs/01-system-overview.md
   ══ AdvanceWave(2) ══  (closes researchs/)
-    → W2.1  [FV1 ∥ ... ∥ FVk] (FV: quint XOR bend2; non-FV: ADT/Core PBT + boundary fuzz) → provness/<NAME>/<invariant>/v<N>/result.md
+    → W2.1  [FV1 ∥ ... ∥ FVk] (FV: quint XOR bend2 + fuzz; non-FV: ADT/Core PBT + fuzz) → provness/<NAME>/<invariant>/v<N>/result.md
     → W2.2  [APP_DESIGN]                         → .wave/<NAME>/designs/02-app-architecture.md
     → W2.3  [S1 ∥ ... ∥ Ss] (GUI; surface_from_app) → .wave/<NAME>/designs/03..0N-<type>-surface.md
     → W2.4  [PERF_HARNESS ∥ FITNESS_HARNESS]
@@ -203,7 +203,7 @@ DERIVED AT RUNTIME (Step 0b & pipeline):
   FUZZ_BUDGET_SEC   : 30
   C_NODE_COUNT      : >= 1
   M_THREAD_COUNT    : 1..C_NODE_COUNT   (post-W0.2 via synth_from_refs)
-  FV_NODE_COUNT     : len(INVARIANTS)   (post-W1; FV_REQUIRED -> quint XOR bend2, non-FV -> ADT/Core PBT + boundary fuzz; 0 = skip FVi)
+  FV_NODE_COUNT     : len(INVARIANTS)   (post-W1; FV_REQUIRED -> quint XOR bend2 + fuzz, non-FV -> ADT/Core PBT + fuzz; 0 = skip FVi)
   S_NODE_COUNT      : rows in §Surface Inventory (post-W2.2; 0 if !GUI_PRESENT)
   APP_FV_COUNT      : cross-cutting App <-> Surface FV_REQUIRED count (post-W2.3; 0 = skip AFVi)
   P_NODE_COUNT      : >= 1              (post-W2.4; >= 2 when multiple seams/subsystems exist)
@@ -254,7 +254,7 @@ TOOL_TIER_REGISTRY (Opinionated Target-Env Defaults — zero AI discretion; abse
 Back-arc & proof contracts (`PASS_WITH_NOTES = FAIL`):
 - `RewindPipeline(runId,wave:0|2,reason,affectedNodeIds?)`: pass 1..128 unique existing IDs ONLY for localized fixes with unchanged topology/dependencies; omit IDs for full rewind (new nodes, changed premises/model/shared inputs, or uncertainty).
 - After rewind call `GetRun`: skip completed bands, `ConfigureBand` only absent bands, skip `bands[band].reusedNodeIds` and settled successes, run remaining nodes, then `CompleteBand`. W3 is always fresh; reuse only matching `PROVED` evidence.
-- **W2 rewind (`wave:2`):** rerun affected `FVi` BEFORE `APP_DESIGN`, then revalidate surfaces, harnesses, and W3. Never clear `COUNTEREXAMPLE` with prose. Keep invariant statement + versioned assumptions (premise/invariant change → `wave:0` rewind + W1 re-synthesis). Write attempts to `provness/<NAME>/<invariant>/v<version>/` (`laws.*`, `proof.*` (`quint` XOR `bend2` for FV; ADT/Core PBT + boundary fuzz for non-FV), `result.md` with design digest/version, statement, assumptions, command, exit status, prior ref; preserve old counterexamples). Pass ONLY latest matching-version `result.md`.
+- **W2 rewind (`wave:2`):** rerun affected `FVi` BEFORE `APP_DESIGN`, then revalidate surfaces, harnesses, and W3. Never clear `COUNTEREXAMPLE` with prose. Keep invariant statement + versioned assumptions (premise/invariant change → `wave:0` rewind + W1 re-synthesis). Write attempts to `provness/<NAME>/<invariant>/v<version>/` (`laws.*`, `proof.*` (`quint` XOR `bend2` for FV; ADT/Core PBT for non-FV), mandatory `fuzz.*` boundary fuzz harness for ALL modes, `result.md` with design digest/version, statement, assumptions, command, exit status, prior ref; preserve old counterexamples). Pass ONLY latest matching-version `result.md`.
 - **W0 rewind (`wave:0`) for new topics:** append `Ci` after prior max index → derive `RCi` + `RSi` → re-synthesize `DESIGN_CORE` from all valid old + new `researchs/*.md` → revalidate invalidated downstream bands.
 
 ### Boundary Rules (Absolute Context Firewall)
@@ -400,7 +400,7 @@ WAVES:
   W0.3a : [REFS]                                                → ref/INDEX.md
   W0.3b : [RS1 ∥ ... ∥ RSm] (m derived post-W0.2)               → .wave/<NAME>/researchs/01..0m-<slug>.md
   W1    : [DESIGN_CORE]                                         → .wave/<NAME>/designs/01-system-overview.md
-  W2.1  : [FV1 ∥ ... ∥ FVk] (FV: quint XOR bend2; non-FV: ADT/Core PBT + boundary fuzz) → provness/<NAME>/<invariant>/v<version>/result.md
+  W2.1  : [FV1 ∥ ... ∥ FVk] (FV: quint XOR bend2 + fuzz; non-FV: ADT/Core PBT + fuzz) → provness/<NAME>/<invariant>/v<version>/result.md
   W2.2  : [APP_DESIGN]                                          → .wave/<NAME>/designs/02-app-architecture.md
   W2.3  : [S1 ∥ ... ∥ Ss] (GUI only; s from §Surface Inventory) → .wave/<NAME>/designs/03..0N-<type>-surface.md
   W2.4  : [PERF_HARNESS ∥ FITNESS_HARNESS]                      → benchmarks/, fitness/ (perm)
@@ -763,7 +763,7 @@ RETURN (---RESULT--- / ---END---):
 
 ## W2 — Pre-Impl Verification, App Arch, Surfaces & Harnesses
 
-### W2.1 — Pre-Impl Verification (`FV1..FVk`, Parallel — `quint` XOR `bend2` for `FV_REQUIRED`; ADT/Core PBT + Boundary Fuzz for non-FV)
+### W2.1 — Pre-Impl Verification (`FV1..FVk`, Parallel — `quint` XOR `bend2` for `FV_REQUIRED`, ADT/Core PBT for non-FV; Mandatory Boundary Fuzz for ALL)
 
 `FV_NODE_COUNT == 0` → `ConfigureBand(FVi, nodes:[], skipReason:"no INVARIANTS")` + `CompleteBand(FVi)` → W2.2.
 Else `ConfigureBand(FVi)` → `PrepareWorker(fv<i>, W2.FVi, Prefixes:[provness/<NAME>/<invariant-i>/v<version>])` → spawn all `k` in parallel:
@@ -796,12 +796,13 @@ Clean-room verification (spec-only, before production code exists): read ONLY AL
    - `proof.*`:
      - `fv_quint` (stateful / protocol / concurrent `FV_REQUIRED`): `quint` model of `S`, `In`, `Fx -> In`, concurrency/ordering — IF `command -v quint` → MUST run `quint run` (`quint verify` when `VERIFICATION_TIER=fv_fuzz` and Apalache installed); ELSE `TOOL_MISSING:quint`.
      - `fv_bend2` (pure / algebraic `FV_REQUIRED`, `pure -> pure`): `bend2` proof over pure ADTs/functions — IF `command -v bend2` → MUST run `bend2` on `proof.*`; ELSE `TOOL_MISSING:bend2`.
-     - `pbt_fuzz` (all non-FV `INVARIANTS`): executable **ADT/Core PBT** (repo PBT -> `hegel` -> `fast-check`/`proptest`/`hypothesis`) driving random valid & adversarial `(S, In)` sequences with shrinking (checking closed `S`, Request refusals, non-rejectable Facts, idempotent duplicates) AND **boundary fuzzing** over every `Parse(Raw)` smart constructor (empty, malformed, oversized, unicode, injection, extreme values) within `FUZZ_BUDGET_SEC`.
-   Record: source design digest/version, statement, assumptions, prior evidence ref, VERIFY_CMD, exit status.
-3. Run VERIFY_CMD → classify strictly:
-   - `PROVED`: formal proof passed OR all ADT/Core PBT properties + boundary fuzz budget passed with 0 counterexamples.
-   - `COUNTEREXAMPLE`: any violated invariant, failing PBT property (shrunk minimal trace), or boundary crash. Never hide it or patch with prose — `APP_DESIGN` revises the ADT/Core/Boundary design and `W3 REVIEW` rewinds (`wave: 2`) to re-run in `v<version+1>/` until `PROVED`.
-   - `UNVERIFIED`: required tool missing (`TOOL_MISSING:<bin>`) or incomplete run (blocks `W3 REVIEW`).
+     - `pbt_fuzz` (all non-FV `INVARIANTS`): executable **ADT/Core PBT** (repo PBT -> `hegel` -> `fast-check`/`proptest`/`hypothesis`) driving random valid & adversarial `(S, In)` sequences with shrinking (checking closed `S`, Request refusals, non-rejectable Facts, idempotent duplicates).
+   - `fuzz.*` (**FORCE REQUIREMENT for ALL modes — `fv_quint`, `fv_bend2`, AND `pbt_fuzz`**): executable **boundary fuzz harness** over every `Parse(Raw)` smart constructor and untrusted edge feeding the modeled core/invariant (empty, malformed, oversized, unicode, injection, extreme values) within `FUZZ_BUDGET_SEC`. Formal proofs (`quint`/`bend2`) verify typed transitions/laws; `fuzz.*` is mandatory to catch untrusted-boundary crashes and parsing gaps.
+   Record: source design digest/version, statement, assumptions, prior evidence ref, VERIFY_CMD (proof/PBT + fuzz), exit statuses.
+3. Run VERIFY_CMD (both proof/PBT AND `fuzz.*`) → classify strictly:
+   - `PROVED`: formal proof (`quint`/`bend2`) OR ADT/Core PBT passed **AND** mandatory `fuzz.*` boundary fuzz passed with 0 counterexamples/crashes.
+   - `COUNTEREXAMPLE`: any violated invariant, failing PBT property (shrunk minimal trace), or `fuzz.*` boundary crash. Never hide it or patch with prose — `APP_DESIGN` revises the ADT/Core/Boundary design and `W3 REVIEW` rewinds (`wave: 2`) to re-run in `v<version+1>/` until `PROVED`.
+   - `UNVERIFIED`: required tool missing (`TOOL_MISSING:<bin>`), missing `fuzz.*` run, or incomplete run (blocks `W3 REVIEW`).
 4. Write `provness/<CURRENT_NAME>/<invariant-i>/v<version>/result.md`:
    # <invariant-i>
    ## Verdict: PROVED | UNVERIFIED | COUNTEREXAMPLE
@@ -1051,8 +1052,8 @@ TASK
 1. Read ONLY ALLOWED_INPUTS (02-app-architecture.md + *-surface.md).
 2. Model the cross-cutting App <-> Surface contract (affordance reachability, error-to-void-state mapping,
    state-transition soundness between app actions and surface views) with deterministic tool binding:
-   - Stateful/protocol contract (`quint` ONLY — never duplicate with `bend2` or `hegel`): IF `command -v quint` → MUST run `quint run` (Rust simulator first; `quint verify` only when `VERIFICATION_TIER=fv_fuzz` and Apalache is installed); ELSE record `TOOL_MISSING:quint`.
-3. Write `laws.*` and `proof.*` (`quint` spec ONLY; `quint run` already simulates/fuzzes random traces — no PBT or separate ordinary fuzzing) under WRITE_SCOPE; run verification; preserve prior counterexamples verbatim (never overwrite older v<K>/ directories).
+   - Stateful/protocol contract (`quint` + mandatory boundary fuzz): IF `command -v quint` → MUST run `quint run` (Rust simulator first; `quint verify` when `VERIFICATION_TIER=fv_fuzz` and Apalache is installed); ELSE record `TOOL_MISSING:quint`.
+3. Write `laws.*`, `proof.*` (`quint` spec), AND mandatory `fuzz.*` (boundary fuzzing over App <-> Surface untrusted inputs: route params, deep links, async payloads, persisted drafts within `FUZZ_BUDGET_SEC`) under WRITE_SCOPE; run both `quint` and `fuzz.*`; preserve prior counterexamples verbatim (never overwrite older v<K>/ directories). `PROVED` requires both `quint` and `fuzz.*` to pass with 0 counterexamples/crashes.
 4. Write `provness/<CURRENT_NAME>/app-<invariant>/v<version>/result.md`:
    # App-Surface Proof: <invariant> (v<version>)
    ## Verdict: PROVED | UNVERIFIED | COUNTEREXAMPLE
@@ -1648,7 +1649,8 @@ benchmarks/                           # Numeric perf budget assertions
 adr/ADR-NNN.md                        # Append-only Architecture Decision Records
 provness/<CURRENT_NAME>/<invariant>/v<N>/  # Versioned pre-impl verification per invariant/assumption
   laws.*                              # Formal invariant or architecture assumption spec
-  proof.*                             # FV proof (quint XOR bend2) or ADT/Core PBT + boundary fuzz harness
+  proof.*                             # FV proof (quint XOR bend2) or ADT/Core PBT harness
+  fuzz.*                              # Mandatory boundary fuzz harness (ALL modes: quint, bend2, pbt_fuzz)
   fuzz.*                              # Adversarial fuzzing of the FV model and/or PBT harness
   result.md                           # Immutable verdict, command, exit status, counterexamples
 ```
