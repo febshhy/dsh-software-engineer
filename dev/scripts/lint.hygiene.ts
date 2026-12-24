@@ -90,6 +90,32 @@ export function runRepoHygieneChecks(root: string, report: ReportFn): void {
           "no-unit-tests",
           "Standalone unit test files are forbidden; use smoke, integration, fuzz, conformance, or fitness suites in dev/."
         );
+      } else if (
+        !inDist &&
+        (rel.startsWith("dev/tests/") || rel.startsWith("dev/fitness/")) &&
+        entry.name.endsWith(".ts")
+      ) {
+        const src = fs.readFileSync(full, "utf8");
+        if (/\b(?:mock\.(?:method|fn|module)|jest\.mock|vi\.mock|sinon\.)/.test(src)) {
+          report(
+            rel,
+            1,
+            1,
+            "no-mock-ceremony",
+            "Internal mocking frameworks are forbidden in dev/ tests; test deep-module public boundaries or real seams."
+          );
+        }
+      } else if (!inDist && !rel.startsWith(".wave/") && entry.name.endsWith(".md")) {
+        const md = fs.readFileSync(full, "utf8");
+        if (/^[ \t]*```mermaid\b/im.test(md)) {
+          report(
+            rel,
+            1,
+            1,
+            "no-mermaid-in-docs",
+            "Mermaid fences are forbidden in .md files; use plain-text message-protocol."
+          );
+        }
       } else if (/\.(?:mjs|cjs)$/.test(entry.name)) {
         report(rel, 1, 1, "no-mjs-cjs", ".mjs and .cjs files are strictly banned; use .ts.");
       } else if (!inDist && entry.name.endsWith(".js")) {
