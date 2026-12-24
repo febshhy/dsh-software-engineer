@@ -784,20 +784,25 @@ VERIFY_CMD     : <FV_OR_PBT_FUZZ_CMD>
 
 TASK
 ────
+Clean-room verification (spec-only, before production code exists): read ONLY ALLOWED_INPUTS (never `src/`, `scratchs/`, `researchs/`). Your goal is to **try to break the design** by turning the invariant into an executable model under `provness/` so flaws surface before `APP_DESIGN` and `W3 REVIEW`.
+
 1. Read INVARIANT_NAME + derivation from ALLOWED_INPUTS §Invariants.
-   - Initial run: 01-system-overview.md only.
-   - W2 rewind: verify original invariant obligation against frozen revised 02-app-architecture.md model;
-     snapshot allowed model inputs inside WRITE_SCOPE. Never alter or weaken the original invariant obligation.
-2. Write versioned artifacts under WRITE_SCOPE (fresh v<version>/ dir; never overwrite prior versions):
-   - `laws.*`  : formal invariant spec (FV) OR executable ADT + pure `Step(S, In[, Ctx])` + `Parse(Raw)` model (non-FV `pbt_fuzz`)
-   - `proof.*` : `quint` spec OR `bend2` proof (for `FV_REQUIRED`) OR executable ADT/Core PBT + boundary fuzz harness (for non-FV `pbt_fuzz`)
+   - Initial run: `01-system-overview.md` only.
+   - W2 rewind: verify the original invariant obligation against frozen revised `02-app-architecture.md` + prior counterexample; snapshot allowed model inputs inside WRITE_SCOPE. Never alter or weaken the original invariant obligation.
+2. Write permanent versioned artifacts under WRITE_SCOPE (fresh `v<version>/` dir; never overwrite prior versions; never use inline `node -e` / `python -c` evals):
+   - `laws.*`:
+     - FV (`fv_quint` | `fv_bend2`): formal invariant & assumption spec (single source of truth).
+     - Non-FV (`pbt_fuzz`): standalone, zero-I/O **ADT + pure Core `Step(S, In[, Ctx])` + `Parse(Raw)` reference model** derived strictly from the design spec (closed `S` with `None`, `In` Requests vs Facts, `Err`, `Fx` — NOT production `src/`).
+   - `proof.*`:
+     - `fv_quint` (stateful / protocol / concurrent `FV_REQUIRED`): `quint` model of `S`, `In`, `Fx -> In`, concurrency/ordering — IF `command -v quint` → MUST run `quint run` (`quint verify` when `VERIFICATION_TIER=fv_fuzz` and Apalache installed); ELSE `TOOL_MISSING:quint`.
+     - `fv_bend2` (pure / algebraic `FV_REQUIRED`, `pure -> pure`): `bend2` proof over pure ADTs/functions — IF `command -v bend2` → MUST run `bend2` on `proof.*`; ELSE `TOOL_MISSING:bend2`.
+     - `pbt_fuzz` (all non-FV `INVARIANTS`): executable **ADT/Core PBT** (repo PBT -> `hegel` -> `fast-check`/`proptest`/`hypothesis`) driving random valid & adversarial `(S, In)` sequences with shrinking (checking closed `S`, Request refusals, non-rejectable Facts, idempotent duplicates) AND **boundary fuzzing** over every `Parse(Raw)` smart constructor (empty, malformed, oversized, unicode, injection, extreme values) within `FUZZ_BUDGET_SEC`.
    Record: source design digest/version, statement, assumptions, prior evidence ref, VERIFY_CMD, exit status.
-3. Deterministic Phase-1 tool binding (log `TOOL_MISSING:<bin>` if absent):
-   - `fv_quint` (stateful / protocol / concurrent `FV_REQUIRED`): `quint` ONLY — IF `command -v quint` → MUST run `quint run` (`quint verify` when `VERIFICATION_TIER=fv_fuzz` and Apalache installed); ELSE `TOOL_MISSING:quint`.
-   - `fv_bend2` (pure / algebraic `FV_REQUIRED`): `bend2` ONLY — IF `command -v bend2` → MUST run `bend2` on `proof.*`; ELSE `TOOL_MISSING:bend2`.
-   - `pbt_fuzz` (all non-FV `INVARIANTS`): MUST run executable **ADT/Core PBT** (repo PBT -> `hegel` -> `fast-check`/`proptest`/`hypothesis`) over random valid & adversarial `(S, In)` sequences with shrinking (checking closed `S`, Request refusals, non-rejectable Facts, idempotent duplicates) AND **boundary fuzzing** over every `Parse(Raw)` smart constructor (malformed/empty/oversized/unicode/injection/extreme inputs) within `FUZZ_BUDGET_SEC`. Iterate on failures: any failing property or boundary crash = `COUNTEREXAMPLE` (shrunk reproducer) that forces `APP_DESIGN` revision and W2 rewind until `PROVED`.
-4. Run VERIFY_CMD → classify: PROVED | UNVERIFIED | COUNTEREXAMPLE.
-5. Write `provness/<CURRENT_NAME>/<invariant-i>/v<version>/result.md`:
+3. Run VERIFY_CMD → classify strictly:
+   - `PROVED`: formal proof passed OR all ADT/Core PBT properties + boundary fuzz budget passed with 0 counterexamples.
+   - `COUNTEREXAMPLE`: any violated invariant, failing PBT property (shrunk minimal trace), or boundary crash. Never hide it or patch with prose — `APP_DESIGN` revises the ADT/Core/Boundary design and `W3 REVIEW` rewinds (`wave: 2`) to re-run in `v<version+1>/` until `PROVED`.
+   - `UNVERIFIED`: required tool missing (`TOOL_MISSING:<bin>`) or incomplete run (blocks `W3 REVIEW`).
+4. Write `provness/<CURRENT_NAME>/<invariant-i>/v<version>/result.md`:
    # <invariant-i>
    ## Verdict: PROVED | UNVERIFIED | COUNTEREXAMPLE
    ## Invariant
@@ -1688,7 +1693,7 @@ FORBIDDEN      : [ANY .wave/ path, other units, handoff paths, this unit's code 
 WRITE_SCOPE    : <validated permanent test writePaths>
 
 TASK
-1. Clean-room black-box authoring (parallel with `Ui.code`; NEVER read `code.writePaths` or implementation internals). Derive tests strictly from `VERIFIED_CONTRACT`, `adr/`, `provness/`, and `tests.cases`. Treat each deep module as a black box tested strictly through its public boundary — never per-class/per-function tests that mock internal collaborators.
+1. Clean-room black-box authoring (parallel with `Ui.code`; NEVER read `code.writePaths` or implementation internals). Derive tests strictly from `VERIFIED_CONTRACT`, `adr/`, `provness/` (using proved `laws.*` as a differential reference oracle against real Core, never copying toy models into prod), and `tests.cases`. Treat each deep module as a black box tested strictly through its public boundary — never per-class/per-function tests that mock internal collaborators.
 2. Flat dot-separated suites only (never `tests/conformance/` or `tests/contract/` subfolders; never delete existing repo tests or commit W2 scratch):
    - Always required: `tests/<domain>.conformance.test.*` (single deep-module public-boundary tests — everything inside the module runs for real with zero internal mocks; substitute only slow/external I/O ports; never mix PBT/fuzz/FV engines here).
    - Triggered only when applicable: `*.pbt.test.*` / `*.mbt.test.*` (ADT/Core invariant not covered by FV — use repo PBT framework, else `hegel`, else `fast-check` when C-ABI is forbidden; no hand-rolled random loops); `*.fuzz.test.*` (ALL untrusted boundaries — every `Parse(Raw)` smart constructor across CLI, HTTP, JSON, config, files, queues, webhooks, cross-subsystem inputs); `*.integration.test.*` (cross-boundary seam tests against real DB/FS/queue/OS/network/runtime verifying data shapes, error semantics, serialization, timeouts, and real I/O without re-testing internal edge cases or mocking internals); `*.smoke.test.*` (runnable CLI/server/plugin/GUI entrypoint — cold boot, live path, clean shutdown); `*.golden.test.*` (exact serialized external contract — no internal state/DOM snapshots); `*.regression.test.*` (real defect/fuzz crash or existing-repo compat — never speculative on greenfield).
