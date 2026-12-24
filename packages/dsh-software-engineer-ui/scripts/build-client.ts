@@ -5,28 +5,38 @@ import path from "node:path";
 // A dependency-free linker for these deliberately import-free browser modules.
 // Keep Node-only observer/transport code out of the browser artifact.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const moduleNames = [
+  "context",
+  "extract",
+  "core.types",
+  "core.snapshot",
+  "core",
+  "viewmodel",
+  "messages",
+  "layout",
+  "protocol.syntax",
+  "protocol.fsm",
+  "protocol",
+  "context.render",
+  "graph",
+  "diagrams",
+  "view.phases",
+  "view",
+  "client",
+  "browser.diagrams",
+  "browser",
+];
+const moduleSet = new Set(moduleNames);
+const localImportRe = /^import[\s\S]*?from\s+["']\.\/([^"']+?)(?:\.js)?["'];/gm;
 const modules = await Promise.all(
-  [
-    "context",
-    "extract",
-    "core.types",
-    "core.snapshot",
-    "core",
-    "viewmodel",
-    "messages",
-    "layout",
-    "protocol.syntax",
-    "protocol.fsm",
-    "protocol",
-    "context.render",
-    "graph",
-    "diagrams",
-    "view.phases",
-    "view",
-    "client",
-    "browser",
-  ].map(async (name) => {
+  moduleNames.map(async (name) => {
     const source = await readFile(path.join(root, `dist/src/${name}.js`), "utf8");
+    for (const match of source.matchAll(localImportRe)) {
+      const dep = match[1];
+      if (!dep || !moduleSet.has(dep)) {
+        throw new Error(`Client bundle module "${name}" imports missing module "${dep}" — add it to build-client.ts`);
+      }
+    }
     return source
       .replace(/^import[\s\S]*?from\s+["'][^"']+["'];\s*/gm, "")
       .replace(/^export\s+\*\s+from\s+["'][^"']+["'];\s*/gm, "")
