@@ -9,9 +9,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 export interface ContextDomainObject {
   readonly domain: string;
   readonly object: string;
-  readonly states: readonly string[];
-  readonly behaviour: readonly string[];
-  readonly sideEffects: readonly string[];
+  readonly protocols: readonly string[];
 }
 
 function isContextRecord(v: unknown): v is Record<string, unknown> {
@@ -22,12 +20,12 @@ function isContextRecord(v: unknown): v is Record<string, unknown> {
 export function contextDomainObjects(raw: unknown): readonly ContextDomainObject[] {
   if (!Array.isArray(raw) || raw.length > 64) return [];
   const items: ContextDomainObject[] = [];
-  let budget = 8192;
+  let budget = 32768;
   function takeStrings(value: unknown): string[] | null {
     if (!Array.isArray(value) || value.length > 64) return null;
     const out: string[] = [];
     for (const v of value) {
-      if (typeof v !== "string" || v.length > 512) return null;
+      if (typeof v !== "string" || v.length > 4096) return null;
       const normalized = v.includes("\n") ? stripBlankEdgeLines(v) : v.trim();
       if (!normalized.trim()) continue;
       budget -= normalized.length;
@@ -43,42 +41,17 @@ export function contextDomainObjects(raw: unknown): readonly ContextDomainObject
     if (!domain || !object || domain.length > 80 || object.length > 80) continue;
     budget -= domain.length + object.length;
     if (budget < 0) return [];
-    const states = takeStrings(entry.states);
-    const behaviour = takeStrings(entry.behaviour);
-    const sideEffects = takeStrings(entry.sideEffects);
-    if (!states || !behaviour || !sideEffects) continue;
-    items.push({ domain, object, states, behaviour, sideEffects });
+    const protocols = takeStrings(entry.protocols);
+    if (!protocols) continue;
+    items.push({ domain, object, protocols });
   }
   return items;
-}
-
-export function normalizeDomainBehaviourTrace(scopeName: string, line: string): string {
-  const preserved = stripBlankEdgeLines(line);
-  if (/^\[[\w.-]+\.[\w.-]+\]/.test(preserved)) return preserved;
-  const trimmed = preserved.trim();
-  if (/^(?:State|In|Fx|Err|View|Sub|Note):/i.test(trimmed)) return `[${scopeName}] ${trimmed}`;
-  const colonIdx = trimmed.indexOf(":");
-  if (colonIdx > 0 && trimmed.includes("->")) {
-    const event = trimmed.slice(0, colonIdx).trim();
-    const rest = trimmed.slice(colonIdx + 1).trim();
-    if (event && rest) return `[${scopeName}] In: ${event} -> ${rest}`;
-  }
-  return `[${scopeName}] In: ${trimmed}`;
-}
-
-export function normalizeDomainSideEffectTrace(scopeName: string, fx: string): string | null {
-  if (!fx.includes("->")) return null;
-  const preserved = stripBlankEdgeLines(fx);
-  if (/^\[[\w.-]+\.[\w.-]+\]/.test(preserved)) return preserved;
-  const trimmed = preserved.trim();
-  return `[${scopeName}]\n  → ${/^Fx:/i.test(trimmed) ? trimmed : `Fx: ${trimmed}`}`;
 }
 
 const MD_PROBLEM_HEADING = /^##[ \t]+Problem,[ \t]*Goals[ \t]*&[ \t]*Constraints[ \t]*$/i;
 const MD_DOMAINS_HEADING = /^##[ \t]+Domains[ \t]*$/i;
 const MD_DOMAIN_SUBHEADING = /^###[ \t]+Domain:[ \t]*(.+?)[ \t]*$/i;
 const MD_OBJECT_SUBHEADING = /^####[ \t]+Object:[ \t]*(.+?)[ \t]*$/i;
-const MD_FACET_BULLET = /^-[ \t]+(?:\*\*)?(State|States|Behaviou?r|Side[ \t-]?Effects?)(?:\*\*)?[ \t]*:[ \t]*(.*)$/i;
 const MD_EMPTY_PLACEHOLDER = /^(?:none|unknown|\[\]|n\/a|-)$/i;
 
 function dedentFence(lines: readonly string[], fenceIndent: string): string {
@@ -87,16 +60,6 @@ function dedentFence(lines: readonly string[], fenceIndent: string): string {
     .map((line) => (line.startsWith(fenceIndent) ? line.slice(fenceIndent.length) : line))
     .join("\n")
     .trim();
-}
-
-function parseMarkdownStateTokens(raw: string): string[] {
-  const trimmed = raw.trim();
-  if (!trimmed || MD_EMPTY_PLACEHOLDER.test(trimmed)) return [];
-  return trimmed
-    .replace(/`/g, "")
-    .split(/[,|]/)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0 && s !== "unknown" && s !== "[]" && s !== "n/a" && s !== "-");
 }
 
 export function parseMarkdownContextParts(text: string): {
@@ -135,14 +98,11 @@ export function parseMarkdownContextParts(text: string): {
   const rawDomainObjects: {
     domain: string;
     object: string;
-    states: string[];
-    behaviour: string[];
-    sideEffects: string[];
+    protocols: string[];
   }[] = [];
 
   let currentDomain: string | null = null;
   let currentObj: (typeof rawDomainObjects)[number] | null = null;
-  let activeFacet: "state" | "behaviour" | "sideEffects" | null = null;
   let inFence = false;
   let fenceIndent = "";
   let fenceLines: string[] = [];
@@ -157,8 +117,7 @@ export function parseMarkdownContextParts(text: string): {
       if (/^[ \t]*```[ \t]*$/.test(line)) {
         const block = dedentFence(fenceLines, fenceIndent);
         if (currentObj && block && !MD_EMPTY_PLACEHOLDER.test(block)) {
-          if (activeFacet === "sideEffects") currentObj.sideEffects.push(block);
-          else currentObj.behaviour.push(block);
+          currentObj.protocols.push(block);
         }
         inFence = false;
         fenceIndent = "";
@@ -180,7 +139,6 @@ export function parseMarkdownContextParts(text: string): {
     const domainMatch = MD_DOMAIN_SUBHEADING.exec(line);
     if (domainMatch) {
       pushCurrent();
-      activeFacet = null;
       currentDomain = domainMatch[1]!.trim() || null;
       continue;
     }
@@ -188,44 +146,12 @@ export function parseMarkdownContextParts(text: string): {
     const objectMatch = MD_OBJECT_SUBHEADING.exec(line);
     if (objectMatch) {
       pushCurrent();
-      activeFacet = null;
       const objName = objectMatch[1]!.trim();
       if (currentDomain && objName) {
-        currentObj = { domain: currentDomain, object: objName, states: [], behaviour: [], sideEffects: [] };
+        currentObj = { domain: currentDomain, object: objName, protocols: [] };
       }
       continue;
     }
-
-    if (!currentObj) continue;
-
-    const facetMatch = MD_FACET_BULLET.exec(line);
-    if (facetMatch) {
-      const rawFacet = facetMatch[1]!.toLowerCase();
-      const inlineValue = facetMatch[2]!.trim();
-      if (rawFacet.startsWith("state")) {
-        activeFacet = "state";
-        currentObj.states.push(...parseMarkdownStateTokens(inlineValue));
-      } else if (rawFacet.startsWith("behav")) {
-        activeFacet = "behaviour";
-        if (inlineValue && !MD_EMPTY_PLACEHOLDER.test(inlineValue)) {
-          currentObj.behaviour.push(inlineValue.replace(/^`|`$/g, ""));
-        }
-      } else {
-        activeFacet = "sideEffects";
-        if (inlineValue && !MD_EMPTY_PLACEHOLDER.test(inlineValue)) {
-          currentObj.sideEffects.push(inlineValue.replace(/^`|`$/g, ""));
-        }
-      }
-      continue;
-    }
-
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const item = trimmed.replace(/^-\s+/, "").trim();
-    if (!item || MD_EMPTY_PLACEHOLDER.test(item)) continue;
-    if (activeFacet === "state") currentObj.states.push(...parseMarkdownStateTokens(item));
-    else if (activeFacet === "behaviour") currentObj.behaviour.push(item.replace(/^`|`$/g, ""));
-    else if (activeFacet === "sideEffects") currentObj.sideEffects.push(item.replace(/^`|`$/g, ""));
   }
   pushCurrent();
 

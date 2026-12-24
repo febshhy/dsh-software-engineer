@@ -1,74 +1,142 @@
 # Engineering Principles
 
-**Ship reliable, maintainable software by preventing architectural mistakes before coding and proving correctness before merging.**
+**Prevent architectural mistakes before coding. Prove correctness before merging.**
 
-Most AI coding tools optimize for writing code as fast as possible. That creates a familiar trap: a feature looks done after a few happy-path tests, only to fail in production with impossible states (an order that is both "paid" and "cancelled"), duplicate charges on retry, silent data corruption, or security holes.
+Most AI coding tools optimize for speed-to-first-diff. That creates a predictable production tax: impossible states (an order that is both *paid* and *cancelled*), duplicate charges on retry, silent data corruption, and brittle tests that merely mirror the code's own assumptions.
 
-**Software Engineer** flips that default. Every non-trivial task is guided by proven software engineering and computer science principles, so you get reviewed designs, clean module boundaries, automated architectural guardrails, and evidence-backed verification.
+**DSH Software Engineer** bakes proven software engineering and computer science discipline directly into the workflow, so every non-trivial change ships with human-approved designs, clean boundaries, automated architectural guardrails, and machine-measured proof.
 
 ## At a Glance
 
-| Outcome | How It Is Enforced |
+| Production Risk | How Software Engineer Prevents It |
 | :--- | :--- |
-| **Fewer architectural rewrites** | Design-first workflow with human sign-off, explicit state machines, type-driven modeling, and ADRs. |
-| **Clean, testable business logic** | Pure functional core, narrow ports/adapters, strict error buckets, MVU for UIs, and automated fitness functions. |
-| **Proof-grade confidence** | Clean-room tests, property/model-based testing, targeted formal verification, live runtime checks, and independent quality gates. |
-| **Security by default** | Strict boundary parsing, modern crypto/auth standards, SAST, secret scanning, dependency audits, and fuzzing. |
-| **Predictable scale without bloat** | Executable performance budgets, statistical benchmarking, crash-safe storage, and resilient distributed patterns only when measured. |
+| **Expensive mid-sprint rewrites** | Design-first workflow with human **`GO` / `REVISE`** sign-off, explicit FSMs, TyDD, and append-only ADRs. |
+| **Tangled, untestable business logic** | Functional Core / Imperative Shell, narrow ports, flat main paths, 4-bucket useful errors, MVU for UIs, and AST fitness checks. |
+| **Duplicate charges & race conditions** | State-based + `IdempotencyKey` deduplication, deterministic outbound effect keys, atomic `S' + Fx`, and DB-enforced uniqueness. |
+| **Happy-path-only blind spots** | Clean-room parallel test authoring, PBT/MBT with shrinking, boundary fuzzing, targeted **Quint / Bend2** proofs, and 5 read-only gates. |
+| **Security holes & leaked secrets** | Parse-don't-validate at every edge, modern auth/crypto, `opengrep` SAST, `gitleaks`, `osv-scanner`, and container/systemd hardening. |
+| **Unmeasured bloat or surprise outages** | Condition-gated CS patterns backed by executable budgets (`hyperfine`, `oha`, `samply`), applied only when the workload demands them. |
 
 ---
 
-## Prevent Expensive Mistakes Before Writing Code
+## 1. Make Invalid States Unrepresentable Before Writing Code
 
-Catch flawed assumptions, missing edge cases, and broken state transitions while they still take minutes to fix on paper, not days to untangle across thousands of lines of code. Because the cost of fixing a defect grows exponentially from design to production, surfacing hidden states and validating assumptions up front eliminates entire categories of logic bugs before a single file is edited.
+**The failure it prevents:** Scattered boolean flags (`isPaid`, `isCancelled`, `isLoading`) and nullable fields inevitably drift into illegal combinations that only surface in production.
 
-- **Design-First with Human Sign-Off:** Every change is researched, cross-examined for gaps, designed, and adversarially reviewed before implementation starts. You explicitly approve or revise the plan before production code is touched.
-- **Explicit Finite State Machines (FSMs):** Instead of scattering boolean flags (`isPaid`, `isCancelled`, `isLoading`) that allow impossible combinations, every lifecycle is modeled as a closed set of explicit states and legal transitions.
-- **Type-Driven Development (TyDD):** Discriminated unions and boundary smart constructors narrow what the type system accepts until it matches what the domain allows. If a state is invalid in business logic, the compiler refuses to build it.
-- **Architecture Decision Records (ADRs) & Context Isolation:** Accepted decisions are recorded as append-only ADRs so rationale never disappears into chat history. Each stage works from curated, versioned specs rather than drifting conversation logs.
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"lineColor": "#64748B", "primaryColor": "#EEF2FF", "primaryBorderColor": "#4F46E5", "primaryTextColor": "#1E1B4B"}}}%%
+stateDiagram-v2
+  [*] --> None
+  None --> Draft : Create(idempotencyKey)
+  Draft --> AwaitingPayment : Submit / Fx ChargeCard(key)
+  AwaitingPayment --> Paid : PaymentSucceeded (Fact)
+  AwaitingPayment --> Cancelled : Cancel
+  Paid --> Paid : PaymentSucceeded (duplicate, Fx = [])
+  Cancelled --> Cancelled : PaymentSucceeded (Fact) / Fx RefundCard
 
----
+  classDef neutral fill:#F8FAFC,stroke:#64748B,color:#0F172A,stroke-width:1.5px
+  classDef step fill:#EEF2FF,stroke:#4F46E5,color:#1E1B4B,stroke-width:1.5px
+  classDef human fill:#FEF3C7,stroke:#D97706,color:#451A03,stroke-width:1.5px
+  classDef verified fill:#ECFDF5,stroke:#059669,color:#064E3B,stroke-width:1.5px
+  classDef error fill:#FFF1F2,stroke:#E11D48,color:#4C0519,stroke-width:1.5px
 
-## Keep Business Logic Clean, Testable, and Isolated
+  class None neutral
+  class Draft step
+  class AwaitingPayment human
+  class Paid verified
+  class Cancelled error
+```
 
-Make core domain logic easy to reason about, fast to test without flaky infrastructure, and safe to evolve without accidental regressions. When business rules have zero I/O dependencies and boundaries are mechanically enforced, tests run deterministically in milliseconds and architectural drift is caught automatically instead of relying on code-review memory.
-
-- **Functional Core, Imperative Shell:** Business rules live in a pure, deterministic core that takes state and input and returns new state plus declarative side-effect intents. All I/O (databases, HTTP, clocks, filesystems) stays in a thin outer shell.
-- **Hexagonal Architecture (Ports & Adapters):** External dependencies sit behind narrow, capability-scoped interfaces (ports) rather than generic `Repository` CRUD wrappers that blur read/write boundaries. Cross-cutting concerns like retries, timeouts, caching, and logging wrap ports orthogonally.
-- **Command–Query Separation (CQS) & Explicit Message Protocols:** Reads never mutate state. Subsystems communicate through explicit, typed inputs and declarative effects rather than reaching into each other's internals, with idempotent handling so duplicate events never corrupt state.
-- **Strict Error Separation:** Failures are isolated into four distinct buckets (parse errors for bad external input, domain rejections for business rule violations, infrastructure failures for I/O or network issues, and unexpected defects), so each layer handles only what it owns.
-- **Model–View–Update (MVU) for User Interfaces:** Frontends follow the same pure-core discipline. State is separated by lifetime (remote data, navigation, persistent UI drafts, and ephemeral widget state), with explicit presence lifecycles, locked affordances (the UI only exposes legal actions for the current state), first-class void states (loading, empty, error, denied), and safe optimistic rollbacks.
-- **Automated Fitness Functions & Ratcheting:** Executable architectural checks (using structural analysis like `ast-grep` and import-graph checks) enforce acyclic dependencies, core purity, and layer boundaries. On existing codebases, a **ratchet rule** scopes checks to new and touched subsystems so code quality improves steadily without requiring a full rewrite.
-
----
-
-## Prove Correctness Through Adversarial Verification
-
-Replace "it passed a few happy-path tests" with high-confidence, measurable evidence that the system holds up under edge cases, concurrency, and real runtime conditions. Separating *writing* code from *proving* it works forces tests to challenge specifications, invariants, and live runtime behavior so subtle edge cases surface before users ever encounter them.
-
-- **Clean-Room Testing:** Tests are derived from the specification rather than implementation internals, preventing tests from merely mirroring the author's assumptions.
-- **Property-Based & Model-Based Testing (PBT / MBT):** Instead of checking a few hardcoded examples, randomized inputs and action sequences verify invariants against a reference model, using differential testing, metamorphic testing, and shrinking to isolate minimal reproducers.
-- **Targeted Formal Verification:** For high-stakes invariants (irreversible data corruption, concurrency deadlocks, auth/crypto bypasses), formal tools mathematically rule out entire bug classes: **Quint** for stateful, concurrent, and protocol models; **Bend (`bend2`)** for pure algebraic logic.
-- **Fuzzing & Fault Injection:** Untrusted parsers and decoders are stress-tested with boundary crash fuzzing. Persistence and distributed flows are validated against crashes, torn writes, and deterministic simulation with virtual clocks and seeded failures.
-- **Live Runtime & UI Verification:** Systems are tested under real OS conditions, checking startup latency, memory footprint, clean `SIGTERM` shutdown (no stale locks or sockets), and clear errors on invalid input. Web UIs are verified end-to-end with **Playwright**, **WCAG / `axe-core`** accessibility audits, and **Bombadil** autonomous property-based UI exploration.
-- **Independent, Evidence-Driven Quality Gates:** Changes must pass parallel, read-only gates covering behavior, performance, runtime health, security, and documentation. Every gate requires machine-measured observations: no "pass with notes," no leftover `TODO` stubs, and no silenced lint warnings.
+- **Design-First with Human Sign-Off:** Every change is researched, modeled as a closed world model (`.context`), designed, and adversarially reviewed before implementation starts. You approve (`GO`) or redirect (`REVISE`) while changes still take seconds.
+- **Explicit Finite State Machines (FSMs):** Every lifecycle is modeled as a closed set of states (including explicit `None` and async wait states like `AwaitingPayment`) with total, exhaustive transitions.
+- **Type-Driven Development (TyDD):** Branded IDs, bounded primitives, and discriminated unions shrink what the type system accepts until it matches what the domain allows.
+- **Versioned ADRs & Zero Context Rot:** Accepted decisions live in append-only ADRs and versioned specs rather than drifting chat logs.
 
 ---
 
-## Secure by Default at Every Trust Boundary
+## 2. Separate Decisions from Actions (Functional Core, Imperative Shell)
 
-Stop vulnerabilities, leaked secrets, and injection bugs before they ever reach a commit. Security fails when it is treated as a manual post-launch checklist; enforcing validation at system boundaries and running automated scanners on every change turns security into a continuous, non-negotiable baseline.
+**The failure it prevents:** Business rules tangled with SQL, HTTP, clocks, and retries become slow to test, impossible to reason about, and fragile to refactor.
 
-- **Boundary Validation & Modern Cryptography:** Every untrusted input is parsed through strict smart constructors before entering the core. Authentication favors proven standards (OAuth2/OIDC, Passkeys/WebAuthn), alongside authenticated encryption (AEAD), constant-time comparisons, strict path/URL canonicalization (preventing SSRF and traversal), TOCTOU elimination, and secure web headers (CSP, `SameSite`).
-- **Automated Security Auditing:** Every change is scanned with Static Application Security Testing (**`opengrep`**), secret detection (**`gitleaks`**), dependency vulnerability auditing (**`osv-scanner`** and toolchain audits), and boundary fuzzing.
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"lineColor": "#64748B", "primaryColor": "#EEF2FF", "primaryBorderColor": "#4F46E5", "primaryTextColor": "#1E1B4B"}}}%%
+flowchart LR
+  Raw["Untrusted Input<br/>HTTP · CLI · Queue · DB · API"]:::neutral --> Parse["Boundary Smart Constructor<br/>Parse(Raw)"]:::human
+  Parse -->|"Err"| PE["ParseError<br/>Field + constraint"]:::error
+
+  subgraph CoreBox["Pure Functional Core (Zero I/O · Zero Async · Zero Clock/RNG)"]
+    Core["Step(S, In[, Ctx])<br/>Flat guard clauses · Total · Idempotent"]:::step
+  end
+
+  Parse -->|"Ok(In)"| Core
+  Core -->|"Err"| DE["DomainError<br/>Tagged reason + context<br/>S unchanged · Fx = []"]:::error
+
+  subgraph ShellBox["Thin Imperative Shell & Narrow Ports"]
+    Shell["Save S' + Pending Fx<br/>Dispatch via Capability Ports"]:::verified
+  end
+
+  Core -->|"Ok(S', Fx[])"| Shell
+  Shell -->|"Feedback Fact"| Parse
+  Shell -->|"I/O Failure"| IE["InfraError<br/>Port · retryable · cause"]:::error
+
+  classDef step fill:#EEF2FF,stroke:#4F46E5,color:#1E1B4B,stroke-width:1.5px
+  classDef human fill:#FEF3C7,stroke:#D97706,color:#451A03,stroke-width:1.5px
+  classDef verified fill:#ECFDF5,stroke:#059669,color:#064E3B,stroke-width:1.5px
+  classDef error fill:#FFF1F2,stroke:#E11D48,color:#4C0519,stroke-width:1.5px
+  classDef neutral fill:#F8FAFC,stroke:#64748B,color:#0F172A,stroke-width:1.5px
+  style CoreBox fill:#F5F7FF,stroke:#4F46E5,color:#1E1B4B,stroke-dasharray:4 4
+  style ShellBox fill:#F0FDF4,stroke:#059669,color:#064E3B,stroke-dasharray:4 4
+```
+
+- **Pure Core, Flat Main Path:** `Step(S, In[, Ctx])` is synchronous, deterministic, and pure. Guard clauses, early `Err` returns, and variant-narrowed helpers keep the happy path linear and readable.
+- **Parse, Don't Validate:** Every untrusted edge (HTTP, CLI, webhooks, DB rows, external API responses) parses raw bytes into valid-by-construction types once; `Step` never re-validates.
+- **Errors as Useful Values:** Four isolated buckets (`ParseError`, `DomainError`, `InfraError`, and crash-fast `Defect`) carry actionable diagnostic context with secrets redacted.
+- **Complete Idempotency:** Monotonic transitions dedupe by state (`Ok(S, [])`), repeatable commands carry caller-supplied `IdempotencyKey`s, and at-least-once outbound `Fx` carry deterministic keys so retries never double-charge.
+- **Narrow Ports & MVU for UIs:** Dependencies sit behind capability-scoped ports (never generic `IRepository<T>` facades) with orthogonal retry/timeout/cache wrappers. GUIs mirror the same pure-core discipline (`Step`, `View(S)`, `Sub(S)`), locking UI controls to legal transitions and preserving state across tabs and virtualization.
+- **Automated AST Fitness & Ratcheting:** `ast-grep` and import-graph checks mechanically enforce acyclic modules, Core purity, no deep nesting or multi-`if` chains, no N+1 loop queries, and no boolean soup. On existing repos, a **ratchet rule** scopes checks to new and touched subsystems.
 
 ---
 
-## Engineer for Scale Only When Measured
+## 3. Prove Correctness Through Clean-Room Verification
 
-Deliver predictable latency, crash-safe durability, and smooth UI responsiveness without adding premature complexity. Unmeasured optimization wastes time and complicates code, while unmeasured neglect causes production outages; binding budgets to automated benchmarks ensures performance is a verifiable property, not guesswork.
+**The failure it prevents:** When the same author writes both code and tests, tests quietly encode the same blind spots and pass right up until production fails.
 
-- **Executable Performance Budgets & Rigorous Benchmarking:** Performance optimizations are applied only when the workload demands them and are backed by executable budgets. Benchmarks use warmup runs and real load generators (**`hyperfine`** for CLIs, **`oha`** for HTTP) plus tail-latency distributions (p50/p95/p99) and CPU/off-CPU flamegraphs (**`samply`**) rather than misleading averages.
-- **Mechanical Sympathy & Right-Sized Data Structures:** When profiling reveals hot paths, the system applies cache-friendly layouts, zero-copy parsing, arena allocation, and specialized structures (such as Roaring bitmaps, Bloom/Cuckoo filters, and scan-resistant caches with stampede protection).
-- **Crash-Safe Storage & Distributed Resilience:** Durable writes follow atomic write–`fsync`–rename–`fsync` discipline with checksums and concurrency control. Distributed flows use backpressure, adaptive concurrency limits, load shedding, fencing tokens, idempotency keys, and transactional outboxes to prevent cascading failures.
-- **Browser Rendering Performance:** UIs respect the critical rendering path, avoid layout thrashing, keep animations on the compositor, virtualize large lists, target a `<16ms` frame budget, and optimize Core Web Vitals (LCP, CLS, INP).
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#EEF2FF", "primaryTextColor": "#1E1B4B", "primaryBorderColor": "#4F46E5", "lineColor": "#64748B", "secondaryColor": "#ECFDF5", "tertiaryColor": "#FEF3C7", "actorBkg": "#EEF2FF", "actorBorder": "#4F46E5", "actorTextColor": "#1E1B4B", "noteBkgColor": "#FEF3C7", "noteBorderColor": "#D97706", "noteTextColor": "#451A03"}}}%%
+sequenceDiagram
+  autonumber
+  participant Spec as Approved Spec & Invariants
+  participant Code as Code Author
+  participant Tests as Clean-Room Tests
+  participant Proofs as Quint / Bend2
+  participant Gates as 5 Read-Only Gates
+
+  par Isolated Code
+    Spec->>Code: Requirements & write scope
+  and Isolated Tests
+    Spec->>Tests: Spec & invariants only (blind to code)
+  and Formal Proofs
+    Spec->>Proofs: High-stakes formal invariants
+  end
+  Code->>Gates: Production changes
+  Tests->>Gates: Conformance · PBT/MBT · Fuzz · Integration · Smoke
+  Proofs->>Gates: Machine-checked proof verdicts
+  Note over Gates: BEH ∥ PERF ∥ RUN ∥ SEC ∥ DOCS<br/>Zero mocks · No pass-with-notes
+```
+
+- **Clean-Room Tests:** Derived strictly from the specification at public module boundaries, never mocking internal collaborators.
+- **Property-Based, Model-Based & Fuzz Testing:** Randomized `(S, In)` sequences with shrinking verify invariants against reference oracles; every `Parse(Raw)` boundary gets coverage-guided crash fuzzing.
+- **Targeted Formal Verification:** High-stakes invariants (irreversible corruption, deadlocks, auth/crypto bypasses, financial loss) are mathematically checked with **Quint** (stateful/concurrent protocols) or **Bend (`bend2`)** (pure algebraic logic).
+- **Live Runtime & UI Verification:** Real OS smoke tests verify cold boot, startup latency, memory footprint, and clean `SIGTERM` shutdown. Web UIs run **Playwright** E2E, **`axe-core`** WCAG audits, and **Bombadil** autonomous property-based exploration.
+- **Five Independent Read-Only Gates:** Parallel `GATE_BEH`, `GATE_PERF`, `GATE_RUN`, `GATE_SEC`, and `GATE_DOCS` require machine-measured evidence: no `TODO` stubs, no silenced lint warnings, and no "pass with notes."
+
+---
+
+## 4. Secure, Durable & Scalable (Only When the Workload Needs It)
+
+Condition-gated CS and systems laws activate **only** when your project actually uses them, preventing both premature complexity and preventable production outages:
+
+- **Security by Default:** Modern auth (**Passkeys/WebAuthn**, **OAuth2/OIDC**, **SRP-6a**), AEAD, constant-time comparisons, path/URL canonicalization, plus automated `opengrep` SAST, `gitleaks` secret scans, and `osv-scanner` dependency audits.
+- **Production Packaging & Operations:** When shipping containers or daemons, enforces multi-stage digest-pinned `distroless`/`scratch` images, non-root read-only rootfs, mounted secrets, and `SIGTERM` draining, or hardened `systemd` units (`Type=notify`, `LoadCredential=`, `ProtectSystem=strict`, `systemd-analyze security`).
+- **Relational Data Modeling:** Internal `BIGINT` identity PKs paired with native `UUIDv7` or `ULID` `public_id`s; closed `S` mirrored via `CHECK` constraints; **ISO 4217 / ISO 8583 / ISO 20022 / ISO/IEC 9075 / IEEE 754** exact money representation (never binary float); 3-way time modeling (UTC instants, local wall time + IANA TZ for bookings, calendar `DATE`); double-entry ledgers; and zero-lock expand-and-contract migrations.
+- **Distributed Resilience & Measured Performance:** Hash-sharding (consistent/Rendezvous hashing) without `UUIDv7` hot-spotting, retry budgets (`<= 10%`) + bulkheads + circuit breakers, WAL-based CDC outboxes, DLQ poison-pill isolation, and statistical benchmarking (`hyperfine`, `oha`, `samply` p99 budgets) rather than guesswork.

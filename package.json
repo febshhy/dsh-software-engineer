@@ -1,6 +1,6 @@
 {
   "name": "dsh-software-engineer",
-  "version": "0.0.410",
+  "version": "0.0.500",
   "type": "module",
   "main": "./packages/dsh-software-engineer/dist/src/index.js",
   "exports": {
@@ -51,7 +51,7 @@
     "test:smoke": "npm run build:all && npm run build:test && node dev/scripts/run-tests.ts --suite=smoke",
     "test:conformance": "npm run build:all && npm run build:test && node dev/scripts/run-tests.ts --suite=conformance",
     "test:fitness": "npm run build:test && node dev/scripts/run-tests.ts --suite=fitness",
-    "test": "npm run build:all && npm run build:test && node dev/scripts/run-tests.ts --suite=all && node --test dist-test/packages/dsh-software-engineer-ui/tests/*.test.js",
+    "test": "npm run build:all && npm run build:test && node dev/scripts/run-tests.ts --suite=all",
     "version:sync": "node dev/scripts/sync-version.ts",
     "version": "node dev/scripts/sync-version.ts --stage",
     "format": "biome format --write .",

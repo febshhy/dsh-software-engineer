@@ -1,4 +1,4 @@
-import { normalizeDomainBehaviourTrace, normalizeDomainSideEffectTrace, type ContextDomainObject } from "./context.js";
+import type { ContextDomainObject } from "./context.js";
 import type { PrecomputedGraphLayout } from "./extract.js";
 import { contextCfsmLayoutKey, contextMachineLayoutKey, domainToneClass } from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
@@ -86,16 +86,12 @@ function mergeMachines(scopes: Map<string, MutableScope>, machines: readonly Pro
   }
 }
 
-function collectCleanTraceNotes(raw: string, fallbackPrefix?: string): string[] {
+function collectCleanTraceNotes(raw: string): string[] {
   const out: string[] = [];
   for (const rawLine of raw.split(/\r?\n/)) {
     const trimmed = rawLine.trim().replace(/^→\s*/, "");
     if (!trimmed || /^\[[\w.-]+\.[\w.-]+\]$/.test(trimmed)) continue;
-    if (fallbackPrefix && !/^(?:Fx(?:\([^)]*\))?:|\[)/i.test(trimmed)) {
-      out.push(`${fallbackPrefix}${trimmed}`);
-    } else {
-      out.push(trimmed);
-    }
+    out.push(trimmed);
   }
   return out;
 }
@@ -109,12 +105,13 @@ export interface ContextCfsmEntry {
 export interface ExtractedContextDiagrams {
   readonly scopes: readonly ProtocolMachine[];
   readonly notes: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly effects: readonly ProtocolEffectLink[];
   readonly cfsmEntries: readonly ContextCfsmEntry[];
   readonly diagnostics: readonly ProtocolDiagnostic[];
   readonly overflow: boolean;
 }
 
-// Context is problem-space DDD evidence (Domain -> Object {State, Behaviour, Side Effects}).
+// Context is a problem-space world model (Domain -> Object {State, Behaviour, Side Effects}).
 export function extractContextDiagrams(domainObjects: readonly ContextDomainObject[] = []): ExtractedContextDiagrams {
   const scopes = new Map<string, MutableScope>();
   const notes = new Map<string, Set<string>>();
@@ -145,45 +142,38 @@ export function extractContextDiagrams(domainObjects: readonly ContextDomainObje
       diagnostics.push({ ...d, node: `${labelPrefix} · ${d.node}` });
     }
   }
-  const unifiedDomainEffects: ProtocolEffectLink[] = [];
+  let unifiedDomainEffects: readonly ProtocolEffectLink[] = [];
   const parsedBlocks: ParsedProtocol[] = [];
   for (const obj of domainObjects) {
     const scopeName = `${obj.domain}.${obj.object}`;
     const scope = getOrCreateScope(scopes, scopeName);
     const labels = notes.get(scopeName) ?? new Set<string>();
-    for (const state of obj.states) {
-      if (state === "Before" || state === "After") continue;
-      if (!scope.initialState) scope.initialState = state;
-      addUniqueState(scope.states, state);
-    }
-    for (const beh of obj.behaviour) {
-      const parsed = parseMessageProtocol(normalizeDomainBehaviourTrace(scopeName, beh));
-      if ((budget -= parsed.steps.length) < 0)
-        return { scopes: [], notes, cfsmEntries: [], diagnostics: [], overflow: true };
+    for (const block of obj.protocols) {
+      const parsed = parseMessageProtocol(block);
+      budget -= parsed.steps.length;
+      if (budget < 0) return { scopes: [], notes, effects: [], cfsmEntries: [], diagnostics: [], overflow: true };
       parsedBlocks.push(parsed);
       mergeMachines(scopes, parsed.machines);
-      if (parsed.effects.length) unifiedDomainEffects.push(...parsed.effects);
-      for (const noteLine of collectCleanTraceNotes(beh)) labels.add(noteLine);
-    }
-    for (const fx of obj.sideEffects) {
-      for (const noteLine of collectCleanTraceNotes(fx, "Fx: ")) labels.add(noteLine);
-      const fxTrace = normalizeDomainSideEffectTrace(scopeName, fx);
-      if (!fxTrace) continue;
-      const parsed = parseMessageProtocol(fxTrace);
-      if ((budget -= parsed.steps.length) < 0)
-        return { scopes: [], notes, cfsmEntries: [], diagnostics: [], overflow: true };
-      parsedBlocks.push(parsed);
-      if (parsed.effects.length) unifiedDomainEffects.push(...parsed.effects);
+      for (const noteLine of collectCleanTraceNotes(block)) labels.add(noteLine);
     }
     if (labels.size > 0 || scope.states.length > 0) notes.set(scopeName, labels);
   }
   if (parsedBlocks.length > 0) {
-    collectDiags("context", lintParsedProtocol(mergeParsedProtocols(parsedBlocks)));
+    const merged = mergeParsedProtocols(parsedBlocks);
+    unifiedDomainEffects = merged.effects;
+    collectDiags("context", lintParsedProtocol(merged));
   }
   if (unifiedDomainEffects.length > 0) {
     pushCfsm("context-domains", unifiedDomainEffects, "Domains");
   }
-  return { scopes: [...scopes.values()], notes, cfsmEntries, diagnostics, overflow: false };
+  return {
+    scopes: [...scopes.values()],
+    notes,
+    effects: unifiedDomainEffects,
+    cfsmEntries,
+    diagnostics,
+    overflow: false,
+  };
 }
 
 export function renderContextMachines(

@@ -66,7 +66,16 @@ export function renderGateMatrix(snap: WorkflowUiSnapshot, ctx: PhaseRenderConte
     }
     return `<span class="${cls}" data-gate="${escapeHtml(gate)}" data-status="${status}">${glyphSpan(glyph)} ${escapeHtml(gate)} ${status}</span>`;
   });
-  return `<section class="panelCard panelFocal" aria-label="${ctx.label("unitGates")}"><div class="sectionHeader"><h3 class="sectionTitle">${ctx.label("unitGates")}</h3><span class="sectionMeta">${snap.passedGates.length}/${snap.requiredGates.length}</span></div><div class="gateMatrix" role="group" aria-label="${ctx.label("unitGates")}">${items.join("")}</div></section>`;
+  const meta =
+    snap.epoch !== undefined
+      ? `Epoch ${snap.epoch} · ${snap.passedGates.length}/${snap.requiredGates.length}`
+      : `${snap.passedGates.length}/${snap.requiredGates.length}`;
+  const streak = snap.failureSummary.consecutiveFailureCount;
+  const repairNote =
+    streak > 0 && snap.failureSummary.lastErrorSig
+      ? `<p class="alertDetail"><span class="badge badgeDanger">${escapeHtml(snap.failureSummary.lastFailedGate ?? "REPAIR")} ×${streak}</span> ${escapeHtml(snap.failureSummary.lastErrorSig)}</p>`
+      : "";
+  return `<section class="panelCard panelFocal" aria-label="${ctx.label("unitGates")}"><div class="sectionHeader"><h3 class="sectionTitle">${ctx.label("unitGates")}</h3><span class="sectionMeta">${escapeHtml(meta)}</span></div><div class="gateMatrix" role="group" aria-label="${ctx.label("unitGates")}">${items.join("")}</div>${repairNote}</section>`;
 }
 
 function workerRowGlyph(status: string, isPass: boolean, isFail: boolean): string {
@@ -325,6 +334,9 @@ function renderProblemNotesHtml(text: string): string {
     }
     if (/^[-*]\s+/.test(trimmed)) {
       bullets.push(trimmed.replace(/^[-*]\s+/, ""));
+    } else if (/^#{3,4}\s+/.test(trimmed)) {
+      flushBullets();
+      parts.push(`<h4 class="guidePhaseHeading">${escapeHtml(trimmed.replace(/^#{3,4}\s+/, ""))}</h4>`);
     } else {
       flushBullets();
       parts.push(`<p class="alertDetail">${escapeHtml(trimmed)}</p>`);

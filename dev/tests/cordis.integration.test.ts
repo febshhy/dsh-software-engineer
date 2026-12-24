@@ -1525,7 +1525,7 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
         })?.reason ?? "",
         /Invalid \.context format: missing required section\(s\)/
       );
-      // agy_tool write_file to .wave/wifi-scan/.context with valid 2-section DDD + prose format is allowed
+      // agy_tool write_file to .wave/wifi-scan/.context with valid 2-section world-model format is allowed
       const validWifiContext =
         [
           "# Context: wifi-scan",
@@ -1583,7 +1583,7 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
           },
           agent: root.agent,
         })?.reason ?? "",
-        /use real DDD domain concepts, not enterprise OOP\/infra wrappers/
+        /name concrete problem-space domain objects, not software\/enterprise OOP wrappers/
       );
       // Domain object missing required facets is rejected
       assert.match(
@@ -1633,7 +1633,7 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
           },
           agent: root.agent,
         })?.reason ?? "",
-        /use real DDD domain concepts, not enterprise OOP\/infra wrappers/
+        /name concrete problem-space domain objects, not software\/enterprise OOP wrappers/
       );
 
       // EXECUTE turn: injects directive and blocks agy_tool write/build/subagent before StartPipeline

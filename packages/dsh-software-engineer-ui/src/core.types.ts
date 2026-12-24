@@ -150,7 +150,7 @@ export interface UiInvariantView {
   readonly path: string;
   readonly versions?: readonly string[];
   readonly appSurface?: boolean;
-  readonly tool?: "quint" | "bend2";
+  readonly tool?: "quint" | "bend2" | "pbt_fuzz";
   readonly statement?: string;
 }
 

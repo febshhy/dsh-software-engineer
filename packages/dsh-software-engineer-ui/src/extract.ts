@@ -164,11 +164,11 @@ function safeJsonParse(raw: string | undefined): unknown {
   }
 }
 
-// ── Phase 0: .context (2-section DDD Markdown only) ─────────────────────────
+// ── Phase 0: .context (2-section problem-space world model Markdown) ─────────
 
 export function parseContextDocument(text: string): UiContextSummary {
   const { problemText, domainObjects } = parseMarkdownContextParts(text);
-  const problem = str(problemText, 1200);
+  const problem = str(problemText, 2400);
   return {
     ...(problem ? { problem } : {}),
     domainObjects,

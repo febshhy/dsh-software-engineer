@@ -66,12 +66,13 @@ DomainError, Idempotency & Read:
 ```text
 [Orders.Order] In: Submit -> Err: EmptyOrder (S unchanged, Fx = [])
 [Orders.Order] In: PaymentSucceeded (duplicate) -> Paid -> Paid (Fx = [])
-[Orders.Order] Query: GetById -> readRepo.db -> OrderView
+[Orders.Order] Query: GetById -> readPort.db -> OrderView
 ```
 
 - Plain text only, no rendered diagrams
 - Indentation-sensitive hierarchy in EVERY deliverable (`.context`, `.md` designs, `.NN.impl`, `.dsh-traces/*.trace`): indent causal children with consistent spaces or `\t` (never mix tabs and spaces in the same block), prefix every indented child line with `→ `, and use `->` for inline transitions (`S -> S'`) and returns
 - `[Subsystem.Node]` marks subsystem and entity/screen boundaries; cores never call each other directly
+- In `.context` (problem-space world model), `[Domain.Object]` is the problem-space form of `[Subsystem.Node]`: unify State (`State: S`), Behaviour (`In: Request | Fact` → `S -> S'` | `Err: Reason`), and nested Side Effects (`Fx: Intent` → `[OtherDomain.OtherObject] In: Feedback`) without solution-space `port.live`/`port.fake`
 - Omit `View:` and `Sub:` when a node has no UI projection or active listeners
 - Use `Fx(key)` when async work is cancellable, superseded, or scoped per `EntityId`
 - Separate Production and Tests when leaf ports differ

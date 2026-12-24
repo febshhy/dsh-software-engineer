@@ -1558,9 +1558,11 @@ test("CONTEXT and fresh EXECUTE sessions share a structured, domain-first handof
     assert.match(idle, /## Domains/);
     assert.match(idle, /### Domain: <DomainName>/);
     assert.match(idle, /#### Object: <ObjectName>/);
+    assert.match(idle, /world model/);
     assert.match(idle, /one cohesive fenced `text` message-protocol block/);
     assert.match(idle, /State, Behaviour, and Side Effects/);
     assert.match(idle, /NEVER enterprise OOP/);
+    assert.doesNotMatch(idle, /\bDDD\b|Domain-Driven Design/i);
     assert.match(idle, /message-protocol/);
     assert.match(idle, /plain, easy-to-read language/);
     assert.match(idle, /real, high-signal clarifying questions/);

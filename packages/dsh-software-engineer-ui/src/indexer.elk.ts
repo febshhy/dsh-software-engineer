@@ -20,6 +20,7 @@ import {
   type NodeSizeSpec,
 } from "./layout.js";
 import {
+  formatEffectTargetHint,
   mergeParsedProtocols,
   parseMessageProtocol,
   type ParsedProtocol,
@@ -307,11 +308,8 @@ async function computeEffectsElkLayout(
     const target = fx.toNode ?? fx.port;
     if (!target) continue;
     const label = fx.key ? `Fx(${fx.key}): ${fx.intent}` : fx.intent;
-    const portHint =
-      fx.toNode && fx.port
-        ? `via ${fx.port}${fx.portAnnotations?.length ? ` (${fx.portAnnotations.join(", ")})` : ""}`
-        : undefined;
-    transitions.push({ from: fx.fromNode, to: target, label, ...(portHint ? { label2: portHint } : {}) });
+    const targetHint = formatEffectTargetHint(fx);
+    transitions.push({ from: fx.fromNode, to: target, label, ...(targetHint ? { label2: targetHint } : {}) });
   }
   if (transitions.length === 0) return null;
   const objLabels = [...new Set(transitions.flatMap((l) => [l.from, l.to]))];

@@ -314,6 +314,13 @@ function parseInvariantStatusReadOnly(rootReal: string, fullPath: string): "PROV
   if (!info.safe || info.size > MAX_CONTEXT_READ_BYTES) return "UNKNOWN";
   try {
     const text = fs.readFileSync(fullPath, "utf8");
+    const explicitVerdict = /^##[ \t]+Verdict:[ \t]*(PROVED|UNVERIFIED|COUNTEREXAMPLE|PASS|FAIL(?:ED)?)\b/im.exec(text);
+    if (explicitVerdict) {
+      const v = explicitVerdict[1]!.toUpperCase();
+      if (v === "PROVED" || v === "PASS") return "PROVED";
+      if (v === "COUNTEREXAMPLE" || v === "FAIL" || v === "FAILED") return "FAILED";
+      return "UNKNOWN";
+    }
     if (/\b(?:FAIL(?:ED)?|COUNTEREXAMPLE|VIOLAT(?:ED|ION)|DISPROVED)\b/i.test(text)) return "FAILED";
     if (/\b(?:PROVED|PASS(?:ED)?|VERIFIED|QED|NO\s+COUNTEREXAMPLE)\b/i.test(text)) return "PROVED";
     return "UNKNOWN";
@@ -492,7 +499,7 @@ export function indexSlotArtifactsReadOnly(
         const versions = fs
           .readdirSync(invDir)
           .filter((v) => /^v\d+$/.test(v))
-          .sort();
+          .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
         const latest = versions[versions.length - 1];
         if (!latest) continue;
         const resultFull = path.join(invDir, latest, "result.md");
@@ -501,19 +508,21 @@ export function indexSlotArtifactsReadOnly(
           kind: "proof",
           label: `Proof ${inv}/${latest}`,
           path: relPath,
-          wave: 2,
+          wave: inv.startsWith("app-") ? 3 : 2,
         });
         if (isSafeRegularFile(rootReal, resultFull)) {
           const resultText = readSafeText(rootReal, resultFull, MAX_CONTEXT_READ_BYTES) ?? "";
           const stmt = resultText
-            .match(/^##\s*Invariant\s*\n+([^\n]+)/im)?.[1]
+            .match(/^##\s*(?:Invariant|Statement(?:\s*&\s*Assumptions)?)\s*\n+([^\n]+)/im)?.[1]
             ?.trim()
             .slice(0, 140);
-          const tool: "quint" | "bend2" | undefined = /\bquint\b/i.test(resultText)
+          const tool: "quint" | "bend2" | "pbt_fuzz" | undefined = /\bquint\b/i.test(resultText)
             ? "quint"
             : /\bbend2\b/i.test(resultText)
               ? "bend2"
-              : undefined;
+              : /\b(?:pbt_fuzz|pbt|hegel|fast-check|proptest|hypothesis|fuzz)\b/i.test(resultText)
+                ? "pbt_fuzz"
+                : undefined;
           invariants.push({
             id: inv,
             version: latest,

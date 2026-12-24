@@ -27,8 +27,7 @@ function collectTsFiles(dir: string): string[] {
 function extractImports(source: string): string[] {
   const imports: string[] = [];
   const regex = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(source)) !== null) {
+  for (const match of source.matchAll(regex)) {
     if (match[1]) imports.push(match[1]);
   }
   return imports;

@@ -270,7 +270,7 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
             ? { versions: inv.versions.filter((x): x is string => typeof x === "string") }
             : {}),
           ...(inv.appSurface === true ? { appSurface: true } : {}),
-          ...(inv.tool === "quint" || inv.tool === "bend2" ? { tool: inv.tool } : {}),
+          ...(inv.tool === "quint" || inv.tool === "bend2" || inv.tool === "pbt_fuzz" ? { tool: inv.tool } : {}),
           ...(asSnapshotString(inv.statement) ? { statement: asSnapshotString(inv.statement)! } : {}),
         }))
     : undefined;

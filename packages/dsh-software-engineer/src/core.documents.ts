@@ -95,29 +95,30 @@ export const CONTEXT_FILE_PATTERN = /^\.wave\/[a-z0-9]+(?:-[a-z0-9]+)*\/\.contex
 
 const ENTERPRISE_OOP_SUFFIX =
   /(?:Service|Repository|Controller|Manager|Factory|Helper|Utils?|DTO|DAO|ViewModel|Presenter|Handler|Adapter|Middleware)$/i;
+const PROTOCOL_IDENT = /^[A-Z][A-Za-z0-9]*$/;
 
 const PROBLEM_HEADING = /^##[ \t]+Problem,[ \t]*Goals[ \t]*&[ \t]*Constraints[ \t]*$/i;
 const DOMAINS_HEADING = /^##[ \t]+Domains[ \t]*$/i;
 const DOMAIN_SUBHEADING = /^###[ \t]+Domain:[ \t]*(.+?)[ \t]*$/i;
 const OBJECT_SUBHEADING = /^####[ \t]+Object:[ \t]*(.+?)[ \t]*$/i;
-const FACET_BULLET = /^-[ \t]+(?:\*\*)?(State|States|Behaviou?r|Side[ \t-]?Effects?)(?:\*\*)?[ \t]*:[ \t]*(.*)$/i;
 
 function dedentFenceLines(lines: readonly string[], fenceIndent: string): string {
   if (!fenceIndent) return lines.join("\n");
   return lines.map((line) => (line.startsWith(fenceIndent) ? line.slice(fenceIndent.length) : line)).join("\n");
 }
 
-function validateContextProtocolBlock(scopeLabel: string, facet: string, rawBlock: string): string | null {
+function validateContextProtocolBlock(scopeLabel: string, rawBlock: string): string | null {
   const preserved = stripBlankEdgeLines(rawBlock);
-  if (!preserved) return null;
-  if (/^\s*(?:→|\[)/.test(preserved) || /\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\]/.test(preserved)) {
-    const normalized =
-      facet === "sideEffects"
-        ? preserved.replace(/^(\[[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+\])[ \t]*$/gm, "$1 State: _")
-        : preserved;
-    const parsedTrace = parseTrace(normalized, "any");
-    if (!parsedTrace.ok) {
-      return `Invalid .context message-protocol in ${scopeLabel}.${facet} (line ${parsedTrace.error.line}): ${parsedTrace.error.reason}`;
+  if (!preserved || /^none$/i.test(preserved)) return null;
+  const parsedTrace = parseTrace(preserved, "any");
+  if (!parsedTrace.ok) {
+    return `Invalid .context message-protocol in ${scopeLabel}.protocol (line ${parsedTrace.error.line}): ${parsedTrace.error.reason}`;
+  }
+  for (const root of parsedTrace.value.roots) {
+    const rootNode =
+      root.step.kind === "State" || root.step.kind === "In" || root.step.kind === "Query" ? root.step.node : null;
+    if (rootNode && rootNode !== scopeLabel) {
+      return `Invalid .context message-protocol in ${scopeLabel}.protocol: root address '[${rootNode}]' must match '[${scopeLabel}]'.`;
     }
   }
   return null;
@@ -130,7 +131,6 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
     object: string;
     hasContent: boolean;
   } | null = null;
-  let activeFacet: "state" | "behaviour" | "sideEffects" | null = null;
   let inFence = false;
   let fenceIndent = "";
   let fenceLines: string[] = [];
@@ -152,12 +152,7 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
           if (/\b(?:Before|After)\b/.test(block) && /(?:State:|->)/.test(block)) {
             return `Invalid .context format: '${currentObject.domain}.${currentObject.object}' State must use concrete domain state names, never generic 'Before' or 'After'.`;
           }
-          const facetLabel = activeFacet === "behaviour" || activeFacet === "sideEffects" ? activeFacet : "protocol";
-          const errMsg = validateContextProtocolBlock(
-            `${currentObject.domain}.${currentObject.object}`,
-            facetLabel,
-            block
-          );
+          const errMsg = validateContextProtocolBlock(`${currentObject.domain}.${currentObject.object}`, block);
           if (errMsg) return errMsg;
         }
         inFence = false;
@@ -186,9 +181,11 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
       const errMsg = finalizeObject();
       if (errMsg) return errMsg;
       currentObject = null;
-      activeFacet = null;
       const domainName = domainMatch[1]!.trim();
       if (!domainName) return "Invalid .context format: '### Domain:' must include a domain name.";
+      if (!PROTOCOL_IDENT.test(domainName)) {
+        return `Invalid .context domain '${domainName}': use a PascalCase identifier (e.g. 'Orders') matching [DomainName.ObjectName] message-protocol addressing.`;
+      }
       currentDomain = domainName;
       continue;
     }
@@ -202,69 +199,22 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
       }
       const objectName = objectMatch[1]!.trim();
       if (!objectName) return "Invalid .context format: '#### Object:' must include an object name.";
+      if (!PROTOCOL_IDENT.test(objectName)) {
+        return `Invalid .context domain object '${currentDomain}.${objectName}': use a PascalCase identifier (e.g. 'Order') matching [DomainName.ObjectName] message-protocol addressing.`;
+      }
       if (ENTERPRISE_OOP_SUFFIX.test(objectName)) {
-        return `Invalid .context domain object '${currentDomain}.${objectName}': use real DDD domain concepts, not enterprise OOP/infra wrappers (*Service, *Repository, *Controller, *Manager, *Factory, *DTO).`;
+        return `Invalid .context domain object '${currentDomain}.${objectName}': name concrete problem-space domain objects, not software/enterprise OOP wrappers (*Service, *Repository, *Controller, *Manager, *Factory, *DTO).`;
       }
       currentObject = {
         domain: currentDomain,
         object: objectName,
         hasContent: false,
       };
-      activeFacet = null;
       continue;
     }
 
-    if (currentObject) {
-      const facetMatch = FACET_BULLET.exec(line);
-      if (facetMatch) {
-        currentObject.hasContent = true;
-        const rawFacet = facetMatch[1]!.toLowerCase();
-        const inlineValue = facetMatch[2]!.trim();
-        if (rawFacet.startsWith("state")) {
-          activeFacet = "state";
-          const tokens = inlineValue
-            .replace(/`/g, "")
-            .split(/[,|]/)
-            .map((t) => t.trim());
-          if (tokens.some((t) => t === "Before" || t === "After")) {
-            return `Invalid .context format: '${currentObject.domain}.${currentObject.object}' State must use concrete domain state names, never generic 'Before' or 'After'.`;
-          }
-        } else if (rawFacet.startsWith("behav")) {
-          activeFacet = "behaviour";
-          if (inlineValue) {
-            const errMsg = validateContextProtocolBlock(
-              `${currentObject.domain}.${currentObject.object}`,
-              "behaviour",
-              inlineValue
-            );
-            if (errMsg) return errMsg;
-          }
-        } else {
-          activeFacet = "sideEffects";
-          if (inlineValue) {
-            const errMsg = validateContextProtocolBlock(
-              `${currentObject.domain}.${currentObject.object}`,
-              "sideEffects",
-              inlineValue
-            );
-            if (errMsg) return errMsg;
-          }
-        }
-        continue;
-      }
-
-      if (line.trim()) {
-        currentObject.hasContent = true;
-        if (activeFacet === "behaviour" || activeFacet === "sideEffects") {
-          const itemText = line.trim().replace(/^-\s+/, "");
-          const errMsg = validateContextProtocolBlock(
-            `${currentObject.domain}.${currentObject.object}`,
-            activeFacet,
-            itemText
-          );
-          if (errMsg) return errMsg;
-        }
-      }
+    if (currentObject && /^none$/i.test(line.trim())) {
+      currentObject.hasContent = true;
     }
   }
 
@@ -344,17 +294,7 @@ export function validateContextFragment(fragment: string): string | null {
     }
     const objMatch = OBJECT_SUBHEADING.exec(line);
     if (objMatch && ENTERPRISE_OOP_SUFFIX.test(objMatch[1]!.trim())) {
-      return `Invalid .context domain object '${objMatch[1]!.trim()}': use real DDD domain concepts, not enterprise OOP/infra wrappers (*Service, *Repository, *Controller, *Manager, *Factory, *DTO).`;
-    }
-    const facetMatch = FACET_BULLET.exec(line);
-    if (facetMatch && facetMatch[1]!.toLowerCase().startsWith("state")) {
-      const tokens = facetMatch[2]!
-        .replace(/`/g, "")
-        .split(/[,|]/)
-        .map((t) => t.trim());
-      if (tokens.some((t) => t === "Before" || t === "After")) {
-        return "Invalid .context format: State must use concrete domain state names, never generic 'Before' or 'After'.";
-      }
+      return `Invalid .context domain object '${objMatch[1]!.trim()}': name concrete problem-space domain objects, not software/enterprise OOP wrappers (*Service, *Repository, *Controller, *Manager, *Factory, *DTO).`;
     }
   }
   return null;
