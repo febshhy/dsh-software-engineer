@@ -54,6 +54,3 @@ jobs:
 
       - name: Run composed test & fitness suites
         run: node dev/scripts/run-tests.ts --suite=all
-
-      - name: Run UI controller & hydration tests
-        run: node --test dist-test/packages/dsh-software-engineer-ui/tests/controller.test.js

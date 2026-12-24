@@ -71,7 +71,25 @@ export function runRepoHygieneChecks(root: string, report: ReportFn): void {
       if (entry.isSymbolicLink() && !inDist) {
         report(rel, 1, 1, "no-tracked-symlink", "Tracked source symlinks are forbidden for cross-platform safety.");
       } else if (entry.isDirectory()) {
+        if (!inDist && rel.startsWith("packages/") && (entry.name === "tests" || entry.name === "__tests__")) {
+          report(rel, 1, 1, "no-tests-in-packages", "Tests are forbidden under packages/; keep all tests in dev/.");
+        }
         stack.push(full);
+      } else if (!inDist && rel.startsWith("packages/") && /\.(?:test|spec)\.[a-z]+$/i.test(entry.name)) {
+        report(rel, 1, 1, "no-tests-in-packages", "Test files are forbidden under packages/; keep all tests in dev/.");
+      } else if (
+        !inDist &&
+        rel.startsWith("dev/tests/") &&
+        /\.test\.ts$/.test(entry.name) &&
+        !/\.(?:smoke|integration|fuzz|conformance)\.test\.ts$/.test(entry.name)
+      ) {
+        report(
+          rel,
+          1,
+          1,
+          "no-unit-tests",
+          "Standalone unit test files are forbidden; use smoke, integration, fuzz, conformance, or fitness suites in dev/."
+        );
       } else if (/\.(?:mjs|cjs)$/.test(entry.name)) {
         report(rel, 1, 1, "no-mjs-cjs", ".mjs and .cjs files are strictly banned; use .ts.");
       } else if (!inDist && entry.name.endsWith(".js")) {

@@ -25,6 +25,10 @@ import {
 import { parseHandoffBytes } from "../../packages/dsh-software-engineer/src/store.handoff.js";
 import { validateContextTemplate } from "../../packages/dsh-software-engineer/src/guards.routes.js";
 import { validateRoleArtifact } from "../../packages/dsh-software-engineer/src/core.pipeline.js";
+import { createUiController } from "../../packages/dsh-software-engineer-ui/src/client.js";
+import type { WorkflowUiSnapshot } from "../../packages/dsh-software-engineer-ui/src/core.js";
+import { parseContextDocument } from "../../packages/dsh-software-engineer-ui/src/extract.js";
+import { precomputeSnapshotLayouts } from "../../packages/dsh-software-engineer-ui/src/indexer.elk.js";
 import { makeHandoffBytes } from "./workflow.fixtures.js";
 
 const CHECKOUT_TESTS = `[Web.Checkout] In: Click(Submit)
@@ -512,4 +516,108 @@ test("Conformance TRACE-13: host mechanically enforces message-protocol on .cont
   const stubSurface = validateRoleArtifact("W2.Si", "# Surface\nStub only.\n");
   assert.equal(stubSurface.ok, false);
   if (!stubSurface.ok) assert.match(stubSurface.error, /missing required section heading '## Job'/);
+});
+
+test("Conformance TRACE-14: valid world-model .context renders accurate UI counts, subheadings, ELK FSMs, and CFSM In: labels", async () => {
+  const richOrderBlock = [
+    "[Orders.Order] State: Draft",
+    "  → In: Submit",
+    "    → Draft -> AwaitingPayment",
+    "    → Fx: ChargeCard -> [Billing.Charge] In: Create",
+    "  → In: Submit -> Err: EmptyOrder (S unchanged, Fx = [])",
+    "  → In: Cancel",
+    "    → Draft -> Cancelled",
+    "",
+    "[Orders.Order] State: AwaitingPayment",
+    "  → In: PaymentSucceeded (Fact)",
+    "    → AwaitingPayment -> Paid",
+    "    → Fx: ReserveStock -> [Inventory.Stock] In: Reserve",
+    "    → Fx: SendReceipt",
+    "  → In: PaymentSucceeded (Fact, duplicate)",
+    "    → Paid -> Paid (Fx = [])",
+    "  → In: PaymentFailed (Fact)",
+    "    → AwaitingPayment -> Failed",
+    "    → Fx: ReleaseHold -> [Billing.Charge] In: Void",
+  ].join("\n");
+  assert.ok(richOrderBlock.length > 512, "fixture must exceed legacy 512-char cap");
+
+  const contextMd = [
+    "# Context: checkout-world",
+    "",
+    "## Problem, Goals & Constraints",
+    "### Problem",
+    "Duplicate payment webhooks currently reserve inventory twice.",
+    "### Goals",
+    "- Order transitions cleanly from Draft to Paid and reserves Stock once.",
+    "### Constraints",
+    "- Duplicate PaymentSucceeded facts must be idempotent no-ops.",
+    "",
+    "## Domains",
+    "",
+    "### Domain: Orders",
+    "Order lifecycle rules.",
+    "",
+    "#### Object: Order",
+    "```text",
+    richOrderBlock,
+    "```",
+    "",
+    "### Domain: Inventory",
+    "Stock reservation rules.",
+    "",
+    "#### Object: Stock",
+    "```text",
+    "[Inventory.Stock] State: Available",
+    "  → In: Reserve",
+    "    → Available -> Reserved",
+    "```",
+  ].join("\n");
+
+  assert.equal(validateContextTemplate(contextMd), null);
+  const summary = parseContextDocument(contextMd);
+  assert.equal(summary.domainObjects.length, 2);
+  const precomputedLayouts = await precomputeSnapshotLayouts({ contextDomainObjects: summary.domainObjects });
+  const snap: WorkflowUiSnapshot = {
+    schemaVersion: 1,
+    sequence: 1,
+    runId: "run-world",
+    stateTag: "Pipeline",
+    slotDir: ".wave/checkout-world",
+    worktreeStage: "all",
+    requiredGates: [],
+    passedGates: [],
+    bands: [],
+    attempts: [],
+    handoffUnits: [],
+    artifacts: [],
+    activeScopes: [],
+    failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+    contextSummary: summary,
+    precomputedLayouts,
+  };
+  const c = createUiController("session-world", {
+    rpc: {
+      fetchSnapshot: async () => snap,
+      subscribe: () => () => {},
+    },
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  c.dispatch({ tag: "SelectPhase", phase: "context" });
+  const html = c.renderHtml();
+  c.dispose();
+
+  assert.match(html, /Phase 0 · Problem, Goals &amp; Constraints/);
+  assert.match(html, /<h4 class="guidePhaseHeading">Problem<\/h4>/);
+  assert.match(html, /<h4 class="guidePhaseHeading">Goals<\/h4>/);
+  assert.match(html, /<h4 class="guidePhaseHeading">Constraints<\/h4>/);
+  assert.doesNotMatch(html, /### Problem/);
+  assert.match(html, /Orders\.Order<\/strong> — 5 states · 6 transitions · 4 fx/);
+  assert.match(html, /Inventory\.Stock<\/strong> — 2 states · 1 transitions · 0 fx/);
+  assert.match(html, /data-layout-engine="elk"/);
+  assert.match(html, /Err: EmptyOrder/);
+  assert.match(html, /Object interactions · Domains/);
+  assert.match(html, /ReserveStock/);
+  assert.match(html, /In: Reserve/);
+  assert.match(html, /ChargeCard/);
+  assert.match(html, /In: Create/);
 });

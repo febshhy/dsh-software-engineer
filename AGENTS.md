@@ -24,6 +24,6 @@
 # Project map
 
 - `packages/dsh-software-engineer/`: `src/core.*` workflow, `host.*` runtime, `guards.*` policy, `store.*` persistence; `prompts/` agent instructions.
-- `packages/dsh-software-engineer-ui/`: `src/client.ts` entry, `viewmodel.ts` state mapping, `view.ts` rendering; `tests/` controller tests.
+- `packages/dsh-software-engineer-ui/`: `src/client.ts` entry, `viewmodel.ts` state mapping, `view.ts` rendering.
 - `dev/tests/` integration and conformance; `dev/fitness/` architecture checks; `adr/` design decisions.
 - Root checks (Node ≥24.9): `pnpm run lint && pnpm run typecheck && pnpm test`.

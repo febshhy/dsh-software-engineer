@@ -84,14 +84,13 @@ jobs:
       - name: Audit production dependencies
         run: pnpm audit --prod --audit-level=high
 
-      - name: Verify (lint + typecheck + single build + tests + UI)
+      - name: Verify (lint + typecheck + single build + tests)
         run: |
           pnpm run lint
           pnpm run typecheck
           pnpm run build
           pnpm run build:test
           node dev/scripts/run-tests.ts --suite=all
-          node --test dist-test/packages/dsh-software-engineer-ui/tests/controller.test.js
 
       - name: Pack verified tarball
         id: pack

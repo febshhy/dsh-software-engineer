@@ -11,7 +11,6 @@ const SCAN_DIRS = [
   "dev/fitness",
   "dev/scripts",
   "packages/dsh-software-engineer-ui/scripts",
-  "packages/dsh-software-engineer-ui/tests",
 ];
 
 const FORBIDDEN_PURE_IMPORTS = new Set([
