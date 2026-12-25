@@ -1,7 +1,6 @@
 // Static renderer messages only; workflow data, commands and paths are never translated.
 export const VIEW_MESSAGES = {
   en: {
-    overview: "Workflow",
     files: "Files",
     filterFiles: "Filter files by name or path",
     clearFilter: "Clear filter",
@@ -48,7 +47,6 @@ export const VIEW_MESSAGES = {
     continuationFinal: "Final unit",
     unitGates: "Unit verification gates",
     implementationUnits: "Implementation units",
-    activeLocks: "Active Write Locks",
     unit: "Unit {id}",
     dependencies: "Dependencies",
     requiredGates: "Required gates",
@@ -99,7 +97,6 @@ export const VIEW_MESSAGES = {
     protocolTrace: "Message trace",
     protocolHint: "Design and handoff traces describe expected behavior, not recorded test results.",
     protocolMeta: "{subsystems} subsystems · {transitions} transitions",
-    nextPromptHint: "Next prompt in chat (copy only)",
     invariantMatrix: "Invariants & proofs",
     adrDigest: "Architecture decisions (ADRs)",
     writeScopeMap: "Write-scope map",
@@ -148,7 +145,6 @@ export const VIEW_MESSAGES = {
     shortcutDiagramDblClick: "Toggle Fit / 100% (Double-click canvas)",
   },
   zh: {
-    overview: "工作流",
     files: "文件",
     filterFiles: "按名称或路径筛选文件",
     clearFilter: "清除筛选",
@@ -194,7 +190,6 @@ export const VIEW_MESSAGES = {
     continuationFinal: "最终单元",
     unitGates: "单元验证关卡",
     implementationUnits: "实施单元",
-    activeLocks: "活动写入锁",
     unit: "单元 {id}",
     dependencies: "依赖项",
     requiredGates: "必需关卡",
@@ -245,7 +240,6 @@ export const VIEW_MESSAGES = {
     protocolTrace: "消息跟踪",
     protocolHint: "设计与交接中的跟踪记录描述预期行为，并非实测结果。",
     protocolMeta: "{subsystems} 个子系统 · {transitions} 次转换",
-    nextPromptHint: "聊天中的下一步提示（仅复制）",
     invariantMatrix: "不变量与证明",
     adrDigest: "架构决策（ADR）",
     writeScopeMap: "写入范围映射",

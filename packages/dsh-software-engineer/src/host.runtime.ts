@@ -10,7 +10,6 @@ import {
   isRecord,
   parseError,
   STRICT_KEBAB_SLOT_PATTERN,
-  VALID_GATES,
   WorkflowDomainError,
   WorkflowInfraError,
   WorkflowParseError,
@@ -264,19 +263,6 @@ export function implementationReady(record: PersistedRun, tests: boolean): boole
   return (
     !!test && test.status === "settled" && test.verdict === "PASS" && ["done", "evolved"].includes(test.result ?? "")
   );
-}
-
-export function roleAllowed(state: PluginState, role: WorkerRole): boolean {
-  if (state.tag === "Pipeline") return role.startsWith(`W${state.wave}.`);
-  if (state.tag === "Impl")
-    return (
-      role === "Ui.code" ||
-      role === "Ui.tests" ||
-      role === "Ui.repair.code" ||
-      role === "Ui.repair.sec" ||
-      VALID_GATES.has(role)
-    );
-  return state.tag === "Migration" && MIGRATION_GATES.some((gate) => gate === role);
 }
 
 const MAX_ARTIFACT_BYTES = 2_097_152;

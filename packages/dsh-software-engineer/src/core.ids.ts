@@ -84,8 +84,6 @@ export type PluginInputTag =
 // ── Canonical Branded Identifiers ───────────────────────────────────────────
 
 declare const slotDirBrand: unique symbol;
-declare const strictKebabSlotDirBrand: unique symbol;
-declare const repoRelativePathBrand: unique symbol;
 declare const positiveEpochBrand: unique symbol;
 declare const unitIdBrand: unique symbol;
 declare const nodeIdBrand: unique symbol;
@@ -94,8 +92,6 @@ declare const sessionIdBrand: unique symbol;
 declare const runIdBrand: unique symbol;
 
 export type SlotDir = string & { readonly [slotDirBrand]: "SlotDir" };
-export type StrictKebabSlotDir = SlotDir & { readonly [strictKebabSlotDirBrand]: "StrictKebabSlotDir" };
-export type RepoRelativePath = string & { readonly [repoRelativePathBrand]: "RepoRelativePath" };
 export type PositiveEpoch = number & { readonly [positiveEpochBrand]: "PositiveEpoch" };
 export type UnitId = string & { readonly [unitIdBrand]: "UnitId" };
 export type NodeId = string & { readonly [nodeIdBrand]: "NodeId" };
@@ -353,26 +349,6 @@ export function parseSlotDir(raw: unknown): Result<SlotDir, ParseError> {
     return err(parseError("Expected a canonical .wave/<slug> slotDir.", "INVALID_SLOT_DIR"));
   }
   return ok(normalized);
-}
-
-export function parseStrictKebabSlotDir(raw: unknown): Result<StrictKebabSlotDir, ParseError> {
-  const normalized = normalizeSlotDir(raw);
-  if (normalized === null || !STRICT_KEBAB_SLOT_PATTERN.test(normalized)) {
-    return err(parseError("Expected a canonical kebab-case .wave/<slug> slotDir.", "INVALID_SLOT_DIR"));
-  }
-  return ok(normalized as StrictKebabSlotDir);
-}
-
-export function parseRepoRelativePath(raw: unknown): Result<RepoRelativePath, ParseError> {
-  const s = asNonEmptyString(raw);
-  if (s === null) {
-    return err(parseError("Expected a non-empty repository-relative path.", "INVALID_PATH"));
-  }
-  const normalized = canonicalizeWorkspacePathPure(s);
-  if (normalized === null) {
-    return err(parseError(`Invalid repository-relative path '${s}'.`, "INVALID_PATH"));
-  }
-  return ok(normalized as RepoRelativePath);
 }
 
 export function isNodeId(value: unknown): value is NodeId {

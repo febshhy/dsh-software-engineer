@@ -48,22 +48,12 @@ export interface BandNode {
   dependsOn: string[];
 }
 
-export type BandStatus =
-  { readonly tag: "Declared" } | { readonly tag: "Completed" } | { readonly tag: "Skipped"; readonly reason: string };
-
 export interface PipelineBand {
   nodes: BandNode[];
   completed: boolean;
   skipReason?: string;
   /** Only the rewind transition can carry verified evidence across revisions. */
   reusedNodeIds?: string[];
-}
-
-export function bandStatus(band: PipelineBand): BandStatus {
-  if (band.completed && band.nodes.length === 0 && typeof band.skipReason === "string") {
-    return { tag: "Skipped", reason: band.skipReason };
-  }
-  return band.completed ? { tag: "Completed" } : { tag: "Declared" };
 }
 
 export type PipelinePlan = Partial<Record<BandName, PipelineBand>>;

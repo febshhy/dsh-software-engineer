@@ -169,8 +169,6 @@ export interface StepOutcome {
 
 // ── Guard & Cordis Snapshot Types ───────────────────────────────────────────
 
-export type ToolOperation = "read" | "write" | "delete" | "exec" | "spawn" | "poll" | "message";
-
 export type PollToolName = "list_agents" | "wait_agent" | "job_list" | "job_output";
 
 export interface PollCheckDetails {

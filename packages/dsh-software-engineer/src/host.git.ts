@@ -5,19 +5,11 @@ import path from "node:path";
 import { infraError, WorkflowInfraError } from "./core.types.js";
 import { canonicalizeWorkspacePath, type PathOraclePort } from "./guards.js";
 
-// ── Node Git, Clock, ID & Filesystem Ports ──────────────────────────────────
-
-export interface ClockPort {
-  now(): number;
-}
+// ── Node Git, ID & Filesystem Ports ─────────────────────────────────────────
 
 export interface IdPort {
   nextId(): string;
 }
-
-export const DEFAULT_CLOCK_PORT: ClockPort = {
-  now: () => Date.now(),
-};
 
 export const DEFAULT_ID_PORT: IdPort = {
   nextId: () => crypto.randomUUID(),
