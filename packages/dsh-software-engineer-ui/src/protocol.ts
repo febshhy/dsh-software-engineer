@@ -1,11 +1,8 @@
 import type { ProtocolFlag } from "./protocol.syntax.js";
 import {
-  lintParsedProtocol,
   mergeParsedProtocols,
   parseMessageProtocol,
   type ParsedProtocol,
-  type ProtocolCoverage,
-  type ProtocolDiagnostic,
   type ProtocolEffectLink,
   type ProtocolMachine,
   type ProtocolQuery,
@@ -14,11 +11,18 @@ import {
   type ProtocolStepKind,
   type ProtocolTransition,
 } from "./protocol.fsm.js";
+import {
+  computeProtocolCoverage,
+  lintParsedProtocol,
+  type ProtocolCoverage,
+  type ProtocolDiagnostic,
+} from "./protocol.lint.js";
 import type { UiObservedTrace, UiProtocolBlock } from "./core.js";
 import type { PrecomputedEdgeRoute, PrecomputedGraphLayout } from "./extract.js";
 import {
   arrowHeadPoints,
   cfsmLayoutKey,
+  classifyStateRole,
   computeStateNodeSpec,
   cubicPoint,
   diagramLabel,
@@ -41,10 +45,8 @@ import {
 } from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 import {
-  bundleEffectEdges,
-  computeProtocolCoverage,
   formatEffectTargetHint,
-  isPortLabel,
+  renderCausalEffectGraphView,
   renderDomainDependencyGraphSvg,
   renderPerDomainGraphsSvg,
   renderSequenceDiagramSvg,
@@ -103,9 +105,6 @@ function annotateObservedMachines(
   return { machines: annotated, matched, total };
 }
 
-const TERMINAL_STATE_RE =
-  /(?:done|complet|clos|cancel|fail|reject|expir|archiv|delet|refund|paid|captur|settl|final|terminat|stop|abort)/i;
-
 interface ResolvedEdge {
   readonly from: number;
   readonly to: number;
@@ -122,6 +121,7 @@ interface ResolvedEdge {
 interface DirectedGraphOptions {
   readonly diagnostics?: readonly ProtocolDiagnostic[];
   readonly externalNodes?: ReadonlySet<string>;
+  readonly portNodes?: ReadonlySet<string>;
   readonly bundledDetails?: ReadonlyMap<string, readonly string[]>;
 }
 
@@ -332,11 +332,10 @@ function renderDirectedGraphSvg(
 
   const nodeDiags = new Map<string, ProtocolDiagnostic[]>();
   for (const d of options?.diagnostics ?? []) {
-    const cleanNode = d.node.includes(" · ") ? d.node.split(" · ").at(-1)! : d.node;
-    (nodeDiags.get(cleanNode) ?? nodeDiags.set(cleanNode, []).get(cleanNode)!).push(d);
-    const dot = cleanNode.indexOf(".");
+    (nodeDiags.get(d.node) ?? nodeDiags.set(d.node, []).get(d.node)!).push(d);
+    const dot = d.node.indexOf(".");
     if (dot > 0) {
-      const dom = cleanNode.slice(0, dot);
+      const dom = d.node.slice(0, dot);
       (nodeDiags.get(dom) ?? nodeDiags.set(dom, []).get(dom)!).push(d);
     }
     if (d.state) {
@@ -444,7 +443,7 @@ function renderDirectedGraphSvg(
 
     if (mode === "relation") {
       const tone = domainToneClass(nd.label);
-      const isPort = isPortLabel(nd.label);
+      const isPort = Boolean(options?.portNodes?.has(nd.label));
       const isExt = Boolean(options?.externalNodes?.has(nd.label));
       const extCls = isExt ? " protocolExternalNode" : "";
       const dot = nd.label.indexOf(".");
@@ -462,21 +461,24 @@ function renderDirectedGraphSvg(
       return `<g class="protocolSvgNode protocolRelationNode${portCls}${extCls}${diagCls} ${tone}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}"${diagAttr} tabindex="0"><title>${escapeHtml(tip)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" />${subText}<text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${titleY}" text-anchor="middle">${diagramLabel(nd.label, 22)}</text>${diagBadge}</g>`;
     }
 
-    const isFinal = edges.length > 0 && outNonSelf[nd.index] === 0 && TERMINAL_STATE_RE.test(nd.label);
-    const isErrState = /(?:error|fail|reject|cancel|abort|timeout|invalid|denied)/i.test(nd.label);
-    const isDeadEnd = edges.length > 0 && outNonSelf[nd.index] === 0 && !isFinal && !isErrState;
-    const stateDiags = isDeadEnd
-      ? [
-          ...diags,
-          {
-            code: "dead-end-state" as const,
-            severity: "warn" as const,
-            node: nd.label,
-            message: "Dead-end state: no outgoing transitions",
-          },
-        ]
-      : diags;
-    if (isDeadEnd) hasDiagHighlight = true;
+    const role = classifyStateRole(nd.label, {
+      isStart: startSet.has(nd.index),
+      hasEdges: edges.length > 0,
+      outNonSelf: outNonSelf[nd.index] ?? 0,
+    });
+    const stateDiags =
+      role === "dead-end"
+        ? [
+            ...diags,
+            {
+              code: "dead-end-state" as const,
+              severity: "warn" as const,
+              node: nd.label,
+              message: "Dead-end state: no outgoing transitions",
+            },
+          ]
+        : diags;
+    if (role === "dead-end") hasDiagHighlight = true;
     const stateHasErr = stateDiags.some((d) => d.severity === "error");
     const stateHasWarn = stateDiags.length > 0;
     const stateDiagCls = stateHasErr ? " protocolNodeError" : stateHasWarn ? " protocolNodeWarn" : "";
@@ -486,19 +488,21 @@ function renderDirectedGraphSvg(
     const stateDiagBadge = stateHasWarn
       ? `<circle class="${stateHasErr ? "protocolDiagDotErr" : "protocolDiagDotWarn"}" cx="${round1(left + nd.w - 6)}" cy="${round1(top + 6)}" r="4.5" />`
       : "";
-    const stateCls = isErrState
-      ? " protocolStateError"
-      : isFinal
-        ? " protocolStateTerminal"
-        : startSet.has(nd.index)
-          ? " protocolStateStart"
-          : "";
+    const stateCls =
+      role === "error"
+        ? " protocolStateError"
+        : role === "terminal"
+          ? " protocolStateTerminal"
+          : role === "start"
+            ? " protocolStateStart"
+            : "";
     const spec = stateSpecs?.[nd.index];
     const hasCompartments = Boolean(spec && spec.compartmentLines.length > 0);
     const rx = hasCompartments ? 10 : round1(nd.h / 2);
-    const outerRing = isFinal
-      ? `<rect class="protocolStateFinal" x="${round1(left - 3.5)}" y="${round1(top - 3.5)}" width="${round1(nd.w + 7)}" height="${round1(nd.h + 7)}" rx="${round1(rx + 3.5)}" fill="none" />`
-      : "";
+    const outerRing =
+      role === "terminal"
+        ? `<rect class="protocolStateFinal" x="${round1(left - 3.5)}" y="${round1(top - 3.5)}" width="${round1(nd.w + 7)}" height="${round1(nd.h + 7)}" rx="${round1(rx + 3.5)}" fill="none" />`
+        : "";
     const detail = stateDetails?.find((s) => s.name === nd.label);
     const headerText = spec?.headerText ?? (detail?.params ? `${nd.label}(${detail.params})` : nd.label);
     const titleLines = [headerText];
@@ -524,7 +528,16 @@ function renderDirectedGraphSvg(
   const legend: DiagramLegendItem[] = [];
   if (mode === "state") {
     if (startSet.size > 0) legend.push({ kind: "start", label: "Start" });
-    if (nodes.some((nd) => edges.length > 0 && outNonSelf[nd.index] === 0 && TERMINAL_STATE_RE.test(nd.label))) {
+    if (
+      nodes.some(
+        (nd) =>
+          classifyStateRole(nd.label, {
+            isStart: startSet.has(nd.index),
+            hasEdges: edges.length > 0,
+            outNonSelf: outNonSelf[nd.index] ?? 0,
+          }) === "terminal"
+      )
+    ) {
       legend.push({ kind: "terminal", label: "Terminal" });
     }
     if (
@@ -541,7 +554,7 @@ function renderDirectedGraphSvg(
     if (edges.some((e) => e.isBack)) legend.push({ kind: "back", label: "Back" });
     if (edges.some((e) => e.status === "observed")) legend.push({ kind: "observed", label: "Observed" });
     if (edges.some((e) => e.status === "expected")) legend.push({ kind: "expected", label: "Expected" });
-  } else if (nodes.some((nd) => isPortLabel(nd.label))) {
+  } else if (nodes.some((nd) => Boolean(options?.portNodes?.has(nd.label)))) {
     legend.push({ kind: "request", label: "Fx / Message" }, { kind: "port", label: "Port" });
   }
   if (hasDiagHighlight) legend.push({ kind: "warning", label: "Warning" });
@@ -602,31 +615,7 @@ export function renderCausalEffectGraphSvg(
   precomputed?: PrecomputedGraphLayout,
   diagnostics?: readonly ProtocolDiagnostic[]
 ): string {
-  const bundled = bundleEffectEdges(effects, formatEffectTargetHint, diagnostics);
-  if (bundled.length === 0) return "";
-  const transitions: LayoutTransition[] = [];
-  const bundledDetails = new Map<string, readonly string[]>();
-  for (const e of bundled) {
-    transitions.push({
-      from: e.from,
-      to: e.to,
-      trigger: e.label,
-      ...(e.label2 ? { output: e.label2 } : {}),
-      ...(e.hasWarning ? { status: "mismatch" } : {}),
-    });
-    bundledDetails.set(`${e.from}\0${e.to}`, e.details);
-  }
-  const labels = [...new Set(bundled.flatMap((edge) => [edge.from, edge.to]))];
-  const svg = renderRelationGraphSvg(
-    labels,
-    transitions,
-    title,
-    `${labels.length} nodes · ${bundled.length} links (${effects.length} fx)`,
-    precomputed,
-    { ...(diagnostics?.length ? { diagnostics } : {}), bundledDetails }
-  );
-  if (!svg) return "";
-  return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="cfsm:${key}">${escapeHtml(title)}</summary>${svg}</details>`;
+  return renderCausalEffectGraphView(key, effects, title, renderRelationGraphSvg, precomputed, diagnostics);
 }
 
 function renderMachineCard(

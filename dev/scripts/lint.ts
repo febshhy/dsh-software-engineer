@@ -77,6 +77,7 @@ const UI_PURE_MODULES = new Set([
   "layout.ts",
   "extract.ts",
   "protocol.fsm.ts",
+  "protocol.lint.ts",
   "protocol.syntax.ts",
   "context.ts",
   "messages.ts",
@@ -87,6 +88,7 @@ const UI_VIEW_MODULES = new Set([
   "graph.ts",
   "diagrams.ts",
   "protocol.ts",
+  "protocol.views.ts",
   "context.render.ts",
 ]);
 const BRANDED_ID_TYPES = new Set(["SessionId", "RunId", "SlotDir", "NodeId", "WorkerRole", "GateName"]);

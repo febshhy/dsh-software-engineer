@@ -16,6 +16,7 @@ const moduleNames = [
   "layout",
   "protocol.syntax",
   "protocol.fsm",
+  "protocol.lint",
   "protocol.views",
   "protocol",
   "context.render",

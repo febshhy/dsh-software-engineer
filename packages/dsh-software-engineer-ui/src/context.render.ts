@@ -144,7 +144,7 @@ export function extractContextDiagrams(domainObjects: readonly ContextDomainObje
       const key = `${labelPrefix}|${d.code}|${d.node}|${d.message}`;
       if (seenDiag.has(key)) continue;
       seenDiag.add(key);
-      diagnostics.push({ ...d, node: `${labelPrefix} · ${d.node}` });
+      diagnostics.push({ ...d, scope: labelPrefix });
     }
   }
   let unifiedDomainEffects: readonly ProtocolEffectLink[] = [];
@@ -261,7 +261,7 @@ export function renderContextMachines(
   }
   const diagsHtml =
     extracted.diagnostics.length > 0
-      ? `<div class="protocolErrors">${extracted.diagnostics.map((d) => `<span class="badge ${d.severity === "error" ? "badgeDanger" : "badgeWarning"}" title="${escapeHtml(d.code)}">${escapeHtml(d.node)}: ${escapeHtml(d.message)}</span>`).join("")}</div>`
+      ? `<div class="protocolErrors">${extracted.diagnostics.map((d) => `<span class="badge ${d.severity === "error" ? "badgeDanger" : "badgeWarning"}" title="${escapeHtml(d.code)}">${escapeHtml(d.scope ? `${d.scope} · ${d.node}` : d.node)}: ${escapeHtml(d.message)}</span>`).join("")}</div>`
       : "";
   if (!domains.size && !diagsHtml) return "";
   const groups = [...domains].map(

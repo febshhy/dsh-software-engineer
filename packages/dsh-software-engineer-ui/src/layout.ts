@@ -30,6 +30,24 @@ export interface RectBox {
   readonly h: number;
 }
 
+export type StateRole = "start" | "terminal" | "error" | "dead-end" | "normal";
+
+const TERMINAL_STATE_RE =
+  /(?:done|complet|clos|cancel|fail|reject|expir|archiv|delet|refund|paid|captur|settl|final|terminat|stop|abort)/i;
+const ERROR_STATE_RE = /(?:error|fail|reject|cancel|abort|timeout|invalid|denied)/i;
+
+/** Single source of truth for state classification shared by ELK layer constraints and SVG rendering. */
+export function classifyStateRole(
+  label: string,
+  info: { readonly isStart: boolean; readonly hasEdges: boolean; readonly outNonSelf: number }
+): StateRole {
+  if (ERROR_STATE_RE.test(label)) return "error";
+  if (info.hasEdges && info.outNonSelf === 0) {
+    return TERMINAL_STATE_RE.test(label) ? "terminal" : "dead-end";
+  }
+  return info.isStart ? "start" : "normal";
+}
+
 export function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }

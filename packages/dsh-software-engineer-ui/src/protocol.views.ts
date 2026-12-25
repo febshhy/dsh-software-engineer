@@ -15,38 +15,16 @@ import {
   type LayoutTransition,
 } from "./layout.js";
 import { escapeHtml } from "./messages.js";
-import type { ParsedProtocol, ProtocolCoverage, ProtocolDiagnostic, ProtocolEffectLink } from "./protocol.fsm.js";
+import type { ProtocolEffectLink } from "./protocol.fsm.js";
+import type { ProtocolDiagnostic } from "./protocol.lint.js";
 
-/** Behavioral coverage between expected (design) and observed (recorded test) protocol models. */
-export function computeProtocolCoverage(expected: ParsedProtocol, observed: ParsedProtocol): ProtocolCoverage {
-  const obsStates = new Set<string>();
-  const obsTxs = new Set<string>();
-  for (const m of observed.machines) {
-    for (const s of m.states) obsStates.add(`${m.name}|${s}`);
-    for (const tr of m.transitions) obsTxs.add(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`);
+/** Collect parsed leaf port symbols directly from ProtocolEffectLink.port (parse, don't guess). */
+export function collectPortNodes(effects: readonly ProtocolEffectLink[]): ReadonlySet<string> {
+  const ports = new Set<string>();
+  for (const fx of effects) {
+    if (fx.port) ports.add(fx.port);
   }
-  const obsFx = new Set(observed.effects.map((fx) => `${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`));
-
-  let visitedStates = 0;
-  let totalStates = 0;
-  let matchedTransitions = 0;
-  let totalTransitions = 0;
-  for (const m of expected.machines) {
-    for (const s of m.states) {
-      totalStates += 1;
-      if (obsStates.has(`${m.name}|${s}`)) visitedStates += 1;
-    }
-    for (const tr of m.transitions) {
-      totalTransitions += 1;
-      if (obsTxs.has(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`)) matchedTransitions += 1;
-    }
-  }
-  let matchedEffects = 0;
-  const totalEffects = expected.effects.length;
-  for (const fx of expected.effects) {
-    if (obsFx.has(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`)) matchedEffects += 1;
-  }
-  return { visitedStates, totalStates, matchedTransitions, totalTransitions, matchedEffects, totalEffects };
+  return ports;
 }
 
 export function formatEffectTargetHint(fx: ProtocolEffectLink): string | undefined {
@@ -74,24 +52,18 @@ export interface BundledEffectEdge {
 export interface DomainGraphModel {
   readonly labels: readonly string[];
   readonly edges: readonly BundledEffectEdge[];
+  readonly portNodes: ReadonlySet<string>;
 }
 
 export interface PerDomainGraphModel {
   readonly domain: string;
   readonly effects: readonly ProtocolEffectLink[];
   readonly externalNodes: readonly string[];
+  readonly portNodes: ReadonlySet<string>;
 }
 
-export function isPortLabel(label: string): boolean {
-  return /^[a-z]/.test(label) && label.includes(".");
-}
-
-function cleanDiagNode(node: string): string {
-  return node.includes(" · ") ? node.split(" · ").at(-1)! : node;
-}
-
-export function domainOfNode(label: string): string {
-  if (isPortLabel(label)) return label;
+export function domainOfNode(label: string, portNodes?: ReadonlySet<string>): string {
+  if (portNodes?.has(label)) return label;
   const dot = label.indexOf(".");
   return dot > 0 && dot < label.length - 1 ? label.slice(0, dot) : label;
 }
@@ -105,7 +77,7 @@ export function bundleEffectEdges(
   const warnTargets = new Set<string>();
   for (const d of diagnostics ?? []) {
     if (d.code === "unspecified-reception" && d.fromNode) {
-      warnTargets.add(`${d.fromNode}->${cleanDiagNode(d.node)}`);
+      warnTargets.add(`${d.fromNode}->${d.node}`);
     }
   }
   const groups = new Map<
@@ -180,10 +152,11 @@ export function extractDomainDependencies(
   effects: readonly ProtocolEffectLink[],
   diagnostics?: readonly ProtocolDiagnostic[]
 ): DomainGraphModel | null {
+  const portNodes = collectPortNodes(effects);
   const warnPairs = new Set<string>();
   for (const d of diagnostics ?? []) {
     if (d.code === "unspecified-reception" && d.fromNode) {
-      warnPairs.add(`${domainOfNode(d.fromNode)}->${domainOfNode(cleanDiagNode(d.node))}`);
+      warnPairs.add(`${domainOfNode(d.fromNode, portNodes)}->${domainOfNode(d.node, portNodes)}`);
     }
   }
 
@@ -202,10 +175,10 @@ export function extractDomainDependencies(
   for (const fx of effects) {
     const target = fx.toNode ?? fx.port;
     if (!target) continue;
-    const fromDom = domainOfNode(fx.fromNode);
-    const toDom = domainOfNode(target);
-    if (!isPortLabel(fromDom)) domainSet.add(fromDom);
-    if (!isPortLabel(toDom)) domainSet.add(toDom);
+    const fromDom = domainOfNode(fx.fromNode, portNodes);
+    const toDom = domainOfNode(target, portNodes);
+    if (!portNodes.has(fromDom)) domainSet.add(fromDom);
+    if (!portNodes.has(toDom)) domainSet.add(toDom);
     if (fromDom === toDom) continue;
     const key = `${fromDom}\0${toDom}`;
     const detail = `${fx.fromNode} → ${target}: ${fx.intent}${fx.toInput ? ` (In: ${fx.toInput})` : ""}`;
@@ -242,24 +215,25 @@ export function extractDomainDependencies(
     });
   }
   const labels = [...new Set(edges.flatMap((e) => [e.from, e.to]))];
-  return { labels, edges };
+  return { labels, edges, portNodes };
 }
 
 /** Extract per-domain focused slices (internal objects + 1-hop external boundary stubs) when >= 2 domains exist. */
 export function extractPerDomainModels(effects: readonly ProtocolEffectLink[]): readonly PerDomainGraphModel[] {
+  const portNodes = collectPortNodes(effects);
   const domainEffects = new Map<string, ProtocolEffectLink[]>();
   const allDomains = new Set<string>();
 
   for (const fx of effects) {
     const target = fx.toNode ?? fx.port;
     if (!target) continue;
-    const fromDom = domainOfNode(fx.fromNode);
-    const toDom = domainOfNode(target);
-    if (!isPortLabel(fromDom)) {
+    const fromDom = domainOfNode(fx.fromNode, portNodes);
+    const toDom = domainOfNode(target, portNodes);
+    if (!portNodes.has(fromDom)) {
       allDomains.add(fromDom);
       (domainEffects.get(fromDom) ?? domainEffects.set(fromDom, []).get(fromDom)!).push(fx);
     }
-    if (!isPortLabel(toDom) && toDom !== fromDom) {
+    if (!portNodes.has(toDom) && toDom !== fromDom) {
       allDomains.add(toDom);
       (domainEffects.get(toDom) ?? domainEffects.set(toDom, []).get(toDom)!).push(fx);
     }
@@ -273,10 +247,10 @@ export function extractPerDomainModels(effects: readonly ProtocolEffectLink[]): 
     const external = new Set<string>();
     for (const fx of list) {
       const target = fx.toNode ?? fx.port;
-      if (domainOfNode(fx.fromNode) !== domain) external.add(fx.fromNode);
-      if (target && domainOfNode(target) !== domain) external.add(target);
+      if (domainOfNode(fx.fromNode, portNodes) !== domain) external.add(fx.fromNode);
+      if (target && domainOfNode(target, portNodes) !== domain) external.add(target);
     }
-    models.push({ domain, effects: list, externalNodes: [...external] });
+    models.push({ domain, effects: list, externalNodes: [...external], portNodes });
   }
   return models;
 }
@@ -290,9 +264,46 @@ export type RelationGraphRenderer = (
   options?: {
     readonly diagnostics?: readonly ProtocolDiagnostic[];
     readonly externalNodes?: ReadonlySet<string>;
+    readonly portNodes?: ReadonlySet<string>;
     readonly bundledDetails?: ReadonlyMap<string, readonly string[]>;
   }
 ) => string;
+
+export function renderCausalEffectGraphView(
+  key: string,
+  effects: readonly ProtocolEffectLink[],
+  title: string,
+  renderRelation: RelationGraphRenderer,
+  precomputed?: PrecomputedGraphLayout,
+  diagnostics?: readonly ProtocolDiagnostic[]
+): string {
+  const bundled = bundleEffectEdges(effects, formatEffectTargetHint, diagnostics);
+  if (bundled.length === 0) return "";
+  const transitions: LayoutTransition[] = [];
+  const bundledDetails = new Map<string, readonly string[]>();
+  for (const e of bundled) {
+    transitions.push({
+      from: e.from,
+      to: e.to,
+      trigger: e.label,
+      ...(e.label2 ? { output: e.label2 } : {}),
+      ...(e.hasWarning ? { status: "mismatch" } : {}),
+    });
+    bundledDetails.set(`${e.from}\0${e.to}`, e.details);
+  }
+  const labels = [...new Set(bundled.flatMap((edge) => [edge.from, edge.to]))];
+  const portNodes = collectPortNodes(effects);
+  const svg = renderRelation(
+    labels,
+    transitions,
+    title,
+    `${labels.length} nodes · ${bundled.length} links (${effects.length} fx)`,
+    precomputed,
+    { ...(diagnostics?.length ? { diagnostics } : {}), portNodes, bundledDetails }
+  );
+  if (!svg) return "";
+  return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="cfsm:${key}">${escapeHtml(title)}</summary>${svg}</details>`;
+}
 
 export function renderDomainDependencyGraphSvg(
   key: string,
@@ -323,7 +334,7 @@ export function renderDomainDependencyGraphSvg(
     title,
     `${model.labels.length} domains · ${model.edges.length} links`,
     precomputedLayouts?.[domainDepsLayoutKey(key, layoutScope)],
-    { ...(diagnostics?.length ? { diagnostics } : {}), bundledDetails }
+    { ...(diagnostics?.length ? { diagnostics } : {}), portNodes: model.portNodes, bundledDetails }
   );
   if (!svg) return "";
   return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="domdeps:${escapeHtml(key)}">${escapeHtml(title)}</summary>${svg}</details>`;
@@ -366,6 +377,7 @@ export function renderPerDomainGraphsSvg(
       {
         ...(diagnostics?.length ? { diagnostics } : {}),
         externalNodes: new Set(m.externalNodes),
+        portNodes: m.portNodes,
         bundledDetails,
       }
     );
@@ -436,12 +448,13 @@ export function renderSequenceDiagramSvg(key: string, effects: readonly Protocol
   const width = padX * 2 + participants.length * colW;
   const height = botY + headH + padY;
 
+  const portNodes = collectPortNodes(effects);
   const lifelines = participants
     .map((name, i) => {
       const cx = round1(padX + i * colW + colW / 2);
       const boxW = Math.min(colW - 16, Math.max(116, textWidth(name, 20)));
       const left = round1(cx - boxW / 2);
-      const isPort = isPortLabel(name);
+      const isPort = portNodes.has(name);
       const tone = domainToneClass(name);
       const dot = !isPort ? name.indexOf(".") : -1;
       function box(y: number): string {

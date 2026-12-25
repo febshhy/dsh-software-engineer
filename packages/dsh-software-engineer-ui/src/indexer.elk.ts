@@ -7,6 +7,7 @@ import type { PrecomputedEdgeRoute, PrecomputedGraphLayout } from "./extract.js"
 import type { UiHandoffUnit, UiProtocolBlock, UiWaveTask } from "./core.js";
 import {
   cfsmLayoutKey,
+  classifyStateRole,
   computeStateNodeSpec,
   contextCfsmLayoutKey,
   contextMachineLayoutKey,
@@ -40,8 +41,6 @@ const MAX_ELK_NODES = 128;
 const MAX_ELK_EDGES = 384;
 const MAX_ELK_CACHE_ENTRIES = 128;
 const MAX_PRECOMPUTED_LAYOUTS = 256;
-const TERMINAL_STATE_RE =
-  /(?:done|complet|clos|cancel|fail|reject|expir|archiv|delet|refund|paid|captur|settl|final|terminat|stop|abort)/i;
 
 export type ElkLayoutCache = Map<string, PrecomputedGraphLayout>;
 
@@ -127,9 +126,14 @@ export async function computeElkGraphLayout(
       opts["elk.margins"] = `[top=${topPad},left=8,bottom=0,right=8]`;
     }
     if (mode === "state") {
+      const role = classifyStateRole(labels[i]!, {
+        isStart: initialIndex === i,
+        hasEdges: nonSelfEdges.length > 0,
+        outNonSelf: outNonSelfCount[i] ?? 0,
+      });
       if (initialIndex === i) {
         opts["elk.layered.layering.layerConstraint"] = "FIRST";
-      } else if (nonSelfEdges.length > 0 && outNonSelfCount[i] === 0 && TERMINAL_STATE_RE.test(labels[i]!)) {
+      } else if (role === "terminal") {
         opts["elk.layered.layering.layerConstraint"] = "LAST";
       }
     }

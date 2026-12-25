@@ -111,7 +111,7 @@ test("Fitness 2 (Flat Cordis Ratchet): src/ is flat (zero subfolders, <= 800 LOC
   const pureUiFiles = files
     .map(toPosixRel)
     .filter((rel) =>
-      /^packages\/dsh-software-engineer-ui\/src\/(?:context|context\.render|extract|core|core\.snapshot|core\.types|viewmodel|messages|layout|graph|diagrams|protocol|protocol\.fsm|protocol\.syntax|protocol\.views|view|view\.phases)\.ts$/.test(
+      /^packages\/dsh-software-engineer-ui\/src\/(?:context|context\.render|extract|core|core\.snapshot|core\.types|viewmodel|messages|layout|graph|diagrams|protocol|protocol\.fsm|protocol\.lint|protocol\.syntax|protocol\.views|view|view\.phases)\.ts$/.test(
         rel
       )
     );
