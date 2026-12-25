@@ -261,11 +261,15 @@ export function updateDiagramInspector(
   if (node && node.dataset.graphNode !== undefined) {
     const id = node.dataset.graphNode;
     const sym = node.dataset.protocolSymbol || node.querySelector("title")?.textContent?.split("\n")[0] || `Node ${id}`;
-    let inCount = 0;
-    let outCount = 0;
-    for (const e of svg.querySelectorAll<SVGElement>("[data-graph-edge]")) {
-      if (e.dataset.edgeTo === id) inCount += 1;
-      if (e.dataset.edgeFrom === id) outCount += 1;
+    let inCount = node.dataset.inDeg !== undefined ? Number(node.dataset.inDeg) : -1;
+    let outCount = node.dataset.outDeg !== undefined ? Number(node.dataset.outDeg) : -1;
+    if (inCount < 0 || outCount < 0) {
+      inCount = 0;
+      outCount = 0;
+      for (const e of svg.querySelectorAll<SVGElement>("[data-graph-edge]")) {
+        if (e.dataset.edgeTo === id) inCount += 1;
+        if (e.dataset.edgeFrom === id) outCount += 1;
+      }
     }
     const diags = node.dataset.nodeDiagnostics;
     titleEl.textContent = sym;

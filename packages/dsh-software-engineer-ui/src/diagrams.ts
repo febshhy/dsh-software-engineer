@@ -266,11 +266,12 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
     .join("");
   const height = Math.ceil(maxArcY + padY);
 
-  const existingArtifacts = (input.artifacts ?? []).filter((a) => a.exists);
+  const existingArtifacts = (input.artifacts ?? [])
+    .filter((a) => a.exists)
+    .map((a) => ({ path: a.path, pathLow: a.path.toLowerCase(), labelLow: a.label.toLowerCase() }));
   function findArtifactFor(needle: string): string | undefined {
     const low = needle.toLowerCase();
-    return existingArtifacts.find((a) => a.path.toLowerCase().includes(low) || a.label.toLowerCase().includes(low))
-      ?.path;
+    return existingArtifacts.find((a) => a.pathLow.includes(low) || a.labelLow.includes(low))?.path;
   }
 
   const nodeSvg = [...pos.values()]

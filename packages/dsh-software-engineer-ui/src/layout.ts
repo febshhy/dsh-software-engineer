@@ -236,13 +236,76 @@ function boxesOverlap(a: RectBox, b: RectBox, pad = 4): number {
   return ox > 0 && oy > 0 ? ox * oy : 0;
 }
 
+const SPATIAL_CELL_SIZE = 96;
+
+interface SpatialBoxEntry {
+  readonly box: RectBox;
+  readonly pad: number;
+  readonly weight: number;
+}
+
+export interface SpatialGridIndex {
+  readonly insert: (box: RectBox, pad: number, weight: number) => void;
+  readonly overlapScore: (box: RectBox) => number;
+}
+
+export function createSpatialGridIndex(cellSize = SPATIAL_CELL_SIZE): SpatialGridIndex {
+  const cells = new Map<string, SpatialBoxEntry[]>();
+  function cellRange(box: RectBox, pad: number): readonly [number, number, number, number] {
+    return [
+      Math.floor((box.x - pad) / cellSize),
+      Math.floor((box.x + box.w + pad) / cellSize),
+      Math.floor((box.y - pad) / cellSize),
+      Math.floor((box.y + box.h + pad) / cellSize),
+    ];
+  }
+  return {
+    insert(box, pad, weight) {
+      const entry: SpatialBoxEntry = { box, pad, weight };
+      const [x0, x1, y0, y1] = cellRange(box, pad);
+      for (let gx = x0; gx <= x1; gx++) {
+        for (let gy = y0; gy <= y1; gy++) {
+          const key = `${gx},${gy}`;
+          const list = cells.get(key);
+          if (list) list.push(entry);
+          else cells.set(key, [entry]);
+        }
+      }
+    },
+    overlapScore(box) {
+      const [x0, x1, y0, y1] = cellRange(box, 6);
+      const seen = new Set<SpatialBoxEntry>();
+      let score = 0;
+      for (let gx = x0; gx <= x1; gx++) {
+        for (let gy = y0; gy <= y1; gy++) {
+          const list = cells.get(`${gx},${gy}`);
+          if (!list) continue;
+          for (const entry of list) {
+            if (seen.has(entry)) continue;
+            seen.add(entry);
+            score += boxesOverlap(box, entry.box, entry.pad) * entry.weight;
+          }
+        }
+      }
+      return score;
+    },
+  };
+}
+
 export function placeEdgeLabel(
   candidates: readonly { readonly x: number; readonly y: number }[],
   w: number,
   h: number,
   nodeBoxes: readonly RectBox[],
-  placedLabels: RectBox[]
+  placedLabels: RectBox[],
+  spatialGrid?: SpatialGridIndex
 ): { readonly x: number; readonly y: number } {
+  let grid = spatialGrid;
+  if (!grid && nodeBoxes.length + placedLabels.length > 24) {
+    grid = createSpatialGridIndex();
+    for (const nb of nodeBoxes) grid.insert(nb, 6, 20);
+    for (const lb of placedLabels) grid.insert(lb, 4, 35);
+  }
   let best = candidates[0] ?? { x: 0, y: 0 };
   let bestScore = Number.POSITIVE_INFINITY;
   const offsets = [0, -18, 18, -34, 34];
@@ -252,8 +315,12 @@ export function placeEdgeLabel(
       const cy = base.y + offsets[oi]!;
       const box: RectBox = { x: base.x - w / 2, y: cy - h / 2, w, h };
       let score = ci * 8 + Math.abs(offsets[oi]!) * 0.6;
-      for (const nb of nodeBoxes) score += boxesOverlap(box, nb, 6) * 20;
-      for (const lb of placedLabels) score += boxesOverlap(box, lb, 4) * 35;
+      if (grid) {
+        score += grid.overlapScore(box);
+      } else {
+        for (const nb of nodeBoxes) score += boxesOverlap(box, nb, 6) * 20;
+        for (const lb of placedLabels) score += boxesOverlap(box, lb, 4) * 35;
+      }
       if (score < bestScore) {
         bestScore = score;
         best = { x: base.x, y: cy };
@@ -262,7 +329,9 @@ export function placeEdgeLabel(
     }
     if (bestScore === 0) break;
   }
-  placedLabels.push({ x: best.x - w / 2, y: best.y - h / 2, w, h });
+  const placed: RectBox = { x: best.x - w / 2, y: best.y - h / 2, w, h };
+  placedLabels.push(placed);
+  if (spatialGrid) spatialGrid.insert(placed, 4, 35);
   return best;
 }
 

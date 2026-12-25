@@ -6,6 +6,7 @@ import type { ProtocolAstNode } from "./protocol.syntax.js";
 export type ProtocolDiagnosticCode =
   | "indentation-error"
   | "unreachable-state"
+  | "livelock-trap"
   | "non-deterministic-transition"
   | "unspecified-reception"
   | "dangling-effect"
@@ -52,6 +53,46 @@ function normalizeInputLabel(label: string): string {
  * - Brand-Zafiropulo (1983) CFSM unspecified reception: every !M sent to a modeled target must be handled
  * - Idempotency for duplicate facts, dangling sends, and test port hygiene
  */
+function tarjanScc(nodes: readonly string[], adj: ReadonlyMap<string, readonly string[]>): string[][] {
+  let index = 0;
+  const indices = new Map<string, number>();
+  const lowlink = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const sccs: string[][] = [];
+
+  function strongConnect(v: string): void {
+    indices.set(v, index);
+    lowlink.set(v, index);
+    index += 1;
+    stack.push(v);
+    onStack.add(v);
+    for (const w of adj.get(v) ?? []) {
+      if (!indices.has(w)) {
+        strongConnect(w);
+        lowlink.set(v, Math.min(lowlink.get(v)!, lowlink.get(w)!));
+      } else if (onStack.has(w)) {
+        lowlink.set(v, Math.min(lowlink.get(v)!, indices.get(w)!));
+      }
+    }
+    if (lowlink.get(v) === indices.get(v)) {
+      const comp: string[] = [];
+      for (;;) {
+        const w = stack.pop()!;
+        onStack.delete(w);
+        comp.push(w);
+        if (w === v) break;
+      }
+      sccs.push(comp);
+    }
+  }
+
+  for (const v of nodes) {
+    if (!indices.has(v)) strongConnect(v);
+  }
+  return sccs;
+}
+
 export function lintParsedProtocol(
   parsed: ParsedProtocol,
   options?: { readonly isTestTrace?: boolean }
@@ -108,6 +149,25 @@ export function lintParsedProtocol(
           pushDiag("unreachable-state", "warn", m.name, `State '${s}' is unreachable from initial state '${start}'`, {
             state: s,
           });
+        }
+      }
+
+      const sccs = tarjanScc([...reachable], adj);
+      const hasTerminal = m.states.some((s) => (adj.get(s)?.length ?? 0) === 0);
+      if (hasTerminal) {
+        for (const comp of sccs) {
+          if (comp.length < 2) continue;
+          const compSet = new Set(comp);
+          const hasExit = comp.some((s) => (adj.get(s) ?? []).some((nxt) => !compSet.has(nxt)));
+          if (!hasExit) {
+            pushDiag(
+              "livelock-trap",
+              "warn",
+              m.name,
+              `Non-terminal trap cycle {${comp.join(", ")}} has no exit to a terminal state`,
+              { state: comp[0]! }
+            );
+          }
         }
       }
     }

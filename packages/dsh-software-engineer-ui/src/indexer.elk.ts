@@ -333,12 +333,8 @@ async function computeMachineElkLayout(
     seen.add(key);
     edges.push({ from, to, ...(line1 ? { label: line1 } : {}), ...(line2 ? { label2: line2 } : {}) });
   }
-  const nodeSizes = m.states.map((s) =>
-    computeStateNodeSpec(
-      s,
-      m.stateDetails.find((d) => d.name === s)
-    )
-  );
+  const detailByName = new Map(m.stateDetails.map((d) => [d.name, d]));
+  const nodeSizes = m.states.map((s) => computeStateNodeSpec(s, detailByName.get(s)));
   const explicitInit = m.initialState ? idxMap.get(m.initialState) : undefined;
   const initialIndex = explicitInit ?? (edges.length > 0 ? 0 : undefined);
   return computeElkGraphLayout(m.states, edges, "state", cache, nodeSizes, initialIndex);

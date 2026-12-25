@@ -30,6 +30,7 @@ import {
   formatTransitionLabels,
   machineLayoutKey,
   mergedCfsmLayoutKey,
+  createSpatialGridIndex,
   placeEdgeLabel,
   protocolBlockKey,
   protocolTextLimit,
@@ -137,15 +138,9 @@ function renderDirectedGraphSvg(
   options?: DirectedGraphOptions
 ): string {
   if (!labels.length || !precomputed || precomputed.nodes.length !== labels.length) return "";
+  const stateDetailByName = stateDetails ? new Map(stateDetails.map((s) => [s.name, s])) : undefined;
   const stateSpecs: readonly StateCompartmentLayout[] | undefined =
-    mode === "state"
-      ? labels.map((lbl) =>
-          computeStateNodeSpec(
-            lbl,
-            stateDetails?.find((s) => s.name === lbl)
-          )
-        )
-      : undefined;
+    mode === "state" ? labels.map((lbl) => computeStateNodeSpec(lbl, stateDetailByName?.get(lbl))) : undefined;
   const nodes = labels.map((label, index) => ({
     index,
     label,
@@ -321,6 +316,8 @@ function renderDirectedGraphSvg(
     w: nd.w,
     h: nd.h,
   }));
+  const labelGrid = createSpatialGridIndex();
+  for (const nb of nodeBoxes) labelGrid.insert(nb, 6, 20);
 
   const clusterMarkup = clusters
     .map((c) => {
@@ -389,7 +386,7 @@ function renderDirectedGraphSvg(
         Math.min(216, Math.max(textWidth(triggerLine1, 26), triggerLine2 ? textWidth(triggerLine2, 26) : 0))
       );
       const lh = triggerLine2 ? 30 : 18;
-      const pos = placeEdgeLabel(shiftedCandidates, lw, lh, nodeBoxes, placedLabels);
+      const pos = placeEdgeLabel(shiftedCandidates, lw, lh, nodeBoxes, placedLabels, labelGrid);
       viewMinX = Math.min(viewMinX, Math.floor(pos.x - lw / 2 - 12));
       viewMaxX = Math.max(viewMaxX, Math.ceil(pos.x + lw / 2 + 12));
       viewMinY = Math.min(viewMinY, Math.floor(pos.y - lh / 2 - 10));
@@ -503,7 +500,8 @@ function renderDirectedGraphSvg(
       role === "terminal"
         ? `<rect class="protocolStateFinal" x="${round1(left - 3.5)}" y="${round1(top - 3.5)}" width="${round1(nd.w + 7)}" height="${round1(nd.h + 7)}" rx="${round1(rx + 3.5)}" fill="none" />`
         : "";
-    const detail = stateDetails?.find((s) => s.name === nd.label);
+    const detail = stateDetailByName?.get(nd.label);
+    const degAttrs = ` data-in-deg="${inDegree[nd.index] ?? 0}" data-out-deg="${outNonSelf[nd.index] ?? 0}"`;
     const headerText = spec?.headerText ?? (detail?.params ? `${nd.label}(${detail.params})` : nd.label);
     const titleLines = [headerText];
     for (const v of detail?.views ?? []) titleLines.push(`entry / View: ${v}`);
@@ -517,9 +515,9 @@ function renderDirectedGraphSvg(
             `<text class="protocolStateCompartment" x="${round1(left + 10)}" y="${round1(divY + 14 + idx * 15)}">${diagramLabel(line, 32)}</text>`
         )
         .join("");
-      return `<g class="protocolSvgNode protocolStateBox${stateCls}${stateDiagCls}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}"${stateDiagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text class="protocolStateHeader" x="${cx}" y="${round1(top + 17)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text><line class="protocolStateDivider" x1="${round1(left + 1)}" y1="${divY}" x2="${round1(left + nd.w - 1)}" y2="${divY}" />${compLines}${stateDiagBadge}</g>`;
+      return `<g class="protocolSvgNode protocolStateBox${stateCls}${stateDiagCls}" data-graph-node="${nd.index}"${degAttrs} data-protocol-symbol="${escapeHtml(nd.label)}"${stateDiagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text class="protocolStateHeader" x="${cx}" y="${round1(top + 17)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text><line class="protocolStateDivider" x1="${round1(left + 1)}" y1="${divY}" x2="${round1(left + nd.w - 1)}" y2="${divY}" />${compLines}${stateDiagBadge}</g>`;
     }
-    return `<g class="protocolSvgNode${stateCls}${stateDiagCls}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}"${stateDiagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text>${stateDiagBadge}</g>`;
+    return `<g class="protocolSvgNode${stateCls}${stateDiagCls}" data-graph-node="${nd.index}"${degAttrs} data-protocol-symbol="${escapeHtml(nd.label)}"${stateDiagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text>${stateDiagBadge}</g>`;
   });
 
   const width = Math.ceil(viewMaxX - viewMinX);

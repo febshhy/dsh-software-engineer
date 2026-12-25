@@ -208,13 +208,18 @@ interface DagNodePos {
 function computeCriticalPath(units: readonly UiHandoffUnit[]): {
   readonly nodes: ReadonlySet<string>;
   readonly edges: ReadonlySet<string>;
+  readonly cycleNodes: ReadonlySet<string>;
 } {
   const byId = new Map(units.map((u) => [u.id, u]));
   const memo = new Map<string, { readonly len: number; readonly prev?: string }>();
   const visiting = new Set<string>();
+  const cycleNodes = new Set<string>();
   function longest(id: string): { readonly len: number; readonly prev?: string } {
     if (memo.has(id)) return memo.get(id)!;
-    if (visiting.has(id)) return { len: 1 };
+    if (visiting.has(id)) {
+      cycleNodes.add(id);
+      return { len: 1 };
+    }
     visiting.add(id);
     const u = byId.get(id);
     let bestLen = 1;
@@ -254,7 +259,7 @@ function computeCriticalPath(units: readonly UiHandoffUnit[]): {
       cur = prev;
     }
   }
-  return { nodes, edges };
+  return { nodes, edges, cycleNodes };
 }
 
 export function renderUnitDependencyGraph(

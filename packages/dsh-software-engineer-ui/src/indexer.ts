@@ -193,11 +193,43 @@ export interface SlotIndexResult extends UiSnapshotExtras {
   readonly adrs: readonly UiAdrDigest[];
 }
 
+const MAX_TEXT_MEMO_ENTRIES = 512;
+
+function createTextMemoCache(maxEntries: number): {
+  readonly get: (fullPath: string, mtimeMs: number, size: number) => string | undefined;
+  readonly set: (fullPath: string, mtimeMs: number, size: number, text: string) => void;
+} {
+  const cache = new Map<string, { readonly mtimeMs: number; readonly size: number; readonly text: string }>();
+  return {
+    get(fullPath, mtimeMs, size) {
+      const hit = cache.get(fullPath);
+      if (!hit || hit.mtimeMs !== mtimeMs || hit.size !== size) return undefined;
+      cache.delete(fullPath);
+      cache.set(fullPath, hit);
+      return hit.text;
+    },
+    set(fullPath, mtimeMs, size, text) {
+      if (cache.has(fullPath)) cache.delete(fullPath);
+      else if (cache.size >= maxEntries) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
+      cache.set(fullPath, { mtimeMs, size, text });
+    },
+  };
+}
+
+const textMemo = createTextMemoCache(MAX_TEXT_MEMO_ENTRIES);
+
 function readSafeText(rootReal: string, fullPath: string, maxBytes = 262_144): string | undefined {
   const info = statSafeRegularFile(rootReal, fullPath);
   if (!info.safe || info.size > maxBytes) return undefined;
+  const cached = textMemo.get(fullPath, info.mtimeMs, info.size);
+  if (cached !== undefined) return cached;
   try {
-    return fs.readFileSync(fullPath, "utf8");
+    const text = fs.readFileSync(fullPath, "utf8");
+    textMemo.set(fullPath, info.mtimeMs, info.size, text);
+    return text;
   } catch {
     return undefined;
   }
