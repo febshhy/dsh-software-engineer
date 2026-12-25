@@ -24,10 +24,10 @@
 # Design & Engineering Principles
 
 - **Never cheat the 800-LOC cap:** when a file approaches 800 lines, split along cohesive domain or responsibility boundaries — never minify, cram unrelated code onto one line, or move helpers into an unrelated module just to fit under the limit.
-- **Respect domain boundaries:** keep each module aligned to a clear domain/subsystem responsibility; never mix unrelated concerns or introduce generic OOP/infra wrappers.
+- **Respect domain boundaries:** organize modules around real problem/subsystem domains with clear ownership and domain vocabulary; never leak one domain's internals into another, mix unrelated concerns, or introduce generic OOP/infra wrappers (`*Service`, `*Manager`, `*Repository`, `*DTO`).
 - **Functional Core, Imperative Shell:** put all decisions, rules, state transitions, projections, and calculations into a **Functional Core** of pure, deterministic functions (values in → values/decisions/declarative effects out; zero I/O, DOM, timers, or async), and keep the **Imperative Shell** thin with minimal branching — reading inputs, calling the core, and executing side effects or rendering UI. Separate logic from actions and logic from UI at the **function/procedure level**, not via gratuitous extra files; create new files only along real module/domain boundaries.
-- **Parse, don't validate:** parse raw/untrusted inputs into closed, structured types at system boundaries rather than re-validating or regex-scraping strings inside core logic.
-- **Make illegal states unrepresentable:** model modes with closed discriminated unions and keyed per-entity state — never boolean flag soup, loose strings, or parallel maps that can drift out of sync.
+- **Parse, don't validate:** at system boundaries (HTTP, files, CLI, DOM, external ports), transform raw/untrusted input into a stronger, structured type (`unknown → Ok(TypedValue) | Err(ParseError)`) so the type system preserves the guarantee — instead of checking a value, discarding the proof, and re-validating or regex-scraping raw strings inside core logic.
+- **Make illegal states unrepresentable:** design types so invalid combinations cannot be constructed — use closed discriminated unions where each variant holds only the fields valid in that mode, and keyed per-entity state (`Map<Id, State>`) instead of boolean flag soup, nullable markers, loose strings, or parallel maps that can drift out of sync.
 
 # Project map
 
