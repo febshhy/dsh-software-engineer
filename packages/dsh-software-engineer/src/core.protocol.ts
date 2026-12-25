@@ -353,3 +353,10 @@ export function parseProtocolAst(text: string, mode: ProtocolSyntaxMode = "previ
   }
   return diagnostics.length > 0 ? { roots, diagnostics } : { roots };
 }
+
+export function splitUnionStates(raw: string, accept: (name: string) => boolean): string[] {
+  return raw
+    .split(/\s*\|\s*/)
+    .map((p) => p.trim())
+    .filter(accept);
+}

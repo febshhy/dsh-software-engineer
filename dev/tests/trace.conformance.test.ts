@@ -33,6 +33,7 @@ import {
   indexWorkspaceTasksReadOnly,
 } from "../../packages/dsh-software-engineer-ui/src/indexer.js";
 import { precomputeSnapshotLayouts } from "../../packages/dsh-software-engineer-ui/src/indexer.elk.js";
+import { parseMessageProtocol } from "../../packages/dsh-software-engineer-ui/src/protocol.js";
 import { makeHandoffBytes } from "./workflow.fixtures.js";
 
 const CHECKOUT_TESTS = `[Web.Checkout] In: Click(Submit)
@@ -838,4 +839,41 @@ test("large design-doc protocol block (>4KB, >256 steps) and >48-unit DAG index 
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("union state declarations, union source transitions, self-loop S shorthand, and BOM/formatted .context headings", () => {
+  const ctxWithBomAndUnions = [
+    "\uFEFF## Problem, Goals & Constraints",
+    "BOM-prefixed context with union state syntax.",
+    "",
+    "## Domains",
+    "",
+    "### Domain: `Orders`",
+    "#### Object: **Outcome**",
+    "```text",
+    "[Orders.Outcome] State: Pending | Succeeded | Degraded",
+    "  → In: RecordDegraded",
+    "    → Pending | Succeeded -> Degraded",
+    "    → Degraded -> S (Fx = [])",
+    "  → In: RecordSuccess",
+    "    → Pending -> Succeeded",
+    "    → Succeeded | Degraded -> S (Fx = [])",
+    "```",
+  ].join("\n");
+
+  const summary = parseContextDocument(ctxWithBomAndUnions);
+  assert.ok(summary.problem?.includes("BOM-prefixed"));
+  assert.equal(summary.domainObjects.length, 1);
+  assert.equal(summary.domainObjects[0]?.domain, "Orders");
+  assert.equal(summary.domainObjects[0]?.object, "Outcome");
+
+  const parsed = parseMessageProtocol(summary.domainObjects[0]!.protocols[0]!);
+  assert.equal(parsed.machines.length, 1);
+  const m = parsed.machines[0]!;
+  assert.equal(m.initialState, "Pending");
+  assert.deepEqual(m.states, ["Pending", "Succeeded", "Degraded"]);
+  assert.ok(m.transitions.some((t) => t.from === "Pending" && t.to === "Degraded"));
+  assert.ok(m.transitions.some((t) => t.from === "Succeeded" && t.to === "Degraded"));
+  assert.ok(m.transitions.some((t) => t.from === "Degraded" && t.to === "Degraded"));
+  assert.ok(m.transitions.some((t) => t.from === "Succeeded" && t.to === "Succeeded"));
 });

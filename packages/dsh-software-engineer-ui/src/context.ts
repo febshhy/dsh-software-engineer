@@ -66,7 +66,7 @@ export function parseMarkdownContextParts(text: string): {
   readonly problemText: string;
   readonly domainObjects: readonly ContextDomainObject[];
 } {
-  const lines = text.split(/\r?\n/);
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
   let section: "header" | "problem" | "domains" = "header";
   let inTopFence = false;
   const problemLines: string[] = [];
@@ -139,14 +139,14 @@ export function parseMarkdownContextParts(text: string): {
     const domainMatch = MD_DOMAIN_SUBHEADING.exec(line);
     if (domainMatch) {
       pushCurrent();
-      currentDomain = domainMatch[1]!.trim() || null;
+      currentDomain = domainMatch[1]!.replace(/[*`]/g, "").trim() || null;
       continue;
     }
 
     const objectMatch = MD_OBJECT_SUBHEADING.exec(line);
     if (objectMatch) {
       pushCurrent();
-      const objName = objectMatch[1]!.trim();
+      const objName = objectMatch[1]!.replace(/[*`]/g, "").trim();
       if (currentDomain && objName) {
         currentObj = { domain: currentDomain, object: objName, protocols: [] };
       }

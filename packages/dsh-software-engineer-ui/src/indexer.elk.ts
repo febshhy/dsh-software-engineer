@@ -344,33 +344,13 @@ export async function precomputeSnapshotLayouts(
   let budget = MAX_PRECOMPUTED_LAYOUTS;
 
   async function addProtocols(protocols: readonly UiProtocolBlock[], scope?: string): Promise<void> {
+    const parsedEntries: { readonly block: UiProtocolBlock; readonly parsed: ParsedProtocol }[] = [];
     const validParsed: ParsedProtocol[] = [];
     for (const block of protocols) {
-      if (budget <= 0) break;
       if (block.text.length > protocolTextLimit(block.sourcePath)) continue;
       const parsed = parseMessageProtocol(block.text);
+      parsedEntries.push({ block, parsed });
       if (parsed.machines.length > 0 && parsed.steps.length <= 2_048) validParsed.push(parsed);
-      const blockKey = protocolBlockKey(block.sourcePath, block.label);
-      for (const m of parsed.machines) {
-        if (budget <= 0 || m.states.length === 0) continue;
-        const mKey = machineLayoutKey(blockKey, m.name);
-        if (layouts[mKey]) continue;
-        const layout = await computeMachineElkLayout(m, cache);
-        if (layout) {
-          layouts[mKey] = layout;
-          budget -= 1;
-        }
-      }
-      if (parsed.effects.length > 0 && budget > 0) {
-        const cfsmKey = cfsmLayoutKey(blockKey);
-        if (!layouts[cfsmKey]) {
-          const cfsmLayout = await computeEffectsElkLayout(parsed.effects, cache);
-          if (cfsmLayout) {
-            layouts[cfsmKey] = cfsmLayout;
-            budget -= 1;
-          }
-        }
-      }
     }
     const mergedKey = mergedCfsmLayoutKey(scope);
     if (validParsed.length > 1 && budget > 0 && !layouts[mergedKey]) {
@@ -383,22 +363,36 @@ export async function precomputeSnapshotLayouts(
         }
       }
     }
+    for (const { block, parsed } of parsedEntries) {
+      if (budget <= 0) break;
+      const blockKey = protocolBlockKey(block.sourcePath, block.label);
+      if (parsed.effects.length > 0 && budget > 0) {
+        const cfsmKey = cfsmLayoutKey(blockKey);
+        if (!layouts[cfsmKey]) {
+          const cfsmLayout = await computeEffectsElkLayout(parsed.effects, cache);
+          if (cfsmLayout) {
+            layouts[cfsmKey] = cfsmLayout;
+            budget -= 1;
+          }
+        }
+      }
+      for (const m of parsed.machines) {
+        if (budget <= 0 || m.states.length === 0) continue;
+        const mKey = machineLayoutKey(blockKey, m.name);
+        if (layouts[mKey]) continue;
+        const layout = await computeMachineElkLayout(m, cache);
+        if (layout) {
+          layouts[mKey] = layout;
+          budget -= 1;
+        }
+      }
+    }
   }
 
   async function addContext(domainObjects: readonly ContextDomainObject[], scope?: string): Promise<void> {
     if (budget <= 0 || domainObjects.length === 0) return;
     const extracted = extractContextDiagrams(domainObjects);
     if (extracted.overflow) return;
-    for (const machine of extracted.scopes) {
-      if (budget <= 0 || machine.states.length === 0) continue;
-      const ctxKey = contextMachineLayoutKey(machine.name, scope);
-      if (layouts[ctxKey]) continue;
-      const layout = await computeMachineElkLayout(machine, cache);
-      if (layout) {
-        layouts[ctxKey] = layout;
-        budget -= 1;
-      }
-    }
     for (const entry of extracted.cfsmEntries) {
       if (budget <= 0) break;
       const cfsmKey = contextCfsmLayoutKey(entry.key, scope);
@@ -409,12 +403,18 @@ export async function precomputeSnapshotLayouts(
         budget -= 1;
       }
     }
+    for (const machine of extracted.scopes) {
+      if (budget <= 0 || machine.states.length === 0) continue;
+      const ctxKey = contextMachineLayoutKey(machine.name, scope);
+      if (layouts[ctxKey]) continue;
+      const layout = await computeMachineElkLayout(machine, cache);
+      if (layout) {
+        layouts[ctxKey] = layout;
+        budget -= 1;
+      }
+    }
   }
 
-  if (input.protocols?.length) await addProtocols(input.protocols);
-  if (input.contextDomainObjects?.length) {
-    await addContext(input.contextDomainObjects);
-  }
   if (input.handoffUnits?.length && budget > 0) {
     const unitIds = input.handoffUnits.map((u) => u.id);
     const idIdx = new Map(unitIds.map((id, i) => [id, i]));
@@ -433,6 +433,10 @@ export async function precomputeSnapshotLayouts(
       layouts["unit-dag"] = unitLayout;
       budget -= 1;
     }
+  }
+  if (input.protocols?.length) await addProtocols(input.protocols);
+  if (input.contextDomainObjects?.length) {
+    await addContext(input.contextDomainObjects);
   }
   for (const task of input.tasks ?? []) {
     if (budget <= 0) break;
