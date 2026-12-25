@@ -269,9 +269,13 @@ export function handleDiagramToolbarAction(
   return true;
 }
 
+export type DiagramNavTarget =
+  { readonly kind: "unit"; readonly unitId: string } | { readonly kind: "artifact"; readonly path: string };
+
 export function bindDiagramPanAndWheelZoom(
   container: HTMLElement,
-  onCopyText?: (label: string, text: string) => void
+  onCopyText?: (label: string, text: string) => void,
+  onNavigate?: (target: DiagramNavTarget) => void
 ): () => void {
   const lifetime = new AbortController();
   let suppressNextClick = false;
@@ -340,6 +344,37 @@ export function bindDiagramPanAndWheelZoom(
       if (copyBtn) {
         const text = copyBtn.dataset.inspectorCopy ?? "";
         if (text && onCopyText) onCopyText("Details", text);
+        return;
+      }
+      const healthBtn = event.target.closest<HTMLElement>("[data-diagram-jump-health]");
+      if (healthBtn) {
+        const warnNode = container.querySelector<SVGGElement>(".protocolNodeWarn, .protocolNodeError");
+        const frame = warnNode?.closest<HTMLElement>("[data-diagram-frame]");
+        const wrap = frame?.querySelector<HTMLElement>(".protocolSvgWrap");
+        const svg = wrap?.querySelector<SVGSVGElement>("svg");
+        if (warnNode && frame && wrap && svg) {
+          let p: HTMLElement | null = frame;
+          while (p) {
+            if (p.tagName === "DETAILS") p.setAttribute("open", "");
+            p = p.parentElement;
+          }
+          frame.scrollIntoView({ behavior: "smooth", block: "center" });
+          jumpToWarning(frame, wrap, svg, 1, container);
+        }
+        return;
+      }
+      const unitBtn = event.target.closest<HTMLElement>("[data-inspector-unit]");
+      if (unitBtn && onNavigate) {
+        const unitId = unitBtn.dataset.inspectorUnit;
+        const expanded = container.querySelector<HTMLElement>(".diagramFrameExpanded");
+        if (expanded) collapseExpandedDiagram(expanded, false);
+        if (unitId) onNavigate({ kind: "unit", unitId });
+        return;
+      }
+      const artBtn = event.target.closest<HTMLElement>("[data-inspector-artifact]");
+      if (artBtn && onNavigate) {
+        const path = artBtn.dataset.inspectorArtifact;
+        if (path) onNavigate({ kind: "artifact", path });
         return;
       }
       const drillBtn = event.target.closest<HTMLElement>("[data-inspector-drill]");

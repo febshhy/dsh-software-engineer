@@ -2267,6 +2267,15 @@
     gap: 6px;
   }
 
+  .protocolHealthPill {
+    cursor: pointer;
+    border: 1px solid currentColor;
+  }
+
+  .protocolHealthPill:hover {
+    filter: brightness(1.08);
+  }
+
   .diagramZoomValue {
     min-width: 42px;
     text-align: center;

@@ -259,3 +259,83 @@ export function computeProtocolCoverage(expected: ParsedProtocol, observed: Pars
   }
   return { visitedStates, totalStates, matchedTransitions, totalTransitions, matchedEffects, totalEffects };
 }
+
+export interface UncoveredTransition {
+  readonly machine: string;
+  readonly from: string;
+  readonly to: string;
+  readonly trigger: string;
+}
+
+export interface ProtocolCoverageReport extends ProtocolCoverage {
+  readonly uncovered: readonly UncoveredTransition[];
+}
+
+/** Pure projection: aggregate observed vs expected transition coverage + concrete uncovered transitions list. */
+export function computeUncoveredTransitions(
+  expectedList: readonly ParsedProtocol[],
+  observedList: readonly ParsedProtocol[]
+): ProtocolCoverageReport {
+  const obsStates = new Set<string>();
+  const obsTxs = new Set<string>();
+  const obsFx = new Set<string>();
+  for (const obs of observedList) {
+    for (const m of obs.machines) {
+      for (const s of m.states) obsStates.add(`${m.name}|${s}`);
+      for (const tr of m.transitions) obsTxs.add(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`);
+    }
+    for (const fx of obs.effects) obsFx.add(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`);
+  }
+  const seenStates = new Set<string>();
+  const seenTxs = new Set<string>();
+  let visitedStates = 0;
+  let totalStates = 0;
+  let matchedTransitions = 0;
+  let totalTransitions = 0;
+  let matchedEffects = 0;
+  let totalEffects = 0;
+  const uncovered: UncoveredTransition[] = [];
+  for (const exp of expectedList) {
+    for (const m of exp.machines) {
+      for (const s of m.states) {
+        const sk = `${m.name}|${s}`;
+        if (seenStates.has(sk)) continue;
+        seenStates.add(sk);
+        totalStates += 1;
+        if (obsStates.has(sk)) visitedStates += 1;
+      }
+      for (const tr of m.transitions) {
+        const tk = `${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`;
+        if (seenTxs.has(tk)) continue;
+        seenTxs.add(tk);
+        totalTransitions += 1;
+        if (obsTxs.has(tk)) {
+          matchedTransitions += 1;
+        } else {
+          uncovered.push({ machine: m.name, from: tr.from, to: tr.to, trigger: tr.trigger ?? "" });
+        }
+      }
+    }
+    for (const fx of exp.effects) {
+      totalEffects += 1;
+      if (obsFx.has(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`)) matchedEffects += 1;
+    }
+  }
+  return { visitedStates, totalStates, matchedTransitions, totalTransitions, matchedEffects, totalEffects, uncovered };
+}
+
+export interface ProtocolHealthSummary {
+  readonly errors: number;
+  readonly warnings: number;
+}
+
+/** Pure diagnostic severity counter for phase-header protocol health pills. */
+export function summarizeDiagnosticsHealth(diags: readonly ProtocolDiagnostic[]): ProtocolHealthSummary {
+  let errors = 0;
+  let warnings = 0;
+  for (const d of diags) {
+    if (d.severity === "error") errors += 1;
+    else warnings += 1;
+  }
+  return { errors, warnings };
+}

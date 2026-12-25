@@ -3,6 +3,8 @@
 import { extractContextDiagrams } from "./context.render.js";
 import type {
   UiArchitectureDigest,
+  UiArtifactLink,
+  UiAttemptView,
   UiContextSummary,
   UiGateMetric,
   UiHandoffUnit,
@@ -12,6 +14,7 @@ import type {
   UiReviewDigest,
   UiSurfaceDigest,
   UiTimelineEvent,
+  WorkflowUiSnapshot,
 } from "./core.js";
 import { arrowHeadPoints, diagramLabel, domainToneClass, round1, textWidth, wrapDiagramFrame } from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
@@ -26,6 +29,7 @@ interface TraceInput {
   readonly invariants?: readonly UiInvariantView[];
   readonly handoffUnits?: readonly UiHandoffUnit[];
   readonly passedGates?: readonly string[];
+  readonly artifacts?: readonly UiArtifactLink[];
 }
 
 // ── 1. End-to-End Traceability SVG (FR -> Invariant -> Module -> Unit -> Gate)
@@ -262,6 +266,13 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
     .join("");
   const height = Math.ceil(maxArcY + padY);
 
+  const existingArtifacts = (input.artifacts ?? []).filter((a) => a.exists);
+  function findArtifactFor(needle: string): string | undefined {
+    const low = needle.toLowerCase();
+    return existingArtifacts.find((a) => a.path.toLowerCase().includes(low) || a.label.toLowerCase().includes(low))
+      ?.path;
+  }
+
   const nodeSvg = [...pos.values()]
     .map(({ x, y, w, h, idx, item }) => {
       const cx = round1(x + w / 2);
@@ -269,7 +280,17 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
       const subSvg = item.sub
         ? `<text class="protocolNodeDomain" x="${cx}" y="${round1(y + h / 2 + 12)}" text-anchor="middle">${diagramLabel(item.sub, 20)}</text>`
         : "";
-      return `<g class="protocolSvgNode protocolRelationNode ${item.tone}" data-graph-node="${idx}" tabindex="0"><title>${escapeHtml(item.label)}</title><rect x="${round1(x)}" y="${round1(y)}" width="${round1(w)}" height="${h}" rx="7" /><rect class="protocolNodeAccent" x="${round1(x)}" y="${round1(y)}" width="3.5" height="${h}" rx="2" /><text class="protocolNodeTitle" x="${cx}" y="${labelY}" text-anchor="middle">${diagramLabel(item.label, 22)}</text>${subSvg}</g>`;
+      const navAttrs: string[] = [];
+      if (item.id.startsWith("unit:")) {
+        navAttrs.push(`data-nav-unit="${escapeHtml(item.id.slice(5))}"`);
+      } else if (item.id.startsWith("dom:")) {
+        navAttrs.push(`data-protocol-symbol="${escapeHtml(item.id.slice(4))}"`);
+      } else if (item.id.startsWith("inv:") || item.id.startsWith("mod:")) {
+        const hit = findArtifactFor(item.id.slice(4));
+        if (hit) navAttrs.push(`data-nav-artifact="${escapeHtml(hit)}"`);
+      }
+      const navStr = navAttrs.length > 0 ? ` ${navAttrs.join(" ")}` : "";
+      return `<g class="protocolSvgNode protocolRelationNode ${item.tone}" data-graph-node="${idx}"${navStr} tabindex="0"><title>${escapeHtml(item.label)}</title><rect x="${round1(x)}" y="${round1(y)}" width="${round1(w)}" height="${h}" rx="7" /><rect class="protocolNodeAccent" x="${round1(x)}" y="${round1(y)}" width="3.5" height="${h}" rx="2" /><text class="protocolNodeTitle" x="${cx}" y="${labelY}" text-anchor="middle">${diagramLabel(item.label, 22)}</text>${subSvg}</g>`;
     })
     .join("");
 
@@ -285,7 +306,8 @@ export function renderArchitectureDiagram(
   units: readonly UiHandoffUnit[],
   msg: MsgFn,
   prefix: string,
-  defaultOpen = true
+  defaultOpen = true,
+  artifacts?: readonly UiArtifactLink[]
 ): string {
   const portSet = new Set<string>();
   for (const m of arch.modules) for (const p of m.ports) portSet.add(p);
@@ -362,8 +384,13 @@ export function renderArchitectureDiagram(
         const ny = cy + clusterTop + ri * (nodeH + gapY);
         pos.set(it.id, { x, y: ny, idx, title: it.title });
         const cx = round1(x + colW / 2);
+        const low = it.title.toLowerCase();
+        const hitPath = (artifacts ?? []).find(
+          (a) => a.exists && (a.path.toLowerCase().includes(low) || a.label.toLowerCase().includes(low))
+        )?.path;
+        const navAttr = hitPath ? ` data-nav-artifact="${escapeHtml(hitPath)}"` : "";
         nodeSvg.push(
-          `<g class="protocolSvgNode protocolRelationNode ${col.tone}" data-graph-node="${idx}" tabindex="0"><title>${escapeHtml(it.title)}</title><rect x="${round1(x)}" y="${round1(ny)}" width="${colW}" height="${nodeH}" rx="7" /><rect class="protocolNodeAccent" x="${round1(x)}" y="${round1(ny)}" width="3.5" height="${nodeH}" rx="2" /><text class="protocolNodeTitle" x="${cx}" y="${round1(ny + 17)}" text-anchor="middle">${diagramLabel(it.title, 22)}</text>${it.sub ? `<text class="protocolNodeDomain" x="${cx}" y="${round1(ny + 31)}" text-anchor="middle">${diagramLabel(it.sub, 22)}</text>` : ""}</g>`
+          `<g class="protocolSvgNode protocolRelationNode ${col.tone}" data-graph-node="${idx}"${navAttr} tabindex="0"><title>${escapeHtml(it.title)}</title><rect x="${round1(x)}" y="${round1(ny)}" width="${colW}" height="${nodeH}" rx="7" /><rect class="protocolNodeAccent" x="${round1(x)}" y="${round1(ny)}" width="3.5" height="${nodeH}" rx="2" /><text class="protocolNodeTitle" x="${cx}" y="${round1(ny + 17)}" text-anchor="middle">${diagramLabel(it.title, 22)}</text>${it.sub ? `<text class="protocolNodeDomain" x="${cx}" y="${round1(ny + 31)}" text-anchor="middle">${diagramLabel(it.sub, 22)}</text>` : ""}</g>`
         );
       });
     });
@@ -579,4 +606,74 @@ export function renderWaveInsightsSection(
 
   if (!blocks.length) return "";
   return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-insights-title"><div class="sectionHeader"><h3 id="${prefix}-insights-title" class="sectionTitle">${escapeHtml(msg("waveInsights"))}</h3><span class="sectionMeta">${blocks.length}</span></div><div class="protocolList">${blocks.join("")}</div></section>`;
+}
+
+// ── 5. Rewind Revision Delta (v1 -> v2 comparison) ──────────────────────────
+
+export interface RevisionDeltaRow {
+  readonly nodeId: string;
+  readonly role: string;
+  readonly priorVerdict: string;
+  readonly currentVerdict: string;
+  readonly changed: boolean;
+}
+
+export interface RevisionDeltaSummary {
+  readonly priorAttemptCount: number;
+  readonly updatedFileCount: number;
+  readonly rows: readonly RevisionDeltaRow[];
+}
+
+/** Pure projection: compare prior invalidated attempts against current active attempts after a rewind. */
+export function computeRevisionDelta(snap: WorkflowUiSnapshot): RevisionDeltaSummary | null {
+  const prior = snap.attempts.filter((a) => a.invalidated);
+  if (prior.length === 0 && !snap.lastRewind) return null;
+  const latestPriorByNode = new Map<string, UiAttemptView>();
+  for (const a of prior) latestPriorByNode.set(a.nodeId, a);
+  const latestCurrentByNode = new Map<string, UiAttemptView>();
+  for (const a of snap.attempts) {
+    if (!a.invalidated) latestCurrentByNode.set(a.nodeId, a);
+  }
+  const rows: RevisionDeltaRow[] = [];
+  for (const [nodeId, prev] of latestPriorByNode) {
+    const cur = latestCurrentByNode.get(nodeId);
+    const priorVerdict = prev.verdict ?? prev.result ?? prev.status;
+    const currentVerdict = cur ? (cur.verdict ?? cur.result ?? cur.status) : "pending";
+    rows.push({
+      nodeId,
+      role: prev.role,
+      priorVerdict,
+      currentVerdict,
+      changed: priorVerdict !== currentVerdict,
+    });
+  }
+  const rewindAt = snap.lastSignOffRewindAtMs;
+  const updatedFileCount =
+    rewindAt === undefined ? 0 : snap.artifacts.filter((a) => a.mtimeMs !== undefined && a.mtimeMs > rewindAt).length;
+  return { priorAttemptCount: prior.length, updatedFileCount, rows };
+}
+
+export function renderRevisionDeltaCard(snap: WorkflowUiSnapshot, msg: MsgFn): string {
+  const delta = computeRevisionDelta(snap);
+  if (!delta) return "";
+  const pills = [
+    `<span class="badge">${delta.priorAttemptCount} prior attempts</span>`,
+    delta.updatedFileCount > 0 ? `<span class="badge badgeActive">${delta.updatedFileCount} updated files</span>` : "",
+    snap.review
+      ? `<span class="badge ${snap.review.verdict === "PASS" ? "badgeSuccess" : "badgeWarning"}">Review: ${escapeHtml(snap.review.verdict)} (${snap.review.blockers.length}B · ${snap.review.gaps.length}G)</span>`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("");
+  const rowsHtml =
+    delta.rows.length > 0
+      ? `<ul class="contextTraces">${delta.rows
+          .slice(0, 16)
+          .map(
+            (r) =>
+              `<li><strong>${escapeHtml(r.nodeId)}</strong> (${escapeHtml(r.role)}): ${escapeHtml(r.priorVerdict)} → <strong>${escapeHtml(r.currentVerdict)}</strong>${r.changed ? ' <span class="badge badgeSuccess">updated</span>' : ""}</li>`
+          )
+          .join("")}</ul>`
+      : "";
+  return `<details class="panelCard graphSpanFull" open><summary class="protocolSummary" data-focus-key="revision-delta"><span>${escapeHtml(msg("revisionDeltaTitle"))}</span><span class="sectionMeta">${pills}</span></summary><div class="protocolBody">${rowsHtml}</div></details>`;
 }

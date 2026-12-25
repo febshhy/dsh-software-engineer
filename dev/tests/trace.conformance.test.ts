@@ -1155,4 +1155,124 @@ test("Cross-domain map, per-domain focus views, parallel edge bundling, diagnost
   assert.match(html, /data-diagram-action="next-warning"/);
   assert.match(html, /data-diagram-minimap/);
   assert.match(html, /data-machine-symbol="BronzeLedger\.StorageShard"/);
+  // Proposal #6: phase-header protocol health pill
+  assert.match(html, /data-diagram-jump-health/);
+});
+
+test("Workflow UI ergonomics: guide shortcuts, cross-diagram nav, W5 coverage checklist, and rewind revision delta", async () => {
+  const expectedTrace = [
+    "[Orders.Order] State: Draft",
+    "  → In: Submit",
+    "    → Draft -> AwaitingPayment",
+    "  → In: PayOk (Fact)",
+    "    → AwaitingPayment -> Paid",
+    "  → In: PayFail (Fact)",
+    "    → AwaitingPayment -> Failed",
+  ].join("\n");
+  const observedTrace = [
+    "[Orders.Order] State: Draft",
+    "  → In: Submit",
+    "    → Draft -> AwaitingPayment",
+    "  → In: PayOk (Fact)",
+    "    → AwaitingPayment -> Paid",
+  ].join("\n");
+
+  const protocols = [{ sourcePath: ".wave/demo/.01.impl", label: "Order Flow · order-flow", text: expectedTrace }];
+  const layouts = await precomputeSnapshotLayouts({ protocols });
+  const parsed = parseSnapshot({
+    schemaVersion: 1,
+    sequence: 5,
+    runId: "run-ui-ergo",
+    stateTag: "Impl",
+    slotDir: ".wave/demo",
+    worktreeStage: "all",
+    unitId: "U1",
+    handoffFile: ".01.impl",
+    requiredGates: ["GATE_BEH"],
+    passedGates: [],
+    bands: [],
+    attempts: [
+      {
+        attemptId: "a1",
+        nodeId: "p1",
+        role: "W3.Pi",
+        status: "settled",
+        verdict: "FAIL",
+        invalidated: true,
+      },
+      {
+        attemptId: "a2",
+        nodeId: "p1",
+        role: "W3.Pi",
+        status: "settled",
+        verdict: "PASS",
+      },
+    ],
+    handoffUnits: [
+      {
+        id: "U1",
+        slug: "orders-core",
+        dependsOn: [],
+        requiredGates: ["GATE_BEH"],
+        writePaths: ["src/orders.ts"],
+        frIds: ["FR-001"],
+      },
+    ],
+    artifacts: [
+      {
+        kind: "design",
+        label: "Orders Core",
+        path: ".wave/demo/designs/orders.md",
+        exists: true,
+        wave: 2,
+        mtimeMs: 200,
+      },
+    ],
+    overview: {
+      frs: [{ id: "FR-001", statement: "Orders core submission", status: "addressed" }],
+      invariants: [],
+      modules: [{ name: "orders", action: "create" }],
+    },
+    architecture: {
+      modules: [{ name: "orders", action: "create", types: ["Order"], ports: ["payPort"] }],
+      surfaces: [],
+      errorBuckets: { ParseError: 0, DomainError: 1, InfraError: 0, Defect: 0 },
+      securityFindings: [],
+    },
+    protocols,
+    observedTraces: [{ flowId: "order-flow", trace: observedTrace, sourcePath: ".dsh-traces/order-flow.trace" }],
+    lastRewind: { wave: 2, reason: "Fix missing payment failure transition" },
+    lastSignOffRewindAtMs: 100,
+    activeScopes: [],
+    failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+    precomputedLayouts: layouts,
+  });
+  assert.ok(parsed.ok);
+
+  const c = createUiController("session-ui-ergo", {
+    rpc: { fetchSnapshot: async () => parsed.value, subscribe: () => () => {} },
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  c.dispatch({ tag: "SelectPhase", phase: "execute" });
+  const execHtml = c.renderHtml();
+  c.dispatch({ tag: "SelectPhase", phase: "impl" });
+  const implHtml = c.renderHtml();
+  c.dispatch({ tag: "OpenGuide" });
+  const guideHtml = c.renderHtml();
+  c.dispose();
+
+  // #5: Updated guide shortcuts
+  assert.match(guideHtml, /F \(in diagram\)/);
+  assert.match(guideHtml, /Search nodes in fullscreen/);
+  // #7: Cross-diagram navigation attributes on Traceability & Architecture nodes
+  assert.match(execHtml, /data-nav-unit="U1"/);
+  assert.match(execHtml, /data-nav-artifact="\.wave\/demo\/designs\/orders\.md"/);
+  // #8: W5 observed vs expected protocol coverage checklist
+  assert.match(implHtml, /data-protocol-coverage/);
+  assert.match(implHtml, /Uncovered transitions \(1\)/);
+  assert.match(implHtml, /PayFail/);
+  // #9: Rewind revision delta card
+  assert.match(execHtml, /Rewind revision delta/);
+  assert.match(execHtml, /FAIL → <strong>PASS<\/strong>/);
+  assert.match(execHtml, /1 updated files/);
 });

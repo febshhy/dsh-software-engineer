@@ -255,6 +255,8 @@ export function updateDiagramInspector(
   bodyEl.className = "diagramInspectorBody";
   let copyText = "";
   let drillSymbol: string | null = null;
+  let navUnitId: string | null = null;
+  let navArtifactPath: string | null = null;
 
   if (node && node.dataset.graphNode !== undefined) {
     const id = node.dataset.graphNode;
@@ -272,6 +274,8 @@ export function updateDiagramInspector(
       : `${inCount} incoming · ${outCount} outgoing`;
     copyText = `${sym}: ${bodyEl.textContent}`;
     inspector.dataset.severity = diags ? "warn" : "info";
+    if (node.dataset.navUnit) navUnitId = node.dataset.navUnit;
+    if (node.dataset.navArtifact) navArtifactPath = node.dataset.navArtifact;
     if (container && sym.includes(".")) {
       const targetCard = [...container.querySelectorAll<HTMLElement>("[data-machine-symbol]")].find(
         (el) => el.dataset.machineSymbol === sym && !el.contains(frame)
@@ -288,6 +292,22 @@ export function updateDiagramInspector(
 
   const actionsEl = document.createElement("span");
   actionsEl.className = "diagramInspectorActions";
+  if (navUnitId) {
+    const unitBtn = document.createElement("button");
+    unitBtn.type = "button";
+    unitBtn.className = "diagramBtn";
+    unitBtn.dataset.inspectorUnit = navUnitId;
+    unitBtn.textContent = "Open Unit →";
+    actionsEl.appendChild(unitBtn);
+  }
+  if (navArtifactPath) {
+    const fileBtn = document.createElement("button");
+    fileBtn.type = "button";
+    fileBtn.className = "diagramBtn";
+    fileBtn.dataset.inspectorArtifact = navArtifactPath;
+    fileBtn.textContent = "Open File →";
+    actionsEl.appendChild(fileBtn);
+  }
   if (drillSymbol) {
     const drillBtn = document.createElement("button");
     drillBtn.type = "button";

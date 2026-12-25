@@ -158,7 +158,9 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       ["/ · Enter", "shortcutFilterFiles"],
       ["?", "shortcutNavGuide"],
       ["Esc", "shortcutNavEsc"],
-      ["+ / − / 0", "shortcutDiagramZoom"],
+      ["+ / − / 0 / 1", "shortcutDiagramZoom"],
+      ["F (in diagram)", "shortcutDiagramFullscreen"],
+      ["/ · [ / ]", "shortcutDiagramSearch"],
       ["Ctrl+Scroll / Drag", "shortcutDiagramPan"],
       ["Double-click", "shortcutDiagramDblClick"],
     ];

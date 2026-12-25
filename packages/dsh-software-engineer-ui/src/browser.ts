@@ -671,6 +671,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         }
       }
       if (root.current?.querySelector(".diagramFrameExpanded")) return;
+      if (event.target.closest("[data-diagram-frame]")) return;
       const isGlobalShortcut =
         event.key === "Escape" ||
         event.key === "?" ||
@@ -684,9 +685,20 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
     }
     React.useEffect(function setupDiagramPanAndWheelZoom() {
       return root.current
-        ? bindDiagramPanAndWheelZoom(root.current, (copyLabel, copyText) => {
-            controller?.handleAction("copy-command", { copyLabel, copyText });
-          })
+        ? bindDiagramPanAndWheelZoom(
+            root.current,
+            (copyLabel, copyText) => {
+              controller?.handleAction("copy-command", { copyLabel, copyText });
+            },
+            (nav) => {
+              if (nav.kind === "unit") {
+                controller?.handleAction("select-phase", { phase: "impl" });
+                controller?.handleAction("select-unit", { unit: nav.unitId });
+              } else {
+                controller?.handleAction("open-artifact", { path: nav.path });
+              }
+            }
+          )
         : undefined;
     }, []);
     function onDoubleClick(event: { target: EventTarget | null }): void {

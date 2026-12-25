@@ -1,9 +1,11 @@
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 import { renderPipelineGraph, renderUnitDependencyGraph } from "./graph.js";
-import { renderContextMachines } from "./context.render.js";
-import { renderProtocolVisualizer } from "./protocol.js";
+import { extractContextDiagrams, renderContextMachines } from "./context.render.js";
+import { lintParsedProtocol, parseMessageProtocol, renderProtocolVisualizer } from "./protocol.js";
+import { computeUncoveredTransitions, summarizeDiagnosticsHealth, type ProtocolDiagnostic } from "./protocol.lint.js";
 import {
   renderArchitectureDiagram,
+  renderRevisionDeltaCard,
   renderTimelineAndTelemetry,
   renderTraceabilityDiagram,
   renderWaveInsightsSection,
@@ -41,6 +43,38 @@ const WAVE_GROUP_KEYS = ["waveGroup0", "waveGroup1", "waveGroup2", "waveGroup3",
 
 export function glyphSpan(glyph: string): string {
   return `<span aria-hidden="true">${escapeHtml(glyph)}</span>`;
+}
+
+function renderProtocolHealthPill(diags: readonly ProtocolDiagnostic[], ctx: PhaseRenderContext): string {
+  const health = summarizeDiagnosticsHealth(diags);
+  if (health.errors === 0 && health.warnings === 0) return "";
+  const parts: string[] = [];
+  if (health.errors > 0) parts.push(ctx.label("protocolHealthErrors", { count: health.errors }));
+  if (health.warnings > 0) parts.push(ctx.label("protocolHealthWarnings", { count: health.warnings }));
+  const cls = health.errors > 0 ? "badgeDanger" : "badgeWarning";
+  return `<div class="bandRow graphSpanFull"><button type="button" class="badge ${cls} protocolHealthPill" data-diagram-jump-health title="Jump to first protocol warning">${glyphSpan("⚠")} ${parts.join(" · ")}</button></div>`;
+}
+
+function renderImplCoverageCard(snap: WorkflowUiSnapshot, ctx: PhaseRenderContext): string {
+  if (!snap.protocols?.length || !snap.observedTraces?.length) return "";
+  const expected = snap.protocols.map((p) => parseMessageProtocol(p.text)).filter((p) => p.machines.length > 0);
+  const observed = snap.observedTraces.map((t) => parseMessageProtocol(t.trace)).filter((p) => p.machines.length > 0);
+  if (expected.length === 0 || observed.length === 0) return "";
+  const report = computeUncoveredTransitions(expected, observed);
+  if (report.totalTransitions === 0) return "";
+  const pct = Math.round((report.matchedTransitions / report.totalTransitions) * 100);
+  const tone = pct === 100 ? "badgeSuccess" : "badgeWarning";
+  const uncoveredHtml =
+    report.uncovered.length > 0
+      ? `<details class="unitListDetails"><summary>${ctx.label("uncoveredTransitions", { count: report.uncovered.length })}</summary><ul class="contextTraces">${report.uncovered
+          .slice(0, 24)
+          .map(
+            (u) =>
+              `<li><strong>[${escapeHtml(u.machine)}]</strong> ${escapeHtml(u.from)} —<code>${escapeHtml(u.trigger || "ε")}</code>→ ${escapeHtml(u.to)}</li>`
+          )
+          .join("")}</ul></details>`
+      : "";
+  return `<section class="panelCard graphSpanFull" data-protocol-coverage><div class="sectionHeader"><h3 class="sectionTitle">${ctx.label("protocolCoverageTitle")}</h3><span class="badge ${tone}">${pct}% · ${report.matchedTransitions}/${report.totalTransitions}T · ${report.visitedStates}/${report.totalStates}S</span></div><div class="coverageBar" aria-hidden="true"><div class="waveProgressFill" style="width:${pct}%"></div></div>${uncoveredHtml}</section>`;
 }
 
 function resolveGateEvidencePath(snap: WorkflowUiSnapshot, gate: GateName): string | undefined {
@@ -368,6 +402,9 @@ export function renderContextPhase(snap: WorkflowUiSnapshot | null, ctx: PhaseRe
       );
     }
     if (cs.domainObjects.length > 0) {
+      const extracted = extractContextDiagrams(cs.domainObjects);
+      const healthHtml = renderProtocolHealthPill(extracted.diagnostics, ctx);
+      if (healthHtml) primaryParts.push(healthHtml);
       visualParts.push(renderContextMachines(cs.domainObjects, ctx.message, snap.precomputedLayouts));
     }
   }
@@ -404,6 +441,15 @@ export function renderExecutePhase(
       `<div class="alert alertWarning graphSpanFull" role="status"><p class="alertDetail">${glyphSpan("↺")} ${ctx.label("rewoundToWave", { wave: snap.lastRewind.wave, reason: snap.lastRewind.reason })}</p></div>`
     );
   }
+  const deltaHtml = renderRevisionDeltaCard(snap, ctx.message);
+  if (deltaHtml) primaryParts.push(deltaHtml);
+  if (snap.protocols?.length) {
+    const allDiags = snap.protocols.flatMap((p) =>
+      lintParsedProtocol(parseMessageProtocol(p.text), { isTestTrace: p.sourcePath.endsWith(".impl") })
+    );
+    const healthHtml = renderProtocolHealthPill(allDiags, ctx);
+    if (healthHtml) primaryParts.push(healthHtml);
+  }
   const handoffCard = renderHandoffSummaryCard(snap, ctx);
   if (handoffCard) primaryParts.push(handoffCard);
   if (snap.bands.length > 0) {
@@ -415,7 +461,14 @@ export function renderExecutePhase(
   const traceHtml = renderTraceabilityDiagram(snap, ctx.message, ctx.prefix);
   if (traceHtml) visualParts.push(traceHtml);
   if (snap.architecture) {
-    const archHtml = renderArchitectureDiagram(snap.architecture, snap.handoffUnits, ctx.message, ctx.prefix);
+    const archHtml = renderArchitectureDiagram(
+      snap.architecture,
+      snap.handoffUnits,
+      ctx.message,
+      ctx.prefix,
+      true,
+      snap.artifacts
+    );
     if (archHtml) visualParts.push(archHtml);
   }
 
@@ -544,13 +597,23 @@ export function renderImplPhase(
     );
   }
 
+  const coverageHtml = renderImplCoverageCard(snap, ctx);
+  if (coverageHtml) primaryParts.push(coverageHtml);
+
   const protoHtml = renderOrderedProtocols(snap, vm, ctx);
   if (protoHtml) visualParts.push(protoHtml);
 
   const traceHtml = renderTraceabilityDiagram(snap, ctx.message, ctx.prefix);
   if (traceHtml) secondaryParts.push(traceHtml);
   if (snap.architecture) {
-    const archHtml = renderArchitectureDiagram(snap.architecture, snap.handoffUnits, ctx.message, ctx.prefix);
+    const archHtml = renderArchitectureDiagram(
+      snap.architecture,
+      snap.handoffUnits,
+      ctx.message,
+      ctx.prefix,
+      true,
+      snap.artifacts
+    );
     if (archHtml) secondaryParts.push(archHtml);
   }
   const insightsHtml = renderWaveInsightsSection(snap, ctx.message, ctx.prefix);
