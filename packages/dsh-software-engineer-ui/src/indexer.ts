@@ -26,6 +26,7 @@ import {
 } from "./indexer.markdown.js";
 
 const MAX_HANDOFF_READ_BYTES = 131_072;
+const MAX_CONTEXT_FILE_BYTES = 131_072;
 
 function isFsMissingOrAccessError(err: unknown): boolean {
   if (!isRecord(err) || typeof err.code !== "string") return false;
@@ -220,7 +221,7 @@ function readObservedTracesReadOnly(rootReal: string): readonly UiObservedTrace[
 }
 
 function extractSlotDigestsReadOnly(rootReal: string, slotFull: string): UiSnapshotExtras {
-  const ctxText = readSafeText(rootReal, path.join(slotFull, ".context"), 16_384);
+  const ctxText = readSafeText(rootReal, path.join(slotFull, ".context"), MAX_CONTEXT_FILE_BYTES);
   const contextSummary = ctxText ? parseContextDocument(ctxText) : undefined;
   const scratchDir = path.join(slotFull, "scratchs");
   const scratchFiles = listDirFilesSafe(rootReal, scratchDir, (f) => f.endsWith(".md"));

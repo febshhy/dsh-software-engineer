@@ -26,9 +26,12 @@ import { parseHandoffBytes } from "../../packages/dsh-software-engineer/src/stor
 import { validateContextTemplate } from "../../packages/dsh-software-engineer/src/guards.routes.js";
 import { validateRoleArtifact } from "../../packages/dsh-software-engineer/src/core.pipeline.js";
 import { createUiController } from "../../packages/dsh-software-engineer-ui/src/client.js";
-import type { WorkflowUiSnapshot } from "../../packages/dsh-software-engineer-ui/src/core.js";
+import { parseSnapshot, type WorkflowUiSnapshot } from "../../packages/dsh-software-engineer-ui/src/core.js";
 import { parseContextDocument } from "../../packages/dsh-software-engineer-ui/src/extract.js";
-import { indexSlotArtifactsReadOnly } from "../../packages/dsh-software-engineer-ui/src/indexer.js";
+import {
+  indexSlotArtifactsReadOnly,
+  indexWorkspaceTasksReadOnly,
+} from "../../packages/dsh-software-engineer-ui/src/indexer.js";
 import { precomputeSnapshotLayouts } from "../../packages/dsh-software-engineer-ui/src/indexer.elk.js";
 import { makeHandoffBytes } from "./workflow.fixtures.js";
 
@@ -644,6 +647,107 @@ test("Conformance TRACE-14: valid world-model .context renders accurate UI count
     assert.equal(indexed.invariants[0]?.version, "v10");
     assert.equal(indexed.invariants[0]?.status, "PROVED");
     assert.equal(indexed.invariants[0]?.tool, "pbt_fuzz");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("large multi-domain .context (>16KB, >256 steps) indexes and renders ELK diagrams in idle task card", async () => {
+  const objectBlocks: string[] = [];
+  for (let i = 1; i <= 12; i++) {
+    const nextIdx = (i % 12) + 1;
+    const transitions: string[] = [];
+    for (let t = 1; t <= 8; t++) {
+      transitions.push(
+        `  → In: Step${t}(payload_${t})`,
+        `    → S${t - 1} -> S${t}`,
+        `    → Fx: Emit${t} -> [Domain${nextIdx}.Obj${nextIdx}] In: Step1`
+      );
+    }
+    objectBlocks.push(
+      `### Domain: Domain${i}`,
+      `Domain ${i} world rules and operational invariants for high-volume context testing.`,
+      "",
+      `#### Object: Obj${i}`,
+      "```text",
+      `[Domain${i}.Obj${i}] State: S0 | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8`,
+      ...transitions,
+      "```",
+      ""
+    );
+  }
+  const largeContext = [
+    "# Context: large-world",
+    "",
+    "## Problem, Goals & Constraints",
+    "",
+    "### Problem",
+    "Multi-domain world model exceeding 16KB and 256 protocol steps must still render all context diagrams.",
+    "### Constraints",
+    ...Array.from(
+      { length: 80 },
+      (_, idx) =>
+        `- Constraint ${idx + 1}: deterministic idempotent world transitions and strict auditability across all domains.`
+    ),
+    "",
+    "## Domains",
+    "",
+    ...objectBlocks,
+  ].join("\n");
+
+  assert.ok(Buffer.byteLength(largeContext, "utf8") > 16_384, "fixture must exceed legacy 16KB cap");
+  assert.equal(validateContextTemplate(largeContext), null);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "trace-large-ctx-"));
+  try {
+    const slotDir = path.join(tmp, ".wave", "large-world");
+    fs.mkdirSync(slotDir, { recursive: true });
+    fs.writeFileSync(path.join(slotDir, ".context"), largeContext, "utf8");
+
+    const tasks = indexWorkspaceTasksReadOnly(tmp);
+    assert.equal(tasks.length, 1);
+    assert.equal(tasks[0]?.slug, "large-world");
+    assert.equal(tasks[0]?.stage, "Context");
+    assert.ok(tasks[0]?.problem, "expected indexed task problem summary");
+    assert.equal(tasks[0]?.domainObjects?.length, 12);
+
+    const precomputedLayouts = await precomputeSnapshotLayouts({ tasks });
+    assert.equal(Object.keys(precomputedLayouts).length, 13);
+
+    const parsed = parseSnapshot({
+      schemaVersion: 1,
+      sequence: 1,
+      runId: null,
+      stateTag: "Idle",
+      worktreeStage: "all",
+      requiredGates: [],
+      passedGates: [],
+      bands: [],
+      attempts: [],
+      handoffUnits: [],
+      artifacts: [],
+      activeScopes: [],
+      failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+      tasks,
+      precomputedLayouts,
+    });
+    assert.ok(parsed.ok);
+    assert.equal(parsed.value.tasks?.[0]?.domainObjects?.length, 12);
+    assert.equal(Object.keys(parsed.value.precomputedLayouts ?? {}).length, 13);
+
+    const c = createUiController("session-large-ctx", {
+      rpc: { fetchSnapshot: async () => parsed.value, subscribe: () => () => {} },
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    c.dispatch({ tag: "SelectPhase", phase: "context" });
+    const html = c.renderHtml();
+    c.dispose();
+
+    const elkCount = (html.match(/data-layout-engine="elk"/g) ?? []).length;
+    assert.equal(elkCount, 13);
+    assert.match(html, /Object interactions · Domains/);
+    assert.match(html, /Domain1\.Obj1/);
+    assert.match(html, /Domain12\.Obj12/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

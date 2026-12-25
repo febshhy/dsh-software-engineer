@@ -20,12 +20,12 @@ function isContextRecord(v: unknown): v is Record<string, unknown> {
 export function contextDomainObjects(raw: unknown): readonly ContextDomainObject[] {
   if (!Array.isArray(raw) || raw.length > 64) return [];
   const items: ContextDomainObject[] = [];
-  let budget = 32768;
+  let budget = 98_304;
   function takeStrings(value: unknown): string[] | null {
     if (!Array.isArray(value) || value.length > 64) return null;
     const out: string[] = [];
     for (const v of value) {
-      if (typeof v !== "string" || v.length > 4096) return null;
+      if (typeof v !== "string" || v.length > 8_192) return null;
       const normalized = v.includes("\n") ? stripBlankEdgeLines(v) : v.trim();
       if (!normalized.trim()) continue;
       budget -= normalized.length;
