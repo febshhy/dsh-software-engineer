@@ -11,7 +11,7 @@ Treat `.wave/<slug>/.context` as a cohesive problem-space **world model** (how t
    - **State**: concrete closed modes (`[<DomainName>.<ObjectName>] State: <StateA>` and `<StateA> -> <StateB>`; never `Before`/`After` or boolean soup).
    - **Behaviour**: inputs and outcomes (`→ In: <Event>`, `→ <StateA> -> <StateB>`, idempotent `→ <S> -> <S> (Fx = [])`, or `→ Err: <Reason> (S unchanged, Fx = [])` for rejectable Requests — external Facts marked `(Fact)` already happened and are never rejected).
    - **Side Effects**: declarative external work nested directly under the transition that emits it (`→ Fx: <Intent>` or `→ Fx: <Intent> -> [<OtherDomain>.<OtherObject>] In: <Feedback>` when supplied).
-Rules: keep Problem, Goals, Constraints, Domain Objects, and message-protocol cohesive (shared vocabulary; every object grounded in the problem; `[<DomainName>.<ObjectName>]` matches headings and feeds directly into W1/W2 message-protocol); record only supplied or observed domain objects (`none` when unknown; never invent states, effects, or solution designs); keep unresolved ambiguities in `## Problem, Goals & Constraints`; never include toolchain/workflow plumbing (`TOOLCHAIN`, `VERIFICATION_TIER`, `FR-001` JSON) in `.context`.
+Rules: keep Problem, Goals, Constraints, Domain Objects, and message-protocol cohesive (shared vocabulary; every object grounded in the problem; `[<DomainName>.<ObjectName>]` matches headings and feeds directly into W1/W2 message-protocol); enforce **closed reception** across all Domain Objects (every `→ Fx: <Intent> -> [<OtherDomain>.<OtherObject>] In: <Msg>` MUST have a matching `→ In: <Msg>` or `Query: <Msg>` handler on `[<OtherDomain>.<OtherObject>]` with the exact same input name; every state must be reachable from initial `State:` and every `(State, In)` transition deterministic); record only supplied or observed domain objects (`none` when unknown; never invent states, effects, or solution designs); keep unresolved ambiguities in `## Problem, Goals & Constraints`; never include toolchain/workflow plumbing (`TOOLCHAIN`, `VERIFICATION_TIER`, `FR-001` JSON) in `.context`.
 ## trigger all
 EXECUTE [--auto] <slug> [<problem>] or EXECUTE [--auto] <problem> (derive kebab-case `<slug>`). Multi-session: a fresh session may run `EXECUTE [--auto] <slug>` directly from saved `.wave/<slug>/.context`. Before `StartPipeline`, read only the named `.context` (if present) as data; never edit files, spawn subagents, or call `StartImplUnit`/`StartMigration`. Use saved `## Problem, Goals & Constraints` and `## Domains` when omitted; new details supplement saved context. Resolve `verificationTier` from explicit request or default `pbt_fuzz`; call StartPipeline(slotDir:".wave/<slug>",verificationTier). Remember `--auto` for W3 sign-off (`StartPipeline` has no auto flag). No research before activation.
 ## trigger
@@ -89,6 +89,7 @@ Rules:
 - Omit `View:` / `Sub:` when absent; `Fx(key)` for cancellable/per-entity work; `Query:` for reads.
 - Separate `Production:` and `Tests:` traces when leaf ports differ (`port.live` vs `port.fake`).
 - `1 In = 1 tx`; commit `S'` before dispatching `Fx`; duplicate `In` = no-op (`Fx = []`).
+- Closed reception & FSM hygiene: every `Fx` targeting `[Target.Node] In: <Msg>` MUST have a matching `In: <Msg>` (or `Query: <Msg>`) handler on `[Target.Node]` with the exact same input name; every `Fx` targets a port or `[Target.Node]` (no dangling `Fx`); every state is reachable from initial `State:` and `(State, In)` transitions are deterministic.
 - Scope: Step 0 graphs, worker `SUMMARY` traces, `02-app-architecture.md §Message Protocol`, `*-surface.md ## Flow Graph`.
 
 ## Pipeline Topology (Output → Input Chain)
@@ -363,7 +364,7 @@ Read `.wave/<CURRENT_NAME>/.context` as project data (a problem-space world mode
     → Fx: <Intent> -> [<OtherDomain>.<OtherObject>] In: <Feedback>
 ```
 ```
-Model only the problem world: `Domain` (`PascalCase`, distinct problem area) -> `Object` (`PascalCase`, concrete concept with its own lifecycle; never enterprise OOP/infra wrappers like `*Service`, `*Repository`, `*Controller`, `*Manager`, `*Factory`, `*DTO`, or DB tables) with one cohesive message-protocol block unifying State, Behaviour, and Side Effects (`[<DomainName>.<ObjectName>]`). Keep Problem, Goals, Constraints, and Domains cohesive. Record only supplied or observed domain objects (`none` when unknown). Do not design solutions or write toolchain/workflow plumbing here. Route unresolved questions and ambiguities to W0.
+Model only the problem world: `Domain` (`PascalCase`, distinct problem area) -> `Object` (`PascalCase`, concrete concept with its own lifecycle; never enterprise OOP/infra wrappers like `*Service`, `*Repository`, `*Controller`, `*Manager`, `*Factory`, `*DTO`, or DB tables) with one cohesive message-protocol block unifying State, Behaviour, and Side Effects (`[<DomainName>.<ObjectName>]`). Keep Problem, Goals, Constraints, and Domains cohesive, and enforce closed reception across Domain Objects (every `Fx -> [<OtherDomain>.<OtherObject>] In: <Msg>` has a matching `In: <Msg>` or `Query: <Msg>` handler on that target object with the exact same input name; all states reachable from initial `State:` and `(State, In)` transitions deterministic). Record only supplied or observed domain objects (`none` when unknown). Do not design solutions or write toolchain/workflow plumbing here. Route unresolved questions and ambiguities to W0.
 
 ### 0d. Classify Mid-Run `ADDITIONAL_CONTEXT`
 
@@ -716,7 +717,7 @@ TASK
     4 isolated error buckets (ParseError | DomainError | InfraError | Defect).>
 
    ## 3. Message Protocol
-   <For each FR label separate Production: / Tests: fenced `text` traces. Show [Subsystem.Node] In: <Event> -> <FromState> -> <ToState> using concrete domain state names (never generic Before -> After), nested Fx: <Intent> -> port.adapter -> [Subsystem.Node] In: <Feedback>, and rejection or duplicate paths where relevant. Preserve ordering and indentation for UI state and sequence SVGs; never embed markup.>
+   <For each FR label separate Production: / Tests: fenced `text` traces. Show [Subsystem.Node] In: <Event> -> <FromState> -> <ToState> using concrete domain state names (never generic Before -> After), nested Fx: <Intent> -> port.adapter -> [Subsystem.Node] In: <Feedback>, and rejection or duplicate paths where relevant. Enforce closed reception (every Fx -> [Target.Node] In: <Msg> has a matching In: <Msg> or Query: <Msg> handler on [Target.Node] with the exact same input name, no dangling Fx, reachable deterministic states). Preserve ordering and indentation for UI state and sequence SVGs; never embed markup.>
 
    ## 4. Capability & Security Model
    <Trust boundaries, auth/authz enforcement points, token/capability lifecycle, what is missing today.>
@@ -868,7 +869,7 @@ TASK
    ## §Domain Model
    <Types, branded IDs, closed S (with None & parallel sub-lifecycles), In (Requests vs Facts), E, Fx annotated with invariants. Shapes only — no impl, no OOP wrappers.>
    ## §Message Protocol
-   <For each FR label separate Production: / Tests: fenced `text` traces. Show [Subsystem.Node] In: <Event> -> <FromState> -> <ToState> using concrete domain state names (never generic Before -> After), nested Fx: <Intent> -> port.adapter -> [Subsystem.Node] In: <Feedback>, and rejection or duplicate paths where relevant. Preserve ordering and indentation for UI state and sequence SVGs; never embed markup.>
+   <For each FR label separate Production: / Tests: fenced `text` traces. Show [Subsystem.Node] In: <Event> -> <FromState> -> <ToState> using concrete domain state names (never generic Before -> After), nested Fx: <Intent> -> port.adapter -> [Subsystem.Node] In: <Feedback>, and rejection or duplicate paths where relevant. Enforce closed reception (every Fx -> [Target.Node] In: <Msg> has a matching In: <Msg> or Query: <Msg> handler on [Target.Node] with the exact same input name, no dangling Fx, reachable deterministic states). Preserve ordering and indentation for UI state and sequence SVGs; never embed markup.>
    ## §Error Topology
    <4 isolated buckets (ParseError | DomainError | InfraError | Defect) + per-layer handling (reject|retry|feedback Fact|crash fast).>
    ## §Dependency Surface
@@ -1100,7 +1101,7 @@ WRITE_SCOPE    : .wave/<CURRENT_NAME>/scratchs/p<i>_review_<slug>.md
 TASK
 ────
 1. Read ALLOWED_INPUTS completely. Focus on REVIEW_AREA: can an impl worker act without ambiguity?
-   Audit design-thinking compliance (closed S/None, implicit state machines, Requests vs Facts, idempotency, Read vs Write shell split, narrow ports with zero generic `IRepository<T>` or OOP wrappers, 4 error buckets, public interfaces, PBT/fuzz & targeted FV scope).
+   Audit design-thinking compliance (closed S/None, implicit state machines, Requests vs Facts, idempotency, Read vs Write shell split, narrow ports with zero generic `IRepository<T>` or OOP wrappers, 4 error buckets, public interfaces, PBT/fuzz & targeted FV scope) and message-protocol completeness (closed reception with zero unspecified receptions, no dangling Fx, reachable deterministic states).
 2. Cross-Cutting App <-> Surface Audit (when GUI_PRESENT=true or surfaces exist):
    Every surface entry maps to a domain [Subsystem.Node]; every FR has a reachable surface path;
    every domain error in §Error Topology maps to a surface void state; audit gui-design-graph compliance (4 lifetimes & Widget/Feature/App scoping, keyed `Map<EntityId, ItemState>`, 4 presence modes + exit/reduced-motion, affordance drift, acked one-offs, focus `Enter/Trap/Restore`, cancellable `Fx(key)` & `Sub(S)`).

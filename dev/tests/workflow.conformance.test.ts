@@ -1561,6 +1561,7 @@ test("CONTEXT and fresh EXECUTE sessions share a structured, domain-first handof
     assert.match(idle, /#### Object: <ObjectName>/);
     assert.match(idle, /world model/);
     assert.match(idle, /one cohesive fenced `text` message-protocol block/);
+    assert.match(idle, /closed reception/i);
     assert.match(idle, /State, Behaviour, and Side Effects/);
     assert.match(idle, /NEVER enterprise OOP/);
     assert.doesNotMatch(idle, /\bDDD\b|Domain-Driven Design/i);
@@ -1586,12 +1587,16 @@ test("CONTEXT and fresh EXECUTE sessions share a structured, domain-first handof
     assert.match(template, /\[<DomainName>\.<ObjectName>\] State:/);
     assert.match(template, /→ In: <Event>/);
     assert.match(template, /→ Fx: <Intent>/);
+    assert.match(template, /closed reception/i);
   }
   assert.match(canonical.workerForRole("W2.APP_DESIGN"), /fenced `text` traces.*state and sequence SVGs/);
+  assert.match(canonical.workerForRole("W2.APP_DESIGN"), /closed reception/i);
   assert.match(
     canonical.workerForRole("W1.DESIGN_CORE"),
     /Derive stable FR-001\.\.FR-NNN IDs directly from `\.context`/
   );
+  assert.match(canonical.workerForRole("W1.DESIGN_CORE"), /closed reception/i);
+  assert.match(canonical.workerForRole("W3.Pi"), /closed reception/i);
 });
 
 test("Conformance C10: Boundary 2<->3 parity — prompts/meta.md, stage prompts, and 4 bundled skills", () => {
@@ -1632,6 +1637,9 @@ test("Conformance C10: Boundary 2<->3 parity — prompts/meta.md, stage prompts,
     assert.ok(s.description.trim().length > 10, `skill ${s.name} must have a non-empty description`);
     assert.ok(s.content.trim().length > 100, `skill ${s.name} must have non-empty content`);
   }
+  const mpSkill = skills.find((s) => s.name === "message-protocol");
+  assert.ok(mpSkill, "message-protocol skill must be loaded");
+  assert.match(mpSkill.content, /Closed reception/i);
 });
 
 test("Conformance C11: UI core parser, true reducer immutability, monotonic sequence, visibility subscriptions, and action mapping", () => {
