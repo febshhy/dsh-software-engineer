@@ -48,18 +48,40 @@ export function contextDomainObjects(raw: unknown): readonly ContextDomainObject
   return items;
 }
 
-const MD_PROBLEM_HEADING = /^##[ \t]+Problem,[ \t]*Goals[ \t]*&[ \t]*Constraints[ \t]*$/i;
+const MD_PROBLEM_HEADING = /^##[ \t]+Problem,[ \t]*Goals(?:,)?[ \t]+(?:&|and)[ \t]+Constraints[ \t]*$/i;
 const MD_DOMAINS_HEADING = /^##[ \t]+Domains[ \t]*$/i;
 const MD_DOMAIN_SUBHEADING = /^###[ \t]+Domain:[ \t]*(.+?)[ \t]*$/i;
 const MD_OBJECT_SUBHEADING = /^####[ \t]+Object:[ \t]*(.+?)[ \t]*$/i;
 const MD_EMPTY_PLACEHOLDER = /^(?:none|unknown|\[\]|n\/a|-)$/i;
 
+interface FenceState {
+  readonly char: "`" | "~";
+  readonly len: number;
+  readonly indent: string;
+}
+
+function parseFenceOpen(line: string): FenceState | null {
+  const m = /^([ \t]*)(`{3,}|~{3,})([^\n]*)$/.exec(line);
+  if (!m) return null;
+  const marker = m[2]!;
+  const char = marker[0] as "`" | "~";
+  const info = m[3] ?? "";
+  if (char === "`" && info.includes("`")) return null;
+  return { char, len: marker.length, indent: m[1] ?? "" };
+}
+
+function isFenceClose(line: string, fence: FenceState): boolean {
+  const m = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+  if (!m) return false;
+  const marker = m[1]!;
+  return marker[0] === fence.char && marker.length >= fence.len;
+}
+
 function dedentFence(lines: readonly string[], fenceIndent: string): string {
-  if (!fenceIndent) return lines.join("\n").trim();
-  return lines
-    .map((line) => (line.startsWith(fenceIndent) ? line.slice(fenceIndent.length) : line))
-    .join("\n")
-    .trim();
+  const dedented = fenceIndent
+    ? lines.map((line) => (line.startsWith(fenceIndent) ? line.slice(fenceIndent.length) : line))
+    : lines;
+  return stripBlankEdgeLines(dedented.join("\n"));
 }
 
 export function parseMarkdownContextParts(text: string): {
@@ -68,18 +90,25 @@ export function parseMarkdownContextParts(text: string): {
 } {
   const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
   let section: "header" | "problem" | "domains" = "header";
-  let inTopFence = false;
+  let topFence: FenceState | null = null;
   const problemLines: string[] = [];
   const domainLines: string[] = [];
 
   for (const line of lines) {
-    if (/^[ \t]*```/.test(line)) {
-      inTopFence = !inTopFence;
+    if (topFence) {
+      if (isFenceClose(line, topFence)) topFence = null;
       if (section === "problem") problemLines.push(line);
       else if (section === "domains") domainLines.push(line);
       continue;
     }
-    if (!inTopFence && /^##[ \t]+/.test(line)) {
+    const opened = parseFenceOpen(line);
+    if (opened) {
+      topFence = opened;
+      if (section === "problem") problemLines.push(line);
+      else if (section === "domains") domainLines.push(line);
+      continue;
+    }
+    if (/^##[ \t]+/.test(line)) {
       if (MD_PROBLEM_HEADING.test(line)) {
         section = "problem";
         continue;
@@ -103,8 +132,7 @@ export function parseMarkdownContextParts(text: string): {
 
   let currentDomain: string | null = null;
   let currentObj: (typeof rawDomainObjects)[number] | null = null;
-  let inFence = false;
-  let fenceIndent = "";
+  let fence: FenceState | null = null;
   let fenceLines: string[] = [];
 
   function pushCurrent(): void {
@@ -113,14 +141,13 @@ export function parseMarkdownContextParts(text: string): {
   }
 
   for (const line of domainLines) {
-    if (inFence) {
-      if (/^[ \t]*```[ \t]*$/.test(line)) {
-        const block = dedentFence(fenceLines, fenceIndent);
+    if (fence) {
+      if (isFenceClose(line, fence)) {
+        const block = dedentFence(fenceLines, fence.indent);
         if (currentObj && block && !MD_EMPTY_PLACEHOLDER.test(block)) {
           currentObj.protocols.push(block);
         }
-        inFence = false;
-        fenceIndent = "";
+        fence = null;
         fenceLines = [];
       } else {
         fenceLines.push(line);
@@ -128,10 +155,9 @@ export function parseMarkdownContextParts(text: string): {
       continue;
     }
 
-    const fenceOpen = /^([ \t]*)```[^\s`]*[ \t]*$/.exec(line);
+    const fenceOpen = parseFenceOpen(line);
     if (fenceOpen) {
-      inFence = true;
-      fenceIndent = fenceOpen[1] ?? "";
+      fence = fenceOpen;
       fenceLines = [];
       continue;
     }

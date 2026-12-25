@@ -877,3 +877,74 @@ test("union state declarations, union source transitions, self-loop S shorthand,
   assert.ok(m.transitions.some((t) => t.from === "Degraded" && t.to === "Degraded"));
   assert.ok(m.transitions.some((t) => t.from === "Succeeded" && t.to === "Succeeded"));
 });
+
+test("hardened protocol lexer/parser/AST: brace delimiters, nested/quoted annotations, union params, BOM, CommonMark fences, and O(n) blank stripping", () => {
+  // 1. Brace delimiters protect inner arrows; strict mode catches unmatched/missing braces
+  const braceLine = parseProtocolLine(
+    '[Orders.Core] In: Patch({next: a -> b, tag: "x -> y"}) -> Ready -> Done',
+    "strict",
+    1
+  );
+  assert.equal(braceLine.ok, true);
+  if (braceLine.ok) {
+    assert.equal(braceLine.segments.length, 3);
+    assert.equal(braceLine.segments[0]?.body, 'Patch({next: a -> b, tag: "x -> y"})');
+  }
+  const badBrace = parseProtocolLine("[Orders.Core] In: Patch({a: 1) -> Done", "strict", 1);
+  assert.equal(badBrace.ok, false);
+
+  // 2. Nested parens and quoted commas inside trailing annotations + normalized Fx=[]
+  const annLine = parseProtocolLine(
+    '[Orders.Core] In: Submit(id) (Fact, retry(3), note: "a, b", Fx=[]) -> Ready -> Done',
+    "strict",
+    1
+  );
+  assert.equal(annLine.ok, true);
+  if (annLine.ok) {
+    assert.deepEqual(annLine.segments[0]?.flags, ["fact", "noFx"]);
+    assert.deepEqual(annLine.segments[0]?.annotations, ["retry(3)", 'note: "a, b"']);
+    assert.equal(annLine.segments[0]?.body, "Submit(id)");
+  }
+
+  // 3. BOM on line 1 of AST does not break root address
+  const bomAst = parseProtocolAst(
+    "\uFEFF[Orders.Order] State: Draft | Paid\n  → In: Pay\n    → Draft -> Paid",
+    "strict"
+  );
+  assert.equal(bomAst.diagnostics, undefined);
+  assert.equal(bomAst.roots.length, 1);
+  assert.equal(bomAst.roots[0]?.node, "Orders.Order");
+
+  // 4. Parameterized union states split only at depth 0
+  const paramParsed = parseMessageProtocol(
+    "[Orders.Order] State: Active(a | b) | Idle\n  → In: Reset\n    → Active(a | b) -> Idle"
+  );
+  assert.deepEqual(paramParsed.machines[0]?.states, ["Active", "Idle"]);
+
+  // 5. CommonMark 4-backtick outer fence + tilde fence + "and" heading variant
+  const md = [
+    "## Problem, Goals and Constraints",
+    "````markdown",
+    "Example snippet:",
+    "```text",
+    "## Domains",
+    "```",
+    "````",
+    "Actual problem statement.",
+    "",
+    "## Domains",
+    "### Domain: Billing",
+    "#### Object: Invoice",
+    "~~~text",
+    "[Billing.Invoice] State: Open | Paid",
+    "  → In: Settle",
+    "    → Open -> Paid",
+    "~~~",
+  ].join("\n");
+  const summary = parseContextDocument(md);
+  assert.ok(summary.problem?.includes("Actual problem statement."));
+  assert.equal(summary.domainObjects.length, 1);
+  assert.equal(summary.domainObjects[0]?.domain, "Billing");
+  assert.equal(summary.domainObjects[0]?.object, "Invoice");
+  assert.match(summary.domainObjects[0]?.protocols[0] ?? "", /^\[Billing\.Invoice\]/);
+});

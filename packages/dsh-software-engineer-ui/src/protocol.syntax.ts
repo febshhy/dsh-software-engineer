@@ -52,9 +52,35 @@ export interface ProtocolAst {
   readonly diagnostics?: readonly ProtocolSyntaxDiagnostic[];
 }
 
-/** Strip leading and trailing blank lines while preserving column indentation on every content line. */
+/** O(n) zero-backtracking blank-edge stripper preserving column indentation on every content line. */
 export function stripBlankEdgeLines(text: string): string {
-  return text.replace(/^(?:[ \t]*\r?\n)+/, "").replace(/(?:\r?\n[ \t]*)+$/, "");
+  const src = text.startsWith("\uFEFF") ? text.slice(1) : text;
+  const len = src.length;
+  let start = 0;
+  while (start < len) {
+    let i = start;
+    while (i < len && (src[i] === " " || src[i] === "\t")) i += 1;
+    if (i < len && src[i] === "\r") i += 1;
+    if (i < len && src[i] === "\n") {
+      start = i + 1;
+      continue;
+    }
+    if (i === len) return "";
+    break;
+  }
+  let end = len;
+  while (end > start) {
+    let i = end;
+    while (i > start && (src[i - 1] === " " || src[i - 1] === "\t")) i -= 1;
+    if (i > start && src[i - 1] === "\n") {
+      i -= 1;
+      if (i > start && src[i - 1] === "\r") i -= 1;
+      end = i;
+      continue;
+    }
+    break;
+  }
+  return src.slice(start, end);
 }
 
 /**
@@ -95,12 +121,73 @@ const PREVIEW_ADDRESS = /^\[([\w.-]+\.[\w.-]+)\]\s*(.*)$/;
 const PROTOCOL_HEAD = /^(State|In|Query|View|Sub|Err|Fx)(?:\(([^()]*)\))?\s*:/;
 const PROTOCOL_PORT = /^[a-z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$/;
 
+const OPEN_DELIM: Readonly<Record<string, string>> = { "(": ")", "[": "]", "{": "}" };
+const CLOSE_DELIM: ReadonlySet<string> = new Set([")", "]", "}"]);
+
+/** Quote- and delimiter-aware splitter on a single-char separator at nesting depth 0. */
+function splitTopLevel(raw: string, sep: string): string[] {
+  const out: string[] = [];
+  const delims: string[] = [];
+  let quote: string | null = null;
+  let start = 0;
+  for (let i = 0; i <= raw.length; i++) {
+    const ch = raw[i];
+    const end = i === raw.length;
+    if (!end && quote) {
+      if (ch === "\\" && i + 1 < raw.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (!end && (ch === '"' || ch === "'")) {
+      quote = ch;
+      continue;
+    }
+    if (!end && ch && Object.hasOwn(OPEN_DELIM, ch)) delims.push(OPEN_DELIM[ch]!);
+    else if (!end && ch && CLOSE_DELIM.has(ch) && delims.at(-1) === ch) delims.pop();
+    if (!end && (delims.length > 0 || ch !== sep)) continue;
+    out.push(raw.slice(start, i));
+    start = i + 1;
+  }
+  return out;
+}
+
+/** Find the matching '(' for a trailing ')' in `text`, respecting quotes and nested parens. */
+function findMatchingOpenParen(text: string): number {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = text.length - 1; i >= 0; i--) {
+    const ch = text[i]!;
+    if (quote) {
+      if (ch === quote) {
+        let bs = 0;
+        for (let k = i - 1; k >= 0 && text[k] === "\\"; k--) bs += 1;
+        if (bs % 2 === 0) quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === ")") depth += 1;
+    else if (ch === "(") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
 /** Strip trailing annotations, separating known protocol flags from freeform annotations. */
 const PROTOCOL_FLAG_TRAITS: Readonly<Record<string, ProtocolFlag>> = {
-  Fact: "fact",
+  fact: "fact",
   duplicate: "duplicate",
-  "S unchanged": "unchanged",
-  "Fx = []": "noFx",
+  "s unchanged": "unchanged",
+  "fx = []": "noFx",
+  "fx=[]": "noFx",
 };
 
 function protocolAnnotations(label: string): { text: string; flags: ProtocolFlag[]; annotations: string[] } {
@@ -108,15 +195,16 @@ function protocolAnnotations(label: string): { text: string; flags: ProtocolFlag
   const annotations: string[] = [];
   let text = label;
   while (text.endsWith(")")) {
-    const start = text.lastIndexOf("(");
+    const start = findMatchingOpenParen(text);
     if (start < 1 || !/\s/.test(text[start - 1]!)) break;
     const annotation = text.slice(start + 1, -1);
-    if (/\)|->|→/.test(annotation)) break;
+    if (/->|→/.test(annotation)) break;
     const groupNotes: string[] = [];
-    for (const part of annotation.split(",")) {
+    for (const part of splitTopLevel(annotation, ",")) {
       const token = part.trim().replace(/\s+/g, " ");
       if (!token) continue;
-      const flag = Object.hasOwn(PROTOCOL_FLAG_TRAITS, token) ? PROTOCOL_FLAG_TRAITS[token] : undefined;
+      const norm = token.toLowerCase();
+      const flag = Object.hasOwn(PROTOCOL_FLAG_TRAITS, norm) ? PROTOCOL_FLAG_TRAITS[norm] : undefined;
       if (flag) flags.add(flag);
       else groupNotes.push(token);
     }
@@ -158,6 +246,75 @@ function protocolSegment(segment: string, mode: ProtocolSyntaxMode, span?: Proto
   };
 }
 
+interface ScannedChunk {
+  readonly kind: "segment" | "arrow";
+  readonly value: string;
+  readonly span: ProtocolSpan;
+}
+
+/** Single-pass O(n) quote- and delimiter-aware scanner shared by both lexer and line parser. */
+function scanProtocolChunks(
+  line: string,
+  startPos: number,
+  mode: ProtocolSyntaxMode,
+  lineNo: number
+): { readonly ok: true; readonly chunks: readonly ScannedChunk[] } | { readonly ok: false; readonly reason: string } {
+  const chunks: ScannedChunk[] = [];
+  const delimiters: string[] = [];
+  let quote: string | null = null;
+  let start = startPos;
+  for (let i = startPos; i <= line.length; i++) {
+    const ch = line[i];
+    const end = i === line.length;
+    if (!end && quote) {
+      if (ch === "\\" && i + 1 < line.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (!end && (ch === '"' || ch === "'")) {
+      quote = ch;
+      continue;
+    }
+    if (!end && ch && Object.hasOwn(OPEN_DELIM, ch)) delimiters.push(OPEN_DELIM[ch]!);
+    else if (!end && ch && CLOSE_DELIM.has(ch)) {
+      if (delimiters.at(-1) === ch) delimiters.pop();
+      else if (mode === "strict") return { ok: false, reason: `unexpected '${ch}'` };
+    }
+    const isArrow = !end && delimiters.length === 0 && (ch === "→" || (ch === "-" && line[i + 1] === ">"));
+    if (!end && !isArrow) continue;
+    if (mode === "strict") {
+      if (quote) return { ok: false, reason: `unterminated ${quote}` };
+      if (delimiters.length) return { ok: false, reason: `missing '${delimiters.at(-1)}'` };
+      if (isArrow && (ch !== "-" || i <= startPos || line[i - 1] !== " " || line[i + 2] !== " ")) {
+        return { ok: false, reason: "inline arrows must use ' -> '" };
+      }
+    }
+    const rawSlice = line.slice(start, i);
+    const trimmed = rawSlice.trim();
+    if (trimmed) {
+      const lead = rawSlice.length - rawSlice.trimStart().length;
+      const col = start + lead + 1;
+      chunks.push({ kind: "segment", value: trimmed, span: { line: lineNo, col, endCol: col + trimmed.length } });
+    } else if (mode === "strict") {
+      return { ok: false, reason: "empty '->' segment" };
+    }
+    if (isArrow) {
+      const len = ch === "-" ? 2 : 1;
+      chunks.push({
+        kind: "arrow",
+        value: line.slice(i, i + len),
+        span: { line: lineNo, col: i + 1, endCol: i + 1 + len },
+      });
+      if (len === 2) i += 1;
+      start = i + 1;
+    }
+  }
+  return { ok: true, chunks };
+}
+
 /** Lex a single protocol line into positioned tokens, respecting quotes and nested delimiters. */
 export function lexProtocolSourceLine(line: string, lineNo = 1): readonly ProtocolLexToken[] {
   const tokens: ProtocolLexToken[] = [];
@@ -173,96 +330,22 @@ export function lexProtocolSourceLine(line: string, lineNo = 1): readonly Protoc
   if (line[pos] === "→") {
     tokens.push({ kind: "causal", value: "→", span: { line: lineNo, col: pos + 1, endCol: pos + 2 } });
     pos += 1;
-    while (pos < line.length && line[pos] === " ") pos += 1;
+    while (pos < line.length && (line[pos] === " " || line[pos] === "\t")) pos += 1;
   }
-  const delimiters: string[] = [];
-  let quote: string | null = null;
-  let start = pos;
-  for (let i = pos; i <= line.length; i++) {
-    const ch = line[i];
-    const end = i === line.length;
-    if (!end && quote) {
-      if (ch === "\\" && i + 1 < line.length) {
-        i += 1;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (!end && (ch === '"' || ch === "'")) {
-      quote = ch;
-      continue;
-    }
-    if (!end && (ch === "(" || ch === "[")) delimiters.push(ch === "(" ? ")" : "]");
-    else if (!end && (ch === ")" || ch === "]") && delimiters.at(-1) === ch) delimiters.pop();
-    const isArrow = !end && delimiters.length === 0 && (ch === "→" || (ch === "-" && line[i + 1] === ">"));
-    if (!end && !isArrow) continue;
-    const rawSeg = line.slice(start, i);
-    const trimmed = rawSeg.trim();
-    if (trimmed) {
-      const lead = rawSeg.length - rawSeg.trimStart().length;
-      const col = start + lead + 1;
-      tokens.push({ kind: "segment", value: trimmed, span: { line: lineNo, col, endCol: col + trimmed.length } });
-    }
-    if (isArrow) {
-      const len = ch === "-" ? 2 : 1;
-      tokens.push({
-        kind: "arrow",
-        value: line.slice(i, i + len),
-        span: { line: lineNo, col: i + 1, endCol: i + 1 + len },
-      });
-      if (len === 2) i += 1;
-      start = i + 1;
-    }
+  const scanned = scanProtocolChunks(line, pos, "preview", lineNo);
+  if (scanned.ok) {
+    for (const chunk of scanned.chunks) tokens.push(chunk);
   }
   return tokens;
 }
 
 /** Parse an inline chain, recognizing arrows only at the outermost nesting level (quote-aware). */
 export function parseProtocolLine(line: string, mode: ProtocolSyntaxMode, lineNo = 1): ProtocolLine {
+  const scanned = scanProtocolChunks(line, 0, mode, lineNo);
+  if (!scanned.ok) return scanned;
   const segments: ProtocolSegment[] = [];
-  const delimiters: string[] = [];
-  let quote: string | null = null;
-  let start = 0;
-  for (let i = 0; i <= line.length; i++) {
-    const ch = line[i];
-    const end = i === line.length;
-    if (!end && quote) {
-      if (ch === "\\" && i + 1 < line.length) {
-        i += 1;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (!end && (ch === '"' || ch === "'")) {
-      quote = ch;
-      continue;
-    }
-    if (!end && (ch === "(" || ch === "[")) delimiters.push(ch === "(" ? ")" : "]");
-    else if (!end && (ch === ")" || ch === "]")) {
-      if (delimiters.at(-1) === ch) delimiters.pop();
-      else if (mode === "strict") return { ok: false, reason: `unexpected '${ch}'` };
-    }
-    if (!end && (delimiters.length || (ch !== "→" && !(ch === "-" && line[i + 1] === ">")))) continue;
-    if (mode === "strict") {
-      if (quote) return { ok: false, reason: `unterminated ${quote}` };
-      if (delimiters.length) return { ok: false, reason: `missing '${delimiters.at(-1)}'` };
-      if (!end && (ch !== "-" || line[i - 1] !== " " || line[i + 2] !== " ")) {
-        return { ok: false, reason: "inline arrows must use ' -> '" };
-      }
-    }
-    const rawSlice = line.slice(start, i);
-    const segment = rawSlice.trim();
-    if (segment) {
-      const lead = rawSlice.length - rawSlice.trimStart().length;
-      const col = start + lead + 1;
-      segments.push(protocolSegment(segment, mode, { line: lineNo, col, endCol: col + segment.length }));
-    } else if (mode === "strict") {
-      return { ok: false, reason: "empty '->' segment" };
-    }
-    if (ch === "-") i++;
-    start = i + 1;
+  for (const chunk of scanned.chunks) {
+    if (chunk.kind === "segment") segments.push(protocolSegment(chunk.value, mode, chunk.span));
   }
   return { ok: true, segments };
 }
@@ -287,7 +370,8 @@ export function parseProtocolAst(text: string, mode: ProtocolSyntaxMode = "previ
   const diagnostics: ProtocolSyntaxDiagnostic[] = [];
   const stack: { indent: number; tail: MutableAstNode }[] = [];
   let indentStyle: ProtocolIndentStyle | null = null;
-  const lines = text.split(/\r?\n/);
+  const src = text.startsWith("\uFEFF") ? text.slice(1) : text;
+  const lines = src.split(/\r?\n/);
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx]!;
     const lineNo = idx + 1;
@@ -354,9 +438,9 @@ export function parseProtocolAst(text: string, mode: ProtocolSyntaxMode = "previ
   return diagnostics.length > 0 ? { roots, diagnostics } : { roots };
 }
 
+/** Quote- and delimiter-aware union state splitter (`A | B | C` at depth 0 only). */
 export function splitUnionStates(raw: string, accept: (name: string) => boolean): string[] {
-  return raw
-    .split(/\s*\|\s*/)
+  return splitTopLevel(raw, "|")
     .map((p) => p.trim())
     .filter(accept);
 }
