@@ -1,13 +1,14 @@
 // Included by scripts/build-client.ts inside the lazy ModuleLoader factory.
 // React is provided by the Harness module table; no private Client imports.
 import {
-  applyDiagramZoom,
   autoFitInlineDiagrams,
   bindDiagramPanAndWheelZoom,
+  captureDiagramSnapshot,
   collapseExpandedDiagram,
   handleDiagramToolbarAction,
   reframeFittedDiagrams,
-  syncExpandButton,
+  restoreDiagramSnapshot,
+  type DiagramFrameSnapshot,
 } from "./browser.diagrams.js";
 import { createUiController, type ClientRpcLike, type ClientUiConfig } from "./client.js";
 import { VIEW_MESSAGES } from "./messages.js";
@@ -39,11 +40,7 @@ interface FilesFilterState {
 
 interface TabScrollPosition {
   top: number;
-  graphs: Map<string, { left: number; top: number }>;
-  zooms: Map<string, number>;
-  fitted: Map<string, boolean>;
-  inlineZooms: Map<string, number>;
-  expandedDiagramKey: string | null;
+  diagrams: DiagramFrameSnapshot;
   expanded: Map<string, boolean>;
 }
 
@@ -82,11 +79,10 @@ type UiController = ReturnType<typeof createUiController>;
 function isIdleSnapshot(raw: unknown): boolean {
   return typeof raw === "object" && raw !== null && (raw as { stateTag?: unknown }).stateTag === "Idle";
 }
-
 function getErrorStatus(error: unknown): number | undefined {
-  if (typeof error !== "object" || error === null || !("status" in error)) return undefined;
-  const status = (error as { status?: unknown }).status;
-  return typeof status === "number" ? status : undefined;
+  return typeof error === "object" && error !== null && typeof (error as { status?: unknown }).status === "number"
+    ? (error as { status: number }).status
+    : undefined;
 }
 
 function createBrowserRpc(): ClientRpcLike & { dispose: () => void } {
@@ -317,26 +313,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
           const visibleTab = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.dataset.phase;
           focusSelectedTab.current = Boolean(visibleTab && visibleTab !== vm.viewPhase);
           if (visibleTab && container) {
-            const graphs = new Map<string, { left: number; top: number }>();
-            const zooms = new Map<string, number>();
-            const fitted = new Map<string, boolean>();
-            const inlineZooms = new Map<string, number>();
-            let expandedDiagramKey: string | null = null;
-            for (const el of container.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
-              const key = el.dataset.scrollKey;
-              if (key !== undefined) {
-                graphs.set(key, { left: el.scrollLeft, top: el.scrollTop });
-                const frame = el.closest<HTMLElement>("[data-diagram-frame]");
-                if (frame) {
-                  const z = Number(frame.dataset.zoom);
-                  if (Number.isFinite(z) && z !== 1) zooms.set(key, z);
-                  if (frame.dataset.fitted === "true") fitted.set(key, true);
-                  const iz = Number(frame.dataset.inlineZoom);
-                  if (Number.isFinite(iz) && iz > 0) inlineZooms.set(key, iz);
-                  if (frame.classList.contains("diagramFrameExpanded")) expandedDiagramKey = key;
-                }
-              }
-            }
+            const diagrams = captureDiagramSnapshot(container);
             const expanded = new Map<string, boolean>();
             for (const summary of container.querySelectorAll<HTMLElement>(
               "details:not([data-wave-group]) > summary[data-focus-key]"
@@ -346,11 +323,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
             tabPositions.current.set(visibleTab, {
               expanded,
               top: container.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.scrollTop ?? 0,
-              graphs,
-              zooms,
-              fitted,
-              inlineZooms,
-              expandedDiagramKey,
+              diagrams,
             });
           }
           const active = document.activeElement;
@@ -473,35 +446,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         focusIdentity.current = null;
         const body = container?.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])");
         if (body) body.scrollTop = position?.top ?? 0;
-        if (position && container) {
-          for (const el of container.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
-            const key = el.dataset.scrollKey;
-            if (key === undefined) continue;
-            const frame = el.closest<HTMLElement>("[data-diagram-frame]");
-            const svg = el.querySelector<SVGSVGElement>("svg");
-            if (frame && svg) {
-              const isExpanded = position.expandedDiagramKey === key;
-              if (isExpanded) {
-                frame.classList.add("diagramFrameExpanded");
-                syncExpandButton(frame, true);
-              }
-              const iz = position.inlineZooms.get(key);
-              if (typeof iz === "number") frame.dataset.inlineZoom = String(iz);
-              const isFitted = position.fitted.get(key) === true;
-              const z = position.zooms.get(key);
-              if (typeof z === "number" && z !== 1) {
-                applyDiagramZoom(frame, svg, z, isFitted);
-              } else if (isFitted) {
-                frame.dataset.fitted = "true";
-              }
-            }
-            const saved = position.graphs.get(key);
-            if (saved) {
-              el.scrollLeft = saved.left;
-              el.scrollTop = saved.top;
-            }
-          }
-        }
+        if (position && container) restoreDiagramSnapshot(container, position.diagrams);
         if (container) autoFitInlineDiagrams(container);
         return () => {
           lifetime.abort();

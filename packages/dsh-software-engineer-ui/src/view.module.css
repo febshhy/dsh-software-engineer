@@ -2183,6 +2183,14 @@
     flex: 0 0 auto;
   }
 
+  .diagramFrameExpanded .diagramStage {
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+
   .diagramFrameExpanded .protocolSvgWrap {
     flex: 1 1 auto;
     min-height: 0;
@@ -2193,6 +2201,70 @@
     align-items: safe center;
     justify-content: safe center;
     padding: var(--se-space-4);
+  }
+
+  .diagramStage {
+    position: relative;
+  }
+
+  .diagramSearchInput {
+    display: none;
+    width: 150px;
+    padding: 3px 8px;
+    border-radius: var(--se-radius-xs);
+    border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
+    background: var(--se-surface-card);
+    color: var(--dsw-alias-label-primary);
+    font-size: 12px;
+  }
+
+  .diagramFrameExpanded .diagramSearchInput {
+    display: inline-block;
+  }
+
+  .diagramWarnBtn {
+    border-color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 60%, var(--se-border-subtle));
+    color: var(--dsw-alias-state-warn-primary);
+  }
+
+  .diagramMinimap {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    z-index: 4;
+    border-radius: var(--se-radius-xs);
+    border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
+    background: color-mix(in oklch, var(--dsw-alias-bg-base) 90%, transparent);
+    box-shadow: 0 4px 12px color-mix(in oklch, var(--dsw-alias-label-primary) 16%, transparent);
+    overflow: hidden;
+    cursor: pointer;
+  }
+
+  .diagramMinimapNode {
+    position: absolute;
+    border-radius: 1.5px;
+    background: color-mix(in oklch, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-label-secondary));
+    pointer-events: none;
+  }
+
+  .diagramMinimapViewport {
+    position: absolute;
+    border: 1.5px solid var(--dsw-alias-brand-primary);
+    background: color-mix(in oklch, var(--dsw-alias-brand-primary) 16%, transparent);
+    border-radius: 2px;
+    pointer-events: none;
+  }
+
+  .diagramSearchMatch rect {
+    stroke: var(--dsw-alias-brand-primary);
+    stroke-width: 2.5;
+  }
+
+  .diagramInspectorActions {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .diagramZoomValue {

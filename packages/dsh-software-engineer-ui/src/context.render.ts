@@ -255,7 +255,7 @@ export function renderContextMachines(
       extracted.diagnostics
     );
     cards.push(
-      `<div class="protocolMachine"><div class="protocolMachineName">${escapeHtml(object)}</div>${svg}${chipsHtml}${traces ? `<ul class="contextTraces">${traces}</ul>` : ""}</div>`
+      `<div class="protocolMachine" data-machine-symbol="${escapeHtml(scope.name)}"><div class="protocolMachineName">${escapeHtml(object)}</div>${svg}${chipsHtml}${traces ? `<ul class="contextTraces">${traces}</ul>` : ""}</div>`
     );
     domains.set(domain, cards);
   }

@@ -24,6 +24,7 @@ const moduleNames = [
   "view.phases",
   "view",
   "client",
+  "browser.diagrams.nav",
   "browser.diagrams",
   "browser",
 ];

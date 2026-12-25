@@ -43,6 +43,7 @@ import {
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 import {
   bundleEffectEdges,
+  formatEffectTargetHint,
   renderDomainDependencyGraphSvg,
   renderPerDomainGraphsSvg,
   renderSequenceDiagramSvg,
@@ -50,6 +51,7 @@ import {
 
 export {
   computeProtocolCoverage,
+  formatEffectTargetHint,
   lintParsedProtocol,
   mergeParsedProtocols,
   parseMessageProtocol,
@@ -463,6 +465,28 @@ function renderDirectedGraphSvg(
 
     const isFinal = edges.length > 0 && outNonSelf[nd.index] === 0 && TERMINAL_STATE_RE.test(nd.label);
     const isErrState = /(?:error|fail|reject|cancel|abort|timeout|invalid|denied)/i.test(nd.label);
+    const isDeadEnd = edges.length > 0 && outNonSelf[nd.index] === 0 && !isFinal && !isErrState;
+    const stateDiags = isDeadEnd
+      ? [
+          ...diags,
+          {
+            code: "dead-end-state" as const,
+            severity: "warn" as const,
+            node: nd.label,
+            message: "Dead-end state: no outgoing transitions",
+          },
+        ]
+      : diags;
+    if (isDeadEnd) hasDiagHighlight = true;
+    const stateHasErr = stateDiags.some((d) => d.severity === "error");
+    const stateHasWarn = stateDiags.length > 0;
+    const stateDiagCls = stateHasErr ? " protocolNodeError" : stateHasWarn ? " protocolNodeWarn" : "";
+    const stateDiagAttr = stateHasWarn
+      ? ` data-node-diagnostics="${escapeHtml(stateDiags.map((d) => d.message).join(" | "))}"`
+      : "";
+    const stateDiagBadge = stateHasWarn
+      ? `<circle class="${stateHasErr ? "protocolDiagDotErr" : "protocolDiagDotWarn"}" cx="${round1(left + nd.w - 6)}" cy="${round1(top + 6)}" r="4.5" />`
+      : "";
     const stateCls = isErrState
       ? " protocolStateError"
       : isFinal
@@ -481,7 +505,7 @@ function renderDirectedGraphSvg(
     const titleLines = [headerText];
     for (const v of detail?.views ?? []) titleLines.push(`entry / View: ${v}`);
     for (const s of detail?.subs ?? []) titleLines.push(`do / Sub: ${s}`);
-    for (const d of diags) titleLines.push(`[${d.severity}] ${d.message}`);
+    for (const d of stateDiags) titleLines.push(`[${d.severity}] ${d.message}`);
     if (hasCompartments && spec) {
       const divY = round1(top + 26);
       const compLines = spec.compartmentLines
@@ -490,9 +514,9 @@ function renderDirectedGraphSvg(
             `<text class="protocolStateCompartment" x="${round1(left + 10)}" y="${round1(divY + 14 + idx * 15)}">${diagramLabel(line, 32)}</text>`
         )
         .join("");
-      return `<g class="protocolSvgNode protocolStateBox${stateCls}${diagCls}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}"${diagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text class="protocolStateHeader" x="${cx}" y="${round1(top + 17)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text><line class="protocolStateDivider" x1="${round1(left + 1)}" y1="${divY}" x2="${round1(left + nd.w - 1)}" y2="${divY}" />${compLines}${diagBadge}</g>`;
+      return `<g class="protocolSvgNode protocolStateBox${stateCls}${stateDiagCls}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}"${stateDiagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text class="protocolStateHeader" x="${cx}" y="${round1(top + 17)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text><line class="protocolStateDivider" x1="${round1(left + 1)}" y1="${divY}" x2="${round1(left + nd.w - 1)}" y2="${divY}" />${compLines}${stateDiagBadge}</g>`;
     }
-    return `<g class="protocolSvgNode${stateCls}${diagCls}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}"${diagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text>${diagBadge}</g>`;
+    return `<g class="protocolSvgNode${stateCls}${stateDiagCls}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}"${stateDiagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text>${stateDiagBadge}</g>`;
   });
 
   const width = Math.ceil(viewMaxX - viewMinX);
@@ -548,18 +572,6 @@ export function renderStateDiagramSvg(
     machine.stateDetails,
     diagnostics?.length ? { diagnostics } : undefined
   );
-}
-
-export function formatEffectTargetHint(fx: ProtocolEffectLink): string | undefined {
-  const parts: string[] = [];
-  if (fx.toNode && fx.port) {
-    parts.push(`via ${fx.port}${fx.portAnnotations?.length ? ` (${fx.portAnnotations.join(", ")})` : ""}`);
-  }
-  if (fx.toNode && fx.toInput) {
-    const kindTag = fx.toInputKind === "fact" ? " (Fact)" : fx.toInputKind === "duplicate" ? " (dup)" : "";
-    parts.push(`In: ${fx.toInput}${kindTag}`);
-  }
-  return parts.length > 0 ? parts.join(" → ") : undefined;
 }
 
 export function renderRelationGraphSvg(
@@ -639,7 +651,7 @@ function renderMachineCard(
   const footerHtml = allChips.length > 0 ? `<div class="protocolErrors">${allChips.join("")}</div>` : "";
   const svg = renderStateDiagramSvg(machine, `${machine.name} state diagram`, observedMeta, precomputed, diagnostics);
   if (!svg && !footerHtml) return "";
-  return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="machine:${key}:${escapeHtml(machine.name)}">${escapeHtml(machine.name)}</summary>${svg}${footerHtml}</details>`;
+  return `<details open class="protocolMachine" data-machine-symbol="${escapeHtml(machine.name)}"><summary class="protocolMachineName" data-focus-key="machine:${key}:${escapeHtml(machine.name)}">${escapeHtml(machine.name)}</summary>${svg}${footerHtml}</details>`;
 }
 
 const PROTOCOL_FLAG_PILLS: Readonly<Partial<Record<ProtocolFlag, string>>> = {

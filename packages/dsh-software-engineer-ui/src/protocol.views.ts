@@ -17,6 +17,18 @@ import {
 import { escapeHtml } from "./messages.js";
 import type { ProtocolDiagnostic, ProtocolEffectLink } from "./protocol.fsm.js";
 
+export function formatEffectTargetHint(fx: ProtocolEffectLink): string | undefined {
+  const parts: string[] = [];
+  if (fx.toNode && fx.port) {
+    parts.push(`via ${fx.port}${fx.portAnnotations?.length ? ` (${fx.portAnnotations.join(", ")})` : ""}`);
+  }
+  if (fx.toNode && fx.toInput) {
+    const kindTag = fx.toInputKind === "fact" ? " (Fact)" : fx.toInputKind === "duplicate" ? " (dup)" : "";
+    parts.push(`In: ${fx.toInput}${kindTag}`);
+  }
+  return parts.length > 0 ? parts.join(" → ") : undefined;
+}
+
 export interface BundledEffectEdge {
   readonly from: string;
   readonly to: string;

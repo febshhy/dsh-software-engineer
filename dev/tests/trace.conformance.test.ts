@@ -1149,4 +1149,10 @@ test("Cross-domain map, per-domain focus views, parallel edge bundling, diagnost
   assert.match(html, /data-diagram-action="cycle-filter"/);
   assert.match(html, /data-diagram-domain-bar/);
   assert.match(html, /data-diagram-inspector/);
+  // Dead-end sink state detection (Running/Open have no outgoing transitions and are non-terminal), search, warning stepper, minimap, drill-down
+  assert.match(html, /Dead-end state: no outgoing transitions/);
+  assert.match(html, /data-diagram-search/);
+  assert.match(html, /data-diagram-action="next-warning"/);
+  assert.match(html, /data-diagram-minimap/);
+  assert.match(html, /data-machine-symbol="BronzeLedger\.StorageShard"/);
 });
