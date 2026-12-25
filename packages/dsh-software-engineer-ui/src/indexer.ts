@@ -284,7 +284,7 @@ function extractSlotDigestsReadOnly(rootReal: string, slotFull: string): UiSnaps
 
 const MAX_PROTOCOL_FILE_BYTES = 262_144;
 const MAX_PROTOCOL_BLOCKS = 32;
-const MAX_CONTEXT_READ_BYTES = 8_192;
+const MAX_CONTEXT_READ_BYTES = 65_536;
 const MAX_WAVE_TASKS = 24;
 
 function extractSlotProtocolsReadOnly(rootReal: string, slotFull: string, slotDir: string): readonly UiProtocolBlock[] {
@@ -314,7 +314,7 @@ function parseInvariantStatusReadOnly(rootReal: string, fullPath: string): "PROV
   const info = statSafeRegularFile(rootReal, fullPath);
   if (!info.safe || info.size > MAX_CONTEXT_READ_BYTES) return "UNKNOWN";
   try {
-    const text = fs.readFileSync(fullPath, "utf8");
+    const text = fs.readFileSync(fullPath, "utf8").replace(/^\uFEFF/, "");
     const explicitVerdict = /^##[ \t]+Verdict:[ \t]*(PROVED|UNVERIFIED|COUNTEREXAMPLE|PASS|FAIL(?:ED)?)\b/im.exec(text);
     if (explicitVerdict) {
       const v = explicitVerdict[1]!.toUpperCase();
@@ -334,7 +334,7 @@ function parseAdrDigestReadOnly(rootReal: string, fullPath: string, id: string, 
   const info = statSafeRegularFile(rootReal, fullPath);
   if (!info.safe || info.size > MAX_CONTEXT_READ_BYTES) return { id, title: id, path: relPath };
   try {
-    const text = fs.readFileSync(fullPath, "utf8");
+    const text = fs.readFileSync(fullPath, "utf8").replace(/^\uFEFF/, "");
     const heading = text.match(/^#\s+(?:ADR-\d+[:\s—–-]+)?(.+)$/m)?.[1]?.trim();
     const status = text.match(/^(?:\*\*)?Status(?:\*\*)?:\s*(.+)$/im)?.[1]?.trim();
     const title = heading ? (heading.length > 100 ? `${heading.slice(0, 97)}...` : heading) : id;
