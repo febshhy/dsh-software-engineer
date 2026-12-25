@@ -62,8 +62,12 @@ export function parseVerifiedJournalFrame(raw: string): Record<string, unknown> 
   if (header.length !== 2 || header[0] !== "v1") return null;
   const data = raw.slice(nl + 1);
   if (createHash("sha256").update(data, "utf8").digest("hex") !== header[1]) return null;
-  const frame = JSON.parse(data) as unknown;
-  return isRecord(frame) ? frame : null;
+  try {
+    const frame = JSON.parse(data) as unknown;
+    return isRecord(frame) ? frame : null;
+  } catch {
+    return null;
+  }
 }
 
 async function isSafeDirAsync(rootReal: string, fullPath: string): Promise<boolean> {

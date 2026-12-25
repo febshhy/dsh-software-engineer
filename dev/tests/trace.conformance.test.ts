@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -34,6 +35,7 @@ import { parseContextDocument, parseGateObserveMetrics } from "../../packages/ds
 import {
   indexSlotArtifactsReadOnly,
   indexWorkspaceTasksReadOnly,
+  parseVerifiedJournalFrame,
 } from "../../packages/dsh-software-engineer-ui/src/indexer.js";
 import { precomputeSnapshotLayouts } from "../../packages/dsh-software-engineer-ui/src/indexer.elk.js";
 import { parseMessageProtocol } from "../../packages/dsh-software-engineer-ui/src/protocol.js";
@@ -996,4 +998,14 @@ test("whole-codebase parser hardening: CRLF/BOM result blocks, info-string merma
     fs.rmSync(rsTmp, { recursive: true, force: true });
   }
   assert.equal(typeof extractSpecifiers, "function");
+
+  // 5. Role artifact verdict check ignores fenced example headings and handles leading BOM
+  const fencedVerdictDoc = ["\uFEFF# Review", "```markdown", "## Verdict: PASS", "```", "## Verdict: FAIL"].join("\n");
+  assert.equal(validateRoleArtifact("W3.REVIEW", fencedVerdictDoc, "PASS").ok, false);
+  assert.equal(validateRoleArtifact("W3.REVIEW", fencedVerdictDoc, "FAIL").ok, true);
+
+  // 6. Verified journal frame fails closed (returns null, never throws) on valid-SHA256 non-JSON payload
+  const corruptData = "not-json{";
+  const sha = createHash("sha256").update(corruptData, "utf8").digest("hex");
+  assert.equal(parseVerifiedJournalFrame(`v1 ${sha}\n${corruptData}`), null);
 });
