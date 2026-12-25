@@ -25,7 +25,7 @@
 
 - **Never cheat the 800-LOC cap:** when a file approaches 800 lines, split along cohesive domain or responsibility boundaries — never minify, cram unrelated code onto one line, or move helpers into an unrelated module just to fit under the limit.
 - **Respect domain boundaries:** keep each module aligned to a clear domain/subsystem responsibility; never mix unrelated concerns or introduce generic OOP/infra wrappers.
-- **Functional Core, Imperative Shell:** separate logic from actions/side effects and separate logic from UI/rendering — keep domain logic, state transitions, projections, and calculations pure (zero I/O, DOM, timers, or async), and keep UI rendering, persistence, and runtime wiring thin in the shell.
+- **Functional Core, Imperative Shell:** separate logic from actions/side effects and separate logic from UI/rendering at the **function/procedure level** (keep domain logic, state transitions, projections, and calculations as pure functions with zero I/O, DOM, timers, or async, and keep UI rendering, persistence, and runtime wiring as thin imperative wrappers). Separation means distinct functions/procedures, not gratuitous extra files — create new files only along real module/domain boundaries.
 - **Parse, don't validate:** parse raw/untrusted inputs into closed, structured types at system boundaries rather than re-validating or regex-scraping strings inside core logic.
 - **Make illegal states unrepresentable:** model modes with closed discriminated unions and keyed per-entity state — never boolean flag soup, loose strings, or parallel maps that can drift out of sync.
 
