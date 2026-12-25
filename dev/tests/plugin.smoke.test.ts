@@ -326,8 +326,8 @@ test("Smoke S2: staged consumer dist/ plugins boot on real Cordis with prompts, 
       assert.ok(workerSection, "worker prompt section must register from staged dist/");
       assert.deepEqual(
         [...skills.keys()].sort(),
-        ["cs-and-profiling", "design-thinking", "gui-design-graph", "message-protocol"],
-        "all 4 bundled skills must register from staged dist/"
+        ["cs-fundamentals", "design-thinking", "gui-design-graph", "message-protocol", "profiling"],
+        "all 5 bundled skills must register from staged dist/"
       );
       const observer = ctx.get("workflowUiObserver") as WorkflowUiObserverService | undefined;
       assert.ok(observer && observer.readOnly === true, "read-only UI observer must register from staged dist/");

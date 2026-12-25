@@ -336,7 +336,8 @@ GUI_PRESENT:
 SKILLS_TURN1(role, GUI_PRESENT) -> sorted[]:
   base = [design-thinking, message-protocol]
   + gui-design-graph  iff GUI_PRESENT=true ∧ role ∈ {W0.Ci, W2.Si, Ui.code, Ui.tests}
-  + cs-and-profiling  iff role ∈ {W0.Ci, W2.APP_DESIGN, PERF_HARNESS, GATE_PERF}
+  + cs-fundamentals   iff role ∈ {W0.Ci, W2.APP_DESIGN}
+  + profiling         iff role ∈ {PERF_HARNESS, GATE_PERF}
 
 POLICY(PROJECT_TYPE, GUI_PRESENT):
   greenfield -> prior-art exploration; fresh baselines
@@ -838,7 +839,7 @@ AGENT SUBGRAPH — Application Design Synthesis (APP_DESIGN)
 ═══════════════════════════════════════════════════
 ROLE           : W2.APP_DESIGN
 PROJECT_TYPE   : <existing | greenfield> | GUI_PRESENT: <true | false>
-SKILLS_TURN1   : [cs-and-profiling, design-thinking, message-protocol]
+SKILLS_TURN1   : [cs-fundamentals, design-thinking, message-protocol]
 ALLOWED_INPUTS : [.wave/<CURRENT_NAME>/designs/01-system-overview.md, .wave/<CURRENT_NAME>/.context, <latest matching-version provness/<NAME>/<invariant>/v<version>/result.md paths>]
 FORBIDDEN      : [.wave/<CURRENT_NAME>/scratchs/, .wave/<CURRENT_NAME>/researchs/]
 WRITE_SCOPE    : .wave/<CURRENT_NAME>/designs/02-app-architecture.md
@@ -851,7 +852,7 @@ TASK
    - COUNTEREXAMPLE → non-suppressible Security Finding; derive domain + §Boundary Schema revision first; record in §Security Findings.
    - UNVERIFIED     → PROOF_GAP in §Functional Requirements Coverage (open design gap).
 3. <thinking>
-   Apply design-thinking §§1–10 with Proof Assembly Matrix as evidence (plus cs-and-profiling budgets):
+   Apply design-thinking §§1–10 with Proof Assembly Matrix as evidence (plus cs-fundamentals patterns & numeric budgets):
      §1 Shapes    : IDs, closed S (with None), In (Requests vs Facts), E, Fx; annotate PROVED invariants, revise COUNTEREXAMPLE shapes.
      §2 S first   : closed variants only (no boolean soup), implicit state machine audit, Async Rule (waits = explicit S + Fx + feedback Facts).
      §3 B second  : total exhaustive pure Step(S, In[, Ctx]) -> Ok(S', Fx[]) | Err(E); Requests rejectable, Facts never refused; idempotent (duplicate -> Ok(S, [])); variant-narrowed helpers.
@@ -1004,7 +1005,7 @@ TASK
 Load sorted SKILLS_TURN1 once. Read existing files before editing; preserve existing harnesses.
 Execute ONLY the assigned NODE_ID specialization:
 
-- PERF_HARNESS (WRITE_SCOPE: benchmarks/**, SKILLS_TURN1: [cs-and-profiling]):
+- PERF_HARNESS (WRITE_SCOPE: benchmarks/**, SKILLS_TURN1: [profiling]):
   Encode numeric budgets as executable assertions; capture baseline if PROJECT_TYPE=existing.
   Deterministic CLI binding: CLI target → IF `command -v hyperfine` MUST run `hyperfine --warmup 3 --export-json <tmp> ...` (ELSE `TOOL_MISSING:hyperfine` + `/usr/bin/time -v`); HTTP target → IF `command -v oha` MUST run `oha -z 5s --no-tui --output-format json <url>` (ELSE `TOOL_MISSING:oha`).
 - FITNESS_HARNESS (WRITE_SCOPE: fitness/**):
@@ -1383,7 +1384,7 @@ GATE NODE — GATE_PERF
 ROLE: GATE_PERF
 TASK
 WRITE_SCOPE : ReadOnly
-SKILLS_TURN1: [cs-and-profiling]
+SKILLS_TURN1: [profiling]
 UNIQUE SCOPE: every resource the process consumes — footprint, memory, CPU, I/O, frame budget
 OBSERVE     : Run benchmarks/ assertions + Linux resource checks BEFORE judgement:
   cargo : cargo build --release; du -sh target/release/<bin>; /usr/bin/time -v target/release/<bin> --help 2>&1
