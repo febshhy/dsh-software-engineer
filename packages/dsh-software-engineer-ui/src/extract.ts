@@ -235,7 +235,7 @@ function parsePrecomputedLayouts(raw: unknown): Readonly<Record<string, Precompu
   const out: Record<string, PrecomputedGraphLayout> = {};
   let count = 0;
   for (const [k, v] of Object.entries(raw)) {
-    if (count >= 96 || !k || !isRecord(v) || v.engine !== "elk") continue;
+    if (count >= 256 || !k || !isRecord(v) || v.engine !== "elk") continue;
     if (
       typeof v.width !== "number" ||
       typeof v.height !== "number" ||
@@ -253,7 +253,7 @@ function parsePrecomputedLayouts(raw: unknown): Readonly<Record<string, Precompu
           typeof n.w === "number" &&
           typeof n.h === "number"
       )
-      .slice(0, 64)
+      .slice(0, 128)
       .map((n) => ({
         label: n.label as string,
         x: n.x as number,
@@ -264,7 +264,7 @@ function parsePrecomputedLayouts(raw: unknown): Readonly<Record<string, Precompu
     const edges = v.edges
       .filter(isRecord)
       .filter((e) => typeof e.from === "number" && typeof e.to === "number" && Array.isArray(e.points))
-      .slice(0, 128)
+      .slice(0, 384)
       .map((e) => {
         const lp =
           isRecord(e.labelPos) && typeof e.labelPos.x === "number" && typeof e.labelPos.y === "number"
@@ -291,7 +291,7 @@ function parsePrecomputedLayouts(raw: unknown): Readonly<Record<string, Precompu
               typeof c.w === "number" &&
               typeof c.h === "number"
           )
-          .slice(0, 16)
+          .slice(0, 64)
           .map((c) => ({
             name: c.name as string,
             x: c.x as number,
@@ -332,7 +332,7 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
   if (isRecord(raw.contextSummary)) {
     const c = raw.contextSummary;
     out.contextSummary = {
-      ...(str(c.problem, 1200) ? { problem: str(c.problem, 1200)! } : {}),
+      ...(str(c.problem, 2400) ? { problem: str(c.problem, 2400)! } : {}),
       domainObjects: contextDomainObjects(c.domainObjects),
     };
   }
@@ -396,7 +396,7 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
         ? o.invariants
             .filter(isRecord)
             .filter((inv) => str(inv.name, 64))
-            .slice(0, 16)
+            .slice(0, 64)
             .map((inv) => ({
               name: str(inv.name, 64)!,
               ...(str(inv.derivation, 32) ? { derivation: str(inv.derivation, 32)! } : {}),
@@ -435,7 +435,7 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
         ? a.surfaces
             .filter(isRecord)
             .filter((s) => str(s.name, 48))
-            .slice(0, 16)
+            .slice(0, 64)
             .map((s) => ({
               name: str(s.name, 48)!,
               type: str(s.type, 24) ?? "derived",
@@ -500,10 +500,10 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
           str(t.flowId, 64) &&
           typeof t.trace === "string" &&
           t.trace.length > 0 &&
-          t.trace.length <= 16_384 &&
+          t.trace.length <= 32_768 &&
           str(t.sourcePath, 160)
       )
-      .slice(0, 32)
+      .slice(0, 48)
       .map((t) => ({ flowId: str(t.flowId, 64)!, trace: t.trace as string, sourcePath: str(t.sourcePath, 160)! }));
     if (traces.length > 0) out.observedTraces = traces;
   }

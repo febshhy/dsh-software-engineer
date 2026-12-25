@@ -33,10 +33,10 @@ const ElkConstructor = (
   typeof ELKImport === "function" ? ELKImport : (ELKImport as unknown as { default: ElkCtor }).default
 ) as ElkCtor;
 const elk: ElkInstance = new ElkConstructor();
-const MAX_ELK_NODES = 48;
-const MAX_ELK_EDGES = 96;
+const MAX_ELK_NODES = 128;
+const MAX_ELK_EDGES = 384;
 const MAX_ELK_CACHE_ENTRIES = 128;
-const MAX_PRECOMPUTED_LAYOUTS = 96;
+const MAX_PRECOMPUTED_LAYOUTS = 256;
 
 export type ElkLayoutCache = Map<string, PrecomputedGraphLayout>;
 
@@ -349,7 +349,7 @@ export async function precomputeSnapshotLayouts(
       if (budget <= 0) break;
       if (block.text.length > protocolTextLimit(block.sourcePath)) continue;
       const parsed = parseMessageProtocol(block.text);
-      if (parsed.machines.length > 0 && parsed.steps.length <= 256) validParsed.push(parsed);
+      if (parsed.machines.length > 0 && parsed.steps.length <= 2_048) validParsed.push(parsed);
       const blockKey = protocolBlockKey(block.sourcePath, block.label);
       for (const m of parsed.machines) {
         if (budget <= 0 || m.states.length === 0) continue;

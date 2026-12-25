@@ -578,7 +578,7 @@ export function renderProtocolVisualizer(
 
   const validParsed = parsedBlocks
     .map((b) => b.parsed)
-    .filter((p): p is ParsedProtocol => Boolean(p && p.machines.length > 0 && p.steps.length <= 256));
+    .filter((p): p is ParsedProtocol => Boolean(p && p.machines.length > 0 && p.steps.length <= 2_048));
   const mergedSystem = validParsed.length > 1 ? mergeParsedProtocols(validParsed) : undefined;
   const mergedGraphHtml =
     mergedSystem && mergedSystem.effects.length > 0
@@ -594,7 +594,7 @@ export function renderProtocolVisualizer(
     .map(function renderProtocolBlockItem({ block, parsed }, index) {
       const key = protocolBlockKey(block.sourcePath, block.label);
       const limit = protocolTextLimit(block.sourcePath);
-      if (!parsed?.machines.length || parsed.steps.length > 256) {
+      if (!parsed?.machines.length || parsed.steps.length > 2_048) {
         const source = block.text.length > limit ? block.sourcePath : block.text;
         return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}">${escapeHtml(block.label)}</summary><div class="protocolBody"><p>${escapeHtml(msg("protocolFallback"))}</p><pre class="protocolFlow">${escapeHtml(source)}</pre><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div></details>`;
       }

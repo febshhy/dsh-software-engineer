@@ -25,7 +25,7 @@ import {
   parseSurfaceMarkdown,
 } from "./indexer.markdown.js";
 
-const MAX_HANDOFF_READ_BYTES = 131_072;
+const MAX_HANDOFF_READ_BYTES = 524_288;
 const MAX_CONTEXT_FILE_BYTES = 131_072;
 
 function isFsMissingOrAccessError(err: unknown): boolean {
@@ -93,9 +93,9 @@ function parseHandoffJsonReadOnly(
       if (!isRecord(item) || typeof item.id !== "string" || !item.id) continue;
       const traces = item.protocolTraces;
       if (sourcePath && isRecord(traces) && traces.tag === "Traces" && Array.isArray(traces.flows)) {
-        for (const flow of traces.flows.slice(0, 16)) {
+        for (const flow of traces.flows.slice(0, 32)) {
           if (!isRecord(flow) || typeof flow.id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(flow.id)) continue;
-          if (typeof flow.trace !== "string" || !flow.trace.trim() || flow.trace.length > 16_384) continue;
+          if (typeof flow.trace !== "string" || !flow.trace.trim() || flow.trace.length > 32_768) continue;
           protocols.push({ sourcePath, label: `Expected test · ${item.id} · ${flow.id}`, text: flow.trace });
         }
       }
@@ -193,7 +193,7 @@ export interface SlotIndexResult extends UiSnapshotExtras {
   readonly adrs: readonly UiAdrDigest[];
 }
 
-function readSafeText(rootReal: string, fullPath: string, maxBytes = 65_536): string | undefined {
+function readSafeText(rootReal: string, fullPath: string, maxBytes = 262_144): string | undefined {
   const info = statSafeRegularFile(rootReal, fullPath);
   if (!info.safe || info.size > maxBytes) return undefined;
   try {
@@ -205,10 +205,10 @@ function readSafeText(rootReal: string, fullPath: string, maxBytes = 65_536): st
 
 function readObservedTracesReadOnly(rootReal: string): readonly UiObservedTrace[] {
   const tracesDir = path.join(rootReal, ".dsh-traces");
-  const files = listDirFilesSafe(rootReal, tracesDir, (f) => f.endsWith(".trace")).slice(0, 24);
+  const files = listDirFilesSafe(rootReal, tracesDir, (f) => f.endsWith(".trace")).slice(0, 48);
   const out: UiObservedTrace[] = [];
   for (const file of files) {
-    const text = readSafeText(rootReal, path.join(tracesDir, file), 16_384);
+    const text = readSafeText(rootReal, path.join(tracesDir, file), 32_768);
     if (text && text.trim()) {
       out.push({
         flowId: file.replace(/\.trace$/, ""),
@@ -228,20 +228,20 @@ function extractSlotDigestsReadOnly(rootReal: string, slotFull: string): UiSnaps
   const explore = scratchFiles
     .filter((f) => /^c\d/i.test(f))
     .slice(0, 8)
-    .map((f) => readSafeText(rootReal, path.join(scratchDir, f), 32_768) ?? "")
+    .map((f) => readSafeText(rootReal, path.join(scratchDir, f), 131_072) ?? "")
     .filter(Boolean);
   const reviews = scratchFiles
     .filter((f) => /^rc\d/i.test(f))
     .slice(0, 8)
-    .map((f) => readSafeText(rootReal, path.join(scratchDir, f), 32_768) ?? "")
+    .map((f) => readSafeText(rootReal, path.join(scratchDir, f), 131_072) ?? "")
     .filter(Boolean);
-  const refIndex = readSafeText(rootReal, path.join(rootReal, "ref", "INDEX.md"), 32_768);
+  const refIndex = readSafeText(rootReal, path.join(rootReal, "ref", "INDEX.md"), 131_072);
   const researchDir = path.join(slotFull, "researchs");
   const threads = listDirFilesSafe(rootReal, researchDir, (f) => f.endsWith(".md"))
-    .slice(0, 8)
+    .slice(0, 12)
     .map((f) => ({
       slug: f.replace(/\.md$/, ""),
-      text: readSafeText(rootReal, path.join(researchDir, f), 32_768) ?? "",
+      text: readSafeText(rootReal, path.join(researchDir, f), 131_072) ?? "",
     }))
     .filter((t) => Boolean(t.text));
   const research = parseResearchDocs({ explore, reviews, ...(refIndex ? { refIndex } : {}), threads });
@@ -256,17 +256,17 @@ function extractSlotDigestsReadOnly(rootReal: string, slotFull: string): UiSnaps
     ? parseArchitectureMarkdown(readSafeText(rootReal, path.join(designsDir, archFile)) ?? "")
     : undefined;
   const surfaces: UiSurfaceDigest[] = [];
-  for (const f of designFiles.filter((name) => /surface\.md$/i.test(name)).slice(0, 8)) {
+  for (const f of designFiles.filter((name) => /surface\.md$/i.test(name)).slice(0, 24)) {
     const parsed = parseSurfaceMarkdown(f, readSafeText(rootReal, path.join(designsDir, f)) ?? "");
     if (parsed) surfaces.push(parsed);
   }
-  const reviewText = readSafeText(rootReal, path.join(slotFull, "REVIEW.md"), 32_768);
+  const reviewText = readSafeText(rootReal, path.join(slotFull, "REVIEW.md"), 131_072);
   const passDocs = scratchFiles
     .filter((f) => /^p\d/i.test(f))
-    .slice(0, 8)
+    .slice(0, 12)
     .map((f) => ({
       area: f.replace(/^p\d+[_-](?:review[_-])?/i, "").replace(/\.md$/, ""),
-      text: readSafeText(rootReal, path.join(scratchDir, f), 32_768) ?? "",
+      text: readSafeText(rootReal, path.join(scratchDir, f), 131_072) ?? "",
     }))
     .filter((p) => Boolean(p.text));
   const review = parseReviewMarkdown(reviewText, passDocs);
@@ -282,14 +282,14 @@ function extractSlotDigestsReadOnly(rootReal: string, slotFull: string): UiSnaps
   };
 }
 
-const MAX_PROTOCOL_FILE_BYTES = 65_536;
-const MAX_PROTOCOL_BLOCKS = 8;
+const MAX_PROTOCOL_FILE_BYTES = 262_144;
+const MAX_PROTOCOL_BLOCKS = 32;
 const MAX_CONTEXT_READ_BYTES = 8_192;
 const MAX_WAVE_TASKS = 24;
 
 function extractSlotProtocolsReadOnly(rootReal: string, slotFull: string, slotDir: string): readonly UiProtocolBlock[] {
   const designsDir = path.join(slotFull, "designs");
-  const files = listDirFilesSafe(rootReal, designsDir, (f) => f.endsWith(".md")).slice(0, 6);
+  const files = listDirFilesSafe(rootReal, designsDir, (f) => f.endsWith(".md")).slice(0, 24);
   const results: UiProtocolBlock[] = [];
   for (const file of files) {
     if (results.length >= MAX_PROTOCOL_BLOCKS) break;

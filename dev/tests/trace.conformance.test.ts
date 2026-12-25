@@ -752,3 +752,90 @@ test("large multi-domain .context (>16KB, >256 steps) indexes and renders ELK di
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("large design-doc protocol block (>4KB, >256 steps) and >48-unit DAG index and render ELK diagrams", async () => {
+  const transitions: string[] = [];
+  for (let i = 1; i <= 90; i++) {
+    transitions.push(
+      `  → In: Step${i}(arg_${i})`,
+      `    → S${i - 1} -> S${i}`,
+      `    → Fx: Emit${i} -> [Sink.Core] In: Accept${i}`
+    );
+  }
+  const bigProtocol = [
+    "[Engine.Core] State: S0",
+    ...transitions,
+    "[Sink.Core] State: Ready",
+    "  → In: Accept1",
+    "    → Ready -> Done",
+  ].join("\n");
+  assert.ok(bigProtocol.length > 4_000, "protocol block must exceed legacy 4KB cap");
+
+  const archMd = ["# App Architecture", "", "## Message Protocol", "", "```text", bigProtocol, "```"].join("\n");
+
+  const units = Array.from({ length: 52 }, (_, idx) => ({
+    id: `U${idx + 1}`,
+    slug: `unit-${idx + 1}`,
+    dependsOn: idx > 0 ? [`U${idx}`] : [],
+    requiredGates: ["GATE_BEH"],
+    roleInputs: { code: { writePaths: [`src/u${idx + 1}.ts`] } },
+  }));
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "trace-large-diagrams-"));
+  try {
+    const slotDir = ".wave/big-design";
+    fs.mkdirSync(path.join(tmp, slotDir, "designs"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, slotDir, "designs", "02-app-architecture.md"), archMd, "utf8");
+    fs.writeFileSync(path.join(tmp, slotDir, ".01.impl"), JSON.stringify({ schemaVersion: 1, units }), "utf8");
+
+    const indexed = indexSlotArtifactsReadOnly(tmp, slotDir);
+    assert.equal(indexed.protocols.length, 1);
+    assert.equal(indexed.handoffUnits.length, 52);
+
+    const precomputedLayouts = await precomputeSnapshotLayouts({
+      protocols: indexed.protocols,
+      handoffUnits: indexed.handoffUnits,
+    });
+    assert.ok(precomputedLayouts["unit-dag"], "expected ELK layout for 52-unit DAG");
+    assert.equal(precomputedLayouts["unit-dag"]?.nodes.length, 52);
+
+    const parsed = parseSnapshot({
+      schemaVersion: 1,
+      sequence: 1,
+      runId: "run-big",
+      stateTag: "Impl",
+      slotDir,
+      worktreeStage: "all",
+      requiredGates: [],
+      passedGates: [],
+      bands: [],
+      attempts: [],
+      handoffUnits: indexed.handoffUnits,
+      artifacts: indexed.artifacts,
+      protocols: indexed.protocols,
+      activeScopes: [],
+      failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+      precomputedLayouts,
+    });
+    assert.ok(parsed.ok);
+    assert.equal(parsed.value.precomputedLayouts?.["unit-dag"]?.nodes.length, 52);
+
+    const c = createUiController("session-big-diagrams", {
+      rpc: { fetchSnapshot: async () => parsed.value, subscribe: () => () => {} },
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    c.dispatch({ tag: "SelectPhase", phase: "execute" });
+    const execHtml = c.renderHtml();
+    c.dispatch({ tag: "SelectPhase", phase: "impl" });
+    const implHtml = c.renderHtml();
+    c.dispose();
+
+    assert.match(execHtml, /Engine\.Core/);
+    assert.match(execHtml, /data-layout-engine="elk"/);
+    assert.doesNotMatch(execHtml, /protocolFallback/);
+    assert.match(implHtml, /class="dagEdges" data-layout-engine="elk"/);
+    assert.match(implHtml, /data-unit="U52"/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
