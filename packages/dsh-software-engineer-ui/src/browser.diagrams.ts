@@ -2,10 +2,16 @@
 
 import {
   applyDiagramFramePrefs,
+  calcAnchoredScroll,
+  calcFitZoom,
   captureDiagramSnapshot,
   centerNodeInWrap,
+  clampDiagramZoom,
   getSvgBaseSize,
   jumpToWarning,
+  MAX_DIAGRAM_ZOOM,
+  MIN_DIAGRAM_ZOOM,
+  nextPathFilter,
   parsePathFilter,
   populateDomainFilterBar,
   runDiagramSearch,
@@ -54,21 +60,8 @@ export function restoreDiagramSnapshot(container: HTMLElement, snap: DiagramFram
   }
 }
 
-const MIN_DIAGRAM_ZOOM = 0.15;
-const MAX_DIAGRAM_ZOOM = 4;
-
 export function computeFitZoom(svg: SVGSVGElement, wrap: HTMLElement, isExpanded: boolean): number {
-  const { width: baseW, height: baseH } = getSvgBaseSize(svg);
-  const pad = isExpanded ? 32 : 20;
-  const availW = Math.max(180, wrap.clientWidth - pad);
-  const availH = Math.max(140, wrap.clientHeight - pad);
-  if (isExpanded) {
-    return Math.max(MIN_DIAGRAM_ZOOM, Math.min(2.5, Math.min(availW / baseW, availH / baseH)));
-  }
-  const inlineMaxH = Math.max(240, Math.min(600, availH));
-  const fitW = availW / baseW;
-  const fitH = baseH > inlineMaxH ? inlineMaxH / baseH : 1;
-  return Math.max(MIN_DIAGRAM_ZOOM, Math.min(1, Math.min(fitW, fitH)));
+  return calcFitZoom(getSvgBaseSize(svg), { width: wrap.clientWidth, height: wrap.clientHeight }, isExpanded);
 }
 
 export interface ZoomAnchor {
@@ -85,20 +78,20 @@ export function applyDiagramZoom(
   anchor?: ZoomAnchor
 ): void {
   const prevZoom = Number(frame.dataset.zoom) || 1;
-  const clamped = Math.max(MIN_DIAGRAM_ZOOM, Math.min(MAX_DIAGRAM_ZOOM, Math.round(z * 100) / 100));
-  let scrollTarget: { wrap: HTMLElement; svgX: number; svgY: number; relX: number; relY: number } | null = null;
+  const clamped = clampDiagramZoom(z);
+  let scrollTarget: { wrap: HTMLElement; scrollLeft: number; scrollTop: number } | null = null;
   if (anchor && prevZoom > 0 && clamped !== prevZoom) {
     const wrapRect = anchor.wrap.getBoundingClientRect();
     const svgRect = svg.getBoundingClientRect();
     const pointerX = anchor.clientX ?? wrapRect.left + wrapRect.width / 2;
     const pointerY = anchor.clientY ?? wrapRect.top + wrapRect.height / 2;
-    scrollTarget = {
-      wrap: anchor.wrap,
-      svgX: pointerX - svgRect.left,
-      svgY: pointerY - svgRect.top,
-      relX: pointerX - wrapRect.left,
-      relY: pointerY - wrapRect.top,
-    };
+    const nextScroll = calcAnchoredScroll(
+      { x: pointerX - svgRect.left, y: pointerY - svgRect.top },
+      { x: pointerX - wrapRect.left, y: pointerY - wrapRect.top },
+      prevZoom,
+      clamped
+    );
+    scrollTarget = { wrap: anchor.wrap, ...nextScroll };
   }
   frame.dataset.zoom = String(clamped);
   frame.dataset.fitted = fitted ? "true" : "false";
@@ -114,9 +107,8 @@ export function applyDiagramZoom(
   const inBtn = frame.querySelector<HTMLButtonElement>('[data-diagram-action="zoom-in"]');
   if (inBtn) inBtn.disabled = clamped >= MAX_DIAGRAM_ZOOM;
   if (scrollTarget) {
-    const ratio = clamped / prevZoom;
-    scrollTarget.wrap.scrollLeft = Math.max(0, Math.round(scrollTarget.svgX * ratio - scrollTarget.relX));
-    scrollTarget.wrap.scrollTop = Math.max(0, Math.round(scrollTarget.svgY * ratio - scrollTarget.relY));
+    scrollTarget.wrap.scrollLeft = scrollTarget.scrollLeft;
+    scrollTarget.wrap.scrollTop = scrollTarget.scrollTop;
   }
   const wrap = anchor?.wrap ?? frame.querySelector<HTMLElement>(".protocolSvgWrap");
   if (wrap) syncMinimap(frame, wrap, svg);
@@ -219,8 +211,7 @@ const diagramToolbarTraits: Readonly<Record<DiagramToolbarAction, (ctx: DiagramT
     btn.textContent = compact ? "Hover" : "Labels";
   },
   "cycle-filter": ({ frame, btn }) => {
-    const cur = parsePathFilter(frame.dataset.pathFilter);
-    const next: DiagramPathFilter = cur === "all" ? "happy" : cur === "happy" ? "errors" : "all";
+    const next = nextPathFilter(parsePathFilter(frame.dataset.pathFilter));
     frame.dataset.pathFilter = next;
     btn.setAttribute("aria-pressed", next !== "all" ? "true" : "false");
     btn.textContent = next === "all" ? "All" : next === "happy" ? "Happy" : "Errors";

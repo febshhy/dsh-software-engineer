@@ -4,8 +4,82 @@ export type DiagramPathFilter = "all" | "happy" | "errors";
 export type DiagramFitMode = "fit" | "manual";
 export type DiagramLabelMode = "always" | "hover";
 
+export const MIN_DIAGRAM_ZOOM = 0.15;
+export const MAX_DIAGRAM_ZOOM = 4;
+
 export function parsePathFilter(raw: string | undefined): DiagramPathFilter {
   return raw === "happy" || raw === "errors" ? raw : "all";
+}
+
+export function nextPathFilter(cur: DiagramPathFilter): DiagramPathFilter {
+  return cur === "all" ? "happy" : cur === "happy" ? "errors" : "all";
+}
+
+export function clampDiagramZoom(z: number): number {
+  return Math.max(MIN_DIAGRAM_ZOOM, Math.min(MAX_DIAGRAM_ZOOM, Math.round(z * 100) / 100));
+}
+
+export function calcFitZoom(
+  base: { readonly width: number; readonly height: number },
+  avail: { readonly width: number; readonly height: number },
+  isExpanded: boolean
+): number {
+  const pad = isExpanded ? 32 : 20;
+  const availW = Math.max(180, avail.width - pad);
+  const availH = Math.max(140, avail.height - pad);
+  if (isExpanded) {
+    return Math.max(MIN_DIAGRAM_ZOOM, Math.min(2.5, Math.min(availW / base.width, availH / base.height)));
+  }
+  const inlineMaxH = Math.max(240, Math.min(600, availH));
+  const fitW = availW / base.width;
+  const fitH = base.height > inlineMaxH ? inlineMaxH / base.height : 1;
+  return Math.max(MIN_DIAGRAM_ZOOM, Math.min(1, Math.min(fitW, fitH)));
+}
+
+export function calcAnchoredScroll(
+  svgPoint: { readonly x: number; readonly y: number },
+  relPoint: { readonly x: number; readonly y: number },
+  prevZoom: number,
+  nextZoom: number
+): { readonly scrollLeft: number; readonly scrollTop: number } {
+  const ratio = nextZoom / prevZoom;
+  return {
+    scrollLeft: Math.max(0, Math.round(svgPoint.x * ratio - relPoint.x)),
+    scrollTop: Math.max(0, Math.round(svgPoint.y * ratio - relPoint.y)),
+  };
+}
+
+export function stepCyclicIndex(prev: number, delta: number, total: number): number {
+  if (total <= 0) return -1;
+  return Number.isInteger(prev) && prev >= 0 ? (prev + delta + total) % total : 0;
+}
+
+export interface MinimapLayout {
+  readonly mapW: number;
+  readonly mapH: number;
+  readonly vpLeft: number;
+  readonly vpTop: number;
+  readonly vpW: number;
+  readonly vpH: number;
+}
+
+export function calcMinimapLayout(
+  scroll: { readonly width: number; readonly height: number; readonly left: number; readonly top: number },
+  client: { readonly width: number; readonly height: number }
+): MinimapLayout | null {
+  if (scroll.width <= client.width + 16 && scroll.height <= client.height + 16) return null;
+  const mapW = 148;
+  const mapH = Math.max(48, Math.min(96, Math.round((scroll.height / Math.max(1, scroll.width)) * mapW)));
+  const sw = Math.max(1, scroll.width);
+  const sh = Math.max(1, scroll.height);
+  return {
+    mapW,
+    mapH,
+    vpLeft: Math.round((scroll.left / sw) * mapW),
+    vpTop: Math.round((scroll.top / sh) * mapH),
+    vpW: Math.max(12, Math.round(Math.min(mapW, (client.width / sw) * mapW))),
+    vpH: Math.max(10, Math.round(Math.min(mapH, (client.height / sh) * mapH))),
+  };
 }
 
 export interface DiagramFrameState {
@@ -75,16 +149,19 @@ export function syncMinimap(frame: HTMLElement, wrap: HTMLElement, svg: SVGSVGEl
   const mapEl = frame.querySelector<HTMLElement>("[data-diagram-minimap]");
   if (!mapEl) return;
   const isExpanded = frame.classList.contains("diagramFrameExpanded");
-  const overflows = wrap.scrollWidth > wrap.clientWidth + 16 || wrap.scrollHeight > wrap.clientHeight + 16;
-  if (!isExpanded || !overflows) {
+  const layout = isExpanded
+    ? calcMinimapLayout(
+        { width: wrap.scrollWidth, height: wrap.scrollHeight, left: wrap.scrollLeft, top: wrap.scrollTop },
+        { width: wrap.clientWidth, height: wrap.clientHeight }
+      )
+    : null;
+  if (!layout) {
     mapEl.hidden = true;
     return;
   }
   mapEl.hidden = false;
-  const mapW = 148;
-  const mapH = Math.max(48, Math.min(96, Math.round((wrap.scrollHeight / Math.max(1, wrap.scrollWidth)) * mapW)));
-  mapEl.style.width = `${mapW}px`;
-  mapEl.style.height = `${mapH}px`;
+  mapEl.style.width = `${layout.mapW}px`;
+  mapEl.style.height = `${layout.mapH}px`;
   let vp = mapEl.querySelector<HTMLElement>(".diagramMinimapViewport");
   if (!vp) {
     mapEl.replaceChildren();
@@ -92,8 +169,8 @@ export function syncMinimap(frame: HTMLElement, wrap: HTMLElement, svg: SVGSVGEl
     const vb = svg.viewBox.baseVal;
     const ox = vb.width > 0 ? vb.x : 0;
     const oy = vb.height > 0 ? vb.y : 0;
-    const sx = mapW / Math.max(1, baseW);
-    const sy = mapH / Math.max(1, baseH);
+    const sx = layout.mapW / Math.max(1, baseW);
+    const sy = layout.mapH / Math.max(1, baseH);
     for (const r of svg.querySelectorAll<SVGRectElement>("[data-graph-node] > rect:first-of-type")) {
       const dot = document.createElement("span");
       dot.className = "diagramMinimapNode";
@@ -111,14 +188,10 @@ export function syncMinimap(frame: HTMLElement, wrap: HTMLElement, svg: SVGSVGEl
     vp.className = "diagramMinimapViewport";
     mapEl.appendChild(vp);
   }
-  const leftPct = (wrap.scrollLeft / Math.max(1, wrap.scrollWidth)) * mapW;
-  const topPct = (wrap.scrollTop / Math.max(1, wrap.scrollHeight)) * mapH;
-  const wPct = Math.min(mapW, (wrap.clientWidth / Math.max(1, wrap.scrollWidth)) * mapW);
-  const hPct = Math.min(mapH, (wrap.clientHeight / Math.max(1, wrap.scrollHeight)) * mapH);
-  vp.style.left = `${Math.round(leftPct)}px`;
-  vp.style.top = `${Math.round(topPct)}px`;
-  vp.style.width = `${Math.max(12, Math.round(wPct))}px`;
-  vp.style.height = `${Math.max(10, Math.round(hPct))}px`;
+  vp.style.left = `${layout.vpLeft}px`;
+  vp.style.top = `${layout.vpTop}px`;
+  vp.style.width = `${layout.vpW}px`;
+  vp.style.height = `${layout.vpH}px`;
 }
 
 export function centerNodeInWrap(wrap: HTMLElement, nodeEl: Element): void {
@@ -265,9 +338,8 @@ export function jumpToWarning(
   container: HTMLElement
 ): void {
   const nodes = syncWarningStepper(frame, svg);
-  if (nodes.length === 0) return;
-  const prev = Number(frame.dataset.warnIndex);
-  const next = Number.isInteger(prev) ? (prev + delta + nodes.length) % nodes.length : 0;
+  const next = stepCyclicIndex(Number(frame.dataset.warnIndex), delta, nodes.length);
+  if (next < 0) return;
   frame.dataset.warnIndex = String(next);
   syncWarningStepper(frame, svg);
   const target = nodes[next]!;
@@ -295,12 +367,15 @@ export function runDiagramSearch(
       matches.push(n);
     }
   }
-  if (matches.length === 0) {
+  const idx = advance
+    ? stepCyclicIndex(Number(frame.dataset.searchIndex), 1, matches.length)
+    : matches.length > 0
+      ? 0
+      : -1;
+  if (idx < 0) {
     delete frame.dataset.searchIndex;
     return;
   }
-  const prev = Number(frame.dataset.searchIndex);
-  const idx = advance && Number.isInteger(prev) ? (prev + 1) % matches.length : 0;
   frame.dataset.searchIndex = String(idx);
   const hit = matches[idx]!;
   centerNodeInWrap(wrap, hit);
