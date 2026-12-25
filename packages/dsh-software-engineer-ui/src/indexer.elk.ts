@@ -10,9 +10,11 @@ import {
   computeStateNodeSpec,
   contextCfsmLayoutKey,
   contextMachineLayoutKey,
+  domainDepsLayoutKey,
   formatTransitionLabels,
   machineLayoutKey,
   mergedCfsmLayoutKey,
+  perDomainLayoutKey,
   protocolBlockKey,
   protocolTextLimit,
   round1,
@@ -27,6 +29,7 @@ import {
   type ProtocolEffectLink,
   type ProtocolMachine,
 } from "./protocol.js";
+import { bundleEffectEdges, extractDomainDependencies, extractPerDomainModels } from "./protocol.views.js";
 
 type ElkCtor = new () => ElkInstance;
 const ElkConstructor = (
@@ -341,29 +344,33 @@ async function computeEffectsElkLayout(
   effects: readonly ProtocolEffectLink[],
   cache?: ElkLayoutCache
 ): Promise<PrecomputedGraphLayout | null> {
-  const transitions: { from: string; to: string; label: string; label2?: string }[] = [];
-  for (const fx of effects) {
-    const target = fx.toNode ?? fx.port;
-    if (!target) continue;
-    const label = fx.key ? `Fx(${fx.key}): ${fx.intent}` : fx.intent;
-    const targetHint = formatEffectTargetHint(fx);
-    transitions.push({ from: fx.fromNode, to: target, label, ...(targetHint ? { label2: targetHint } : {}) });
-  }
-  if (transitions.length === 0) return null;
-  const objLabels = [...new Set(transitions.flatMap((l) => [l.from, l.to]))];
+  const bundled = bundleEffectEdges(effects, formatEffectTargetHint);
+  if (bundled.length === 0) return null;
+  const objLabels = [...new Set(bundled.flatMap((l) => [l.from, l.to]))];
   const objIdx = new Map(objLabels.map((l, i) => [l, i]));
-  const seen = new Set<string>();
-  const edges: ElkEdgeSpec[] = [];
-  for (const t of transitions) {
-    const from = objIdx.get(t.from)!;
-    const to = objIdx.get(t.to)!;
-    const trigger = t.label2 ? `${t.label} / ${t.label2}` : t.label;
-    const key = JSON.stringify([from, to, trigger]);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    edges.push({ from, to, label: t.label, ...(t.label2 ? { label2: `/ ${t.label2}` } : {}) });
-  }
+  const edges: ElkEdgeSpec[] = bundled.map((e) => ({
+    from: objIdx.get(e.from)!,
+    to: objIdx.get(e.to)!,
+    label: e.label,
+    ...(e.label2 ? { label2: `/ ${e.label2}` } : {}),
+  }));
   return computeElkGraphLayout(objLabels, edges, "relation", cache);
+}
+
+async function computeDomainDepsElkLayout(
+  effects: readonly ProtocolEffectLink[],
+  cache?: ElkLayoutCache
+): Promise<PrecomputedGraphLayout | null> {
+  const model = extractDomainDependencies(effects);
+  if (!model) return null;
+  const idx = new Map(model.labels.map((l, i) => [l, i]));
+  const edges: ElkEdgeSpec[] = model.edges.map((e) => ({
+    from: idx.get(e.from)!,
+    to: idx.get(e.to)!,
+    label: e.label,
+    ...(e.label2 ? { label2: `/ ${e.label2}` } : {}),
+  }));
+  return computeElkGraphLayout(model.labels, edges, "relation", cache);
 }
 
 export interface SnapshotLayoutInput {
@@ -399,6 +406,14 @@ export async function precomputeSnapshotLayouts(
           layouts[mergedKey] = mergedLayout;
           budget -= 1;
         }
+        const domKey = domainDepsLayoutKey("merged", scope);
+        if (budget > 0 && !layouts[domKey]) {
+          const domLayout = await computeDomainDepsElkLayout(merged.effects, cache);
+          if (domLayout) {
+            layouts[domKey] = domLayout;
+            budget -= 1;
+          }
+        }
       }
     }
     for (const { block, parsed } of parsedEntries) {
@@ -410,6 +425,24 @@ export async function precomputeSnapshotLayouts(
           const cfsmLayout = await computeEffectsElkLayout(parsed.effects, cache);
           if (cfsmLayout) {
             layouts[cfsmKey] = cfsmLayout;
+            budget -= 1;
+          }
+        }
+        const domKey = domainDepsLayoutKey(blockKey, scope);
+        if (budget > 0 && !layouts[domKey]) {
+          const domLayout = await computeDomainDepsElkLayout(parsed.effects, cache);
+          if (domLayout) {
+            layouts[domKey] = domLayout;
+            budget -= 1;
+          }
+        }
+        for (const pm of extractPerDomainModels(parsed.effects)) {
+          if (budget <= 0) break;
+          const pKey = perDomainLayoutKey(pm.domain, scope);
+          if (layouts[pKey]) continue;
+          const pLayout = await computeEffectsElkLayout(pm.effects, cache);
+          if (pLayout) {
+            layouts[pKey] = pLayout;
             budget -= 1;
           }
         }
@@ -433,12 +466,31 @@ export async function precomputeSnapshotLayouts(
     if (extracted.overflow) return;
     for (const entry of extracted.cfsmEntries) {
       if (budget <= 0) break;
+      const domKey = domainDepsLayoutKey(entry.key, scope);
+      if (!layouts[domKey]) {
+        const domLayout = await computeDomainDepsElkLayout(entry.effects, cache);
+        if (domLayout) {
+          layouts[domKey] = domLayout;
+          budget -= 1;
+        }
+      }
       const cfsmKey = contextCfsmLayoutKey(entry.key, scope);
-      if (layouts[cfsmKey]) continue;
-      const layout = await computeEffectsElkLayout(entry.effects, cache);
-      if (layout) {
-        layouts[cfsmKey] = layout;
-        budget -= 1;
+      if (budget > 0 && !layouts[cfsmKey]) {
+        const layout = await computeEffectsElkLayout(entry.effects, cache);
+        if (layout) {
+          layouts[cfsmKey] = layout;
+          budget -= 1;
+        }
+      }
+      for (const pm of extractPerDomainModels(entry.effects)) {
+        if (budget <= 0) break;
+        const pKey = perDomainLayoutKey(pm.domain, scope);
+        if (layouts[pKey]) continue;
+        const pLayout = await computeEffectsElkLayout(pm.effects, cache);
+        if (pLayout) {
+          layouts[pKey] = pLayout;
+          budget -= 1;
+        }
       }
     }
     for (const machine of extracted.scopes) {

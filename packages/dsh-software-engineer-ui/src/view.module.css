@@ -1885,6 +1885,36 @@
     fill: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 8%, var(--se-surface-card));
   }
 
+  .protocolExternalNode {
+    opacity: 0.72;
+  }
+
+  .protocolExternalNode rect {
+    stroke-dasharray: 3 3;
+  }
+
+  .protocolNodeWarn rect {
+    stroke: var(--dsw-alias-state-warn-primary);
+    stroke-width: 1.8;
+  }
+
+  .protocolNodeError rect {
+    stroke: var(--dsw-alias-state-error-primary);
+    stroke-width: 1.8;
+  }
+
+  .protocolDiagDotWarn {
+    fill: var(--dsw-alias-state-warn-primary);
+    stroke: var(--dsw-alias-bg-base);
+    stroke-width: 1.25;
+  }
+
+  .protocolDiagDotErr {
+    fill: var(--dsw-alias-state-error-primary);
+    stroke: var(--dsw-alias-bg-base);
+    stroke-width: 1.25;
+  }
+
   .seqLifeline {
     stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 45%, var(--se-border-subtle));
     stroke-width: 1.25;
@@ -2221,6 +2251,75 @@
   .diagramFrameExpanded .diagramToolbarTitle,
   .diagramFrameExpanded .diagramToolbarHint {
     display: inline;
+  }
+
+  .diagramFilterBar {
+    display: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0 4px;
+  }
+
+  .diagramFrameExpanded .diagramFilterBar:not([hidden]) {
+    display: flex;
+  }
+
+  .diagramDomainPill {
+    font-size: 11px;
+    padding: 2px 8px;
+  }
+
+  .diagramInspector {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: var(--se-radius-xs);
+    border: 1px solid var(--se-border-subtle);
+    background: var(--se-surface-card);
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .diagramInspector[data-severity="warn"] {
+    border-color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 65%, var(--se-border-subtle));
+  }
+
+  .diagramInspectorTitle {
+    color: var(--dsw-alias-label-primary);
+    font-family: var(--se-code-font);
+    font-weight: 600;
+  }
+
+  .diagramInspectorBody {
+    word-break: break-word;
+  }
+
+  .diagramLabelsCompact [data-graph-edge-label] {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--se-transition-fast);
+  }
+
+  .diagramLabelsCompact [data-graph-edge-label].graphFocused {
+    opacity: 1;
+  }
+
+  [data-diagram-frame][data-path-filter="happy"] [data-edge-kind="error"] {
+    opacity: 0.14;
+  }
+
+  [data-diagram-frame][data-path-filter="errors"] [data-edge-kind="happy"] {
+    opacity: 0.14;
+  }
+
+  .diagramLegend-warning {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--dsw-alias-state-warn-primary);
   }
 
   .diagramLegend {

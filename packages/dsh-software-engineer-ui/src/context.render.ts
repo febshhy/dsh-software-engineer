@@ -3,10 +3,14 @@ import type { PrecomputedGraphLayout } from "./extract.js";
 import { contextCfsmLayoutKey, contextMachineLayoutKey, domainToneClass } from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 import {
+  formatEffectTargetHint,
   lintParsedProtocol,
   mergeParsedProtocols,
   parseMessageProtocol,
   renderCausalEffectGraphSvg,
+  renderDomainDependencyGraphSvg,
+  renderPerDomainGraphsSvg,
+  renderRelationGraphSvg,
   renderSequenceDiagramSvg,
   renderStateDiagramSvg,
   type ParsedProtocol,
@@ -187,13 +191,33 @@ export function renderContextMachines(
   if (extracted.overflow) return `<p class="graphHint">${escapeHtml(msg("protocolFallback"))}</p>`;
   const cfsmGraphs: string[] = [];
   for (const entry of extracted.cfsmEntries) {
+    const domDeps = renderDomainDependencyGraphSvg(
+      entry.key,
+      entry.effects,
+      `${msg("domainLinks")} · ${entry.labelSuffix}`,
+      renderRelationGraphSvg,
+      precomputedLayouts,
+      layoutScope,
+      extracted.diagnostics
+    );
+    if (domDeps) cfsmGraphs.push(domDeps);
     const graph = renderCausalEffectGraphSvg(
       entry.key,
       entry.effects,
       `${msg("objectLinks")} · ${entry.labelSuffix}`,
-      precomputedLayouts?.[contextCfsmLayoutKey(entry.key, layoutScope)]
+      precomputedLayouts?.[contextCfsmLayoutKey(entry.key, layoutScope)],
+      extracted.diagnostics
     );
     if (graph) cfsmGraphs.push(graph);
+    const perDomain = renderPerDomainGraphsSvg(
+      entry.effects,
+      formatEffectTargetHint,
+      renderRelationGraphSvg,
+      precomputedLayouts,
+      layoutScope,
+      extracted.diagnostics
+    );
+    if (perDomain) cfsmGraphs.push(perDomain);
     const seq = renderSequenceDiagramSvg(
       `ctx-${entry.key}`,
       entry.effects,
@@ -227,7 +251,8 @@ export function renderContextMachines(
       scope,
       `${heading} · ${scope.name}`,
       undefined,
-      precomputedLayouts?.[contextMachineLayoutKey(scope.name, layoutScope)]
+      precomputedLayouts?.[contextMachineLayoutKey(scope.name, layoutScope)],
+      extracted.diagnostics
     );
     cards.push(
       `<div class="protocolMachine"><div class="protocolMachineName">${escapeHtml(object)}</div>${svg}${chipsHtml}${traces ? `<ul class="contextTraces">${traces}</ul>` : ""}</div>`

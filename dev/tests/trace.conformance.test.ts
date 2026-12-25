@@ -718,7 +718,7 @@ test("large multi-domain .context (>16KB, >256 steps) indexes and renders ELK di
     assert.equal(tasks[0]?.domainObjects?.length, 12);
 
     const precomputedLayouts = await precomputeSnapshotLayouts({ tasks });
-    assert.equal(Object.keys(precomputedLayouts).length, 13);
+    assert.equal(Object.keys(precomputedLayouts).length, 26);
 
     const parsed = parseSnapshot({
       schemaVersion: 1,
@@ -739,7 +739,7 @@ test("large multi-domain .context (>16KB, >256 steps) indexes and renders ELK di
     });
     assert.ok(parsed.ok);
     assert.equal(parsed.value.tasks?.[0]?.domainObjects?.length, 12);
-    assert.equal(Object.keys(parsed.value.precomputedLayouts ?? {}).length, 13);
+    assert.equal(Object.keys(parsed.value.precomputedLayouts ?? {}).length, 26);
 
     const c = createUiController("session-large-ctx", {
       rpc: { fetchSnapshot: async () => parsed.value, subscribe: () => () => {} },
@@ -750,7 +750,7 @@ test("large multi-domain .context (>16KB, >256 steps) indexes and renders ELK di
     c.dispose();
 
     const elkCount = (html.match(/data-layout-engine="elk"/g) ?? []).length;
-    assert.equal(elkCount, 13);
+    assert.equal(elkCount, 26);
     assert.match(html, /Object interactions · Domains/);
     assert.match(html, /Domain1\.Obj1/);
     assert.match(html, /Domain12\.Obj12/);
@@ -1078,4 +1078,75 @@ test("ELK diagrams enforce start/terminal ordering, UML sequence diagrams, conte
   assert.match(html, /class="diagramToolbarHint"/);
   assert.match(html, /aria-keyshortcuts="f"/);
   assert.match(html, /aria-keyshortcuts="1"/);
+});
+
+test("Cross-domain map, per-domain focus views, parallel edge bundling, diagnostics overlay, and interactive controls", async () => {
+  const trace = [
+    "[AcquisitionExecution.AcquisitionRun] State: Idle",
+    "  → In: StartRun",
+    "    → Idle -> Running",
+    "    → Fx: OpenStorage -> [BronzeLedger.StorageShard] In: OpenStorage",
+    "    → Fx: QueueBatch -> [BronzeLedger.StorageShard] In: QueueBatch",
+    "    → Fx: CheckpointAndClose -> [BronzeLedger.StorageShard] In: CheckpointAndClose",
+    "[BronzeLedger.StorageShard] State: Closed",
+    "  → In: OpenStorage",
+    "    → Closed -> Open",
+  ].join("\n");
+
+  const protocols = [{ sourcePath: "designs/02-app-architecture.md", label: "Ingestion", text: trace }];
+  const layouts = await precomputeSnapshotLayouts({ protocols });
+  assert.ok(
+    Object.keys(layouts).some((k) => k.startsWith("domdeps:")),
+    "expected ELK layout for Cross-Domain Dependency Map"
+  );
+  assert.ok(
+    Object.keys(layouts).some((k) => k.startsWith("perdom:")),
+    "expected ELK layout for Per-Domain Focused View"
+  );
+
+  const parsed = parseSnapshot({
+    schemaVersion: 1,
+    sequence: 1,
+    runId: "run-domain-views",
+    stateTag: "Pipeline",
+    slotDir: ".wave/domain-views",
+    worktreeStage: "all",
+    requiredGates: [],
+    passedGates: [],
+    bands: [],
+    attempts: [],
+    handoffUnits: [],
+    artifacts: [],
+    protocols,
+    activeScopes: [],
+    failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+    precomputedLayouts: layouts,
+  });
+  assert.ok(parsed.ok);
+  const c = createUiController("session-domain-views", {
+    rpc: { fetchSnapshot: async () => parsed.value, subscribe: () => () => {} },
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  c.dispatch({ tag: "SelectPhase", phase: "execute" });
+  const html = c.renderHtml();
+  c.dispose();
+
+  // Cross-domain dependency map & per-domain focused views
+  assert.match(html, /Domain dependencies/);
+  assert.match(html, /Domain focus · AcquisitionExecution/);
+  assert.match(html, /Domain focus · BronzeLedger/);
+  assert.match(html, /protocolExternalNode/);
+  // Parallel edge bundling (3 Fx edges -> 1 bundled edge labeled "3 msgs")
+  assert.match(html, /3 msgs/);
+  assert.match(html, /data-edge-details=/);
+  // Visual diagnostics overlay (QueueBatch & CheckpointAndClose are unspecified receptions on StorageShard)
+  assert.match(html, /protocolNodeWarn/);
+  assert.match(html, /protocolDiagDotWarn/);
+  assert.match(html, /data-node-diagnostics=/);
+  assert.match(html, /diagramLegend-warning/);
+  // Interactive view toggles, domain filter bar, and fullscreen inspector
+  assert.match(html, /data-diagram-action="toggle-labels"/);
+  assert.match(html, /data-diagram-action="cycle-filter"/);
+  assert.match(html, /data-diagram-domain-bar/);
+  assert.match(html, /data-diagram-inspector/);
 });
