@@ -274,7 +274,7 @@ export function denyRoleRoute(role: WorkerRole, provider: string | undefined, mo
 export function canonicalizeWorkspacePath(raw: string, workspaceRoot?: string): string | null {
   if (raw.includes("\0")) return null;
   const unified = raw.replace(/\\/g, "/").trim();
-  if (unified === "") return null;
+  if (unified === "" || /^[A-Za-z]:/.test(unified)) return null;
 
   if (unified.startsWith("/")) {
     if (!workspaceRoot) return null;
@@ -285,7 +285,7 @@ export function canonicalizeWorkspacePath(raw: string, workspaceRoot?: string): 
       return null;
     }
     const rel = targetPosix.slice(rootPosix.length + 1).replace(/\/+$/, "");
-    if (rel === ".." || rel.startsWith("../")) return null;
+    if (rel === ".." || rel.startsWith("../") || /^[A-Za-z]:/.test(rel)) return null;
     return rel;
   }
 
@@ -295,7 +295,7 @@ export function canonicalizeWorkspacePath(raw: string, workspaceRoot?: string): 
   }
   const stripped = normalized.replace(/\/+$/, "");
   const result = stripped === "." ? "" : stripped;
-  if (result.trim() !== result) {
+  if (result.trim() !== result || /^[A-Za-z]:/.test(result)) {
     return null;
   }
   return result;

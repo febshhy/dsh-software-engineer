@@ -1,6 +1,7 @@
 import {
   measureProtocolIndent,
   parseProtocolLine,
+  splitUnionStates,
   stripBlankEdgeLines,
   type ProtocolFlag,
   type ProtocolIndentStyle,
@@ -246,9 +247,15 @@ export interface TraceSemanticError {
     | "error-atomicity-violation"
     | "idempotency-violation"
     | "direct-cross-node-call"
-    | "unspecified-reception";
+    | "unspecified-reception"
+    | "unreachable-state"
+    | "nondeterministic-transition";
   readonly node: string;
   readonly message: string;
+}
+
+function normalizeStateName(raw: string): string {
+  return raw.replace(/\([^()]*\)\s*$/, "").trim();
 }
 
 function normalizeTraceInput(label: string): string {
@@ -266,11 +273,37 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
   const errors: TraceSemanticError[] = [];
   const handlersByNode = new Map<string, Set<string>>();
   const sends: { readonly fromNode: string; readonly toNode: string; readonly input: string }[] = [];
+  const initialStates = new Map<string, Set<string>>();
+  const allStates = new Map<string, Set<string>>();
+  const transitionsByNode = new Map<string, Map<string, Set<string>>>();
+  const detTable = new Map<string, string>();
+
+  function addState(scope: string, name: string): void {
+    (allStates.get(scope) ?? allStates.set(scope, new Set()).get(scope)!).add(name);
+  }
+
+  function addEdge(scope: string, from: string, to: string): void {
+    addState(scope, from);
+    addState(scope, to);
+    const adj = transitionsByNode.get(scope) ?? transitionsByNode.set(scope, new Map()).get(scope)!;
+    (adj.get(from) ?? adj.set(from, new Set()).get(from)!).add(to);
+  }
 
   function walk(node: TraceNode, curScope: string | null, viaBoundary: boolean, inFx: boolean): void {
     const step = node.step;
     const stepNode = step.kind === "State" || step.kind === "In" || step.kind === "Query" ? step.node : null;
     const scope = stepNode ?? curScope;
+    if (step.kind === "State" && scope) {
+      const union = splitUnionStates(step.state, (name) => name.length > 0);
+      const first = union[0] ? normalizeStateName(union[0]) : "";
+      if (first) {
+        (initialStates.get(scope) ?? initialStates.set(scope, new Set()).get(scope)!).add(first);
+      }
+      for (const member of union) {
+        const name = normalizeStateName(member);
+        if (name) addState(scope, name);
+      }
+    }
     if (stepNode && curScope && stepNode !== curScope && !viaBoundary) {
       errors.push({
         code: "direct-cross-node-call",
@@ -288,7 +321,28 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
       }
       const isFact = node.flags.includes("fact");
       const isDup = node.flags.includes("duplicate");
+      const rawInput = step.input.trim();
       for (const ch of node.children) {
+        if (ch.step.kind === "Transition" && scope) {
+          const from = normalizeStateName(ch.step.from);
+          const to = normalizeStateName(ch.step.to);
+          if (from && to) {
+            addEdge(scope, from, to);
+            if (!isDup) {
+              const detKey = `${scope}\0${from}\0${rawInput}`;
+              const prevTo = detTable.get(detKey);
+              if (prevTo !== undefined && prevTo !== to) {
+                errors.push({
+                  code: "nondeterministic-transition",
+                  node: scope,
+                  message: `Nondeterministic transition on (${from}, ${rawInput}): '${prevTo}' vs '${to}'`,
+                });
+              } else {
+                detTable.set(detKey, to);
+              }
+            }
+          }
+        }
         if (isFact && ch.step.kind === "Err") {
           errors.push({
             code: "fact-rejected",
@@ -356,6 +410,31 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
         node: s.toNode,
         message: `Unspecified reception: '${s.fromNode}' sends '${s.input}' but '${s.toNode}' defines no handler`,
       });
+    }
+  }
+  for (const [scope, initials] of initialStates) {
+    const known = allStates.get(scope);
+    if (!known || known.size <= initials.size) continue;
+    const adj = transitionsByNode.get(scope);
+    const visited = new Set<string>(initials);
+    const queue = [...initials];
+    for (let head = 0; head < queue.length; head += 1) {
+      const cur = queue[head]!;
+      for (const next of adj?.get(cur) ?? []) {
+        if (!visited.has(next)) {
+          visited.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    for (const st of known) {
+      if (!visited.has(st)) {
+        errors.push({
+          code: "unreachable-state",
+          node: scope,
+          message: `State '${st}' in '[${scope}]' is unreachable from initial State: ${[...initials].join(", ")}`,
+        });
+      }
     }
   }
   return errors;

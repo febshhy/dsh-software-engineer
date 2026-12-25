@@ -230,16 +230,17 @@ function phaseMatches(attempt: AttemptEvidence, band: PipelineBand, phase: strin
 
 // Mandatory shared inputs supplement declared edges. Missing edges are not evidence of independence.
 function explicitInputs(plan: PipelinePlan, band: BandName, node: BandNode): boolean {
-  const usesAll = (source: BandName) => plan[source]?.nodes.every((n) => node.dependsOn.includes(n.nodeId)) === true;
+  const depSet = new Set(node.dependsOn);
+  const usesAll = (source: BandName) => plan[source]?.nodes.every((n) => depSet.has(n.nodeId)) === true;
   switch (band) {
     case "Ci":
       return !node.dependsOn.length;
     case "RCi":
-      return node.dependsOn.length === 1 && !!plan.Ci?.nodes.some((n) => node.dependsOn.includes(n.nodeId));
+      return node.dependsOn.length === 1 && !!plan.Ci?.nodes.some((n) => depSet.has(n.nodeId));
     case "REFS":
       return usesAll("RCi");
     case "RSi":
-      return usesAll("REFS") && !!plan.RCi?.nodes.some((n) => node.dependsOn.includes(n.nodeId));
+      return usesAll("REFS") && !!plan.RCi?.nodes.some((n) => depSet.has(n.nodeId));
     case "FVi":
       return usesAll("DESIGN_CORE");
     case "APP_DESIGN":

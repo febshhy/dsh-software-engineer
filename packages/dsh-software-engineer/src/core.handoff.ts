@@ -252,8 +252,51 @@ function decodeWritePathSyntax(value: unknown, field: string): Result<string, Pa
   return ok(value);
 }
 
-function pathsOverlap(a: string, b: string): boolean {
-  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+interface PathTrieNode {
+  readonly children: Map<string, PathTrieNode>;
+  owner?: { readonly id: string; readonly path: string };
+}
+
+function createPathPrefixTrie(): PathTrieNode {
+  return { children: new Map() };
+}
+
+function splitPathSegments(p: string): readonly string[] {
+  const trimmed = p.replace(/\/+$/, "");
+  return trimmed === "" ? [] : trimmed.split("/");
+}
+
+function findPathTrieOverlap(
+  root: PathTrieNode,
+  rawPath: string
+): { readonly id: string; readonly path: string } | undefined {
+  let node: PathTrieNode | undefined = root;
+  if (node.owner) return node.owner;
+  for (const seg of splitPathSegments(rawPath)) {
+    node = node.children.get(seg);
+    if (!node) return undefined;
+    if (node.owner) return node.owner;
+  }
+  const stack: PathTrieNode[] = [node];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (cur.owner) return cur.owner;
+    for (const child of cur.children.values()) stack.push(child);
+  }
+  return undefined;
+}
+
+function insertPathTrie(root: PathTrieNode, rawPath: string, ownerId: string): void {
+  let node = root;
+  for (const seg of splitPathSegments(rawPath)) {
+    let child = node.children.get(seg);
+    if (!child) {
+      child = { children: new Map() };
+      node.children.set(seg, child);
+    }
+    node = child;
+  }
+  if (!node.owner) node.owner = { id: ownerId, path: rawPath };
 }
 
 function decodeProtocolTraces(value: unknown, field: string, flowIds: Set<string>): Result<ProtocolTraces, ParseError> {
@@ -415,11 +458,16 @@ function decodeUnit(
       GATE_DOCS: gateDocs.value,
     },
   };
+  const codeTrie = createPathPrefixTrie();
   for (const a of roleInputs.code.writePaths) {
-    for (const b of roleInputs.tests.writePaths) {
-      if (pathsOverlap(a, b)) {
-        return handoffErr(`${inputField}.code.writePaths ('${a}') overlaps ${inputField}.tests.writePaths ('${b}')`);
-      }
+    insertPathTrie(codeTrie, a, "code");
+  }
+  for (const b of roleInputs.tests.writePaths) {
+    const conflict = findPathTrieOverlap(codeTrie, b);
+    if (conflict !== undefined) {
+      return handoffErr(
+        `${inputField}.code.writePaths ('${conflict.path}') overlaps ${inputField}.tests.writePaths ('${b}')`
+      );
     }
   }
   earlier.add(id);
@@ -481,30 +529,37 @@ function decodeUnit(
 }
 
 function validateWaveGroups(units: readonly HandoffUnit[]): Result<void, ParseError> {
-  const byGroup = new Map<number, HandoffUnit[]>();
+  const byGroup = new Map<
+    number,
+    { readonly members: Set<string>; readonly deps: Set<string>; readonly trie: PathTrieNode }
+  >();
   for (const unit of units) {
     if (unit.waveGroup === undefined) continue;
-    const list = byGroup.get(unit.waveGroup) ?? [];
-    for (const peer of list) {
-      if (unit.dependsOn.includes(peer.id) || peer.dependsOn.includes(unit.id)) {
-        return handoffErr(
-          `waveGroup ${unit.waveGroup} cannot contain mutually dependent units (${peer.id}, ${unit.id})`
-        );
-      }
-      const unitPaths = [...unit.roleInputs.code.writePaths, ...unit.roleInputs.tests.writePaths];
-      const peerPaths = [...peer.roleInputs.code.writePaths, ...peer.roleInputs.tests.writePaths];
-      for (const a of unitPaths) {
-        for (const b of peerPaths) {
-          if (pathsOverlap(a, b)) {
-            return handoffErr(
-              `waveGroup ${unit.waveGroup} units ${peer.id} and ${unit.id} have overlapping writePaths ('${a}' vs '${b}')`
-            );
-          }
-        }
+    let group = byGroup.get(unit.waveGroup);
+    if (!group) {
+      group = { members: new Set(), deps: new Set(), trie: createPathPrefixTrie() };
+      byGroup.set(unit.waveGroup, group);
+    }
+    for (const dep of unit.dependsOn) {
+      if (group.members.has(dep)) {
+        return handoffErr(`waveGroup ${unit.waveGroup} cannot contain mutually dependent units (${dep}, ${unit.id})`);
       }
     }
-    list.push(unit);
-    byGroup.set(unit.waveGroup, list);
+    if (group.deps.has(unit.id)) {
+      return handoffErr(`waveGroup ${unit.waveGroup} cannot contain mutually dependent units (${unit.id})`);
+    }
+    const unitPaths = [...unit.roleInputs.code.writePaths, ...unit.roleInputs.tests.writePaths];
+    for (const a of unitPaths) {
+      const conflict = findPathTrieOverlap(group.trie, a);
+      if (conflict !== undefined) {
+        return handoffErr(
+          `waveGroup ${unit.waveGroup} units ${conflict.id} and ${unit.id} have overlapping writePaths ('${a}' vs '${conflict.path}')`
+        );
+      }
+    }
+    for (const a of unitPaths) insertPathTrie(group.trie, a, unit.id);
+    group.members.add(unit.id);
+    for (const dep of unit.dependsOn) group.deps.add(dep);
   }
   return ok(undefined);
 }

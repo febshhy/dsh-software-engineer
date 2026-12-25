@@ -44,7 +44,10 @@ function referencesReservedShellPath(command: string, workdir: string, oracle: P
     return true;
   }
   if (/(?:^|[^\w.-])\.wave\/+\.dsh-workflows(?:$|[^\w.-])/.test(text)) return true;
-  if (/(?:^|[^\w.-])\.wave(?:\/[^\s|;&<>]+)*\/\.(?:state\.graph|plugin-state\.json)(?:$|[^\w.-])/.test(text)) {
+  if (/(?:^|[^\w.-])\.wave(?:\/[^\s|;&<>/]+)*\/\.(?:state\.graph|plugin-state\.json)(?:$|[^\w.-])/.test(text)) {
+    return true;
+  }
+  if (/(?:^|[^\w.-])(?:\.wav[?*\[{]|\.wa\{|\.w\{|\.[?*\[{]ave)/.test(text)) {
     return true;
   }
   if (
@@ -245,7 +248,7 @@ function hasMutatingGitSubcommand(scrubbed: string, words: readonly string[] | n
 
 const STDERR_REDIRECT_PATTERN = /\b2>(?:&1|\/dev\/null)(?=$|[\s|;&])/g;
 const GENERIC_SHELL_MUTATION_PATTERN =
-  /(?:^|[^\w.-])(?:rm|mv|cp|touch|mkdir|rmdir|unlink|truncate|ln|tee|chmod|chown|sed\s+-i)\b|>/;
+  /(?:^|[^\w.-])(?:rm|mv|cp|touch|mkdir|rmdir|unlink|truncate|ln|tee|chmod|chown|dd|install|patch|rsync|tar|sed\s+-i|perl\s+-i)\b|>/;
 
 function stripSafeStderrRedirects(scrubbed: string): string {
   return scrubbed.replace(STDERR_REDIRECT_PATTERN, "");
@@ -487,6 +490,23 @@ function unwrapVerificationWrapper(probe: readonly string[]): string[] | null {
   return words.length > 0 ? words : null;
 }
 
+function isSleepPollingCommand(cmd: string): boolean {
+  const segments = cmd.split(/\s*(?:&&|;)\s*/);
+  if (segments.length > 0 && /^sleep\s+\S+$/i.test(segments[0]!)) {
+    if (segments.slice(1).every((seg) => /^(?:true|echo(?:\s+[^|&]*)?|date(?:\s+[^|&]*)?)$/i.test(seg))) {
+      return true;
+    }
+  }
+  const tokens = cmd.toLowerCase().split(/[\s;|&()]+/);
+  let stage = 0;
+  for (const tok of tokens) {
+    if (stage === 0 && (tok === "while" || tok === "until")) stage = 1;
+    else if (stage === 1 && tok === "do") stage = 2;
+    else if (stage === 2 && tok === "sleep") return true;
+  }
+  return /(^|[\s;|&])watch\b/.test(cmd);
+}
+
 export function evaluateExecCommand(
   state: PluginState,
   call: Extract<ToolCallCheck, { readonly operation: "exec" }>,
@@ -494,11 +514,7 @@ export function evaluateExecCommand(
   config?: GuardConfig
 ): GuardDecision {
   const cmd = (call.command ?? "").trim();
-  if (
-    /^(?:sleep\s+\S+)(?:\s*(?:;|&&)\s*(?:true|echo\b[^;|&]*|date\b[^;|&]*))*$/i.test(cmd) ||
-    /\b(?:while|until)\b[\s\S]*\bdo\b[\s\S]*\bsleep\b/i.test(cmd) ||
-    /(^|[\s;|&])watch\b/.test(cmd)
-  ) {
+  if (isSleepPollingCommand(cmd)) {
     return {
       kind: "deny",
       reason:
