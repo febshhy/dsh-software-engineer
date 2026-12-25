@@ -193,6 +193,32 @@ const METRIC_KEYS = [
   "LEAKAGE_HITS",
 ] as const;
 
+function extractFirstBalancedJsonObject(text: string, maxLen = 8_192): string | undefined {
+  const start = text.indexOf("{");
+  if (start < 0) return undefined;
+  let depth = 0;
+  let inString = false;
+  const limit = Math.min(text.length, start + maxLen);
+  for (let i = start; i < limit; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      if (ch === "\\") {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return undefined;
+}
+
 export function parseGateObserveMetrics(
   attempts: readonly {
     readonly role: string;
@@ -208,8 +234,8 @@ export function parseGateObserveMetrics(
     if (!gate) continue;
     const metrics: Record<string, string | number> = {};
     const summary = a.summary ?? "";
-    const jsonMatch = /\{[^{}]{2,2048}\}/.exec(summary);
-    const parsed = safeJsonParse(jsonMatch?.[0]);
+    const jsonMatch = extractFirstBalancedJsonObject(summary);
+    const parsed = safeJsonParse(jsonMatch);
     if (isRecord(parsed)) {
       for (const k of METRIC_KEYS) {
         const v = parsed[k];

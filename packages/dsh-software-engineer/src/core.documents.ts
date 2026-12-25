@@ -67,7 +67,10 @@ export interface ResultBlock {
 }
 
 export function parseResultBlock(text: string): ResultBlock | null {
-  const block = text.trim();
+  const block = text
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n")
+    .trim();
   if (
     new TextEncoder().encode(block).byteLength > MAX_RESULT_BYTES ||
     !block.startsWith(`${OPEN}\n`) ||
@@ -97,10 +100,35 @@ const ENTERPRISE_OOP_SUFFIX =
   /(?:Service|Repository|Controller|Manager|Factory|Helper|Utils?|DTO|DAO|ViewModel|Presenter|Handler|Adapter|Middleware)$/i;
 const PROTOCOL_IDENT = /^[A-Z][A-Za-z0-9]*$/;
 
-const PROBLEM_HEADING = /^##[ \t]+Problem,[ \t]*Goals[ \t]*&[ \t]*Constraints[ \t]*$/i;
+const PROBLEM_HEADING = /^##[ \t]+Problem,[ \t]*Goals(?:,)?[ \t]+(?:&|and)[ \t]+Constraints[ \t]*$/i;
 const DOMAINS_HEADING = /^##[ \t]+Domains[ \t]*$/i;
 const DOMAIN_SUBHEADING = /^###[ \t]+Domain:[ \t]*(.+?)[ \t]*$/i;
 const OBJECT_SUBHEADING = /^####[ \t]+Object:[ \t]*(.+?)[ \t]*$/i;
+
+interface FenceState {
+  readonly char: "`" | "~";
+  readonly len: number;
+  readonly indent: string;
+  readonly lang: string;
+}
+
+function parseFenceOpen(line: string): FenceState | null {
+  const m = /^([ \t]*)(`{3,}|~{3,})([^\n]*)$/.exec(line);
+  if (!m) return null;
+  const marker = m[2]!;
+  const char = marker[0] as "`" | "~";
+  const info = m[3] ?? "";
+  if (char === "`" && info.includes("`")) return null;
+  const lang = info.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  return { char, len: marker.length, indent: m[1] ?? "", lang };
+}
+
+function isFenceClose(line: string, fence: FenceState): boolean {
+  const m = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+  if (!m) return false;
+  const marker = m[1]!;
+  return marker[0] === fence.char && marker.length >= fence.len;
+}
 
 function dedentFenceLines(lines: readonly string[], fenceIndent: string): string {
   if (!fenceIndent) return lines.join("\n");
@@ -131,8 +159,7 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
     object: string;
     hasContent: boolean;
   } | null = null;
-  let inFence = false;
-  let fenceIndent = "";
+  let fence: FenceState | null = null;
   let fenceLines: string[] = [];
 
   function finalizeObject(): string | null {
@@ -144,19 +171,18 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
   }
 
   for (const line of lines) {
-    if (inFence) {
-      if (/^[ \t]*```[ \t]*$/.test(line)) {
+    if (fence) {
+      if (isFenceClose(line, fence)) {
         if (currentObject) {
           currentObject.hasContent = true;
-          const block = dedentFenceLines(fenceLines, fenceIndent);
+          const block = dedentFenceLines(fenceLines, fence.indent);
           if (/\b(?:Before|After)\b/.test(block) && /(?:State:|->)/.test(block)) {
             return `Invalid .context format: '${currentObject.domain}.${currentObject.object}' State must use concrete domain state names, never generic 'Before' or 'After'.`;
           }
           const errMsg = validateContextProtocolBlock(`${currentObject.domain}.${currentObject.object}`, block);
           if (errMsg) return errMsg;
         }
-        inFence = false;
-        fenceIndent = "";
+        fence = null;
         fenceLines = [];
       } else {
         fenceLines.push(line);
@@ -164,14 +190,12 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
       continue;
     }
 
-    const fenceOpen = /^([ \t]*)```([^\s`]*)[ \t]*$/.exec(line);
+    const fenceOpen = parseFenceOpen(line);
     if (fenceOpen) {
-      const lang = (fenceOpen[2] ?? "").toLowerCase();
-      if (lang === "mermaid") {
+      if (fenceOpen.lang === "mermaid") {
         return "Invalid .context format: forbidden 'mermaid' fence; use plain-text message-protocol (`text` fence).";
       }
-      inFence = true;
-      fenceIndent = fenceOpen[1] ?? "";
+      fence = fenceOpen;
       fenceLines = [];
       continue;
     }
@@ -181,7 +205,7 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
       const errMsg = finalizeObject();
       if (errMsg) return errMsg;
       currentObject = null;
-      const domainName = domainMatch[1]!.trim();
+      const domainName = domainMatch[1]!.replace(/[*`]/g, "").trim();
       if (!domainName) return "Invalid .context format: '### Domain:' must include a domain name.";
       if (!PROTOCOL_IDENT.test(domainName)) {
         return `Invalid .context domain '${domainName}': use a PascalCase identifier (e.g. 'Orders') matching [DomainName.ObjectName] message-protocol addressing.`;
@@ -197,7 +221,7 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
       if (!currentDomain) {
         return "Invalid .context format: '#### Object:' must appear under a '### Domain: <DomainName>' heading.";
       }
-      const objectName = objectMatch[1]!.trim();
+      const objectName = objectMatch[1]!.replace(/[*`]/g, "").trim();
       if (!objectName) return "Invalid .context format: '#### Object:' must include an object name.";
       if (!PROTOCOL_IDENT.test(objectName)) {
         return `Invalid .context domain object '${currentDomain}.${objectName}': use a PascalCase identifier (e.g. 'Order') matching [DomainName.ObjectName] message-protocol addressing.`;
@@ -218,33 +242,39 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
     }
   }
 
-  if (inFence) {
+  if (fence) {
     return "Invalid .context format: unclosed code fence in '## Domains'.";
   }
   return finalizeObject();
 }
 
 export function validateContextTemplate(content: string): string | null {
-  if (/^[ \t]*```mermaid\b/im.test(content)) {
-    return "Invalid .context format: forbidden 'mermaid' fence; use plain-text message-protocol (`text` fence).";
-  }
-
-  const lines = content.split(/\r?\n/);
+  const lines = content.replace(/^\uFEFF/, "").split(/\r?\n/);
   let section: "header" | "problem" | "domains" | null = "header";
   let seenProblem = false;
   let seenDomains = false;
   const problemLines: string[] = [];
   const domainLines: string[] = [];
-  let inFence = false;
+  let fence: FenceState | null = null;
 
   for (const line of lines) {
-    if (/^[ \t]*```/.test(line)) {
-      inFence = !inFence;
+    if (fence) {
+      if (isFenceClose(line, fence)) fence = null;
       if (section === "problem") problemLines.push(line);
       else if (section === "domains") domainLines.push(line);
       continue;
     }
-    if (!inFence && /^##[ \t]+/.test(line)) {
+    const opened = parseFenceOpen(line);
+    if (opened) {
+      if (opened.lang === "mermaid") {
+        return "Invalid .context format: forbidden 'mermaid' fence; use plain-text message-protocol (`text` fence).";
+      }
+      fence = opened;
+      if (section === "problem") problemLines.push(line);
+      else if (section === "domains") domainLines.push(line);
+      continue;
+    }
+    if (/^##[ \t]+/.test(line)) {
       if (PROBLEM_HEADING.test(line)) {
         if (seenProblem) return "Invalid .context format: duplicate '## Problem, Goals & Constraints' section.";
         seenProblem = true;
@@ -279,22 +309,27 @@ export function validateContextTemplate(content: string): string | null {
 
 /** Lightweight guard for partial edit_file snippets on .context (never requires the full document). */
 export function validateContextFragment(fragment: string): string | null {
-  if (/^[ \t]*```mermaid\b/im.test(fragment)) {
-    return "Invalid .context format: forbidden 'mermaid' fence; use plain-text message-protocol (`text` fence).";
-  }
-  let inFence = false;
-  for (const line of fragment.split(/\r?\n/)) {
-    if (/^[ \t]*```/.test(line)) {
-      inFence = !inFence;
+  let fence: FenceState | null = null;
+  for (const line of fragment.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+    if (fence) {
+      if (isFenceClose(line, fence)) fence = null;
       continue;
     }
-    if (inFence) continue;
+    const opened = parseFenceOpen(line);
+    if (opened) {
+      if (opened.lang === "mermaid") {
+        return "Invalid .context format: forbidden 'mermaid' fence; use plain-text message-protocol (`text` fence).";
+      }
+      fence = opened;
+      continue;
+    }
     if (/^##[ \t]+/.test(line) && !PROBLEM_HEADING.test(line) && !DOMAINS_HEADING.test(line)) {
       return `Invalid .context format: unexpected top-level section '${line.trim()}'. Use only '## Problem, Goals & Constraints' and '## Domains'.`;
     }
     const objMatch = OBJECT_SUBHEADING.exec(line);
-    if (objMatch && ENTERPRISE_OOP_SUFFIX.test(objMatch[1]!.trim())) {
-      return `Invalid .context domain object '${objMatch[1]!.trim()}': name concrete problem-space domain objects, not software/enterprise OOP wrappers (*Service, *Repository, *Controller, *Manager, *Factory, *DTO).`;
+    const objName = objMatch?.[1]?.replace(/[*`]/g, "").trim();
+    if (objName && ENTERPRISE_OOP_SUFFIX.test(objName)) {
+      return `Invalid .context domain object '${objName}': name concrete problem-space domain objects, not software/enterprise OOP wrappers (*Service, *Repository, *Controller, *Manager, *Factory, *DTO).`;
     }
   }
   return null;

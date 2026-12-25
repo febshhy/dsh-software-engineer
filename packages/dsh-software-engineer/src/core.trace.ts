@@ -244,9 +244,13 @@ const PROTOCOL_ADDRESS_RE = /\[[A-Z][A-Za-z0-9]*\.[A-Z][A-Za-z0-9]*\]/;
 
 /** Validate all fenced plain-text message-protocol blocks in a markdown design artifact (banning mermaid). */
 export function validateMarkdownProtocolBlocks(role: string, content: string): Result<void, string> {
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  const lines = content
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n");
   let fenceChar: "`" | "~" | null = null;
   let fenceLen = 0;
+  let fenceIndent = "";
   let fenceLang = "";
   let fenceOpenLine = 0;
   let blockLines: string[] = [];
@@ -255,11 +259,16 @@ export function validateMarkdownProtocolBlocks(role: string, content: string): R
     const line = lines[i]!;
     const lineNo = i + 1;
     if (fenceChar === null) {
-      const open = /^\s*(`{3,}|~{3,})([^\s`~]*)\s*$/.exec(line);
+      const open = /^([ \t]*)(`{3,}|~{3,})([^\n]*)$/.exec(line);
       if (!open) continue;
-      fenceChar = open[1]![0] as "`" | "~";
-      fenceLen = open[1]!.length;
-      fenceLang = (open[2] ?? "").toLowerCase();
+      const marker = open[2]!;
+      const char = marker[0] as "`" | "~";
+      const info = open[3] ?? "";
+      if (char === "`" && info.includes("`")) continue;
+      fenceChar = char;
+      fenceLen = marker.length;
+      fenceIndent = open[1] ?? "";
+      fenceLang = info.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
       fenceOpenLine = lineNo;
       blockLines = [];
       if (fenceLang === "mermaid") {
@@ -269,12 +278,15 @@ export function validateMarkdownProtocolBlocks(role: string, content: string): R
       }
       continue;
     }
-    const close = /^\s*(`{3,}|~{3,})\s*$/.exec(line);
+    const close = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
     if (close && close[1]![0] === fenceChar && close[1]!.length >= fenceLen) {
       if (fenceLang === "" || fenceLang === "text" || fenceLang === "txt" || fenceLang === "protocol") {
-        const firstNonBlankIdx = blockLines.findIndex((l) => l.trim().length > 0);
+        const dedented = fenceIndent
+          ? blockLines.map((l) => (l.startsWith(fenceIndent) ? l.slice(fenceIndent.length) : l))
+          : blockLines;
+        const firstNonBlankIdx = dedented.findIndex((l) => l.trim().length > 0);
         if (firstNonBlankIdx >= 0) {
-          const body = stripBlankEdgeLines(blockLines.join("\n"));
+          const body = stripBlankEdgeLines(dedented.join("\n"));
           if (PROTOCOL_ADDRESS_RE.test(body) && /(?:->|→)/.test(body)) {
             const parsed = parseTrace(body, "any");
             if (!parsed.ok) {
@@ -288,6 +300,7 @@ export function validateMarkdownProtocolBlocks(role: string, content: string): R
       }
       fenceChar = null;
       fenceLen = 0;
+      fenceIndent = "";
       fenceLang = "";
       blockLines = [];
       continue;

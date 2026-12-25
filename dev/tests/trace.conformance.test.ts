@@ -7,11 +7,14 @@ import {
   diffTrace,
   parseTrace,
   renderTrace,
+  validateMarkdownProtocolBlocks,
   type Trace,
   type TraceFlag,
   type TraceNode,
   type TraceStep,
 } from "../../packages/dsh-software-engineer/src/core.trace.js";
+import { parseResultBlock } from "../../packages/dsh-software-engineer/src/core.documents.js";
+import { extractSpecifiers, importLanguage } from "../../packages/dsh-software-engineer/src/core.imports.js";
 import {
   lexProtocolSourceLine,
   parseProtocolAst,
@@ -27,7 +30,7 @@ import { validateContextTemplate } from "../../packages/dsh-software-engineer/sr
 import { validateRoleArtifact } from "../../packages/dsh-software-engineer/src/core.pipeline.js";
 import { createUiController } from "../../packages/dsh-software-engineer-ui/src/client.js";
 import { parseSnapshot, type WorkflowUiSnapshot } from "../../packages/dsh-software-engineer-ui/src/core.js";
-import { parseContextDocument } from "../../packages/dsh-software-engineer-ui/src/extract.js";
+import { parseContextDocument, parseGateObserveMetrics } from "../../packages/dsh-software-engineer-ui/src/extract.js";
 import {
   indexSlotArtifactsReadOnly,
   indexWorkspaceTasksReadOnly,
@@ -947,4 +950,50 @@ test("hardened protocol lexer/parser/AST: brace delimiters, nested/quoted annota
   assert.equal(summary.domainObjects[0]?.domain, "Billing");
   assert.equal(summary.domainObjects[0]?.object, "Invoice");
   assert.match(summary.domainObjects[0]?.protocols[0] ?? "", /^\[Billing\.Invoice\]/);
+});
+
+test("whole-codebase parser hardening: CRLF/BOM result blocks, info-string mermaid fences, Rust/Python import lexing, and nested OBSERVE JSON", () => {
+  // 1. CRLF + BOM in worker ---RESULT--- block
+  const crlfResult = parseResultBlock("\uFEFF---RESULT---\r\nSTATUS: done\r\nSUMMARY: ok\r\n---END---\r\n");
+  assert.ok(crlfResult);
+  assert.equal(crlfResult.status, "done");
+  assert.equal(crlfResult.fields.SUMMARY, "ok");
+
+  // 2. Markdown protocol validator blocks mermaid with info-string attrs and accepts indented text fences with attrs
+  const mermaidBypass = validateMarkdownProtocolBlocks(
+    "W2.APP_DESIGN",
+    '```mermaid title="flow"\ngraph LR\n  A-->B\n```'
+  );
+  assert.equal(mermaidBypass.ok, false);
+  const validAttrFence = validateMarkdownProtocolBlocks(
+    "W2.APP_DESIGN",
+    '  ```text title="Order Flow"\n  [Orders.Order] State: Draft\n    → In: Pay\n      → Draft -> Paid\n  ```'
+  );
+  assert.equal(validAttrFence.ok, true);
+
+  // 3. Nested JSON inside GATE_DOCS OBSERVE summary still extracts outer metrics
+  const gateMetrics = parseGateObserveMetrics([
+    {
+      role: "GATE_DOCS",
+      verdict: "PASS",
+      summary: 'OBSERVE={"FILE_SIZES":{"README.md":1200},"LEAKAGE_HITS":0,"DOCS_DIFF_STAT":"1 file"}',
+    },
+  ]);
+  assert.equal(gateMetrics.length, 1);
+  assert.equal(gateMetrics[0]?.metrics.LEAKAGE_HITS, 0);
+
+  // 4. Rust nested block comments, Rust raw strings, and Python escaped triple-quotes do not produce false imports
+  assert.equal(importLanguage("core.rs"), "rs");
+  assert.equal(importLanguage("core.py"), "py");
+  const rsCode = '/* outer /* inner */ use std::fs; */\nlet s = r#"use std::net::TcpStream;"#;\nuse crate::model;\n';
+  const pyCode = 'doc = """hello \\"\\"\\" import subprocess """\nimport dataclasses\n';
+  const rsTmp = fs.mkdtempSync(path.join(os.tmpdir(), "imports-hardening-"));
+  try {
+    fs.writeFileSync(path.join(rsTmp, "core.rs"), rsCode, "utf8");
+    fs.writeFileSync(path.join(rsTmp, "core.py"), pyCode, "utf8");
+    assert.equal(verifyCoreImportBoundary(rsTmp, ["core.rs", "core.py"]).ok, true);
+  } finally {
+    fs.rmSync(rsTmp, { recursive: true, force: true });
+  }
+  assert.equal(typeof extractSpecifiers, "function");
 });

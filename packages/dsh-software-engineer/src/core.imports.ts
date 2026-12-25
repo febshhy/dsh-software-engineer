@@ -25,6 +25,18 @@ function tokens(source: string, language: Language): string[] {
     if (!match) break;
     const ch = match[0];
     i = match.index;
+    if (language === "rs" && (ch === "r" || ch === "br" || ch === "b")) {
+      const rawStart = /^(?:b?r)(#*)"/y;
+      rawStart.lastIndex = i;
+      const rawMatch = rawStart.exec(source);
+      if (rawMatch) {
+        const closer = `"${rawMatch[1]!}`;
+        const end = source.indexOf(closer, rawStart.lastIndex);
+        if (end < 0) break;
+        i = end + closer.length;
+        continue;
+      }
+    }
     if (ch.length > 1) {
       out.push(ch);
       i = word.lastIndex;
@@ -37,6 +49,23 @@ function tokens(source: string, language: Language): string[] {
       continue;
     }
     if (language !== "py" && source.startsWith("/*", i)) {
+      if (language === "rs") {
+        let depth = 1;
+        let k = i + 2;
+        while (k < source.length && depth > 0) {
+          if (source.startsWith("/*", k)) {
+            depth += 1;
+            k += 2;
+          } else if (source.startsWith("*/", k)) {
+            depth -= 1;
+            k += 2;
+          } else {
+            k += 1;
+          }
+        }
+        i = k;
+        continue;
+      }
       const end = source.indexOf("*/", i + 2);
       if (end < 0) break;
       i = end + 2;
@@ -44,9 +73,20 @@ function tokens(source: string, language: Language): string[] {
     }
     if (ch === '"' || ch === "'") {
       if (language === "py" && source.startsWith(ch.repeat(3), i)) {
-        const end = source.indexOf(ch.repeat(3), i + 3);
-        if (end < 0) break;
-        i = end + 3;
+        const delim = ch.repeat(3);
+        let k = i + 3;
+        while (k < source.length) {
+          if (source[k] === "\\") {
+            k += 2;
+            continue;
+          }
+          if (source.startsWith(delim, k)) {
+            k += 3;
+            break;
+          }
+          k += 1;
+        }
+        i = k;
         continue;
       }
       quote.lastIndex = i;
