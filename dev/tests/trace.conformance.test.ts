@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import {
   diffTrace,
+  lintTraceSemantics,
   parseTrace,
   renderTrace,
   validateMarkdownProtocolBlocks,
@@ -14,6 +15,11 @@ import {
   type TraceNode,
   type TraceStep,
 } from "../../packages/dsh-software-engineer/src/core.trace.js";
+import { createUuidV7Generator } from "../../packages/dsh-software-engineer/src/host.git.js";
+import { NOOP_PATH_ORACLE } from "../../packages/dsh-software-engineer/src/guards.js";
+import { evaluateExecCommand } from "../../packages/dsh-software-engineer/src/guards.shell.js";
+import { createSpatialGridIndex, placeEdgeLabel } from "../../packages/dsh-software-engineer-ui/src/layout.js";
+import { lintParsedProtocol } from "../../packages/dsh-software-engineer-ui/src/protocol.lint.js";
 import { parseResultBlock } from "../../packages/dsh-software-engineer/src/core.documents.js";
 import { extractSpecifiers, importLanguage } from "../../packages/dsh-software-engineer/src/core.imports.js";
 import {
@@ -1519,4 +1525,85 @@ test("Hardening fixes: cross-object unspecified-reception, perDomain key isolati
   assert.equal(calcMinimapLayout({ width: 400, height: 300, left: 0, top: 0 }, { width: 400, height: 300 }), null);
   const mm = calcMinimapLayout({ width: 1480, height: 740, left: 296, top: 148 }, { width: 740, height: 370 });
   assert.ok(mm && mm.mapW === 148 && mm.vpLeft === 30 && mm.vpW === 74);
+});
+
+test("CS fundamentals & UI design math: ReDoS-free guards, EFSM lint, Tarjan SCC, UUIDv7, spatial grid, CSS laws", () => {
+  // 1. ReDoS-free shell guards finish in linear time on adversarial backtracking inputs
+  const redosStart = performance.now();
+  const res1 = evaluateExecCommand(
+    { tag: "Idle" },
+    {
+      operation: "exec",
+      command: `cat .wave${"/a".repeat(32)}/x`,
+      targetPath: ".",
+      isExistingFile: false,
+      sessionId: "root",
+      isCoordinator: true,
+    },
+    NOOP_PATH_ORACLE
+  );
+  const res2 = evaluateExecCommand(
+    { tag: "Idle" },
+    {
+      operation: "exec",
+      command: `sleep 1${"; echo   ".repeat(32)}!`,
+      targetPath: ".",
+      isExistingFile: false,
+      sessionId: "root",
+      isCoordinator: true,
+    },
+    NOOP_PATH_ORACLE
+  );
+  assert.ok(performance.now() - redosStart < 100, "shell guard must remain linear time on adversarial inputs");
+  assert.equal(res1.kind, "allow");
+  assert.equal(res2.kind, "deny");
+
+  // 2. EFSM reachability & determinism in core.trace.ts
+  const badTrace = parsed(`[Orders.Order] State: Draft
+  → In: Submit -> Draft -> Paid
+  → In: Submit -> Draft -> Cancelled
+  → In: Ghost -> Orphan -> Done`);
+  const traceErrs = lintTraceSemantics([badTrace]);
+  assert.ok(traceErrs.some((e) => e.code === "nondeterministic-transition"));
+  assert.ok(traceErrs.some((e) => e.code === "unreachable-state" && e.message.includes("Orphan")));
+
+  // 3. Tarjan SCC livelock trap detection in protocol.lint.ts
+  const trapProto = parseMessageProtocol(`[Jobs.Runner] State: Idle | Running | Retrying | Done
+  → In: Start -> Idle -> Running
+  → In: Fail -> Running -> Retrying
+  → In: Retry -> Retrying -> Running
+  → In: Finish -> Idle -> Done`);
+  const trapDiags = lintParsedProtocol(trapProto);
+  assert.ok(trapDiags.some((d) => d.code === "livelock-trap"));
+
+  // 4. Monotonic RFC 9562 UUIDv7 generator
+  const nextId = createUuidV7Generator();
+  const ids = Array.from({ length: 1000 }, () => nextId());
+  for (let i = 0; i < ids.length; i += 1) {
+    assert.match(ids[i]!, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    if (i > 0) assert.ok(ids[i]! > ids[i - 1]!, "UUIDv7 must be strictly monotonically increasing");
+  }
+
+  // 5. Spatial grid index places non-overlapping edge labels
+  const nodeBoxes = [
+    { x: 0, y: 0, w: 120, h: 40 },
+    { x: 200, y: 0, w: 120, h: 40 },
+  ];
+  const grid = createSpatialGridIndex();
+  for (const b of nodeBoxes) grid.insert(b, 6, 20);
+  const placed: { x: number; y: number; w: number; h: number }[] = [];
+  const p1 = placeEdgeLabel([{ x: 160, y: 20 }], 60, 20, nodeBoxes, placed, grid);
+  const p2 = placeEdgeLabel([{ x: 160, y: 20 }], 60, 20, nodeBoxes, placed, grid);
+  assert.notEqual(p1.y, p2.y, "second label at same candidate must shift away from first");
+
+  // 6. CSS Design Math invariants in view.module.css
+  const css = fs.readFileSync(
+    path.join(process.cwd(), "packages/dsh-software-engineer-ui/src/view.module.css"),
+    "utf8"
+  );
+  assert.ok(css.includes("color-scheme: light dark;"));
+  assert.ok(css.includes("@media (min-resolution: 2dppx)"));
+  assert.ok(!css.includes("transition: width"));
+  assert.ok(!css.includes("70vh"));
+  assert.ok(css.lastIndexOf("@media (prefers-reduced-motion: reduce)") > css.lastIndexOf("transition:"));
 });

@@ -31,6 +31,39 @@ const moduleNames = [
 ];
 const moduleSet = new Set(moduleNames);
 const localImportRe = /^import[\s\S]*?from\s+["']\.\/([^"']+?)(?:\.js)?["'];/gm;
+function compactBundleJs(source: string): string {
+  let out = "";
+  let quote: string | null = null;
+  let lineStart = true;
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i]!;
+    if (quote !== null) {
+      out += ch;
+      if (ch === "\\" && i + 1 < source.length) {
+        out += source[++i]!;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      lineStart = false;
+      out += ch;
+      continue;
+    }
+    if (lineStart && (ch === " " || ch === "\t")) continue;
+    if (ch === "\n") {
+      if (!lineStart) out += "\n";
+      lineStart = true;
+      continue;
+    }
+    lineStart = false;
+    out += ch;
+  }
+  return out;
+}
+
 const modules = await Promise.all(
   moduleNames.map(async (name) => {
     const source = await readFile(path.join(root, `dist/src/${name}.js`), "utf8");
@@ -40,12 +73,14 @@ const modules = await Promise.all(
         throw new Error(`Client bundle module "${name}" imports missing module "${dep}" — add it to build-client.ts`);
       }
     }
-    return source
-      .replace(/^import[\s\S]*?from\s+["'][^"']+["'];\s*/gm, "")
-      .replace(/^export\s+\*\s+from\s+["'][^"']+["'];\s*/gm, "")
-      .replace(/^export\s+\{[\s\S]*?\}\s+from\s+["'][^"']+["'];\s*/gm, "")
-      .replace(/^export\s+\{[^}]*\};\s*$/gm, "")
-      .replace(/^export /gm, "");
+    return compactBundleJs(
+      source
+        .replace(/^import[\s\S]*?from\s+["'][^"']+["'];\s*/gm, "")
+        .replace(/^export\s+\*\s+from\s+["'][^"']+["'];\s*/gm, "")
+        .replace(/^export\s+\{[\s\S]*?\}\s+from\s+["'][^"']+["'];\s*/gm, "")
+        .replace(/^export\s+\{[^}]*\};\s*$/gm, "")
+        .replace(/^export /gm, "")
+    );
   })
 );
 const rawCss = await readFile(path.join(root, "src/view.module.css"), "utf8");
