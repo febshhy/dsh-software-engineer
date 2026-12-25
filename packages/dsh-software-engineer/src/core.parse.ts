@@ -52,16 +52,10 @@ function parseVerificationTier(v: unknown): VerificationTier | null {
 }
 
 function parseContinuation(raw: Record<string, unknown>): ImplContinuation | null {
-  if (raw.continuation !== undefined) {
-    if (raw.continuation === "NextUnit" || raw.continuation === "NextImplFile" || raw.continuation === "Final") {
-      return raw.continuation;
-    }
-    return null;
+  if (raw.continuation === "NextUnit" || raw.continuation === "NextImplFile" || raw.continuation === "Final") {
+    return raw.continuation;
   }
-  if (typeof raw.hasNextImplFile !== "boolean") return null;
-  if (raw.hasNextUnit !== undefined && typeof raw.hasNextUnit !== "boolean") return null;
-  if (raw.hasNextUnit === true) return "NextUnit";
-  return raw.hasNextImplFile ? "NextImplFile" : "Final";
+  return null;
 }
 
 function parseGateAttemptIdentity(raw: Record<string, unknown>): GateAttemptIdentity | null {
@@ -186,7 +180,7 @@ export function parsePluginInput(raw: unknown): Result<PluginInput, ParseError> 
       ) {
         return err(
           parseError(
-            "StartImplUnit requires slotDir ('.wave/<name>'), unitId, non-empty requiredGates, continuation ('NextUnit' | 'NextImplFile' | 'Final') or hasNextImplFile/hasNextUnit booleans, and optional verificationTier."
+            "StartImplUnit requires slotDir ('.wave/<name>'), unitId, non-empty requiredGates, continuation ('NextUnit' | 'NextImplFile' | 'Final'), and optional verificationTier."
           )
         );
       }
