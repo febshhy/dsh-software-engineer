@@ -188,7 +188,7 @@ export function createWorkflowHost(
     const attempt =
       root === agent || record === undefined
         ? undefined
-        : Object.values(record.attempts).find((item) => item.sessionId === agent.id);
+        : Object.values(record.attempts).findLast((item) => item.sessionId === agent.id);
     return {
       root,
       workspace,
@@ -709,11 +709,19 @@ export function createWorkflowHost(
 
   function publish(cell: RunCell, record: PersistedRun, event: object): void {
     const previousSlot = cell.record?.ownedSlot;
-    try {
-      cell.sequence = appendRunJournal(cell.journal, cell.sequence, record, event);
-    } catch (error) {
-      cell.fault = `Workflow journal write failed; reload before retrying: ${errorText(error)}`;
-      throw error;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        cell.sequence = appendRunJournal(cell.journal, cell.sequence, record, event);
+        break;
+      } catch (error) {
+        const isConcurrent = error instanceof Error && error.name === "ConcurrentAppend";
+        if (isConcurrent && attempt < 2) {
+          const loaded = loadRunJournal(cell.journal);
+          if (loaded.record?.runId === cell.record?.runId && loaded.sequence === (cell.sequence ?? 0)) continue;
+        }
+        cell.fault = `Workflow journal write failed; reload before retrying: ${errorText(error)}`;
+        throw error;
+      }
     }
     const slotToLink = record.ownedSlot ?? previousSlot;
     if (slotToLink) {

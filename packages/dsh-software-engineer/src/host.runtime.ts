@@ -141,10 +141,23 @@ export function sanitizeResumedRun(record: PersistedRun): PersistedRun {
   return { ...withoutRoute, state, attempts };
 }
 
-export function evictIdleRuns(runs: Map<string, Map<string, RunCell>>, max = 128): void {
+function isIdleCell(c: RunCell): boolean {
+  return !c.reconciling && !c.fault && (!c.record || c.record.state.tag === "Idle");
+}
+
+export function evictIdleRuns(runs: Map<string, Map<string, RunCell>>, max = 128, maxWorkspacesPerRoot = 16): void {
+  for (const cells of runs.values()) {
+    if (cells.size <= maxWorkspacesPerRoot) continue;
+    for (const [workspace, cell] of cells) {
+      if (isIdleCell(cell)) {
+        cells.delete(workspace);
+        if (cells.size <= maxWorkspacesPerRoot) break;
+      }
+    }
+  }
   if (runs.size < max) return;
   for (const [id, cells] of runs) {
-    if ([...cells.values()].every((c) => !c.reconciling && !c.fault && (!c.record || c.record.state.tag === "Idle"))) {
+    if ([...cells.values()].every(isIdleCell)) {
       runs.delete(id);
       if (runs.size < max) break;
     }

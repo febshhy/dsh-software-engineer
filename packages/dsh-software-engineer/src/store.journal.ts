@@ -380,11 +380,15 @@ export interface LoadedRunJournal {
   readonly sequence: number;
 }
 
-function checkStreamDirectories(addr: RunJournalAddress, create: boolean): boolean {
-  for (const directory of addr.directories) {
+function checkStreamDirectories(addr: RunJournalAddress, create: boolean): readonly string[] | null {
+  const createdParents: string[] = [];
+  for (let i = 0; i < addr.directories.length; i += 1) {
+    const directory = addr.directories[i]!;
     if (create && directory !== addr.workspace) {
       try {
         fs.mkdirSync(directory, { mode: 0o700 });
+        const parent = addr.directories[i - 1];
+        if (parent) createdParents.push(parent);
       } catch (error) {
         if (!isErrno(error, "EEXIST")) throw error;
       }
@@ -392,15 +396,15 @@ function checkStreamDirectories(addr: RunJournalAddress, create: boolean): boole
     try {
       verifyDirectory(directory);
     } catch (error) {
-      if (!create && directory !== addr.workspace && isErrno(error, "ENOENT")) return false;
+      if (!create && directory !== addr.workspace && isErrno(error, "ENOENT")) return null;
       throw error;
     }
   }
-  return true;
+  return createdParents;
 }
 
 function countStreamFrames(addr: RunJournalAddress): number {
-  if (!checkStreamDirectories(addr, false)) return 0;
+  if (checkStreamDirectories(addr, false) === null) return 0;
   const entries = fs
     .readdirSync(addr.directory, { withFileTypes: true })
     .filter(({ name }) => !PENDING_NAME.test(name))
@@ -443,8 +447,8 @@ function readStreamFrame(addr: RunJournalAddress, sequence: number): unknown {
 }
 
 function publishStreamFrame(addr: RunJournalAddress, sequence: number, data: string): void {
-  checkStreamDirectories(addr, true);
-  for (const directory of addr.directories) syncDirectory(directory);
+  const createdParents = checkStreamDirectories(addr, true) ?? [];
+  for (const parent of createdParents) syncDirectory(parent);
   const destination = path.join(addr.directory, frameName(sequence));
   const temporary = path.join(addr.directory, `.pending-${process.pid}-${randomUUID()}`);
   const fd = fs.openSync(temporary, "wx", 0o600);
@@ -549,7 +553,11 @@ function readSlotPointer(filePath: string): SlotPointer | undefined {
     fs.closeSync(fd);
   }
   try {
-    const parsed: unknown = JSON.parse(raw);
+    const endOfHeader = raw.indexOf("\n");
+    if (endOfHeader !== 67) return undefined;
+    const body = raw.slice(endOfHeader + 1);
+    if (raw.slice(0, endOfHeader) !== `v1 ${hash(body)}`) return undefined;
+    const parsed: unknown = JSON.parse(body);
     if (!isObject(parsed)) return undefined;
     const slotDir = isString(parsed.slotDir) ? normalizeSlotDir(parsed.slotDir) : undefined;
     if (!slotDir || !isString(parsed.scope) || !SCOPE_HEX.test(parsed.scope) || !isNonemptyString(parsed.runId)) {
@@ -581,12 +589,13 @@ export function recordSlotJournalLink(addr: RunJournalAddress, slotDir: SlotDir,
     if (existing && existing.scope !== addr.scope && existing.active) return;
   }
   const temporary = path.join(journalsDir, `.pending-${process.pid}-${randomUUID()}`);
-  const payload = JSON.stringify({
+  const body = JSON.stringify({
     slotDir,
     scope: addr.scope,
     runId: record.runId,
     active: record.state.tag !== "Idle",
   });
+  const payload = `v1 ${hash(body)}\n${body}`;
   const fd = fs.openSync(temporary, "wx", 0o600);
   try {
     try {
@@ -632,17 +641,20 @@ export function findLatestRunForSlot(
   } catch {
     return undefined;
   }
-  let best: { record: PersistedRun; sourceScope: string; mtimeMs: number } | undefined;
+  let best: { record: PersistedRun; sourceScope: string; sequence: number } | undefined;
   for (const entry of entries) {
     if (!entry.isDirectory() || !SCOPE_HEX.test(entry.name)) continue;
     try {
       const candidateAddr = openScopedRunJournal(workspace, entry.name);
       const loaded = loadRunJournal(candidateAddr);
       if (!loaded.record || loaded.record.state.tag === "Idle" || loaded.record.ownedSlot !== slotDir) continue;
-      const latestFrame = path.join(candidateAddr.directory, frameName(loaded.sequence));
-      const mtimeMs = fs.lstatSync(latestFrame).mtimeMs;
-      if (!best || mtimeMs > best.mtimeMs || (mtimeMs === best.mtimeMs && entry.name > best.sourceScope)) {
-        best = { record: loaded.record, sourceScope: entry.name, mtimeMs };
+      const newer =
+        !best ||
+        loaded.record.runId > best.record.runId ||
+        (loaded.record.runId === best.record.runId &&
+          (loaded.sequence > best.sequence || (loaded.sequence === best.sequence && entry.name > best.sourceScope)));
+      if (newer) {
+        best = { record: loaded.record, sourceScope: entry.name, sequence: loaded.sequence };
       }
     } catch {
       // Ignore corrupt or unrelated journals when scanning for resumable slots.
@@ -692,7 +704,6 @@ export function loadRunJournal(addr: RunJournalAddress): LoadedRunJournal {
   const count = countStreamFrames(addr);
   if (count === 0) return { record: undefined, sequence: 0 };
   const { record } = readValidatedFrame(addr, count);
-  syncDirectory(addr.directory);
   return { record, sequence: count };
 }
 
@@ -707,7 +718,6 @@ export function readRunJournalEvents(addr: RunJournalAddress, limit: number): re
     const { record, event } = readValidatedFrame(addr, sequence);
     events.push({ sequence, runId: record.runId, event });
   }
-  if (count > 0) syncDirectory(addr.directory);
   return events;
 }
 
@@ -723,15 +733,15 @@ export function appendRunJournal(
     failInfra("SLOT_CONFLICT", "Run journal changed since it was loaded; reload before updating.");
   }
   const sequence = count + 1;
-  const data = JSON.stringify({ scope: addr.scope, sequence, record, event });
-  const snapshot: unknown = JSON.parse(data);
-  if (!isFrame(snapshot, addr.scope, sequence)) failInfra("JOURNAL_CORRUPT", "Invalid run journal record or event");
+  const frame: unknown = { scope: addr.scope, sequence, record, event };
+  if (!isFrame(frame, addr.scope, sequence)) failInfra("JOURNAL_CORRUPT", "Invalid run journal record or event");
   if (count > 0) {
     const previous = readValidatedFrame(addr, count).record;
-    if (previous.runId !== snapshot.record.runId && !isTerminal(previous.state)) {
+    if (previous.runId !== frame.record.runId && !isTerminal(previous.state)) {
       failInfra("SLOT_CONFLICT", "A different run is already active for this workspace and root session");
     }
   }
+  const data = JSON.stringify(frame);
   publishStreamFrame(addr, sequence, data);
   return sequence;
 }

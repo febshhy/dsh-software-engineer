@@ -11,8 +11,37 @@ export interface IdPort {
   nextId(): string;
 }
 
+/** RFC 9562 monotonic UUIDv7 generator: 48-bit Unix ms + 12-bit monotonic seq + 62-bit CSPRNG. */
+export function createUuidV7Generator(): () => string {
+  let lastMs = -1;
+  let seq = 0;
+  return function nextUuidV7(): string {
+    let ms = Date.now();
+    if (ms < lastMs) ms = lastMs;
+    if (ms === lastMs) {
+      seq = (seq + 1) & 0xfff;
+      if (seq === 0) ms += 1;
+    } else {
+      seq = crypto.randomInt(0, 0x1000);
+    }
+    lastMs = ms;
+    const bytes = crypto.randomBytes(16);
+    bytes[0] = Math.floor(ms / 0x10000000000) & 0xff;
+    bytes[1] = Math.floor(ms / 0x100000000) & 0xff;
+    bytes[2] = (ms >>> 24) & 0xff;
+    bytes[3] = (ms >>> 16) & 0xff;
+    bytes[4] = (ms >>> 8) & 0xff;
+    bytes[5] = ms & 0xff;
+    bytes[6] = 0x70 | ((seq >>> 8) & 0x0f);
+    bytes[7] = seq & 0xff;
+    bytes[8] = 0x80 | (bytes[8]! & 0x3f);
+    const hex = bytes.toString("hex");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  };
+}
+
 export const DEFAULT_ID_PORT: IdPort = {
-  nextId: () => crypto.randomUUID(),
+  nextId: createUuidV7Generator(),
 };
 
 export interface GitPort {

@@ -375,6 +375,24 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       : undefined;
   }
 
+  function lruSet<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+    if (map.has(key)) map.delete(key);
+    else if (map.size >= max) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+    map.set(key, value);
+  }
+
+  function lruTouchSet<K>(set: Set<K>, key: K, max: number): void {
+    if (set.has(key)) set.delete(key);
+    else if (set.size >= max) {
+      const oldest = set.values().next().value;
+      if (oldest !== undefined) set.delete(oldest);
+    }
+    set.add(key);
+  }
+
   function guard(exec: Readonly<ToolExecutionLike>): ToolGuardDenialLike | undefined {
     const { agent } = exec;
     const args = fields(exec.arguments);
@@ -392,7 +410,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       const fault = access && host.fault(access);
       if (fault && !(coordinator && exec.name === "workflow_transition" && args.tag === "GetRun"))
         return rejection(fault);
-      const now = Date.now();
+      const now = performance.now();
       const timestamps = pollTimes.get(agent.id) ?? new Map<string, number>();
       const normalized = normalizeToolExecution(
         exec,
@@ -441,10 +459,8 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       const decision = evaluateCordisToolGuard(snapshot, check, createNodePathOracle(workspace), config);
       if (decision.kind === "deny") return rejection(decision.reason);
       if (isRunActive && check?.operation === "poll" && check.poll) {
-        if (timestamps.size >= 64) timestamps.delete(timestamps.keys().next().value!);
-        timestamps.set(`${check.poll.toolName}:${check.poll.targetKey}`, now);
-        if (!pollTimes.has(agent.id) && pollTimes.size >= 256) pollTimes.delete(pollTimes.keys().next().value!);
-        pollTimes.set(agent.id, timestamps);
+        lruSet(timestamps, `${check.poll.toolName}:${check.poll.targetKey}`, now, 64);
+        lruSet(pollTimes, agent.id, timestamps, 256);
       }
       return undefined;
     } catch (error) {
@@ -471,10 +487,12 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
               const prev = idleTurnCommands.get(payload.agent.id);
               const alreadyInjected = prev?.turn === payload.turn && prev.command === turnKind && prev.injected;
               if (!alreadyInjected) directive = idleCommandDirective(turnKind, worktreeStage);
-              if (!idleTurnCommands.has(payload.agent.id) && idleTurnCommands.size >= 256) {
-                idleTurnCommands.delete(idleTurnCommands.keys().next().value!);
-              }
-              idleTurnCommands.set(payload.agent.id, { turn: payload.turn, command: turnKind, injected: true });
+              lruSet(
+                idleTurnCommands,
+                payload.agent.id,
+                { turn: payload.turn, command: turnKind, injected: true },
+                256
+              );
             } else if (turnKind === "other" || idleTurnCommands.get(payload.agent.id)?.turn !== payload.turn) {
               idleTurnCommands.delete(payload.agent.id);
             }
@@ -502,10 +520,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
               ? activeCoordinatorDirective(access.state)
               : null;
           if (directive) {
-            if (!activeTurnDirectives.has(payload.agent.id) && activeTurnDirectives.size >= 256) {
-              activeTurnDirectives.delete(activeTurnDirectives.keys().next().value!);
-            }
-            activeTurnDirectives.set(payload.agent.id, payload.turn);
+            lruSet(activeTurnDirectives, payload.agent.id, payload.turn, 256);
           }
           const decision = await next();
           if (directive && decision.kind === "enter") {
@@ -576,8 +591,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         const count = previous?.turn === turn ? previous.count : 0;
         if (blockReason && count < MAX_STOP_STEERS_PER_TURN) {
           if (justActivated) activatedPendingProgress.delete(agent.id);
-          if (!stopSteers.has(agent.id) && stopSteers.size >= 256) stopSteers.delete(stopSteers.keys().next().value!);
-          stopSteers.set(agent.id, { turn, count: count + 1 });
+          lruSet(stopSteers, agent.id, { turn, count: count + 1 }, 256);
           agent.steer(notice("Workflow has unfinished work", blockReason));
         }
       }),
@@ -618,10 +632,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
             tag === "StartPipeline" || tag === "StartImplUnit" || tag === "StartMigration" || tag === "ResumeRun";
           if (agentId) {
             if (isActivation) {
-              if (!activatedPendingProgress.has(agentId) && activatedPendingProgress.size >= 256) {
-                activatedPendingProgress.delete(activatedPendingProgress.values().next().value!);
-              }
-              activatedPendingProgress.add(agentId);
+              lruTouchSet(activatedPendingProgress, agentId, 256);
             } else if (tag !== "GetRun" && tag !== "ReadGraph" && tag !== "ReadHandoff") {
               activatedPendingProgress.delete(agentId);
             }
