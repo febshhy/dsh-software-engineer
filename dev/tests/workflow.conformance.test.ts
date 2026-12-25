@@ -66,6 +66,7 @@ import {
 } from "../../packages/dsh-software-engineer-ui/src/core.js";
 import { deriveViewModel } from "../../packages/dsh-software-engineer-ui/src/viewmodel.js";
 import { renderPipelineGraph, renderUnitDependencyGraph } from "../../packages/dsh-software-engineer-ui/src/graph.js";
+import { precomputeSnapshotLayouts } from "../../packages/dsh-software-engineer-ui/src/indexer.elk.js";
 import { baseImplState, makeHandoffBytes as validHandoffJson, stepErr, stepOk } from "./workflow.fixtures.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -2228,7 +2229,7 @@ test("Selective rewind propagates proof changes and still requires fresh W3 and 
   assert.deepEqual(ambiguous.value.Si?.reusedNodeIds, []);
 });
 
-test("Conformance C13: Pure band/retry/handoff decisions, unified UI notice lifecycle, and UI graph invariants", () => {
+test("Conformance C13: Pure band/retry/handoff decisions, unified UI notice lifecycle, and UI graph invariants", async () => {
   // 1. completeBandDecision: band ordering, formal PROVED gate on REVIEW, and verdict checks
   const plan0 = configureBandResult({}, 0, {
     band: "Ci",
@@ -2501,15 +2502,19 @@ test("Conformance C13: Pure band/retry/handoff decisions, unified UI notice life
     renderPipelineGraph({ ...snapGraph, bands: [] }, { tag: "None" }, msg, "se", () => ""),
     ""
   );
-  const dag = renderUnitDependencyGraph(snapGraph, "U1", msg, "se");
+  // Without ELK precomputedLayouts, unit DAG returns empty HTML (no legacy layout fallback) while preserving downstreamIds
+  const dagNoElk = renderUnitDependencyGraph(snapGraph, "U1", msg, "se");
+  assert.deepEqual([...dagNoElk.downstreamIds].sort(), ["U2", "U3"]);
+  assert.equal(dagNoElk.html, "");
+
+  const elkLayouts = await precomputeSnapshotLayouts({ handoffUnits: snapGraph.handoffUnits });
+  const dag = renderUnitDependencyGraph({ ...snapGraph, precomputedLayouts: elkLayouts }, "U1", msg, "se");
   assert.deepEqual([...dag.downstreamIds].sort(), ["U2", "U3"]);
-  assert.match(dag.html, /dagEdges/);
+  assert.match(dag.html, /class="dagEdges" data-layout-engine="elk"/);
   assert.match(dag.html, /<path /);
   assert.match(dag.html, /U2/);
   assert.match(dag.html, /dagEdgeActive/);
   assert.match(dag.html, /dagEdgeDim/);
-  assert.match(dag.html, /left:150px/);
-  assert.match(dag.html, /left:290px/);
   const emptyDag = renderUnitDependencyGraph({ ...snapGraph, handoffUnits: [] }, undefined, msg, "se");
   assert.equal(emptyDag.html, "");
   assert.deepEqual(emptyDag.downstreamIds, []);

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import vm from "node:vm";
 import { Context } from "@deepseek-ai/cordis";
 import type {
   AgentLike,
@@ -718,6 +719,234 @@ test("Smoke S3: staged consumer dist/ plugin boots Pipeline mode (StartPipeline 
       assert.equal(reset.data?.stateTag, "Idle");
 
       await fiber.dispose();
+    });
+  });
+});
+
+test("Smoke S4: shipped browser client bundles execute via ModuleLoader, mount non-legacy 3-phase UI, and render ELK diagrams", async () => {
+  await withStagedPackage(async (stagedRoot) => {
+    await withTempGitRepo("dsh-smoke-ui-bundle-", async (ws) => {
+      const uiDist = await import(
+        pathToFileURL(path.join(stagedRoot, "packages/dsh-software-engineer-ui/dist/src/index.js")).href
+      );
+      const slot = path.join(ws, ".wave", "checkout-smoke");
+      fs.mkdirSync(path.join(slot, "designs"), { recursive: true });
+      fs.writeFileSync(
+        path.join(slot, ".context"),
+        [
+          "# Context: checkout-smoke",
+          "",
+          "## Problem, Goals & Constraints",
+          "### Problem",
+          "Duplicate payment webhooks can charge orders twice.",
+          "### Goals",
+          "- Enforce idempotent payment transitions.",
+          "",
+          "## Domains",
+          "",
+          "### Domain: Orders",
+          "#### Object: Order",
+          "```text",
+          "[Orders.Order] State: Draft",
+          "  → In: Submit",
+          "    → Draft -> AwaitingPayment",
+          "    → Fx: ChargeCard -> [Billing.Charge] In: Create",
+          "  → In: PaymentSucceeded (Fact)",
+          "    → AwaitingPayment -> Paid",
+          "```",
+        ].join("\n")
+      );
+      fs.writeFileSync(
+        path.join(slot, "designs", "02-architecture.md"),
+        [
+          "# Architecture",
+          "## Order Flow",
+          "```text",
+          "[Orders.Order] State: Draft",
+          "  → In: Submit",
+          "    → Draft -> Paid",
+          "    → Fx: EmitReceipt -> [Billing.Receipt] In: Issue",
+          "```",
+        ].join("\n")
+      );
+      fs.writeFileSync(
+        path.join(slot, ".01.impl"),
+        JSON.stringify({
+          metadata: {
+            sequence: 1,
+            summary: "Checkout impl",
+            frCoverage: ["FR-1"],
+            verifiedInvariants: ["INV-1"],
+            deferredFrs: [],
+          },
+          units: [
+            {
+              id: "U1",
+              slug: "order-core",
+              dependsOn: [],
+              requiredGates: ["GATE_BEH"],
+              roleInputs: {
+                code: { writePaths: ["src/order.ts"] },
+                tests: { writePaths: ["tests/order.test.ts"] },
+                gates: { GATE_BEH: ["run"] },
+              },
+            },
+            {
+              id: "U2",
+              slug: "billing-port",
+              dependsOn: ["U1"],
+              requiredGates: ["GATE_BEH"],
+              roleInputs: {
+                code: { writePaths: ["src/billing.ts"] },
+                tests: { writePaths: ["tests/billing.test.ts"] },
+                gates: { GATE_BEH: ["run"] },
+              },
+            },
+          ],
+        })
+      );
+
+      const ctx = new Context();
+      const uiFiber = ctx.plugin(uiDist);
+      await new Promise((r) => setTimeout(r, 20));
+      const observer = ctx.get("workflowUiObserver") as WorkflowUiObserverService;
+      const emitEvent = (event: string, payload: unknown) =>
+        (ctx.emit as (e: string, p: unknown) => void)(event, payload);
+
+      emitEvent("workflow/snapshot-updated", {
+        sessionId: "smoke-ui-sess",
+        snapshot: {
+          schemaVersion: 1,
+          sequence: 1,
+          runId: "run-ui-smoke",
+          stateTag: "Impl",
+          slotDir: ".wave/checkout-smoke",
+          handoffFile: ".01.impl",
+          unitId: "U1",
+          worktreeStage: "all",
+          requiredGates: ["GATE_BEH"],
+          passedGates: [],
+          bands: [],
+          attempts: [],
+          handoffUnits: [],
+          artifacts: [],
+          activeScopes: [],
+          failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+        },
+      });
+      const snapshot = await observer.getLatestSnapshotAsync("smoke-ui-sess", ws);
+      assert.ok(snapshot, "UI observer must produce hydrated snapshot");
+      assert.ok(snapshot.precomputedLayouts?.["unit-dag"], "ELK unit-dag layout must be precomputed");
+
+      for (const [rel, expectedId] of [
+        ["packages/dsh-software-engineer-ui/dist/client.js", "dsh-software-engineer"],
+        ["packages/dsh-software-engineer-ui/dist/client-standalone.js", "dsh-software-engineer-ui"],
+      ] as const) {
+        const bundleSrc = fs.readFileSync(path.join(stagedRoot, rel), "utf8");
+        type LoadedClientModule = {
+          id: string;
+          factory: (req: (name: string) => unknown) => { inject: string[]; apply: (bctx: unknown) => void };
+        };
+        const loaderState: { mod: LoadedClientModule | null } = { mod: null };
+        let renderedHtml = "";
+        const effects: Array<() => (() => void) | void> = [];
+        const sandbox = {
+          window: {
+            __ModuleLoader__: {
+              load(mod: LoadedClientModule) {
+                loaderState.mod = mod;
+              },
+            },
+            addEventListener() {},
+            removeEventListener() {},
+            matchMedia: () => ({ matches: false, addEventListener() {} }),
+          },
+          document: { hidden: false, addEventListener() {}, removeEventListener() {}, activeElement: null },
+          navigator: { clipboard: { writeText: async () => {} } },
+          performance: { now: () => 0 },
+          requestAnimationFrame: () => 0,
+          cancelAnimationFrame: () => {},
+          fetch: async () => ({ ok: true, status: 200, json: async () => snapshot }),
+          console,
+          AbortController,
+          AbortSignal,
+          URL,
+          setTimeout,
+          clearTimeout,
+        };
+        vm.runInNewContext(bundleSrc, sandbox);
+        const loaded = loaderState.mod;
+        assert.ok(loaded, `${rel} must register via __ModuleLoader__`);
+        assert.equal(loaded.id, expectedId);
+
+        const stateSlots: unknown[] = [];
+        let stateCursor = 0;
+        const fakeReact = {
+          createElement(_type: string, props: Record<string, unknown> | null, ...children: unknown[]) {
+            const inner = props?.dangerouslySetInnerHTML as { __html?: string } | undefined;
+            if (typeof inner?.__html === "string") renderedHtml = inner.__html;
+            return { props, children };
+          },
+          useId: () => "se-smoke",
+          useRef: <T>(initial: T) => ({ current: initial }),
+          useState: <T>(initial: T) => {
+            const idx = stateCursor++;
+            if (!(idx in stateSlots)) stateSlots[idx] = initial;
+            return [
+              stateSlots[idx] as T,
+              (next: T) => {
+                stateSlots[idx] = next;
+              },
+            ];
+          },
+          useMemo: <T>(fn: () => T) => fn(),
+          useEffect: (fn: () => (() => void) | void) => {
+            effects.push(fn);
+          },
+          useLayoutEffect: () => {},
+        };
+
+        const mod = loaded.factory((dep) => {
+          assert.equal(dep, "react", `${rel} may only require react`);
+          return fakeReact;
+        });
+        const slotState: { view: ((props: { sessionId: string }) => unknown) | null } = { view: null };
+        mod.apply({
+          effect: (fn: () => void) => fn(),
+          locale: { register: () => () => {}, bind: () => () => undefined, subscribe: () => () => {} },
+          sidebarRight: { openResource() {} },
+          slots: {
+            inject: (_name: string, fn: () => () => void) => fn(),
+            register: (_meta: unknown, comp: (props: { sessionId: string }) => unknown) => {
+              slotState.view = comp;
+              return () => {};
+            },
+          },
+        });
+        const registeredView = slotState.view;
+        assert.ok(registeredView, `${rel} must register conversation.view component`);
+        registeredView({ sessionId: "smoke-ui-sess" });
+        const cleanups = effects.map((fn) => fn()).filter((c): c is () => void => typeof c === "function");
+        await new Promise((r) => setTimeout(r, 30));
+        stateCursor = 0;
+        registeredView({ sessionId: "smoke-ui-sess" });
+
+        assert.match(renderedHtml, /class="root"/, `${rel} must render non-legacy operator panel root`);
+        assert.match(renderedHtml, /class="phaseRail"/, `${rel} must render 3-phase navigation rail`);
+        assert.match(
+          renderedHtml,
+          /class="dagEdges" data-layout-engine="elk"/,
+          `${rel} must render ELK unit dependency DAG`
+        );
+        assert.match(
+          renderedHtml,
+          /class="protocolSvg" data-interactive-graph data-layout-engine="elk"/,
+          `${rel} must render ELK protocol SVG diagrams`
+        );
+        for (const cleanup of cleanups) cleanup();
+      }
+
+      await uiFiber.dispose();
     });
   });
 });
