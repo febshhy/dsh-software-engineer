@@ -37,6 +37,8 @@ const MAX_ELK_NODES = 128;
 const MAX_ELK_EDGES = 384;
 const MAX_ELK_CACHE_ENTRIES = 128;
 const MAX_PRECOMPUTED_LAYOUTS = 256;
+const TERMINAL_STATE_RE =
+  /(?:done|complet|clos|cancel|fail|reject|expir|archiv|delet|refund|paid|captur|settl|final|terminat|stop|abort)/i;
 
 export type ElkLayoutCache = Map<string, PrecomputedGraphLayout>;
 
@@ -94,6 +96,13 @@ export async function computeElkGraphLayout(
   const nonSelfEdges = edges.filter(
     (e) => e.from !== e.to && e.from >= 0 && e.from < labels.length && e.to >= 0 && e.to < labels.length
   );
+  const selfLoopCount = new Array<number>(labels.length).fill(0);
+  const outNonSelfCount = new Array<number>(labels.length).fill(0);
+  for (const e of edges) {
+    if (e.from < 0 || e.from >= labels.length || e.to < 0 || e.to >= labels.length) continue;
+    if (e.from === e.to) selfLoopCount[e.from]! += 1;
+    else outNonSelfCount[e.from]! += 1;
+  }
   const children: ElkNode[] = [];
   const clusterMap = new Map<string, number[]>();
 
@@ -107,6 +116,23 @@ export async function computeElkGraphLayout(
     });
   }
 
+  function buildNodeOptions(i: number): Record<string, string> | undefined {
+    const opts: Record<string, string> = {};
+    const loops = selfLoopCount[i] ?? 0;
+    if (loops > 0) {
+      const topPad = Math.min(140, 44 + loops * 24);
+      opts["elk.margins"] = `[top=${topPad},left=8,bottom=0,right=8]`;
+    }
+    if (mode === "state") {
+      if (initialIndex === i) {
+        opts["elk.layered.layering.layerConstraint"] = "FIRST";
+      } else if (nonSelfEdges.length > 0 && outNonSelfCount[i] === 0 && TERMINAL_STATE_RE.test(labels[i]!)) {
+        opts["elk.layered.layering.layerConstraint"] = "LAST";
+      }
+    }
+    return Object.keys(opts).length > 0 ? opts : undefined;
+  }
+
   const clustered = new Set<number>();
   for (const [dom, idxs] of clusterMap) {
     if (idxs.length < 2) continue;
@@ -114,21 +140,29 @@ export async function computeElkGraphLayout(
     children.push({
       id: `c:${dom}`,
       layoutOptions: {
-        "elk.padding": "[top=26,left=12,bottom=12,right=12]",
-        "elk.spacing.nodeNode": "22",
+        "elk.padding": "[top=34,left=18,bottom=18,right=18]",
+        "elk.spacing.nodeNode": "28",
+        "elk.layered.spacing.nodeNodeBetweenLayers": "72",
       },
-      children: idxs.map((i) => ({ id: `n${i}`, width: dims[i]!.w, height: dims[i]!.h })),
+      children: idxs.map((i) => {
+        const nodeOpts = buildNodeOptions(i);
+        return {
+          id: `n${i}`,
+          width: dims[i]!.w,
+          height: dims[i]!.h,
+          ...(nodeOpts ? { layoutOptions: nodeOpts } : {}),
+        };
+      }),
     });
   }
   labels.forEach((_, i) => {
     if (!clustered.has(i)) {
+      const nodeOpts = buildNodeOptions(i);
       children.push({
         id: `n${i}`,
         width: dims[i]!.w,
         height: dims[i]!.h,
-        ...(mode === "state" && initialIndex === i
-          ? { layoutOptions: { "elk.layered.layering.layerConstraint": "FIRST" } }
-          : {}),
+        ...(nodeOpts ? { layoutOptions: nodeOpts } : {}),
       });
     }
   });
@@ -162,18 +196,22 @@ export async function computeElkGraphLayout(
     layoutOptions: {
       "elk.algorithm": "layered",
       "elk.direction": "RIGHT",
+      "elk.aspectRatio": mode === "relation" ? "1.5" : "1.8",
       "elk.edgeRouting": "ORTHOGONAL",
       "elk.hierarchyHandling": "INCLUDE_CHILDREN",
+      "elk.layered.thoroughness": "10",
+      "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
       "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
       "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
       "elk.layered.edgeLabels.sideSelection": "SMART_UP",
-      "elk.spacing.nodeNode": "30",
-      "elk.spacing.edgeEdge": "14",
-      "elk.spacing.edgeLabel": "8",
-      "elk.layered.spacing.nodeNodeBetweenLayers": "76",
-      "elk.layered.spacing.edgeNodeBetweenLayers": "24",
-      "elk.layered.spacing.edgeEdgeBetweenLayers": "14",
-      "elk.padding": "[top=18,left=24,bottom=18,right=24]",
+      "elk.layered.edgeLabels.centerLabelPlacementStrategy": "SPACE_EFFICIENT_LAYER",
+      "elk.spacing.nodeNode": mode === "relation" ? "36" : "34",
+      "elk.spacing.edgeEdge": "18",
+      "elk.spacing.edgeLabel": "10",
+      "elk.layered.spacing.nodeNodeBetweenLayers": mode === "relation" ? "96" : "88",
+      "elk.layered.spacing.edgeNodeBetweenLayers": "28",
+      "elk.layered.spacing.edgeEdgeBetweenLayers": "18",
+      "elk.padding": "[top=22,left=28,bottom=22,right=28]",
     },
     children,
     edges: elkEdges,

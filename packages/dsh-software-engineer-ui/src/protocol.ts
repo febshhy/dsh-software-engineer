@@ -35,6 +35,7 @@ import {
   roundedOrthogonalPath,
   textWidth,
   wrapDiagramFrame,
+  type DiagramLegendItem,
   type LayoutTransition,
   type RectBox,
   type StateCompartmentLayout,
@@ -392,13 +393,19 @@ function renderDirectedGraphSvg(
 
     if (mode === "relation") {
       const tone = domainToneClass(nd.label);
+      const isPort = /^[a-z]/.test(nd.label) && nd.label.includes(".");
       const dot = nd.label.indexOf(".");
-      if (dot > 0 && dot < nd.label.length - 1) {
+      if (!isPort && dot > 0 && dot < nd.label.length - 1) {
         const dom = nd.label.slice(0, dot);
         const obj = nd.label.slice(dot + 1);
         return `<g class="protocolSvgNode protocolRelationNode ${tone}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeDomain" x="${round1(cx + 2)}" y="${round1(cy - 4)}" text-anchor="middle">${diagramLabel(dom, 20)}</text><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 12)}" text-anchor="middle">${diagramLabel(obj, 22)}</text></g>`;
       }
-      return `<g class="protocolSvgNode protocolRelationNode ${tone}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" /><text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(nd.label, 22)}</text></g>`;
+      const portCls = isPort ? " protocolPortNode" : "";
+      const subText = isPort
+        ? `<text class="protocolNodeDomain" x="${round1(cx + 2)}" y="${round1(cy - 4)}" text-anchor="middle">Port</text>`
+        : "";
+      const titleY = isPort ? round1(cy + 12) : round1(cy + 4);
+      return `<g class="protocolSvgNode protocolRelationNode${portCls} ${tone}" data-graph-node="${nd.index}" data-protocol-symbol="${escapeHtml(nd.label)}" tabindex="0"><title>${escapeHtml(nd.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${nd.h}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="4" height="${nd.h}" rx="2" />${subText}<text class="protocolNodeTitle" x="${round1(cx + 2)}" y="${titleY}" text-anchor="middle">${diagramLabel(nd.label, 22)}</text></g>`;
     }
 
     const isFinal = edges.length > 0 && outNonSelf[nd.index] === 0 && TERMINAL_STATE_RE.test(nd.label);
@@ -437,8 +444,31 @@ function renderDirectedGraphSvg(
   const width = Math.ceil(viewMaxX - viewMinX);
   const height = Math.ceil(viewMaxY - viewMinY);
   const meta = ["ELK", extraMeta ?? ""].filter(Boolean).join(" · ");
+  const legend: DiagramLegendItem[] = [];
+  if (mode === "state") {
+    if (startSet.size > 0) legend.push({ kind: "start", label: "Start" });
+    if (nodes.some((nd) => edges.length > 0 && outNonSelf[nd.index] === 0 && TERMINAL_STATE_RE.test(nd.label))) {
+      legend.push({ kind: "terminal", label: "Terminal" });
+    }
+    if (
+      edges.some(
+        (e) => !e.error && e.triggerKind !== "fact" && e.triggerKind !== "duplicate" && e.from !== e.to && !e.isBack
+      )
+    ) {
+      legend.push({ kind: "request", label: "Request" });
+    }
+    if (edges.some((e) => e.triggerKind === "fact" || e.flags?.includes("fact")))
+      legend.push({ kind: "fact", label: "Fact" });
+    if (edges.some((e) => Boolean(e.error))) legend.push({ kind: "error", label: "Err" });
+    if (edges.some((e) => e.from === e.to)) legend.push({ kind: "self", label: "Self / Dup" });
+    if (edges.some((e) => e.isBack)) legend.push({ kind: "back", label: "Back" });
+    if (edges.some((e) => e.status === "observed")) legend.push({ kind: "observed", label: "Observed" });
+    if (edges.some((e) => e.status === "expected")) legend.push({ kind: "expected", label: "Expected" });
+  } else if (nodes.some((nd) => /^[a-z]/.test(nd.label) && nd.label.includes("."))) {
+    legend.push({ kind: "request", label: "Fx / Message" }, { kind: "port", label: "Port" });
+  }
   const svg = `<svg class="protocolSvg" data-interactive-graph data-layout-engine="elk" viewBox="${viewMinX} ${viewMinY} ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${clusterMarkup}${paths.join("")}${initMarkers.join("")}${nodeMarkup.join("")}<g class="protocolSvgNode">${edgeLabels.join("")}</g></svg>`;
-  return wrapDiagramFrame(title, `svg:${title}`, svg, meta);
+  return wrapDiagramFrame(title, `svg:${title}`, svg, meta, legend);
 }
 
 export function renderStateDiagramSvg(
@@ -504,6 +534,122 @@ export function renderCausalEffectGraphSvg(
   );
   if (!svg) return "";
   return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="cfsm:${key}">${escapeHtml(title)}</summary>${svg}</details>`;
+}
+
+/** Render a UML Sequence Diagram from chronological cross-participant Fx/In interactions. */
+export function renderSequenceDiagramSvg(key: string, effects: readonly ProtocolEffectLink[], title: string): string {
+  interface SeqMsg {
+    readonly from: string;
+    readonly to: string;
+    readonly label: string;
+    readonly kind: "request" | "port" | "fact";
+  }
+  const messages: SeqMsg[] = [];
+  for (const fx of effects) {
+    if (messages.length >= 48) break;
+    const fxLabel = fx.key ? `Fx(${fx.key}): ${fx.intent}` : fx.intent;
+    if (fx.port && fx.toNode) {
+      messages.push({ from: fx.fromNode, to: fx.port, label: fxLabel, kind: "port" });
+      if (messages.length < 48) {
+        const retLabel = fx.toInput ? `In: ${fx.toInput}` : "feedback";
+        messages.push({
+          from: fx.port,
+          to: fx.toNode,
+          label: retLabel,
+          kind: fx.toInputKind === "fact" ? "fact" : "request",
+        });
+      }
+    } else if (fx.toNode) {
+      const label = fx.toInput ? `${fxLabel} → ${fx.toInput}` : fxLabel;
+      messages.push({
+        from: fx.fromNode,
+        to: fx.toNode,
+        label,
+        kind: fx.toInputKind === "fact" ? "fact" : "request",
+      });
+    } else if (fx.port) {
+      messages.push({ from: fx.fromNode, to: fx.port, label: fxLabel, kind: "port" });
+    }
+  }
+  const participants: string[] = [];
+  const pIndex = new Map<string, number>();
+  for (const m of messages) {
+    for (const p of [m.from, m.to]) {
+      if (!pIndex.has(p) && participants.length < 16) {
+        pIndex.set(p, participants.length);
+        participants.push(p);
+      }
+    }
+  }
+  const visibleMsgs = messages.filter((m) => pIndex.has(m.from) && pIndex.has(m.to));
+  if (participants.length < 2 || visibleMsgs.length === 0) return "";
+
+  const colW = 168;
+  const padX = 24;
+  const padY = 16;
+  const headH = 44;
+  const rowH = 42;
+  const topY = padY + headH + 18;
+  const botY = topY + visibleMsgs.length * rowH + 16;
+  const width = padX * 2 + participants.length * colW;
+  const height = botY + headH + padY;
+
+  const lifelines = participants
+    .map((name, i) => {
+      const cx = round1(padX + i * colW + colW / 2);
+      const boxW = Math.min(colW - 16, Math.max(116, textWidth(name, 20)));
+      const left = round1(cx - boxW / 2);
+      const isPort = /^[a-z]/.test(name) && name.includes(".");
+      const tone = domainToneClass(name);
+      const dot = !isPort ? name.indexOf(".") : -1;
+      function box(y: number): string {
+        const sub = isPort
+          ? `<text class="protocolNodeDomain" x="${cx}" y="${round1(y + 15)}" text-anchor="middle">Port</text><text class="protocolNodeTitle" x="${cx}" y="${round1(y + 31)}" text-anchor="middle">${diagramLabel(name, 20)}</text>`
+          : dot > 0 && dot < name.length - 1
+            ? `<text class="protocolNodeDomain" x="${cx}" y="${round1(y + 15)}" text-anchor="middle">${diagramLabel(name.slice(0, dot), 18)}</text><text class="protocolNodeTitle" x="${cx}" y="${round1(y + 31)}" text-anchor="middle">${diagramLabel(name.slice(dot + 1), 20)}</text>`
+            : `<text class="protocolNodeTitle" x="${cx}" y="${round1(y + 26)}" text-anchor="middle">${diagramLabel(name, 20)}</text>`;
+        return `<rect x="${left}" y="${round1(y)}" width="${round1(boxW)}" height="${headH}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${round1(y)}" width="3.5" height="${headH}" rx="2" />${sub}`;
+      }
+      return `<g class="protocolSvgNode protocolRelationNode${isPort ? " protocolPortNode" : ""} ${tone}" data-graph-node="${i}" data-protocol-symbol="${escapeHtml(name)}" tabindex="0"><title>${escapeHtml(name)}</title><line class="seqLifeline" x1="${cx}" y1="${padY + headH}" x2="${cx}" y2="${botY}" />${box(padY)}${box(botY)}</g>`;
+    })
+    .join("");
+
+  const arrows = visibleMsgs
+    .map((m, idx) => {
+      const fi = pIndex.get(m.from)!;
+      const ti = pIndex.get(m.to)!;
+      const x1 = round1(padX + fi * colW + colW / 2);
+      const x2 = round1(padX + ti * colW + colW / 2);
+      const y = round1(topY + idx * rowH + 14);
+      const edgeCls = m.kind === "port" ? " protocolEdgePort" : m.kind === "fact" ? " protocolEdgeFact" : "";
+      const headCls = m.kind === "port" ? " protocolEdgeHeadPort" : m.kind === "fact" ? " protocolEdgeHeadReturn" : "";
+      const numbered = `${idx + 1}. ${m.label}`;
+      if (fi === ti) {
+        const d = `M ${x1} ${y - 8} H ${round1(x1 + 36)} V ${y + 10} H ${round1(x1 + 2)}`;
+        const head = arrowHeadPoints(x1 + 2, y + 10, x1 + 36, y + 10, 6.5);
+        return `<g><title>${escapeHtml(`${numbered} (${m.from})`)}</title><path class="edgeHitTarget" data-graph-edge data-edge-from="${fi}" data-edge-to="${ti}" d="${d}" fill="none" /><path class="protocolEdge protocolEdgeSelf" d="${d}" fill="none" /><polygon class="protocolEdgeHead protocolEdgeHeadSelf" points="${head}" /><g data-graph-edge-label data-edge-from="${fi}" data-edge-to="${ti}">${renderEdgeLabelPill(x1 + 54, y - 10, numbered, undefined, 24)}</g></g>`;
+      }
+      const dir = x2 > x1 ? 1 : -1;
+      const tipX = round1(x2 - dir * 3);
+      const d = `M ${x1} ${y} L ${tipX} ${y}`;
+      const head = arrowHeadPoints(tipX, y, x1, y, 6.5);
+      const midX = round1((x1 + x2) / 2);
+      return `<g><title>${escapeHtml(`${numbered}: ${m.from} → ${m.to}`)}</title><path class="edgeHitTarget" data-graph-edge data-edge-from="${fi}" data-edge-to="${ti}" d="${d}" fill="none" /><path class="protocolEdge${edgeCls}" d="${d}" fill="none" /><polygon class="protocolEdgeHead${headCls}" points="${head}" /><g data-graph-edge-label data-edge-from="${fi}" data-edge-to="${ti}">${renderEdgeLabelPill(midX, y - 13, numbered, undefined, 28)}</g></g>`;
+    })
+    .join("");
+
+  const legend: DiagramLegendItem[] = [{ kind: "request", label: "Message" }];
+  if (visibleMsgs.some((m) => m.kind === "port")) legend.push({ kind: "port", label: "Port" });
+  if (visibleMsgs.some((m) => m.kind === "fact")) legend.push({ kind: "fact", label: "Fact" });
+  const svg = `<svg class="protocolSvg" data-interactive-graph data-layout-engine="sequence" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${lifelines}${arrows}</svg>`;
+  const frame = wrapDiagramFrame(
+    title,
+    `seq:${key}`,
+    svg,
+    `Sequence · ${participants.length} lifelines · ${visibleMsgs.length} msgs`,
+    legend
+  );
+  return `<details class="protocolMachine"><summary class="protocolMachineName" data-focus-key="seq:${key}">${escapeHtml(title)}</summary>${frame}</details>`;
 }
 
 function renderMachineCard(
@@ -618,6 +764,7 @@ export function renderProtocolVisualizer(
         msg("objectLinks"),
         precomputedLayouts?.[cfsmLayoutKey(key)]
       );
+      const seqHtml = renderSequenceDiagramSvg(key, parsed.effects, msg("sequenceDiagram"));
       const diagsHtml = renderDiagnosticsHtml(
         lintParsedProtocol(parsed, { isTestTrace: block.sourcePath.endsWith(".impl") })
       );
@@ -626,7 +773,7 @@ export function renderProtocolVisualizer(
           ? `<details><summary data-focus-key="trace:${key}">${escapeHtml(msg("protocolTrace"))}</summary><ul class="protocolFlow">${parsed.steps.map(renderProtocolStep).join("")}</ul></details>`
           : "";
       const meta = msg("protocolMeta", { subsystems: overlay.machines.length, transitions: transitionCount });
-      return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${observedBadge}${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${diagsHtml}${machinesHtml}${cfsmHtml}${flowHtml}</div></details>`;
+      return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${observedBadge}${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${diagsHtml}${machinesHtml}${cfsmHtml}${seqHtml}${flowHtml}</div></details>`;
     })
     .join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-protocol-title"><div class="sectionHeader"><h3 id="${prefix}-protocol-title" class="sectionTitle">${escapeHtml(msg("protocolVisualizer"))}</h3><span class="sectionMeta">${protocols.length}</span></div><p class="graphHint">${escapeHtml(msg("protocolHint"))}</p>${mergedGraphHtml}<div class="protocolList">${items}</div></section>`;

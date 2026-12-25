@@ -7,6 +7,7 @@ import {
   mergeParsedProtocols,
   parseMessageProtocol,
   renderCausalEffectGraphSvg,
+  renderSequenceDiagramSvg,
   renderStateDiagramSvg,
   type ParsedProtocol,
   type ProtocolDiagnostic,
@@ -193,6 +194,12 @@ export function renderContextMachines(
       precomputedLayouts?.[contextCfsmLayoutKey(entry.key, layoutScope)]
     );
     if (graph) cfsmGraphs.push(graph);
+    const seq = renderSequenceDiagramSvg(
+      `ctx-${entry.key}`,
+      entry.effects,
+      `${msg("sequenceDiagram")} · ${entry.labelSuffix}`
+    );
+    if (seq) cfsmGraphs.push(seq);
   }
   const domains = new Map<string, string[]>();
   const heading = msg("contextExamples");

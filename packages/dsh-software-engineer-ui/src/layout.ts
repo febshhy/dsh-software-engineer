@@ -251,8 +251,43 @@ export function renderEdgeLabelPill(cx: number, cy: number, line1: string, line2
   return `<g class="protocolEdgeLabelGroup"><rect class="protocolEdgeLabelBg" x="${round1(cx - w / 2)}" y="${round1(cy - 11)}" width="${round1(w)}" height="22" rx="11" /><text class="protocolEdgeLabel" x="${round1(cx)}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(line1, columns)}</text></g>`;
 }
 
-export function wrapDiagramFrame(title: string, scrollKey: string, svgMarkup: string, extraMeta?: string): string {
+export interface DiagramLegendItem {
+  readonly kind:
+    | "start"
+    | "terminal"
+    | "request"
+    | "fact"
+    | "error"
+    | "self"
+    | "back"
+    | "port"
+    | "observed"
+    | "expected";
+  readonly label: string;
+}
+
+export function renderDiagramLegend(items: readonly DiagramLegendItem[]): string {
+  if (items.length === 0) return "";
+  const chips = items
+    .map(
+      (it) =>
+        `<span class="diagramLegendItem"><span class="diagramLegendSwatch diagramLegend-${it.kind}" aria-hidden="true"></span>${escapeHtml(it.label)}</span>`
+    )
+    .join("");
+  return `<div class="diagramLegend" aria-label="Diagram legend">${chips}</div>`;
+}
+
+export function wrapDiagramFrame(
+  title: string,
+  scrollKey: string,
+  svgMarkup: string,
+  extraMeta?: string,
+  legendItems?: readonly DiagramLegendItem[]
+): string {
   const metaHtml = extraMeta ? `<span class="diagramMeta">${extraMeta}</span>` : "";
+  const titleHtml = `<span class="diagramToolbarTitle" title="${escapeHtml(title)}">${escapeHtml(title)}</span>`;
+  const hintHtml = `<span class="diagramToolbarHint">Drag pan · Ctrl+Scroll zoom · F fullscreen · Esc close</span>`;
+  const legendHtml = legendItems?.length ? renderDiagramLegend(legendItems) : "";
   const key = escapeHtml(scrollKey);
-  return `<div class="diagramFrame" data-diagram-frame data-diagram-key="${key}" data-zoom="1" data-fitted="auto"><div class="diagramToolbar"><span class="diagramToolbarMeta">${metaHtml}</span><div class="diagramControls" role="toolbar" aria-label="${escapeHtml(title)}"><button type="button" class="diagramBtn" tabindex="0" data-diagram-action="zoom-out" aria-keyshortcuts="-" title="Zoom out (−)" aria-label="Zoom out">−</button><button type="button" class="diagramBtn diagramZoomValue" tabindex="-1" data-diagram-action="zoom-reset" data-diagram-zoom-label title="Reset zoom to 100%">100%</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="zoom-in" aria-keyshortcuts="+" title="Zoom in (+)" aria-label="Zoom in">+</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="zoom-fit" aria-pressed="false" aria-keyshortcuts="0" title="Fit diagram to frame (0)" aria-label="Fit diagram to frame">Fit</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="expand" aria-pressed="false" title="Expand diagram" aria-label="Expand diagram">⤢</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="copy-svg" title="Copy SVG" aria-label="Copy SVG">SVG</button></div></div><div class="protocolSvgWrap" tabindex="0" data-scroll-key="${key}" role="group" aria-label="${escapeHtml(title)}">${svgMarkup}</div></div>`;
+  return `<div class="diagramFrame" data-diagram-frame data-diagram-key="${key}" data-zoom="1" data-fitted="auto"><div class="diagramToolbar"><span class="diagramToolbarMeta">${titleHtml}${metaHtml}</span><div class="diagramControls" role="toolbar" aria-label="${escapeHtml(title)}">${hintHtml}<button type="button" class="diagramBtn" tabindex="0" data-diagram-action="zoom-out" aria-keyshortcuts="-" title="Zoom out (−)" aria-label="Zoom out">−</button><button type="button" class="diagramBtn diagramZoomValue" tabindex="-1" data-diagram-action="zoom-reset" data-diagram-zoom-label aria-keyshortcuts="1" title="Reset zoom to 100% (1)">100%</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="zoom-in" aria-keyshortcuts="+" title="Zoom in (+)" aria-label="Zoom in">+</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="zoom-fit" aria-pressed="false" aria-keyshortcuts="0" title="Fit diagram to frame (0)" aria-label="Fit diagram to frame">Fit</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="expand" aria-pressed="false" aria-keyshortcuts="f" title="Expand diagram (F)" aria-label="Expand diagram">⤢</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="copy-svg" title="Copy SVG" aria-label="Copy SVG">SVG</button></div></div><div class="protocolSvgWrap" tabindex="0" data-scroll-key="${key}" role="group" aria-label="${escapeHtml(title)}">${svgMarkup}</div>${legendHtml}</div>`;
 }

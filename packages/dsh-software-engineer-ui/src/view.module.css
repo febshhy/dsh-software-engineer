@@ -1735,7 +1735,11 @@
   }
 
   .protocolSvgWrap {
+    display: flex;
+    justify-content: safe center;
+    align-items: flex-start;
     overflow: auto;
+    overscroll-behavior: contain;
     max-height: min(70vh, 640px);
     scrollbar-width: thin;
     scrollbar-color: var(--se-border-subtle) transparent;
@@ -1874,6 +1878,17 @@
 
   .protocolRelationNode .protocolNodeTitle {
     font-weight: 700;
+  }
+
+  .protocolPortNode rect {
+    stroke-dasharray: 4 2.5;
+    fill: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 8%, var(--se-surface-card));
+  }
+
+  .seqLifeline {
+    stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 45%, var(--se-border-subtle));
+    stroke-width: 1.25;
+    stroke-dasharray: 5 4;
   }
 
   .protocolEdgeLabelBg {
@@ -2177,9 +2192,97 @@
   }
 
   .diagramToolbarMeta {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--se-space-2);
+    min-width: 0;
     font-size: var(--se-text-sm);
     font-weight: 500;
     color: var(--dsw-alias-label-secondary);
+  }
+
+  .diagramToolbarTitle {
+    display: none;
+    font-weight: 600;
+    color: var(--dsw-alias-label-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 44vw;
+  }
+
+  .diagramToolbarHint {
+    display: none;
+    font-size: 11px;
+    color: var(--dsw-alias-label-secondary);
+    margin-right: var(--se-space-2);
+  }
+
+  .diagramFrameExpanded .diagramToolbarTitle,
+  .diagramFrameExpanded .diagramToolbarHint {
+    display: inline;
+  }
+
+  .diagramLegend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding-top: 2px;
+    font-size: 11px;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .diagramLegendItem {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .diagramLegendSwatch {
+    display: inline-block;
+    width: 12px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--dsw-alias-brand-primary);
+  }
+
+  .diagramLegend-start {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--dsw-alias-brand-primary);
+  }
+
+  .diagramLegend-terminal {
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    background: transparent;
+    border: 2px solid var(--dsw-alias-state-success-primary);
+  }
+
+  .diagramLegend-fact,
+  .diagramLegend-observed {
+    background: var(--dsw-alias-state-success-primary);
+  }
+
+  .diagramLegend-error {
+    background: var(--dsw-alias-state-error-primary);
+  }
+
+  .diagramLegend-self,
+  .diagramLegend-port,
+  .diagramLegend-expected {
+    background: transparent;
+    border-top: 2px dashed var(--dsw-alias-state-warn-primary);
+    height: 0;
+  }
+
+  .diagramLegend-back {
+    background: transparent;
+    border-top: 2px dashed var(--dsw-alias-label-secondary);
+    height: 0;
   }
 
   .diagramControls {

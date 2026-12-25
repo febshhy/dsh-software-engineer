@@ -1009,3 +1009,73 @@ test("whole-codebase parser hardening: CRLF/BOM result blocks, info-string merma
   const sha = createHash("sha256").update(corruptData, "utf8").digest("hex");
   assert.equal(parseVerifiedJournalFrame(`v1 ${sha}\n${corruptData}`), null);
 });
+
+test("ELK diagrams enforce start/terminal ordering, UML sequence diagrams, contextual legends, and fullscreen toolbar ergonomics", async () => {
+  const trace = [
+    "[Orders.Order] State: Draft",
+    "  → In: Submit",
+    "    → Draft -> AwaitingPayment",
+    "    → Fx: ChargeCard -> paymentPort.live -> [Orders.Order] In: PaymentSucceeded (Fact)",
+    "  → In: PaymentSucceeded (Fact)",
+    "    → AwaitingPayment -> Paid",
+    "    → Fx: ReserveStock -> [Inventory.Stock] In: Reserve",
+    "  → In: PaymentSucceeded (duplicate) -> Paid -> Paid (Fx = [])",
+    "  → In: Submit -> Err: AlreadySubmitted (S unchanged, Fx = [])",
+    "[Inventory.Stock] State: Available",
+    "  → In: Reserve",
+    "    → Available -> Reserved",
+  ].join("\n");
+
+  const protocols = [{ sourcePath: "designs/02-app-architecture.md", label: "Order Flow", text: trace }];
+  const layouts = await precomputeSnapshotLayouts({ protocols });
+  const orderLayoutKey = Object.keys(layouts).find((k) => k.endsWith(":Orders.Order"));
+  assert.ok(orderLayoutKey, "expected ELK layout for Orders.Order state machine");
+  const orderLayout = layouts[orderLayoutKey]!;
+  const draftNode = orderLayout.nodes.find((n) => n.label === "Draft");
+  const paidNode = orderLayout.nodes.find((n) => n.label === "Paid");
+  assert.ok(draftNode && paidNode, "expected Draft and Paid nodes");
+  assert.ok(draftNode.x < paidNode.x, `expected Draft (x=${draftNode.x}) to precede terminal Paid (x=${paidNode.x})`);
+
+  const parsed = parseSnapshot({
+    schemaVersion: 1,
+    sequence: 1,
+    runId: "run-elk-ergo",
+    stateTag: "Pipeline",
+    slotDir: ".wave/elk-ergo",
+    worktreeStage: "all",
+    requiredGates: [],
+    passedGates: [],
+    bands: [],
+    attempts: [],
+    handoffUnits: [],
+    artifacts: [],
+    protocols,
+    activeScopes: [],
+    failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+    precomputedLayouts: layouts,
+  });
+  assert.ok(parsed.ok);
+  const c = createUiController("session-elk-ergo", {
+    rpc: { fetchSnapshot: async () => parsed.value, subscribe: () => () => {} },
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  c.dispatch({ tag: "SelectPhase", phase: "execute" });
+  const html = c.renderHtml();
+  c.dispose();
+
+  // Consensus UML sequence diagram + lifelines + numbered causal messages + port styling
+  assert.match(html, /data-layout-engine="sequence"/);
+  assert.match(html, /class="seqLifeline"/);
+  assert.match(html, /protocolPortNode/);
+  assert.match(html, /1\. ChargeCard/);
+  // Contextual legend + fullscreen toolbar title & shortcut ergonomics
+  assert.match(html, /class="diagramLegend"/);
+  assert.match(html, /diagramLegend-start/);
+  assert.match(html, /diagramLegend-terminal/);
+  assert.match(html, /diagramLegend-error/);
+  assert.match(html, /diagramLegend-port/);
+  assert.match(html, /class="diagramToolbarTitle"/);
+  assert.match(html, /class="diagramToolbarHint"/);
+  assert.match(html, /aria-keyshortcuts="f"/);
+  assert.match(html, /aria-keyshortcuts="1"/);
+});
