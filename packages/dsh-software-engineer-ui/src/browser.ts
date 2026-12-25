@@ -557,7 +557,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       }
       const diagramBtn = event.target.closest<HTMLElement>("[data-diagram-action]");
       if (diagramBtn && root.current?.contains(diagramBtn)) {
-        handleDiagramToolbarAction(diagramBtn, (svgMarkup) => {
+        handleDiagramToolbarAction(diagramBtn, root.current, (svgMarkup) => {
           controller?.handleAction("copy-command", { copyLabel: "SVG", copyText: svgMarkup });
         });
         return;
@@ -683,7 +683,11 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       if (controller.handleKeyDown(event.key)) event.preventDefault();
     }
     React.useEffect(function setupDiagramPanAndWheelZoom() {
-      return root.current ? bindDiagramPanAndWheelZoom(root.current) : undefined;
+      return root.current
+        ? bindDiagramPanAndWheelZoom(root.current, (copyLabel, copyText) => {
+            controller?.handleAction("copy-command", { copyLabel, copyText });
+          })
+        : undefined;
     }, []);
     function onDoubleClick(event: { target: EventTarget | null }): void {
       if (!(event.target instanceof Element) || !root.current) return;

@@ -489,6 +489,8 @@ export interface ProtocolDiagnostic {
   readonly severity: "warn" | "error";
   readonly node: string;
   readonly message: string;
+  readonly fromNode?: string;
+  readonly state?: string;
 }
 
 export interface ProtocolCoverage {
@@ -611,9 +613,22 @@ export function lintParsedProtocol(
   options?: { readonly isTestTrace?: boolean }
 ): readonly ProtocolDiagnostic[] {
   const diags: ProtocolDiagnostic[] = [];
-  const pushDiag = (code: ProtocolDiagnosticCode, severity: "warn" | "error", node: string, message: string): void => {
-    diags.push({ code, severity, node, message });
-  };
+  function pushDiag(
+    code: ProtocolDiagnosticCode,
+    severity: "warn" | "error",
+    node: string,
+    message: string,
+    extra?: { readonly fromNode?: string; readonly state?: string }
+  ): void {
+    diags.push({
+      code,
+      severity,
+      node,
+      message,
+      ...(extra?.fromNode ? { fromNode: extra.fromNode } : {}),
+      ...(extra?.state ? { state: extra.state } : {}),
+    });
+  }
 
   for (const syntaxErr of parsed.ast.diagnostics ?? []) {
     pushDiag("indentation-error", "error", `line ${syntaxErr.line}`, syntaxErr.reason);
@@ -645,9 +660,10 @@ export function lintParsedProtocol(
         }
       }
       for (const s of m.states) {
-        if (!reachable.has(s)) {
-          pushDiag("unreachable-state", "warn", m.name, `State '${s}' is unreachable from initial state '${start}'`);
-        }
+        if (!reachable.has(s))
+          pushDiag("unreachable-state", "warn", m.name, `State '${s}' is unreachable from initial state '${start}'`, {
+            state: s,
+          });
       }
     }
 
@@ -738,7 +754,8 @@ export function lintParsedProtocol(
             "unspecified-reception",
             "warn",
             fx.toNode,
-            `Unspecified reception: '${fx.fromNode}' sends '${want}' but '${fx.toNode}' defines no handler`
+            `Unspecified reception: '${fx.fromNode}' sends '${want}' but '${fx.toNode}' defines no handler`,
+            { fromNode: fx.fromNode }
           );
         }
       }
@@ -764,36 +781,4 @@ export function lintParsedProtocol(
   for (const root of parsed.ast.roots) checkDirectCrossNode(root, undefined, false);
 
   return diags;
-}
-
-/** Behavioral coverage between expected (design) and observed (recorded test) protocol models. */
-export function computeProtocolCoverage(expected: ParsedProtocol, observed: ParsedProtocol): ProtocolCoverage {
-  const obsStates = new Set<string>();
-  const obsTxs = new Set<string>();
-  for (const m of observed.machines) {
-    for (const s of m.states) obsStates.add(`${m.name}|${s}`);
-    for (const tr of m.transitions) obsTxs.add(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`);
-  }
-  const obsFx = new Set(observed.effects.map((fx) => `${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`));
-
-  let visitedStates = 0;
-  let totalStates = 0;
-  let matchedTransitions = 0;
-  let totalTransitions = 0;
-  for (const m of expected.machines) {
-    for (const s of m.states) {
-      totalStates += 1;
-      if (obsStates.has(`${m.name}|${s}`)) visitedStates += 1;
-    }
-    for (const tr of m.transitions) {
-      totalTransitions += 1;
-      if (obsTxs.has(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`)) matchedTransitions += 1;
-    }
-  }
-  let matchedEffects = 0;
-  const totalEffects = expected.effects.length;
-  for (const fx of expected.effects) {
-    if (obsFx.has(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`)) matchedEffects += 1;
-  }
-  return { visitedStates, totalStates, matchedTransitions, totalTransitions, matchedEffects, totalEffects };
 }

@@ -15,7 +15,39 @@ import {
   type LayoutTransition,
 } from "./layout.js";
 import { escapeHtml } from "./messages.js";
-import type { ProtocolDiagnostic, ProtocolEffectLink } from "./protocol.fsm.js";
+import type { ParsedProtocol, ProtocolCoverage, ProtocolDiagnostic, ProtocolEffectLink } from "./protocol.fsm.js";
+
+/** Behavioral coverage between expected (design) and observed (recorded test) protocol models. */
+export function computeProtocolCoverage(expected: ParsedProtocol, observed: ParsedProtocol): ProtocolCoverage {
+  const obsStates = new Set<string>();
+  const obsTxs = new Set<string>();
+  for (const m of observed.machines) {
+    for (const s of m.states) obsStates.add(`${m.name}|${s}`);
+    for (const tr of m.transitions) obsTxs.add(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`);
+  }
+  const obsFx = new Set(observed.effects.map((fx) => `${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`));
+
+  let visitedStates = 0;
+  let totalStates = 0;
+  let matchedTransitions = 0;
+  let totalTransitions = 0;
+  for (const m of expected.machines) {
+    for (const s of m.states) {
+      totalStates += 1;
+      if (obsStates.has(`${m.name}|${s}`)) visitedStates += 1;
+    }
+    for (const tr of m.transitions) {
+      totalTransitions += 1;
+      if (obsTxs.has(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`)) matchedTransitions += 1;
+    }
+  }
+  let matchedEffects = 0;
+  const totalEffects = expected.effects.length;
+  for (const fx of expected.effects) {
+    if (obsFx.has(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`)) matchedEffects += 1;
+  }
+  return { visitedStates, totalStates, matchedTransitions, totalTransitions, matchedEffects, totalEffects };
+}
 
 export function formatEffectTargetHint(fx: ProtocolEffectLink): string | undefined {
   const parts: string[] = [];
@@ -50,8 +82,12 @@ export interface PerDomainGraphModel {
   readonly externalNodes: readonly string[];
 }
 
-function isPortLabel(label: string): boolean {
+export function isPortLabel(label: string): boolean {
   return /^[a-z]/.test(label) && label.includes(".");
+}
+
+function cleanDiagNode(node: string): string {
+  return node.includes(" · ") ? node.split(" · ").at(-1)! : node;
 }
 
 export function domainOfNode(label: string): string {
@@ -68,9 +104,9 @@ export function bundleEffectEdges(
 ): readonly BundledEffectEdge[] {
   const warnTargets = new Set<string>();
   for (const d of diagnostics ?? []) {
-    if (d.code !== "unspecified-reception") continue;
-    const match = /'([^']+)' sends '([^']+)' but '([^']+)'/.exec(d.message);
-    if (match) warnTargets.add(`${match[1]}->${match[3]}`);
+    if (d.code === "unspecified-reception" && d.fromNode) {
+      warnTargets.add(`${d.fromNode}->${cleanDiagNode(d.node)}`);
+    }
   }
   const groups = new Map<
     string,
@@ -146,9 +182,9 @@ export function extractDomainDependencies(
 ): DomainGraphModel | null {
   const warnPairs = new Set<string>();
   for (const d of diagnostics ?? []) {
-    if (d.code !== "unspecified-reception") continue;
-    const match = /'([^']+)' sends '([^']+)' but '([^']+)'/.exec(d.message);
-    if (match) warnPairs.add(`${domainOfNode(match[1]!)}->${domainOfNode(match[3]!)}`);
+    if (d.code === "unspecified-reception" && d.fromNode) {
+      warnPairs.add(`${domainOfNode(d.fromNode)}->${domainOfNode(cleanDiagNode(d.node))}`);
+    }
   }
 
   const groups = new Map<

@@ -1,39 +1,49 @@
 // Browser-side diagram navigation helpers: prefs persistence, minimap, search, warning stepper, domain filter, and inspector.
 
-export interface DiagramViewPref {
-  readonly compactLabels: boolean;
-  readonly pathFilter: string;
+export type DiagramPathFilter = "all" | "happy" | "errors";
+export type DiagramFitMode = "fit" | "manual";
+export type DiagramLabelMode = "always" | "hover";
+
+export function parsePathFilter(raw: string | undefined): DiagramPathFilter {
+  return raw === "happy" || raw === "errors" ? raw : "all";
+}
+
+export interface DiagramFrameState {
+  readonly scrollLeft: number;
+  readonly scrollTop: number;
+  readonly zoom: number;
+  readonly fitMode: DiagramFitMode;
+  readonly inlineZoom?: number;
+  readonly labelMode: DiagramLabelMode;
+  readonly pathFilter: DiagramPathFilter;
 }
 
 export interface DiagramFrameSnapshot {
-  readonly graphs: Map<string, { left: number; top: number }>;
-  readonly zooms: Map<string, number>;
-  readonly fitted: Map<string, boolean>;
-  readonly inlineZooms: Map<string, number>;
-  readonly diagramPrefs: Map<string, DiagramViewPref>;
+  readonly frames: Map<string, DiagramFrameState>;
   readonly expandedDiagramKey: string | null;
 }
 
 export function captureDiagramSnapshot(container: HTMLElement): DiagramFrameSnapshot {
-  const graphs = new Map<string, { left: number; top: number }>();
-  const zooms = new Map<string, number>();
-  const fitted = new Map<string, boolean>();
-  const inlineZooms = new Map<string, number>();
+  const frames = new Map<string, DiagramFrameState>();
   let expandedDiagramKey: string | null = null;
   for (const el of container.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
     const key = el.dataset.scrollKey;
     if (key === undefined) continue;
-    graphs.set(key, { left: el.scrollLeft, top: el.scrollTop });
     const frame = el.closest<HTMLElement>("[data-diagram-frame]");
-    if (!frame) continue;
-    const z = Number(frame.dataset.zoom);
-    if (Number.isFinite(z) && z !== 1) zooms.set(key, z);
-    if (frame.dataset.fitted === "true") fitted.set(key, true);
-    const iz = Number(frame.dataset.inlineZoom);
-    if (Number.isFinite(iz) && iz > 0) inlineZooms.set(key, iz);
-    if (frame.classList.contains("diagramFrameExpanded")) expandedDiagramKey = key;
+    const z = frame ? Number(frame.dataset.zoom) : 1;
+    const iz = frame ? Number(frame.dataset.inlineZoom) : Number.NaN;
+    if (frame?.classList.contains("diagramFrameExpanded")) expandedDiagramKey = key;
+    frames.set(key, {
+      scrollLeft: el.scrollLeft,
+      scrollTop: el.scrollTop,
+      zoom: Number.isFinite(z) && z > 0 ? z : 1,
+      fitMode: frame?.dataset.fitted === "true" ? "fit" : "manual",
+      ...(Number.isFinite(iz) && iz > 0 ? { inlineZoom: iz } : {}),
+      labelMode: frame?.classList.contains("diagramLabelsCompact") ? "hover" : "always",
+      pathFilter: parsePathFilter(frame?.dataset.pathFilter),
+    });
   }
-  return { graphs, zooms, fitted, inlineZooms, diagramPrefs: captureDiagramViewPrefs(container), expandedDiagramKey };
+  return { frames, expandedDiagramKey };
 }
 
 export function getSvgBaseSize(svg: SVGSVGElement): { readonly width: number; readonly height: number } {
@@ -42,41 +52,21 @@ export function getSvgBaseSize(svg: SVGSVGElement): { readonly width: number; re
   return { width, height };
 }
 
-export function captureDiagramViewPrefs(container: HTMLElement): Map<string, DiagramViewPref> {
-  const prefs = new Map<string, DiagramViewPref>();
-  for (const el of container.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
-    const key = el.dataset.scrollKey;
-    const frame = el.closest<HTMLElement>("[data-diagram-frame]");
-    if (!key || !frame) continue;
-    const compactLabels = frame.classList.contains("diagramLabelsCompact");
-    const pathFilter = frame.dataset.pathFilter ?? "all";
-    if (compactLabels || pathFilter !== "all") prefs.set(key, { compactLabels, pathFilter });
-  }
-  return prefs;
-}
-
-export function restoreDiagramViewPrefs(container: HTMLElement, prefs?: ReadonlyMap<string, DiagramViewPref>): void {
-  if (!prefs || prefs.size === 0) return;
-  for (const el of container.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
-    const key = el.dataset.scrollKey;
-    const pref = key ? prefs.get(key) : undefined;
-    const frame = el.closest<HTMLElement>("[data-diagram-frame]");
-    if (!pref || !frame) continue;
-    if (pref.compactLabels) {
-      frame.classList.add("diagramLabelsCompact");
-      const lblBtn = frame.querySelector<HTMLElement>('[data-diagram-action="toggle-labels"]');
-      if (lblBtn) {
-        lblBtn.setAttribute("aria-pressed", "false");
-        lblBtn.textContent = "Hover";
-      }
+export function applyDiagramFramePrefs(frame: HTMLElement, state: DiagramFrameState): void {
+  if (state.labelMode === "hover") {
+    frame.classList.add("diagramLabelsCompact");
+    const lblBtn = frame.querySelector<HTMLElement>('[data-diagram-action="toggle-labels"]');
+    if (lblBtn) {
+      lblBtn.setAttribute("aria-pressed", "false");
+      lblBtn.textContent = "Hover";
     }
-    if (pref.pathFilter !== "all") {
-      frame.dataset.pathFilter = pref.pathFilter;
-      const fltBtn = frame.querySelector<HTMLElement>('[data-diagram-action="cycle-filter"]');
-      if (fltBtn) {
-        fltBtn.setAttribute("aria-pressed", "true");
-        fltBtn.textContent = pref.pathFilter === "happy" ? "Happy" : "Errors";
-      }
+  }
+  if (state.pathFilter !== "all") {
+    frame.dataset.pathFilter = state.pathFilter;
+    const fltBtn = frame.querySelector<HTMLElement>('[data-diagram-action="cycle-filter"]');
+    if (fltBtn) {
+      fltBtn.setAttribute("aria-pressed", "true");
+      fltBtn.textContent = state.pathFilter === "happy" ? "Happy" : "Errors";
     }
   }
 }

@@ -1,6 +1,5 @@
 import type { ProtocolFlag } from "./protocol.syntax.js";
 import {
-  computeProtocolCoverage,
   lintParsedProtocol,
   mergeParsedProtocols,
   parseMessageProtocol,
@@ -43,7 +42,9 @@ import {
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 import {
   bundleEffectEdges,
+  computeProtocolCoverage,
   formatEffectTargetHint,
+  isPortLabel,
   renderDomainDependencyGraphSvg,
   renderPerDomainGraphsSvg,
   renderSequenceDiagramSvg,
@@ -338,10 +339,8 @@ function renderDirectedGraphSvg(
       const dom = cleanNode.slice(0, dot);
       (nodeDiags.get(dom) ?? nodeDiags.set(dom, []).get(dom)!).push(d);
     }
-    const stateMatch = /State '([^']+)'/.exec(d.message);
-    if (stateMatch) {
-      const st = stateMatch[1]!;
-      (nodeDiags.get(st) ?? nodeDiags.set(st, []).get(st)!).push(d);
+    if (d.state) {
+      (nodeDiags.get(d.state) ?? nodeDiags.set(d.state, []).get(d.state)!).push(d);
     }
   }
   let hasDiagHighlight = false;
@@ -445,7 +444,7 @@ function renderDirectedGraphSvg(
 
     if (mode === "relation") {
       const tone = domainToneClass(nd.label);
-      const isPort = /^[a-z]/.test(nd.label) && nd.label.includes(".");
+      const isPort = isPortLabel(nd.label);
       const isExt = Boolean(options?.externalNodes?.has(nd.label));
       const extCls = isExt ? " protocolExternalNode" : "";
       const dot = nd.label.indexOf(".");
@@ -542,7 +541,7 @@ function renderDirectedGraphSvg(
     if (edges.some((e) => e.isBack)) legend.push({ kind: "back", label: "Back" });
     if (edges.some((e) => e.status === "observed")) legend.push({ kind: "observed", label: "Observed" });
     if (edges.some((e) => e.status === "expected")) legend.push({ kind: "expected", label: "Expected" });
-  } else if (nodes.some((nd) => /^[a-z]/.test(nd.label) && nd.label.includes("."))) {
+  } else if (nodes.some((nd) => isPortLabel(nd.label))) {
     legend.push({ kind: "request", label: "Fx / Message" }, { kind: "port", label: "Port" });
   }
   if (hasDiagHighlight) legend.push({ kind: "warning", label: "Warning" });
