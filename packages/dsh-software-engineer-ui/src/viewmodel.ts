@@ -21,6 +21,11 @@ export interface PhaseStepView {
   readonly hasFailure?: boolean;
 }
 
+export interface AlertCommandChip {
+  readonly label: string;
+  readonly command: string;
+}
+
 export interface AlertBannerView {
   readonly tone: "info" | "warning" | "danger";
   readonly urgency: "assertive" | "polite";
@@ -28,6 +33,7 @@ export interface AlertBannerView {
   readonly title: string;
   readonly detail: string;
   readonly actionArtifactPath?: string;
+  readonly suggestedCommands?: readonly AlertCommandChip[];
 }
 
 export interface UiViewModel {
@@ -67,8 +73,15 @@ function buildPhases(snap: WorkflowUiSnapshot | null, livePhase: WorkflowPhase):
   ];
 }
 
+function slotSlugOf(slotDir?: string): string | null {
+  if (!slotDir) return null;
+  const slug = slotDir.replace(/^\.wave\//, "").replace(/\/+$/, "");
+  return slug || null;
+}
+
 function buildAlertBanner(snap: WorkflowUiSnapshot | null): AlertBannerView | null {
   if (!snap) return null;
+  const slug = slotSlugOf(snap.slotDir);
   if (snap.stateTag === "Halted") {
     return {
       tone: "danger",
@@ -76,6 +89,7 @@ function buildAlertBanner(snap: WorkflowUiSnapshot | null): AlertBannerView | nu
       glyph: "✕",
       title: "Run Halted",
       detail: snap.haltReason ?? "No halt reason reported.",
+      ...(slug ? { suggestedCommands: [{ label: "RESUME", command: `RESUME ${slug}` }] } : {}),
     };
   }
   if (snap.stateTag === "WaitingSignOff") {
@@ -92,10 +106,18 @@ function buildAlertBanner(snap: WorkflowUiSnapshot | null): AlertBannerView | nu
       title: `Waiting for sign-off${snap.afterWave !== undefined ? ` after W${snap.afterWave}` : ""}`,
       detail: review?.path ?? "",
       ...(review ? { actionArtifactPath: review.path } : {}),
+      suggestedCommands: [
+        { label: "GO", command: "GO" },
+        { label: "REVISE", command: "REVISE <feedback>" },
+      ],
     };
   }
   const { lastFailedGate, consecutiveFailureCount, lastErrorSig } = snap.failureSummary;
   if (lastFailedGate || consecutiveFailureCount > 0 || lastErrorSig) {
+    const implCmd =
+      slug && snap.handoffFile && snap.stateTag === "Impl"
+        ? [{ label: "IMPL", command: `IMPL ${slug} ${snap.handoffFile}` }]
+        : undefined;
     return {
       tone: "warning",
       urgency: lastFailedGate ? "assertive" : "polite",
@@ -104,6 +126,7 @@ function buildAlertBanner(snap: WorkflowUiSnapshot | null): AlertBannerView | nu
       detail: [consecutiveFailureCount > 0 ? `Consecutive failures: ${consecutiveFailureCount}` : null, lastErrorSig]
         .filter(Boolean)
         .join(" · "),
+      ...(implCmd ? { suggestedCommands: implCmd } : {}),
     };
   }
   return null;

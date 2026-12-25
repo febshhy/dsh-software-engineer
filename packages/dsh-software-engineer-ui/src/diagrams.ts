@@ -480,8 +480,17 @@ export function renderTimelineAndTelemetry(
           i > 0
             ? `<line class="protocolEdge" x1="${round1(cx - stepW + 8)}" y1="${cy}" x2="${round1(cx - 8)}" y2="${cy}" />`
             : "";
-        const tag = ev.wave !== undefined ? `W${ev.wave} · ${ev.label}` : ev.label;
-        return `${line}<g class="${cls}"><title>#${ev.seq} ${escapeHtml(tag)}</title><circle cx="${cx}" cy="${cy}" r="7" /><text class="timelineLabel" x="${cx}" y="58" text-anchor="middle">${diagramLabel(ev.label, 12)}</text><text class="timelineSeq" x="${cx}" y="16" text-anchor="middle">#${ev.seq}</text></g>`;
+        const dur =
+          ev.durationMs !== undefined && ev.durationMs > 0
+            ? ev.durationMs >= 60_000
+              ? `${Math.floor(ev.durationMs / 60_000)}m${Math.round((ev.durationMs % 60_000) / 1000)}s`
+              : ev.durationMs >= 1_000
+                ? `${Math.round(ev.durationMs / 100) / 10}s`
+                : `${ev.durationMs}ms`
+            : "";
+        const tag = [ev.wave !== undefined ? `W${ev.wave}` : "", ev.label, dur].filter(Boolean).join(" · ");
+        const seqLabel = dur ? `#${ev.seq} · ${dur}` : `#${ev.seq}`;
+        return `${line}<g class="${cls}"><title>${escapeHtml(`#${ev.seq} ${tag}`)}</title><circle cx="${cx}" cy="${cy}" r="7" /><text class="timelineLabel" x="${cx}" y="58" text-anchor="middle">${diagramLabel(ev.label, 12)}</text><text class="timelineSeq" x="${cx}" y="16" text-anchor="middle">${escapeHtml(seqLabel)}</text></g>`;
       })
       .join("");
     const title = msg("executionTimeline");

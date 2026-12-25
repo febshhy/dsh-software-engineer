@@ -94,6 +94,7 @@ export interface UiTimelineEvent {
   readonly kind: "wave" | "rewind" | "attempt" | "gate" | "signoff" | "commit";
   readonly status?: string;
   readonly wave?: number;
+  readonly durationMs?: number;
 }
 
 export interface PrecomputedEdgeRoute {
@@ -563,6 +564,9 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
         kind: e.kind as UiTimelineEvent["kind"],
         ...(str(e.status, 24) ? { status: str(e.status, 24)! } : {}),
         ...(typeof e.wave === "number" ? { wave: Math.floor(e.wave) } : {}),
+        ...(typeof e.durationMs === "number" && Number.isFinite(e.durationMs) && e.durationMs >= 0
+          ? { durationMs: Math.floor(e.durationMs) }
+          : {}),
       }));
     if (tl.length > 0) out.timeline = tl;
   }

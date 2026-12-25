@@ -1276,3 +1276,129 @@ test("Workflow UI ergonomics: guide shortcuts, cross-diagram nav, W5 coverage ch
   assert.match(execHtml, /FAIL → <strong>PASS<\/strong>/);
   assert.match(execHtml, /1 updated files/);
 });
+
+test("Whole-process proposals: write-time semantic lint, banner copy chips, duration/retry telemetry, and host/UI parser parity", async () => {
+  // #1: Semantic protocol linting at write time (.context & W1/W2 markdown)
+  const factRejectedMd = [
+    "# Design",
+    "```text",
+    "[Orders.Order] State: Paid",
+    "  → In: PaymentFailed (Fact) -> Err: AlreadyPaid",
+    "```",
+  ].join("\n");
+  const factRes = validateMarkdownProtocolBlocks("W2.APP_DESIGN", factRejectedMd);
+  assert.equal(factRes.ok, false);
+  assert.match(factRes.error, /fact-rejected/);
+
+  const dupMutatesCtx = [
+    "# Context: demo",
+    "",
+    "## Problem, Goals & Constraints",
+    "Orders must be idempotent.",
+    "",
+    "## Domains",
+    "### Domain: Orders",
+    "#### Object: Order",
+    "```text",
+    "[Orders.Order] State: Paid",
+    "  → In: PayOk (duplicate) -> Paid -> Refunded",
+    "```",
+  ].join("\n");
+  const dupErr = validateContextTemplate(dupMutatesCtx);
+  assert.ok(dupErr && /idempotency-violation/.test(dupErr), `expected idempotency-violation, got ${dupErr}`);
+
+  const directCrossMd = [
+    "# Design",
+    "```text",
+    "[Orders.Order] State: Draft",
+    "  → In: Submit",
+    "    → [Inventory.Stock] In: Reserve -> Available -> Reserved",
+    "```",
+  ].join("\n");
+  const crossRes = validateMarkdownProtocolBlocks("W2.APP_DESIGN", directCrossMd);
+  assert.equal(crossRes.ok, false);
+  assert.match(crossRes.error, /direct-cross-node-call/);
+
+  // #2 & #3: Banner one-click command chips + duration & retry/escalation telemetry
+  const signOffSnap = parseSnapshot({
+    schemaVersion: 1,
+    sequence: 4,
+    runId: "run-proc",
+    stateTag: "WaitingSignOff",
+    afterWave: 3,
+    slotDir: ".wave/proc-demo",
+    worktreeStage: "all",
+    requiredGates: [],
+    passedGates: [],
+    bands: [{ band: "Pi", wave: 3, completed: true, nodeIds: ["p1"] }],
+    attempts: [
+      {
+        attemptId: "a1",
+        nodeId: "p1",
+        role: "W3.Pi",
+        status: "settled",
+        verdict: "FAIL",
+        model: "sonnet",
+        effort: "low",
+      },
+      {
+        attemptId: "a2",
+        nodeId: "p1",
+        role: "W3.Pi",
+        status: "settled",
+        verdict: "PASS",
+        model: "opus",
+        effort: "high",
+      },
+    ],
+    handoffUnits: [],
+    artifacts: [{ kind: "review", label: "REVIEW.md", path: ".wave/proc-demo/REVIEW.md", exists: true, wave: 3 }],
+    timeline: [
+      { seq: 1, label: "StartPipeline", kind: "wave", wave: 0 },
+      { seq: 2, label: "CompleteBand", kind: "wave", wave: 3, durationMs: 1500 },
+    ],
+    activeScopes: [],
+    failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+  });
+  assert.ok(signOffSnap.ok);
+  const c = createUiController("session-proc", {
+    rpc: { fetchSnapshot: async () => signOffSnap.value, subscribe: () => () => {} },
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const signOffHtml = c.renderHtml();
+  c.dispose();
+
+  assert.match(signOffHtml, /data-copy-text="GO"/);
+  assert.match(signOffHtml, /data-copy-text="REVISE &lt;feedback&gt;"/);
+  assert.match(signOffHtml, /2×↑/);
+  assert.match(signOffHtml, /#2 · 1\.5s/);
+
+  // #4: Host parseTrace <-> UI parseProtocolAst parser parity corpus
+  const validCorpus = [
+    "[Orders.Order] State: Draft\n  → In: Submit\n    → Draft -> Paid\n    → Fx: SendReceipt -> mailPort.fake",
+    "[Orders.Order] In: PayOk (Fact, duplicate) -> Paid -> Paid (Fx = [])",
+    "[Orders.Order] Query: GetById -> readPort.db -> OrderView",
+    "[Orders.Order] State: Draft\n\t→ In: Submit -> Err: EmptyOrder (S unchanged, Fx = [])",
+  ];
+  for (const sample of validCorpus) {
+    const hostParsed = parseTrace(sample, "any");
+    const uiParsed = parseProtocolAst(sample);
+    assert.equal(hostParsed.ok, true, `host parseTrace failed on valid sample:\n${sample}`);
+    assert.equal(
+      uiParsed.diagnostics?.length ?? 0,
+      0,
+      `UI parseProtocolAst reported diagnostics on valid sample:\n${sample}`
+    );
+    assert.ok(uiParsed.roots.length > 0, `UI parseProtocolAst produced no roots on valid sample:\n${sample}`);
+  }
+  const invalidCorpus = [
+    "[Orders.Order] State: Draft\n  → In: Submit\n\t→ Draft -> Paid",
+    "[Orders.Order] State: Draft\n    In: MissingArrow",
+  ];
+  for (const sample of invalidCorpus) {
+    const hostParsed = parseTrace(sample, "any");
+    const uiParsed = parseProtocolAst(sample);
+    assert.equal(hostParsed.ok, false, `host parseTrace accepted invalid sample:\n${sample}`);
+    assert.ok((uiParsed.diagnostics?.length ?? 0) > 0, `UI parseProtocolAst accepted invalid sample:\n${sample}`);
+  }
+});

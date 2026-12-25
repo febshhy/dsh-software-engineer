@@ -13,6 +13,30 @@ function glyphNode(glyph: string): string {
 
 export type BandVisualStatus = "done" | "running" | "failed" | "skipped" | "pending";
 
+export interface AttemptTelemetrySummary {
+  readonly totalAttempts: number;
+  readonly retries: number;
+  readonly escalated: boolean;
+}
+
+/** Pure telemetry projection: count retries and detect model/effort escalation per nodeId. */
+export function summarizeAttemptTelemetry(attempts: readonly UiAttemptView[]): AttemptTelemetrySummary {
+  const byNode = new Map<string, { count: number; routes: Set<string> }>();
+  for (const a of attempts) {
+    const entry = byNode.get(a.nodeId) ?? { count: 0, routes: new Set<string>() };
+    entry.count += 1;
+    if (a.model || a.effort) entry.routes.add(`${a.model ?? ""}:${a.effort ?? ""}`);
+    byNode.set(a.nodeId, entry);
+  }
+  let retries = 0;
+  let escalated = false;
+  for (const entry of byNode.values()) {
+    if (entry.count > 1) retries += entry.count - 1;
+    if (entry.routes.size > 1) escalated = true;
+  }
+  return { totalAttempts: attempts.length, retries, escalated };
+}
+
 function resolveBandStatus(
   band: UiBandSummary,
   attempts: readonly UiAttemptView[]
@@ -89,14 +113,16 @@ export function renderPipelineGraph(
           const isSelected = selectedBand === band.band;
           const connector = rowIdx > 0 ? `<span class="bandEdge" aria-hidden="true"></span>` : "";
           const subtitle = BAND_SUBTITLES[band.band];
+          const tel = summarizeAttemptTelemetry(info.bandAttempts);
+          const retryTag = tel.retries > 0 ? ` · ${tel.retries + 1}×${tel.escalated ? "↑" : ""}` : "";
           const meta =
             info.activeCount > 0
               ? `${info.activeCount}↻`
               : band.skipReason
                 ? msg("statusSkipped")
                 : subtitle
-                  ? `${subtitle} · ${band.nodeIds.length}`
-                  : `${band.nodeIds.length}`;
+                  ? `${subtitle} · ${band.nodeIds.length}${retryTag}`
+                  : `${band.nodeIds.length}${retryTag}`;
           return `${connector}<button type="button" class="graphNode graphNode-${info.status}${isSelected ? " graphNodeSelected" : ""}" data-action="select-band" data-band="${escapeHtml(band.band)}" aria-pressed="${isSelected ? "true" : "false"}" title="${escapeHtml(`${band.band} · ${msg("nodeCount", { count: band.nodeIds.length })}`)}"><span class="graphNodeTop">${glyphNode(statusGlyphFor(info.status))}<span class="graphNodeName">${escapeHtml(band.band)}</span></span><span class="graphNodeMeta">${escapeHtml(meta)}</span></button>`;
         })
         .join("");

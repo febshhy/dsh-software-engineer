@@ -48,7 +48,13 @@ const modules = await Promise.all(
       .replace(/^export /gm, "");
   })
 );
-const css = await readFile(path.join(root, "src/view.module.css"), "utf8");
+const rawCss = await readFile(path.join(root, "src/view.module.css"), "utf8");
+const css = rawCss
+  .replace(/\/\*[\s\S]*?\*\//g, "")
+  .replace(/\s+/g, " ")
+  .replace(/\s*([{}:;,>~+])\s*/g, "$1")
+  .replace(/;}/g, "}")
+  .trim();
 for (const id of ["dsh-software-engineer", "dsh-software-engineer-ui"] as const) {
   const output = `window.__ModuleLoader__.load({id:${JSON.stringify(id)},factory(require){\nconst React = require('react');\nconst PANEL_CSS = ${JSON.stringify(css)};\n${modules.join("\n")}\nreturn { inject: ['slots', 'sidebarRight', 'locale'], apply: applyBrowser };\n}});\n`;
   await writeFile(

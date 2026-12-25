@@ -121,6 +121,7 @@ function projectJournalFrameToSnapshot(
   const currentRunId = typeof rec.runId === "string" ? rec.runId : null;
   let lastSignOffRewindAtMs: number | undefined;
   const timeline: UiTimelineEvent[] = [];
+  const rawTimeline: { readonly ev: UiTimelineEvent; readonly mtimeMs: number }[] = [];
   if (currentRunId !== null) {
     for (const prior of priorFrames) {
       if (!isRecord(prior.frame.record)) continue;
@@ -131,15 +132,24 @@ function projectJournalFrameToSnapshot(
       if (evTag && typeof prior.frame.sequence === "number") {
         const kind = classifyTimelineKind(evTag);
         const evWave = typeof ev?.wave === "number" ? ev.wave : undefined;
-        timeline.push({
-          seq: prior.frame.sequence,
-          label: evTag,
-          kind,
-          ...(evWave !== undefined ? { wave: evWave } : {}),
+        rawTimeline.push({
+          mtimeMs: prior.mtimeMs,
+          ev: {
+            seq: prior.frame.sequence,
+            label: evTag,
+            kind,
+            ...(evWave !== undefined ? { wave: evWave } : {}),
+          },
         });
       }
     }
-    timeline.reverse();
+    rawTimeline.reverse();
+    for (let i = 0; i < rawTimeline.length; i++) {
+      const cur = rawTimeline[i]!;
+      const prev = i > 0 ? rawTimeline[i - 1]! : undefined;
+      const delta = prev ? Math.max(0, cur.mtimeMs - prev.mtimeMs) : undefined;
+      timeline.push({ ...cur.ev, ...(delta !== undefined && delta > 0 ? { durationMs: delta } : {}) });
+    }
   }
   const plan = isRecord(rec.pipelinePlan) ? rec.pipelinePlan : undefined;
   const bands = BAND_WAVE_ORDER.flatMap(([band, wave]) => {

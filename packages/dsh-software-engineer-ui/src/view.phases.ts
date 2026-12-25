@@ -1,5 +1,5 @@
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
-import { renderPipelineGraph, renderUnitDependencyGraph } from "./graph.js";
+import { renderPipelineGraph, renderUnitDependencyGraph, summarizeAttemptTelemetry } from "./graph.js";
 import { extractContextDiagrams, renderContextMachines } from "./context.render.js";
 import { lintParsedProtocol, parseMessageProtocol, renderProtocolVisualizer } from "./protocol.js";
 import { computeUncoveredTransitions, summarizeDiagnosticsHealth, type ProtocolDiagnostic } from "./protocol.lint.js";
@@ -581,9 +581,17 @@ export function renderImplPhase(
       const unitTitle = unit.slug
         ? `${ctx.label("unit", { id: unit.id })} · ${escapeHtml(unit.slug)}`
         : ctx.label("unit", { id: unit.id });
+      const unitAttempts = snap.attempts.filter(
+        (a) => a.nodeId === unit.id || a.role.startsWith("Ui.") || a.role.startsWith("GATE_")
+      );
+      const unitTel = summarizeAttemptTelemetry(unitAttempts);
+      const telLine =
+        unitTel.retries > 0
+          ? `<p class="alertDetail" data-unit-telemetry>Retries: ${unitTel.retries}${unitTel.escalated ? " · escalated" : ""}</p>`
+          : "";
       const contractBox = contractLines ? `<div class="unitContractGrid">${contractLines}</div>` : "";
       primaryParts.push(
-        `<section class="inspectorCard panelFocal"><h3 class="inspectorTitle">${unitTitle}</h3>${contractBox}<p class="alertDetail">${ctx.label("dependencies")}: ${escapeHtml(unit.dependsOn.join(", ") || ctx.message("none"))}</p>${downstreamLine}<p class="alertDetail">${ctx.label("requiredGates")}: ${escapeHtml(unit.requiredGates.join(", ") || ctx.message("unspecified"))}</p><p class="alertDetail">${ctx.label("writePaths")}: ${escapeHtml(unit.writePaths.join(", ") || ctx.message("unspecified"))}</p></section>`
+        `<section class="inspectorCard panelFocal"><h3 class="inspectorTitle">${unitTitle}</h3>${telLine}${contractBox}<p class="alertDetail">${ctx.label("dependencies")}: ${escapeHtml(unit.dependsOn.join(", ") || ctx.message("none"))}</p>${downstreamLine}<p class="alertDetail">${ctx.label("requiredGates")}: ${escapeHtml(unit.requiredGates.join(", ") || ctx.message("unspecified"))}</p><p class="alertDetail">${ctx.label("writePaths")}: ${escapeHtml(unit.writePaths.join(", ") || ctx.message("unspecified"))}</p></section>`
       );
     }
   }

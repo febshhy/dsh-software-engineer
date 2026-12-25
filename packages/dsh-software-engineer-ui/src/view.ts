@@ -89,8 +89,15 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
         : snap?.stateTag === "WaitingSignOff"
           ? `<span class="sectionMeta">${label("evidenceUnavailable")}</span>`
           : "";
+      const cmdChips = (vm.alertBanner.suggestedCommands ?? [])
+        .map(
+          (c) =>
+            `<button type="button" class="commandChip" data-action="copy-command" data-copy-label="${escapeHtml(c.label)}" data-copy-text="${escapeHtml(c.command)}" title="${escapeHtml(c.command)}">Copy: ${escapeHtml(c.label)}</button>`
+        )
+        .join("");
+      const actionsRow = evidence || cmdChips ? `<div class="insightPillRow">${evidence}${cmdChips}</div>` : "";
       banners.push(
-        `<aside class="${cls}" role="${role}"><p class="alertTitle">${glyphSpan(vm.alertBanner.glyph)} ${escapeHtml(vm.alertBanner.title)}</p>${vm.alertBanner.detail ? `<p class="alertDetail">${escapeHtml(vm.alertBanner.detail)}</p>` : ""}${evidence}</aside>`
+        `<aside class="${cls}" role="${role}"><p class="alertTitle">${glyphSpan(vm.alertBanner.glyph)} ${escapeHtml(vm.alertBanner.title)}</p>${vm.alertBanner.detail ? `<p class="alertDetail">${escapeHtml(vm.alertBanner.detail)}</p>` : ""}${actionsRow}</aside>`
       );
     }
     return banners.length > 0 ? `<div class="bannerSlot">${banners.join("")}</div>` : "";

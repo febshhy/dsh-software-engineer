@@ -240,6 +240,87 @@ export function diffTrace(expected: Trace, observed: Trace): Result<void, TraceM
   return mismatch ? err(mismatch) : ok(undefined);
 }
 
+export interface TraceSemanticError {
+  readonly code: "fact-rejected" | "error-atomicity-violation" | "idempotency-violation" | "direct-cross-node-call";
+  readonly node: string;
+  readonly message: string;
+}
+
+/** Pure EFSM/CFSM semantic linter enforced at write time on .context and W1/W2 protocol blocks. */
+export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSemanticError[] {
+  const errors: TraceSemanticError[] = [];
+
+  function walk(node: TraceNode, curScope: string | null, viaBoundary: boolean): void {
+    const step = node.step;
+    const stepNode = step.kind === "State" || step.kind === "In" || step.kind === "Query" ? step.node : null;
+    const scope = stepNode ?? curScope;
+    if (stepNode && curScope && stepNode !== curScope && !viaBoundary) {
+      errors.push({
+        code: "direct-cross-node-call",
+        node: curScope,
+        message: `Direct cross-node call to '[${stepNode}]' without an intervening Fx or Query`,
+      });
+    }
+    if (step.kind === "In") {
+      const isFact = node.flags.includes("fact");
+      const isDup = node.flags.includes("duplicate");
+      for (const ch of node.children) {
+        if (isFact && ch.step.kind === "Err") {
+          errors.push({
+            code: "fact-rejected",
+            node: scope ?? "protocol",
+            message: `External Fact '${step.input}' cannot be rejected with Err: ${ch.step.reason}`,
+          });
+        }
+        if (isDup && ch.step.kind === "Transition" && ch.step.from !== ch.step.to) {
+          errors.push({
+            code: "idempotency-violation",
+            node: scope ?? "protocol",
+            message: `Duplicate input '${step.input}' mutates state ${ch.step.from} -> ${ch.step.to}`,
+          });
+        }
+        if (isDup && ch.step.kind === "Fx") {
+          errors.push({
+            code: "idempotency-violation",
+            node: scope ?? "protocol",
+            message: `Duplicate input '${step.input}' emits side effect '${ch.step.intent}'`,
+          });
+        }
+        if (isDup && ch.step.kind === "Transition") {
+          for (const gch of ch.children) {
+            if (gch.step.kind === "Fx") {
+              errors.push({
+                code: "idempotency-violation",
+                node: scope ?? "protocol",
+                message: `Duplicate input '${step.input}' emits side effect '${gch.step.intent}'`,
+              });
+            }
+          }
+        }
+      }
+    }
+    if (step.kind === "Err") {
+      for (const ch of node.children) {
+        if (ch.step.kind === "Fx") {
+          errors.push({
+            code: "error-atomicity-violation",
+            node: scope ?? "protocol",
+            message: `Error '${step.reason}' emits side effect '${ch.step.intent}'`,
+          });
+        }
+      }
+    }
+    const isBound = step.kind === "Fx" || step.kind === "Query" || step.kind === "Port";
+    const nextVia = isBound ? true : stepNode ? false : viaBoundary;
+    for (const ch of node.children) walk(ch, scope, nextVia);
+  }
+
+  for (const trace of traces) {
+    for (const root of trace.roots) walk(root, null, false);
+  }
+  return errors;
+}
+
 const PROTOCOL_ADDRESS_RE = /\[[A-Z][A-Za-z0-9]*\.[A-Z][A-Za-z0-9]*\]/;
 
 /** Validate all fenced plain-text message-protocol blocks in a markdown design artifact (banning mermaid). */
@@ -293,6 +374,13 @@ export function validateMarkdownProtocolBlocks(role: string, content: string): R
               const absLine = fenceOpenLine + 1 + firstNonBlankIdx + Math.max(0, parsed.error.line - 1);
               return err(
                 `Artifact for '${role}' has invalid message-protocol at line ${absLine}: ${parsed.error.reason}`
+              );
+            }
+            const semanticErrors = lintTraceSemantics([parsed.value]);
+            if (semanticErrors.length > 0) {
+              const first = semanticErrors[0]!;
+              return err(
+                `Artifact for '${role}' violates message-protocol semantics (${first.code} in ${first.node}): ${first.message}`
               );
             }
           }

@@ -1,6 +1,6 @@
 import { err, ok, type Result } from "./core.ids.js";
 import { stripBlankEdgeLines } from "./core.protocol.js";
-import { parseTrace } from "./core.trace.js";
+import { lintTraceSemantics, parseTrace } from "./core.trace.js";
 
 const MAX_JSON_DEPTH = 12;
 
@@ -148,6 +148,11 @@ function validateContextProtocolBlock(scopeLabel: string, rawBlock: string): str
     if (rootNode && rootNode !== scopeLabel) {
       return `Invalid .context message-protocol in ${scopeLabel}.protocol: root address '[${rootNode}]' must match '[${scopeLabel}]'.`;
     }
+  }
+  const semanticErrors = lintTraceSemantics([parsedTrace.value]);
+  if (semanticErrors.length > 0) {
+    const first = semanticErrors[0]!;
+    return `Invalid .context message-protocol in ${scopeLabel}.protocol (${first.code}): ${first.message}`;
   }
   return null;
 }
