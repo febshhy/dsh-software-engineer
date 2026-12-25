@@ -336,6 +336,7 @@ GUI_PRESENT:
 SKILLS_TURN1(role, GUI_PRESENT) -> sorted[]:
   base = [design-thinking, message-protocol]
   + gui-design-graph  iff GUI_PRESENT=true ∧ role ∈ {W0.Ci, W2.Si, Ui.code, Ui.tests}
+  + ui-design-math    iff GUI_PRESENT=true ∧ role ∈ {W2.Si, Ui.code}
   + cs-fundamentals   iff role ∈ {W0.Ci, W2.APP_DESIGN}
   + profiling         iff role ∈ {PERF_HARNESS, GATE_PERF}
 
@@ -932,7 +933,7 @@ NODE_ID        : <Si>
 SURFACE_TYPE   : <web | desktop | mobile | tui | derived>
 SURFACE_INDEX  : <03..0N>
 SURFACE_DESC   : <description from §Surface Inventory row>
-SKILLS_TURN1   : [design-thinking, gui-design-graph, message-protocol]
+SKILLS_TURN1   : [design-thinking, gui-design-graph, message-protocol, ui-design-math]
 ALLOWED_INPUTS : [.wave/<CURRENT_NAME>/designs/02-app-architecture.md]
 FORBIDDEN      : [01-system-overview.md, scratchs/, researchs/, provness/, other *-surface.md]
 WRITE_SCOPE    : .wave/<CURRENT_NAME>/designs/<NN>-<type>-surface.md
@@ -942,7 +943,7 @@ TASK
 1. Load SKILLS_TURN1 once on Turn 1 in listed order. Read ONLY ALLOWED_INPUTS.
    Derive usability from the domain — do NOT copy 02-app-architecture.md or duplicate sibling surfaces.
 2. <thinking>
-   Apply gui-design-graph §§1–10 for SURFACE_TYPE:
+   Apply gui-design-graph §§1–10 and ui-design-math (perceptual color/APCA, modular type, proximity/concentric geometry, Fitts/motion/input craft) for SURFACE_TYPE:
      §1 Lifetimes  : classify every datum into Remote, Navigation/Location, Persistent UI, or Ephemeral/Widget.
      §2 S first    : closed variants (Loading|Empty|Ready|Failed), implicit machine audit, keyed Map<EntityId, ItemState>, deep-link rebuild, pure derived state.
      §3 Presence   : 4 modes (Foreground|Inert|Hidden(Preserved)|Unmounted + Overlay) + exit lifecycle (`Unmounted -> Entering -> Active -> Exiting -> Unmounted`, mid-exit re-open, reduced-motion).

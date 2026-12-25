@@ -1633,6 +1633,7 @@ test("Conformance C10: Boundary 2<->3 parity — prompts/meta.md, stage prompts,
     "gui-design-graph",
     "message-protocol",
     "profiling",
+    "ui-design-math",
   ]);
   for (const s of skills) {
     assert.ok(s.description.trim().length > 10, `skill ${s.name} must have a non-empty description`);
