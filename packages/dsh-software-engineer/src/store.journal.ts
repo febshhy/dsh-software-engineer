@@ -435,7 +435,11 @@ function readStreamFrame(addr: RunJournalAddress, sequence: number): unknown {
   if (endOfHeader !== 67 || contents.slice(0, endOfHeader) !== `v1 ${hash(data)}`) {
     failInfra("JOURNAL_CORRUPT", `Corrupt run journal frame ${sequence}`);
   }
-  return JSON.parse(data) as unknown;
+  try {
+    return JSON.parse(data) as unknown;
+  } catch {
+    failInfra("JOURNAL_CORRUPT", `Corrupt run journal frame ${sequence}`);
+  }
 }
 
 function publishStreamFrame(addr: RunJournalAddress, sequence: number, data: string): void {

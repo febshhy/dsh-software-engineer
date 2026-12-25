@@ -432,10 +432,6 @@ export function buildRunView(
           fileName: record?.handoff?.fileName,
           unitOutcome: state.unitOutcome.tag,
           continuation: state.continuation,
-          committed: state.unitOutcome.tag === "Committed",
-          skipped: state.unitOutcome.tag === "Skipped" ? true : undefined,
-          hasNextUnit: state.continuation === "NextUnit",
-          hasNextImplFile: state.continuation === "NextImplFile",
           requiredGates: state.requiredGates,
         }
       : {}),
@@ -447,7 +443,6 @@ export function buildRunView(
             ? {
                 unitId: MIGRATION_UNIT_ID,
                 commitStatus: state.commitStatus,
-                committed: state.commitStatus === "Committed",
               }
             : {}),
         }

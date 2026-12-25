@@ -12,8 +12,8 @@ import type {
   UiSurfaceDigest,
 } from "./extract.js";
 
-const MAX_PROTOCOL_BLOCKS = 8;
-const MAX_PROTOCOL_BLOCK_CHARS = 4_000;
+const MAX_PROTOCOL_BLOCKS = 32;
+const MAX_PROTOCOL_BLOCK_CHARS = 32_768;
 
 export interface MarkedSection {
   readonly heading: string;

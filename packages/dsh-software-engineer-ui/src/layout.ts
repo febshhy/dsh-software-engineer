@@ -34,8 +34,8 @@ export function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
-export function protocolTextLimit(sourcePath: string): number {
-  return sourcePath.endsWith(".impl") ? 16_384 : 4_000;
+export function protocolTextLimit(_sourcePath: string): number {
+  return 32_768;
 }
 
 export function protocolBlockKey(sourcePath: string, label: string): string {

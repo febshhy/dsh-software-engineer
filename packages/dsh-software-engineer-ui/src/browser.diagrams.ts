@@ -93,7 +93,7 @@ export function reframeFittedDiagrams(container: HTMLElement): void {
   for (const frame of container.querySelectorAll<HTMLElement>('[data-diagram-frame][data-fitted="true"]')) {
     const wrap = frame.querySelector<HTMLElement>(".protocolSvgWrap");
     const svg = wrap?.querySelector<SVGSVGElement>("svg");
-    if (!wrap || !svg) continue;
+    if (!wrap || !svg || wrap.clientWidth <= 0) continue;
     const isExpanded = frame.classList.contains("diagramFrameExpanded");
     applyDiagramZoom(frame, svg, computeFitZoom(svg, wrap, isExpanded), true);
   }

@@ -347,7 +347,7 @@ export function apply(ctx: HostCordisContext): void {
         layouts = await Promise.race([
           pending,
           new Promise<undefined>((resolve) => {
-            timer = setTimeout(() => resolve(undefined), 1_500);
+            timer = setTimeout(() => resolve(undefined), 5_000);
             timer.unref?.();
           }),
         ]);

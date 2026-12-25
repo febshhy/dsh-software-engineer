@@ -285,6 +285,35 @@ export const ROLE_ARTIFACT_MARKERS: Readonly<Partial<Record<WorkerRole, readonly
 
 const PROTOCOL_DESIGN_ROLES: ReadonlySet<WorkerRole> = new Set(["W1.DESIGN_CORE", "W2.APP_DESIGN", "W2.Si"]);
 
+function stripMarkdownCodeFences(content: string): string {
+  const out: string[] = [];
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLen = 0;
+  for (const line of content.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+    if (fenceChar !== null) {
+      const close = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1]![0] === fenceChar && close[1]!.length >= fenceLen) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+    const open = /^[ \t]*(`{3,}|~{3,})([^\n]*)$/.exec(line);
+    if (open) {
+      const marker = open[1]!;
+      const char = marker[0] as "`" | "~";
+      const info = open[2] ?? "";
+      if (!(char === "`" && info.includes("`"))) {
+        fenceChar = char;
+        fenceLen = marker.length;
+        continue;
+      }
+    }
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
 export function validateRoleArtifact(
   role: WorkerRole,
   content: string,
@@ -296,10 +325,11 @@ export function validateRoleArtifact(
   if (ARTIFACT_PLACEHOLDER_PATTERN.test(content)) {
     return err(`Artifact for '${role}' contains forbidden placeholder token (TBD or SPEC_NEEDED).`);
   }
+  const prose = stripMarkdownCodeFences(content);
   const required = ROLE_ARTIFACT_MARKERS[role];
   if (required) {
     for (const marker of required) {
-      if (!content.includes(marker)) {
+      if (!prose.includes(marker)) {
         return err(`Artifact for '${role}' is missing required section heading '${marker}'.`);
       }
     }
@@ -309,7 +339,7 @@ export function validateRoleArtifact(
     if (!protocolCheck.ok) return protocolCheck;
   }
   if (expectedVerdict) {
-    const match = ARTIFACT_VERDICT_LINE.exec(content);
+    const match = ARTIFACT_VERDICT_LINE.exec(prose);
     if (match && match[1] !== expectedVerdict) {
       return err(
         `Artifact verdict '${match[1]}' for '${role}' contradicts closing RESULT verdict '${expectedVerdict}'.`

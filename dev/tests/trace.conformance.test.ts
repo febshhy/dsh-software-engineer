@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,11 +8,14 @@ import {
   diffTrace,
   parseTrace,
   renderTrace,
+  validateMarkdownProtocolBlocks,
   type Trace,
   type TraceFlag,
   type TraceNode,
   type TraceStep,
 } from "../../packages/dsh-software-engineer/src/core.trace.js";
+import { parseResultBlock } from "../../packages/dsh-software-engineer/src/core.documents.js";
+import { extractSpecifiers, importLanguage } from "../../packages/dsh-software-engineer/src/core.imports.js";
 import {
   lexProtocolSourceLine,
   parseProtocolAst,
@@ -26,10 +30,15 @@ import { parseHandoffBytes } from "../../packages/dsh-software-engineer/src/stor
 import { validateContextTemplate } from "../../packages/dsh-software-engineer/src/guards.routes.js";
 import { validateRoleArtifact } from "../../packages/dsh-software-engineer/src/core.pipeline.js";
 import { createUiController } from "../../packages/dsh-software-engineer-ui/src/client.js";
-import type { WorkflowUiSnapshot } from "../../packages/dsh-software-engineer-ui/src/core.js";
-import { parseContextDocument } from "../../packages/dsh-software-engineer-ui/src/extract.js";
-import { indexSlotArtifactsReadOnly } from "../../packages/dsh-software-engineer-ui/src/indexer.js";
+import { parseSnapshot, type WorkflowUiSnapshot } from "../../packages/dsh-software-engineer-ui/src/core.js";
+import { parseContextDocument, parseGateObserveMetrics } from "../../packages/dsh-software-engineer-ui/src/extract.js";
+import {
+  indexSlotArtifactsReadOnly,
+  indexWorkspaceTasksReadOnly,
+  parseVerifiedJournalFrame,
+} from "../../packages/dsh-software-engineer-ui/src/indexer.js";
 import { precomputeSnapshotLayouts } from "../../packages/dsh-software-engineer-ui/src/indexer.elk.js";
+import { parseMessageProtocol } from "../../packages/dsh-software-engineer-ui/src/protocol.js";
 import { makeHandoffBytes } from "./workflow.fixtures.js";
 
 const CHECKOUT_TESTS = `[Web.Checkout] In: Click(Submit)
@@ -647,4 +656,356 @@ test("Conformance TRACE-14: valid world-model .context renders accurate UI count
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("large multi-domain .context (>16KB, >256 steps) indexes and renders ELK diagrams in idle task card", async () => {
+  const objectBlocks: string[] = [];
+  for (let i = 1; i <= 12; i++) {
+    const nextIdx = (i % 12) + 1;
+    const transitions: string[] = [];
+    for (let t = 1; t <= 8; t++) {
+      transitions.push(
+        `  → In: Step${t}(payload_${t})`,
+        `    → S${t - 1} -> S${t}`,
+        `    → Fx: Emit${t} -> [Domain${nextIdx}.Obj${nextIdx}] In: Step1`
+      );
+    }
+    objectBlocks.push(
+      `### Domain: Domain${i}`,
+      `Domain ${i} world rules and operational invariants for high-volume context testing.`,
+      "",
+      `#### Object: Obj${i}`,
+      "```text",
+      `[Domain${i}.Obj${i}] State: S0 | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8`,
+      ...transitions,
+      "```",
+      ""
+    );
+  }
+  const largeContext = [
+    "# Context: large-world",
+    "",
+    "## Problem, Goals & Constraints",
+    "",
+    "### Problem",
+    "Multi-domain world model exceeding 16KB and 256 protocol steps must still render all context diagrams.",
+    "### Constraints",
+    ...Array.from(
+      { length: 80 },
+      (_, idx) =>
+        `- Constraint ${idx + 1}: deterministic idempotent world transitions and strict auditability across all domains.`
+    ),
+    "",
+    "## Domains",
+    "",
+    ...objectBlocks,
+  ].join("\n");
+
+  assert.ok(Buffer.byteLength(largeContext, "utf8") > 16_384, "fixture must exceed legacy 16KB cap");
+  assert.equal(validateContextTemplate(largeContext), null);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "trace-large-ctx-"));
+  try {
+    const slotDir = path.join(tmp, ".wave", "large-world");
+    fs.mkdirSync(slotDir, { recursive: true });
+    fs.writeFileSync(path.join(slotDir, ".context"), largeContext, "utf8");
+
+    const tasks = indexWorkspaceTasksReadOnly(tmp);
+    assert.equal(tasks.length, 1);
+    assert.equal(tasks[0]?.slug, "large-world");
+    assert.equal(tasks[0]?.stage, "Context");
+    assert.ok(tasks[0]?.problem, "expected indexed task problem summary");
+    assert.equal(tasks[0]?.domainObjects?.length, 12);
+
+    const precomputedLayouts = await precomputeSnapshotLayouts({ tasks });
+    assert.equal(Object.keys(precomputedLayouts).length, 13);
+
+    const parsed = parseSnapshot({
+      schemaVersion: 1,
+      sequence: 1,
+      runId: null,
+      stateTag: "Idle",
+      worktreeStage: "all",
+      requiredGates: [],
+      passedGates: [],
+      bands: [],
+      attempts: [],
+      handoffUnits: [],
+      artifacts: [],
+      activeScopes: [],
+      failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+      tasks,
+      precomputedLayouts,
+    });
+    assert.ok(parsed.ok);
+    assert.equal(parsed.value.tasks?.[0]?.domainObjects?.length, 12);
+    assert.equal(Object.keys(parsed.value.precomputedLayouts ?? {}).length, 13);
+
+    const c = createUiController("session-large-ctx", {
+      rpc: { fetchSnapshot: async () => parsed.value, subscribe: () => () => {} },
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    c.dispatch({ tag: "SelectPhase", phase: "context" });
+    const html = c.renderHtml();
+    c.dispose();
+
+    const elkCount = (html.match(/data-layout-engine="elk"/g) ?? []).length;
+    assert.equal(elkCount, 13);
+    assert.match(html, /Object interactions · Domains/);
+    assert.match(html, /Domain1\.Obj1/);
+    assert.match(html, /Domain12\.Obj12/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("large design-doc protocol block (>4KB, >256 steps) and >48-unit DAG index and render ELK diagrams", async () => {
+  const transitions: string[] = [];
+  for (let i = 1; i <= 90; i++) {
+    transitions.push(
+      `  → In: Step${i}(arg_${i})`,
+      `    → S${i - 1} -> S${i}`,
+      `    → Fx: Emit${i} -> [Sink.Core] In: Accept${i}`
+    );
+  }
+  const bigProtocol = [
+    "[Engine.Core] State: S0",
+    ...transitions,
+    "[Sink.Core] State: Ready",
+    "  → In: Accept1",
+    "    → Ready -> Done",
+  ].join("\n");
+  assert.ok(bigProtocol.length > 4_000, "protocol block must exceed legacy 4KB cap");
+
+  const archMd = ["# App Architecture", "", "## Message Protocol", "", "```text", bigProtocol, "```"].join("\n");
+
+  const units = Array.from({ length: 52 }, (_, idx) => ({
+    id: `U${idx + 1}`,
+    slug: `unit-${idx + 1}`,
+    dependsOn: idx > 0 ? [`U${idx}`] : [],
+    requiredGates: ["GATE_BEH"],
+    roleInputs: { code: { writePaths: [`src/u${idx + 1}.ts`] } },
+  }));
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "trace-large-diagrams-"));
+  try {
+    const slotDir = ".wave/big-design";
+    fs.mkdirSync(path.join(tmp, slotDir, "designs"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, slotDir, "designs", "02-app-architecture.md"), archMd, "utf8");
+    fs.writeFileSync(path.join(tmp, slotDir, ".01.impl"), JSON.stringify({ schemaVersion: 1, units }), "utf8");
+
+    const indexed = indexSlotArtifactsReadOnly(tmp, slotDir);
+    assert.equal(indexed.protocols.length, 1);
+    assert.equal(indexed.handoffUnits.length, 52);
+
+    const precomputedLayouts = await precomputeSnapshotLayouts({
+      protocols: indexed.protocols,
+      handoffUnits: indexed.handoffUnits,
+    });
+    assert.ok(precomputedLayouts["unit-dag"], "expected ELK layout for 52-unit DAG");
+    assert.equal(precomputedLayouts["unit-dag"]?.nodes.length, 52);
+
+    const parsed = parseSnapshot({
+      schemaVersion: 1,
+      sequence: 1,
+      runId: "run-big",
+      stateTag: "Impl",
+      slotDir,
+      worktreeStage: "all",
+      requiredGates: [],
+      passedGates: [],
+      bands: [],
+      attempts: [],
+      handoffUnits: indexed.handoffUnits,
+      artifacts: indexed.artifacts,
+      protocols: indexed.protocols,
+      activeScopes: [],
+      failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+      precomputedLayouts,
+    });
+    assert.ok(parsed.ok);
+    assert.equal(parsed.value.precomputedLayouts?.["unit-dag"]?.nodes.length, 52);
+
+    const c = createUiController("session-big-diagrams", {
+      rpc: { fetchSnapshot: async () => parsed.value, subscribe: () => () => {} },
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    c.dispatch({ tag: "SelectPhase", phase: "execute" });
+    const execHtml = c.renderHtml();
+    c.dispatch({ tag: "SelectPhase", phase: "impl" });
+    const implHtml = c.renderHtml();
+    c.dispose();
+
+    assert.match(execHtml, /Engine\.Core/);
+    assert.match(execHtml, /data-layout-engine="elk"/);
+    assert.doesNotMatch(execHtml, /protocolFallback/);
+    assert.match(implHtml, /class="dagEdges" data-layout-engine="elk"/);
+    assert.match(implHtml, /data-unit="U52"/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("union state declarations, union source transitions, self-loop S shorthand, and BOM/formatted .context headings", () => {
+  const ctxWithBomAndUnions = [
+    "\uFEFF## Problem, Goals & Constraints",
+    "BOM-prefixed context with union state syntax.",
+    "",
+    "## Domains",
+    "",
+    "### Domain: `Orders`",
+    "#### Object: **Outcome**",
+    "```text",
+    "[Orders.Outcome] State: Pending | Succeeded | Degraded",
+    "  → In: RecordDegraded",
+    "    → Pending | Succeeded -> Degraded",
+    "    → Degraded -> S (Fx = [])",
+    "  → In: RecordSuccess",
+    "    → Pending -> Succeeded",
+    "    → Succeeded | Degraded -> S (Fx = [])",
+    "```",
+  ].join("\n");
+
+  const summary = parseContextDocument(ctxWithBomAndUnions);
+  assert.ok(summary.problem?.includes("BOM-prefixed"));
+  assert.equal(summary.domainObjects.length, 1);
+  assert.equal(summary.domainObjects[0]?.domain, "Orders");
+  assert.equal(summary.domainObjects[0]?.object, "Outcome");
+
+  const parsed = parseMessageProtocol(summary.domainObjects[0]!.protocols[0]!);
+  assert.equal(parsed.machines.length, 1);
+  const m = parsed.machines[0]!;
+  assert.equal(m.initialState, "Pending");
+  assert.deepEqual(m.states, ["Pending", "Succeeded", "Degraded"]);
+  assert.ok(m.transitions.some((t) => t.from === "Pending" && t.to === "Degraded"));
+  assert.ok(m.transitions.some((t) => t.from === "Succeeded" && t.to === "Degraded"));
+  assert.ok(m.transitions.some((t) => t.from === "Degraded" && t.to === "Degraded"));
+  assert.ok(m.transitions.some((t) => t.from === "Succeeded" && t.to === "Succeeded"));
+});
+
+test("hardened protocol lexer/parser/AST: brace delimiters, nested/quoted annotations, union params, BOM, CommonMark fences, and O(n) blank stripping", () => {
+  // 1. Brace delimiters protect inner arrows; strict mode catches unmatched/missing braces
+  const braceLine = parseProtocolLine(
+    '[Orders.Core] In: Patch({next: a -> b, tag: "x -> y"}) -> Ready -> Done',
+    "strict",
+    1
+  );
+  assert.equal(braceLine.ok, true);
+  if (braceLine.ok) {
+    assert.equal(braceLine.segments.length, 3);
+    assert.equal(braceLine.segments[0]?.body, 'Patch({next: a -> b, tag: "x -> y"})');
+  }
+  const badBrace = parseProtocolLine("[Orders.Core] In: Patch({a: 1) -> Done", "strict", 1);
+  assert.equal(badBrace.ok, false);
+
+  // 2. Nested parens and quoted commas inside trailing annotations + normalized Fx=[]
+  const annLine = parseProtocolLine(
+    '[Orders.Core] In: Submit(id) (Fact, retry(3), note: "a, b", Fx=[]) -> Ready -> Done',
+    "strict",
+    1
+  );
+  assert.equal(annLine.ok, true);
+  if (annLine.ok) {
+    assert.deepEqual(annLine.segments[0]?.flags, ["fact", "noFx"]);
+    assert.deepEqual(annLine.segments[0]?.annotations, ["retry(3)", 'note: "a, b"']);
+    assert.equal(annLine.segments[0]?.body, "Submit(id)");
+  }
+
+  // 3. BOM on line 1 of AST does not break root address
+  const bomAst = parseProtocolAst(
+    "\uFEFF[Orders.Order] State: Draft | Paid\n  → In: Pay\n    → Draft -> Paid",
+    "strict"
+  );
+  assert.equal(bomAst.diagnostics, undefined);
+  assert.equal(bomAst.roots.length, 1);
+  assert.equal(bomAst.roots[0]?.node, "Orders.Order");
+
+  // 4. Parameterized union states split only at depth 0
+  const paramParsed = parseMessageProtocol(
+    "[Orders.Order] State: Active(a | b) | Idle\n  → In: Reset\n    → Active(a | b) -> Idle"
+  );
+  assert.deepEqual(paramParsed.machines[0]?.states, ["Active", "Idle"]);
+
+  // 5. CommonMark 4-backtick outer fence + tilde fence + "and" heading variant
+  const md = [
+    "## Problem, Goals and Constraints",
+    "````markdown",
+    "Example snippet:",
+    "```text",
+    "## Domains",
+    "```",
+    "````",
+    "Actual problem statement.",
+    "",
+    "## Domains",
+    "### Domain: Billing",
+    "#### Object: Invoice",
+    "~~~text",
+    "[Billing.Invoice] State: Open | Paid",
+    "  → In: Settle",
+    "    → Open -> Paid",
+    "~~~",
+  ].join("\n");
+  const summary = parseContextDocument(md);
+  assert.ok(summary.problem?.includes("Actual problem statement."));
+  assert.equal(summary.domainObjects.length, 1);
+  assert.equal(summary.domainObjects[0]?.domain, "Billing");
+  assert.equal(summary.domainObjects[0]?.object, "Invoice");
+  assert.match(summary.domainObjects[0]?.protocols[0] ?? "", /^\[Billing\.Invoice\]/);
+});
+
+test("whole-codebase parser hardening: CRLF/BOM result blocks, info-string mermaid fences, Rust/Python import lexing, and nested OBSERVE JSON", () => {
+  // 1. CRLF + BOM in worker ---RESULT--- block
+  const crlfResult = parseResultBlock("\uFEFF---RESULT---\r\nSTATUS: done\r\nSUMMARY: ok\r\n---END---\r\n");
+  assert.ok(crlfResult);
+  assert.equal(crlfResult.status, "done");
+  assert.equal(crlfResult.fields.SUMMARY, "ok");
+
+  // 2. Markdown protocol validator blocks mermaid with info-string attrs and accepts indented text fences with attrs
+  const mermaidBypass = validateMarkdownProtocolBlocks(
+    "W2.APP_DESIGN",
+    '```mermaid title="flow"\ngraph LR\n  A-->B\n```'
+  );
+  assert.equal(mermaidBypass.ok, false);
+  const validAttrFence = validateMarkdownProtocolBlocks(
+    "W2.APP_DESIGN",
+    '  ```text title="Order Flow"\n  [Orders.Order] State: Draft\n    → In: Pay\n      → Draft -> Paid\n  ```'
+  );
+  assert.equal(validAttrFence.ok, true);
+
+  // 3. Nested JSON inside GATE_DOCS OBSERVE summary still extracts outer metrics
+  const gateMetrics = parseGateObserveMetrics([
+    {
+      role: "GATE_DOCS",
+      verdict: "PASS",
+      summary: 'OBSERVE={"FILE_SIZES":{"README.md":1200},"LEAKAGE_HITS":0,"DOCS_DIFF_STAT":"1 file"}',
+    },
+  ]);
+  assert.equal(gateMetrics.length, 1);
+  assert.equal(gateMetrics[0]?.metrics.LEAKAGE_HITS, 0);
+
+  // 4. Rust nested block comments, Rust raw strings, and Python escaped triple-quotes do not produce false imports
+  assert.equal(importLanguage("core.rs"), "rs");
+  assert.equal(importLanguage("core.py"), "py");
+  const rsCode = '/* outer /* inner */ use std::fs; */\nlet s = r#"use std::net::TcpStream;"#;\nuse crate::model;\n';
+  const pyCode = 'doc = """hello \\"\\"\\" import subprocess """\nimport dataclasses\n';
+  const rsTmp = fs.mkdtempSync(path.join(os.tmpdir(), "imports-hardening-"));
+  try {
+    fs.writeFileSync(path.join(rsTmp, "core.rs"), rsCode, "utf8");
+    fs.writeFileSync(path.join(rsTmp, "core.py"), pyCode, "utf8");
+    assert.equal(verifyCoreImportBoundary(rsTmp, ["core.rs", "core.py"]).ok, true);
+  } finally {
+    fs.rmSync(rsTmp, { recursive: true, force: true });
+  }
+  assert.equal(typeof extractSpecifiers, "function");
+
+  // 5. Role artifact verdict check ignores fenced example headings and handles leading BOM
+  const fencedVerdictDoc = ["\uFEFF# Review", "```markdown", "## Verdict: PASS", "```", "## Verdict: FAIL"].join("\n");
+  assert.equal(validateRoleArtifact("W3.REVIEW", fencedVerdictDoc, "PASS").ok, false);
+  assert.equal(validateRoleArtifact("W3.REVIEW", fencedVerdictDoc, "FAIL").ok, true);
+
+  // 6. Verified journal frame fails closed (returns null, never throws) on valid-SHA256 non-JSON payload
+  const corruptData = "not-json{";
+  const sha = createHash("sha256").update(corruptData, "utf8").digest("hex");
+  assert.equal(parseVerifiedJournalFrame(`v1 ${sha}\n${corruptData}`), null);
 });

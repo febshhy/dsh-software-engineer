@@ -39,7 +39,7 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
   }
   const cols: { readonly title: string; readonly items: ColItem[] }[] = [];
 
-  const domItems: ColItem[] = (input.contextSummary?.domainObjects ?? []).slice(0, 12).map((d) => ({
+  const domItems: ColItem[] = (input.contextSummary?.domainObjects ?? []).slice(0, 32).map((d) => ({
     id: `dom:${d.domain}.${d.object}`,
     label: d.object,
     sub: d.domain,
@@ -62,7 +62,7 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
       if (!frMap.has(id)) frMap.set(id, { id: `fr:${id}`, label: id, tone: "protocolTone-0" });
     }
   }
-  const frItems = [...frMap.values()].slice(0, 12);
+  const frItems = [...frMap.values()].slice(0, 32);
   if (frItems.length) cols.push({ title: "FRs", items: frItems });
 
   const invMap = new Map<string, ColItem>();
@@ -88,7 +88,7 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
       if (!invMap.has(slug)) invMap.set(slug, { id: `inv:${slug}`, label: slug, tone: "protocolTone-3" });
     }
   }
-  const invItems = [...invMap.values()].slice(0, 12);
+  const invItems = [...invMap.values()].slice(0, 32);
   if (invItems.length) cols.push({ title: "Invariants", items: invItems });
 
   const modNames = [
@@ -98,13 +98,13 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
   const modSeen = new Set<string>();
   const modItems: ColItem[] = [];
   for (const m of modNames) {
-    if (modSeen.has(m.name) || modItems.length >= 10) continue;
+    if (modSeen.has(m.name) || modItems.length >= 24) continue;
     modSeen.add(m.name);
     modItems.push({ id: `mod:${m.name}`, label: m.name, sub: m.sub, tone: "protocolTone-0" });
   }
   if (modItems.length) cols.push({ title: "Modules", items: modItems });
 
-  const unitItems: ColItem[] = (input.handoffUnits ?? []).slice(0, 12).map((u) => ({
+  const unitItems: ColItem[] = (input.handoffUnits ?? []).slice(0, 32).map((u) => ({
     id: `unit:${u.id}`,
     label: u.slug ? `${u.id} · ${u.slug}` : u.id,
     sub: u.waveGroup !== undefined ? `G${u.waveGroup}` : undefined,
@@ -290,9 +290,9 @@ export function renderArchitectureDiagram(
   const portSet = new Set<string>();
   for (const m of arch.modules) for (const p of m.ports) portSet.add(p);
   for (const u of units) for (const p of u.portDeps ?? []) portSet.add(p);
-  const ports = [...portSet].slice(0, 10);
-  const surfaces = arch.surfaces.slice(0, 8);
-  const modules = arch.modules.slice(0, 10);
+  const ports = [...portSet].slice(0, 24);
+  const surfaces = arch.surfaces.slice(0, 24);
+  const modules = arch.modules.slice(0, 24);
 
   const errTotal =
     arch.errorBuckets.ParseError +
@@ -506,7 +506,7 @@ export function renderWaveInsightsSection(
       fxCountByNode.set(fx.fromNode, (fxCountByNode.get(fx.fromNode) ?? 0) + 1);
     }
     const domainList = `<div class="insightBlock"><strong class="insightSubTitle">Domains (${objs.length})</strong><ul class="contextTraces">${objs
-      .slice(0, 12)
+      .slice(0, 64)
       .map((d) => {
         const key = `${d.domain}.${d.object}`;
         const scope = scopeByName.get(key);

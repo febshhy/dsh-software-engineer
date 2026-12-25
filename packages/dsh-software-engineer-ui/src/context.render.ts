@@ -118,7 +118,7 @@ export function extractContextDiagrams(domainObjects: readonly ContextDomainObje
   const cfsmEntries: ContextCfsmEntry[] = [];
   const diagnostics: ProtocolDiagnostic[] = [];
   const seenDiag = new Set<string>();
-  let budget = 256;
+  let budget = 2_048;
   const pushCfsm = (key: string, effects: readonly ProtocolEffectLink[], labelSuffix: string): void => {
     if (effects.length > 0) cfsmEntries.push({ key, effects, labelSuffix });
   };

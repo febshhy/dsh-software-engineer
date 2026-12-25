@@ -1,5 +1,6 @@
 import {
   parseProtocolAst,
+  splitUnionStates,
   type ProtocolAst,
   type ProtocolAstNode,
   type ProtocolFlag,
@@ -292,9 +293,10 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
     if (node.raw) {
       const nodeKindTraits: Readonly<Partial<Record<ProtocolAstNode["kind"], () => void>>> = {
         State: () => {
-          if (isKnownName(node.body)) {
-            const detail = ensureState(machine, node.body);
-            scopeBox.state = detail.name;
+          const parts = splitUnionStates(node.body, isKnownName);
+          for (const part of parts) {
+            const detail = ensureState(machine, part);
+            if (!scopeBox.state || parts.length === 1) scopeBox.state = detail.name;
             if (!machine.initialState) machine.initialState = detail.name;
           }
           steps.push({ depth: d++, subsystem: machine.name, label: node.raw, kind: "transition", ...flagProp });
@@ -385,38 +387,45 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
         ): void {
           const plainChildren = cur.children.filter((ch) => !ch.node && isPlainState(ch));
           const otherChildren = cur.children.filter((ch) => ch.node || !isPlainState(ch));
-          const fromDetail = ensureState(machine!, cur.body);
+          const ensureUnion = (raw: string) => {
+            const ns = splitUnionStates(raw, isKnownName);
+            return (ns.length ? ns : [raw]).map((p) => ensureState(machine!, p));
+          };
+          const fromDetails = ensureUnion(cur.body);
           for (const nextNode of plainChildren) {
-            const toDetail = ensureState(machine!, nextNode.body);
+            const sameState = nextNode.body.trim() === "S" && !machine!.stateMap.has("S");
+            const explicitTargets = sameState ? [] : ensureUnion(nextNode.body);
             const merged = mergeFlags(triggerFlags, mergeFlags(cur.flags, nextNode.flags));
-            const tx: MutableTransition = {
-              id: nextTxId++,
-              from: fromDetail.name,
-              to: toDetail.name,
-              ...(trigger ? { trigger, triggerKind: inputKindFromFlags(triggerFlags) } : {}),
-              effectIds: [],
-              ...(merged.length ? { flags: merged } : {}),
-            };
-            const branchBox = { lastTx: tx, state: toDetail.name };
-            activeBox.lastTx = tx;
-            activeBox.state = toDetail.name;
-            machine!.transitions.push(tx);
+            let branchBox: { lastTx?: MutableTransition; state: string } = activeBox;
+            for (const fromDetail of fromDetails) {
+              for (const toDetail of sameState ? [fromDetail] : explicitTargets) {
+                const tx: MutableTransition = {
+                  id: nextTxId++,
+                  from: fromDetail.name,
+                  to: toDetail.name,
+                  ...(trigger ? { trigger, triggerKind: inputKindFromFlags(triggerFlags) } : {}),
+                  effectIds: [],
+                  ...(merged.length ? { flags: merged } : {}),
+                };
+                branchBox = { lastTx: tx, state: toDetail.name };
+                activeBox.lastTx = tx;
+                activeBox.state = toDetail.name;
+                machine!.transitions.push(tx);
+              }
+            }
             steps.push({
               depth: curDepth,
               subsystem: machine!.name,
               kind: "transition",
-              from: fromDetail.name,
-              to: toDetail.name,
+              from: fromDetails[0]!.name,
+              to: sameState ? fromDetails[0]!.name : explicitTargets[0]!.name,
               label: `${cur.raw} → ${nextNode.raw}`,
               ...(merged.length ? { flags: merged } : {}),
             });
-            if (nextNode.children.some((g) => !g.node && isPlainState(g))) {
-              emitChain(nextNode, curDepth + 1, branchBox);
-            } else {
-              for (const grand of nextNode.children) {
+            if (nextNode.children.some((g) => !g.node && isPlainState(g))) emitChain(nextNode, curDepth + 1, branchBox);
+            else
+              for (const grand of nextNode.children)
                 walk(grand, curDepth + 1, machine, trigger, triggerFlags, branchBox);
-              }
-            }
           }
           for (const other of otherChildren) {
             walk(other, curDepth + 1, machine, trigger, triggerFlags, activeBox);
