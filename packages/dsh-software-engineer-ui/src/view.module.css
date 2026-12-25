@@ -1,6 +1,7 @@
 /* Native nesting keeps the exported sheet and both Client bundles panel-local. */
 
 [data-se-workflow] {
+  color-scheme: light dark;
   --se-space-1: 4px;
   --se-space-2: 8px;
   --se-space-3: 12px;
@@ -13,16 +14,20 @@
   --se-radius-md: 6px;
   --se-radius-lg: 8px;
   --se-radius-pill: 999px;
+  --se-hairline: 1px;
   --se-target-fine: 36px;
   --se-target-coarse: 44px;
-  --se-transition-fast: 120ms cubic-bezier(0.2, 0, 0, 1);
+  --se-transition-fast: 110ms cubic-bezier(0.2, 0, 0, 1);
+  --se-transition-enter: 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  --se-transition-exit: 130ms cubic-bezier(0.4, 0, 1, 1);
   --se-transition-hover: 140ms cubic-bezier(0.2, 0, 0, 1);
 
+  --se-text-2xs: 10.5px;
   --se-text-xs: 11px;
   --se-text-sm: 12px;
   --se-text-base: 13px;
   --se-text-md: 14px;
-  --se-text-lg: 15px;
+  --se-text-lg: 15.5px;
 
   --se-code-font: ui-monospace, SFMono-Regular, monospace;
   --se-surface-card: var(--dsw-alias-bg-layer-1);
@@ -34,9 +39,16 @@
     var(--dsw-alias-brand-primary) 42%,
     var(--dsw-alias-border-l2, var(--dsw-alias-border-l1))
   );
-  --se-shadow-elevated: 0 4px 16px oklch(0% 0 0 / 16%), 0 12px 32px oklch(0% 0 0 / 20%);
+  --se-specular-top: inset 0 1px 0 oklch(100% 0 0 / 8%);
+  --se-shadow-elevated:
+    var(--se-specular-top), 0 1px 2px color-mix(in oklch, var(--dsw-alias-label-primary) 8%, transparent),
+    0 8px 24px color-mix(in oklch, var(--dsw-alias-label-primary) 10%, transparent);
   min-width: 0;
   color: var(--dsw-alias-label-primary);
+
+  @media (min-resolution: 2dppx) {
+    --se-hairline: 0.5px;
+  }
 
   &,
   *,
@@ -103,7 +115,7 @@
     gap: var(--se-space-2);
     padding: var(--se-space-2) var(--se-space-4);
     background: var(--se-surface-elevated);
-    border-bottom: 0.5px solid var(--se-border-subtle);
+    border-bottom: var(--se-hairline) solid var(--se-border-subtle);
   }
 
   .headerRow {
@@ -137,7 +149,7 @@
     background: var(--dsw-alias-bg-base);
     color: var(--dsw-alias-label-primary);
     font-family: var(--se-code-font);
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -165,7 +177,7 @@
     min-height: var(--se-target-fine);
     padding: var(--se-space-1) var(--se-space-3);
     border-radius: var(--se-radius-sm);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--dsw-alias-bg-base);
     color: var(--dsw-alias-label-primary);
     font: inherit;
@@ -245,11 +257,11 @@
     min-width: var(--se-target-fine);
     padding: var(--se-space-1) var(--se-space-3);
     border-radius: var(--se-radius-sm);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--se-surface-card);
     color: var(--dsw-alias-label-primary);
     font-family: inherit;
-    font-size: 13px;
+    font-size: var(--se-text-base);
     font-weight: 500;
     line-height: 1.25;
     cursor: pointer;
@@ -376,13 +388,13 @@
     gap: var(--se-space-2);
     padding: var(--se-space-3) var(--se-space-4);
     border-radius: var(--se-radius-md);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--se-surface-card);
   }
 
   .alertTitle {
     margin: 0;
-    font-size: 13px;
+    font-size: var(--se-text-base);
     font-weight: 600;
     line-height: 1.4;
     overflow-wrap: anywhere;
@@ -425,7 +437,7 @@
 
   .graphTitle {
     margin: 0;
-    font-size: 15px;
+    font-size: var(--se-text-lg);
     font-weight: 700;
     letter-spacing: -0.01em;
     line-height: 1.35;
@@ -441,20 +453,20 @@
     flex-wrap: wrap;
     gap: var(--se-space-2);
     padding-bottom: var(--se-space-2);
-    border-bottom: 0.5px solid var(--se-border-subtle);
+    border-bottom: var(--se-hairline) solid var(--se-border-subtle);
   }
 
   .graphLegend {
     display: flex;
     align-items: center;
     gap: var(--se-space-2);
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     color: var(--dsw-alias-label-secondary);
   }
 
   .graphHint {
     margin: 0;
-    font-size: 13px;
+    font-size: var(--se-text-base);
     line-height: 1.45;
     color: var(--dsw-alias-label-secondary);
   }
@@ -466,7 +478,7 @@
     touch-action: pan-x pan-y;
     padding: var(--se-space-2);
     border-radius: var(--se-radius-sm);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--dsw-alias-bg-base);
   }
 
@@ -484,7 +496,7 @@
     min-width: 118px;
     padding: var(--se-space-2);
     border-radius: var(--se-radius-sm);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--se-surface-card);
   }
 
@@ -497,7 +509,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-size: 11px;
+    font-size: var(--se-text-xs);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     color: var(--dsw-alias-label-secondary);
@@ -559,7 +571,7 @@
     padding: 6px var(--se-space-2);
     min-height: 40px;
     border-radius: var(--se-radius-xs);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--dsw-alias-bg-base);
     color: var(--dsw-alias-label-primary);
     font: inherit;
@@ -620,13 +632,13 @@
     flex: 0 0 auto;
     width: 14px;
     text-align: center;
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     line-height: 1;
   }
 
   .graphNodeName {
     font-family: var(--se-code-font);
-    font-size: 11px;
+    font-size: var(--se-text-xs);
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -634,7 +646,7 @@
   }
 
   .graphNodeMeta {
-    font-size: 10px;
+    font-size: var(--se-text-2xs);
     font-variant-numeric: tabular-nums;
     color: color-mix(in oklch, var(--dsw-alias-label-secondary) 78%, var(--dsw-alias-label-primary));
   }
@@ -649,7 +661,7 @@
     border: 1px solid var(--dsw-alias-state-warn-primary);
     background: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 12%, var(--dsw-alias-bg-base));
     color: var(--dsw-alias-state-warn-primary);
-    font-size: 11px;
+    font-size: var(--se-text-xs);
     font-weight: 600;
   }
 
@@ -730,7 +742,7 @@
 
   .inspectorTitle {
     margin: 0;
-    font-size: 13px;
+    font-size: var(--se-text-base);
     font-weight: 600;
     line-height: 1.3;
   }
@@ -742,7 +754,7 @@
   }
 
   .inspectorLabel {
-    font-size: 11px;
+    font-size: var(--se-text-xs);
     font-weight: 600;
     color: var(--dsw-alias-label-secondary);
   }
@@ -754,7 +766,7 @@
   }
 
   .inspectorAttempts {
-    border-top: 0.5px solid var(--se-border-subtle);
+    border-top: var(--se-hairline) solid var(--se-border-subtle);
     padding-inline: 0;
     padding-bottom: 0;
   }
@@ -764,7 +776,7 @@
     content-visibility: auto;
     contain-intrinsic-size: auto 48px;
     border-radius: var(--se-radius-md);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--se-surface-card);
     overflow: hidden;
   }
@@ -775,12 +787,12 @@
     justify-content: space-between;
     gap: var(--se-space-2);
     padding: var(--se-space-2) var(--se-space-3);
-    border-bottom: 0.5px solid var(--se-border-subtle);
+    border-bottom: var(--se-hairline) solid var(--se-border-subtle);
   }
 
   .sectionTitle {
     margin: 0;
-    font-size: 15px;
+    font-size: var(--se-text-lg);
     font-weight: 700;
     letter-spacing: -0.01em;
     line-height: 1.35;
@@ -806,7 +818,7 @@
     background: transparent;
     color: var(--dsw-alias-label-primary);
     font: inherit;
-    font-size: 13px;
+    font-size: var(--se-text-base);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     text-align: left;
@@ -817,7 +829,7 @@
     list-style: none;
     margin: 0;
     padding: var(--se-space-2) var(--se-space-3) var(--se-space-3);
-    border-top: 0.5px solid var(--se-border-subtle);
+    border-top: var(--se-hairline) solid var(--se-border-subtle);
     display: flex;
     flex-direction: column;
     gap: var(--se-space-2);
@@ -829,7 +841,7 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: var(--se-space-2);
-    font-size: 13px;
+    font-size: var(--se-text-base);
     font-variant-numeric: tabular-nums;
     min-width: 0;
     overflow-wrap: anywhere;
@@ -843,7 +855,7 @@
 
   .gateButton {
     font: inherit;
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     font-weight: 600;
     min-height: 30px;
     cursor: pointer;
@@ -889,7 +901,7 @@
 
   [data-wave-group] > summary {
     padding: var(--se-space-2);
-    font-size: 13px;
+    font-size: var(--se-text-base);
     font-weight: 600;
     cursor: pointer;
     user-select: none;
@@ -941,7 +953,7 @@
 
   .artifactButton:disabled {
     opacity: 0.52;
-    border: 0.5px dashed var(--se-border-subtle);
+    border: var(--se-hairline) dashed var(--se-border-subtle);
     cursor: not-allowed;
   }
 
@@ -955,24 +967,25 @@
 
   .artifactLabel {
     overflow-wrap: anywhere;
-    font-size: 13px;
+    font-size: var(--se-text-base);
     font-weight: 500;
   }
 
   .kindTag {
     padding: 1px 5px;
     border-radius: var(--se-radius-xs);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--dsw-alias-bg-base);
     color: var(--dsw-alias-label-secondary);
     font-family: var(--se-code-font);
-    font-size: 10px;
+    font-size: var(--se-text-2xs);
+    letter-spacing: 0.04em;
     text-transform: uppercase;
   }
 
   .artifactPath {
     font-family: var(--se-code-font);
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     color: color-mix(in oklch, var(--dsw-alias-label-secondary) 78%, var(--dsw-alias-label-primary));
     overflow: hidden;
     text-overflow: ellipsis;
@@ -988,7 +1001,7 @@
     margin: 0;
     padding: var(--se-space-4);
     border-radius: var(--se-radius-md);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--se-surface-card);
     color: var(--dsw-alias-label-secondary);
     font-size: var(--se-text-base);
@@ -1001,7 +1014,7 @@
     gap: var(--se-space-3);
     padding: var(--se-space-4);
     border-radius: var(--se-radius-md);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--se-surface-card);
   }
 
@@ -1052,7 +1065,7 @@
     gap: var(--se-space-2);
     padding: var(--se-space-2);
     border-radius: var(--se-radius-xs);
-    border-bottom: 0.5px solid var(--se-border-subtle);
+    border-bottom: var(--se-hairline) solid var(--se-border-subtle);
     transition: background-color var(--se-transition-fast);
   }
 
@@ -1079,7 +1092,7 @@
     align-items: center;
     flex-wrap: wrap;
     gap: var(--se-space-2);
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     color: var(--dsw-alias-label-secondary);
   }
 
@@ -1093,11 +1106,11 @@
     min-height: 22px;
     padding: 2px var(--se-space-2);
     border-radius: var(--se-radius-xs);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--dsw-alias-bg-base);
     color: var(--dsw-alias-label-secondary);
     font-family: var(--se-code-font);
-    font-size: 11px;
+    font-size: var(--se-text-xs);
     max-width: min(100%, 260px);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1124,7 +1137,7 @@
     padding: var(--se-space-4);
     padding-bottom: calc(var(--se-space-5) + env(safe-area-inset-bottom, 0px));
     border-radius: var(--se-radius-lg);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--dsw-alias-bg-overlay);
     box-shadow: var(--se-shadow-elevated);
     overflow-y: auto;
@@ -1153,7 +1166,7 @@
     justify-content: space-between;
     gap: var(--se-space-2);
     padding-bottom: var(--se-space-2);
-    border-bottom: 0.5px solid var(--se-border-subtle);
+    border-bottom: var(--se-hairline) solid var(--se-border-subtle);
   }
 
   .modalActions {
@@ -1164,7 +1177,7 @@
 
   .modalTitle {
     margin: 0;
-    font-size: 15px;
+    font-size: var(--se-text-lg);
     font-weight: 600;
     line-height: 1.3;
   }
@@ -1174,7 +1187,7 @@
     align-items: center;
     padding: 2px var(--se-space-2);
     border-radius: var(--se-radius-xs);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--se-surface-card);
     color: var(--dsw-alias-label-secondary);
     font-family: var(--se-code-font);
@@ -1207,7 +1220,7 @@
     border: 0 solid var(--se-border-hover);
     background: var(--se-surface-elevated);
     color: var(--dsw-alias-label-primary);
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     box-shadow: var(--se-shadow-elevated);
     transition:
       opacity var(--se-transition-fast),
@@ -1217,7 +1230,7 @@
   .se-feedback[data-visible="true"] {
     height: auto;
     padding: var(--se-space-2) var(--se-space-3);
-    border-width: 0.5px;
+    border-width: var(--se-hairline);
     opacity: 1;
     transform: translateY(0);
   }
@@ -1241,13 +1254,13 @@
     margin: 0;
     background: var(--se-surface-elevated);
     color: var(--dsw-alias-label-primary);
-    font-size: 13px;
+    font-size: var(--se-text-base);
   }
 
   .guideFeedback:not(:empty) {
     padding: var(--se-space-2) var(--se-space-3);
     border-radius: var(--se-radius-sm);
-    border: 0.5px solid var(--dsw-alias-brand-primary);
+    border: var(--se-hairline) solid var(--dsw-alias-brand-primary);
   }
 
   .root :is(h2, h3, h4) {
@@ -1260,10 +1273,10 @@
     display: block;
     padding: var(--se-space-2) var(--se-space-3);
     border-radius: var(--se-radius-sm);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--dsw-alias-bg-base);
     font-family: var(--se-code-font);
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     overflow-wrap: anywhere;
     white-space: pre-wrap;
     user-select: text;
@@ -1271,13 +1284,13 @@
   .sectionHint {
     padding: 0 var(--se-space-3) var(--se-space-2);
     margin: 0;
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     color: var(--dsw-alias-label-secondary);
   }
   .workerHistory summary {
     cursor: pointer;
     padding: var(--se-space-2) var(--se-space-3);
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     color: var(--dsw-alias-label-secondary);
   }
   .workerHistory summary:focus-visible {
@@ -1318,50 +1331,6 @@
     .fileFilter {
       min-height: var(--se-target-coarse);
       font-size: 16px;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .badge,
-    .commandChip,
-    .guideTrigger,
-    .iconButton,
-    .diagramBtn,
-    .retryButton,
-    .artifactButton,
-    .bodyInert,
-    .guideModal,
-    .skeletonCard,
-    .skeletonLine,
-    .skeletonPill,
-    .skeletonGraphBox,
-    .graphNode,
-    .dagNode,
-    .dagEdge,
-    .se-feedback,
-    .phaseStep-active .phaseStepGlyph,
-    .diagramBtn,
-    .drawerSummary,
-    .workerRow,
-    .scopeRow,
-    .coverageFill,
-    svg[data-interactive-graph] *,
-    .body {
-      animation: none;
-      transition: none;
-    }
-  }
-
-  @media print {
-    .stickyHeader,
-    .diagramToolbar,
-    .fileFilterBar {
-      position: static;
-      backdrop-filter: none;
-    }
-    .diagramControls,
-    .guideTrigger {
-      display: none;
     }
   }
 
@@ -1527,7 +1496,7 @@
 
   .taskSlug {
     font-weight: 600;
-    font-size: 13px;
+    font-size: var(--se-text-base);
     color: var(--dsw-alias-label-primary);
   }
 
@@ -1576,7 +1545,7 @@
   }
   .protocolSummary {
     padding: var(--se-space-2) var(--se-space-3);
-    font-size: 14px;
+    font-size: var(--se-text-md);
     font-weight: 600;
     color: var(--dsw-alias-label-primary);
   }
@@ -1619,7 +1588,7 @@
     flex-direction: column;
     gap: var(--se-space-2);
     padding: 0 var(--se-space-3) var(--se-space-3);
-    border-top: 0.5px solid var(--se-border-subtle);
+    border-top: var(--se-hairline) solid var(--se-border-subtle);
   }
 
   .protocolSourceRow {
@@ -1657,13 +1626,13 @@
   .protocolMachine {
     padding: var(--se-space-2);
     border-radius: var(--se-radius-sm);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--se-surface-card);
   }
 
   .protocolMachineName {
     font-family: var(--se-code-font);
-    font-size: 13.5px;
+    font-size: var(--se-text-base);
     font-weight: 600;
     color: var(--dsw-alias-label-primary);
   }
@@ -1681,15 +1650,15 @@
     align-items: center;
     padding: 2px var(--se-space-2);
     border-radius: var(--se-radius-xs);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background: var(--dsw-alias-bg-base);
     font-family: var(--se-code-font);
-    font-size: 11px;
+    font-size: var(--se-text-xs);
   }
 
   .protocolArrow {
     color: var(--dsw-alias-label-secondary);
-    font-size: 11px;
+    font-size: var(--se-text-xs);
   }
 
   .protocolFlow {
@@ -1699,7 +1668,7 @@
     border-radius: var(--se-radius-sm);
     background: var(--se-surface-card);
     font-family: var(--se-code-font);
-    font-size: 11.5px;
+    font-size: var(--se-text-xs);
     line-height: 1.5;
     overflow-x: auto;
   }
@@ -1740,13 +1709,13 @@
     align-items: flex-start;
     overflow: auto;
     overscroll-behavior: contain;
-    max-height: min(70vh, 640px);
+    max-height: min(70dvh, 640px);
     scrollbar-width: thin;
     scrollbar-color: var(--se-border-subtle) transparent;
     padding: var(--se-space-2);
     margin-top: var(--se-space-1);
     border-radius: var(--se-radius-sm);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
     background-color: var(--dsw-alias-bg-base);
     touch-action: pan-x pan-y;
     cursor: grab;
@@ -1806,7 +1775,7 @@
   .protocolSvgNode text {
     fill: var(--dsw-alias-label-primary);
     font-family: var(--se-code-font);
-    font-size: 12.5px;
+    font-size: var(--se-text-sm);
     font-weight: 600;
   }
 
@@ -1846,7 +1815,7 @@
 
   .protocolSvgNode .protocolStateCompartment {
     fill: var(--dsw-alias-label-secondary);
-    font-size: 11px;
+    font-size: var(--se-text-xs);
     font-weight: 500;
   }
 
@@ -1872,7 +1841,7 @@
 
   .protocolRelationNode .protocolNodeDomain {
     fill: color-mix(in oklch, var(--dsw-alias-label-primary) 86%, var(--dsw-alias-label-secondary));
-    font-size: 11px;
+    font-size: var(--se-text-xs);
     font-weight: 600;
   }
 
@@ -1934,7 +1903,7 @@
   .protocolEdgeLabel {
     fill: var(--dsw-alias-label-primary);
     font-family: var(--se-code-font);
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     font-weight: 600;
   }
 
@@ -2014,10 +1983,12 @@
   }
 
   .coverageFill {
+    width: 100%;
     height: 100%;
     background: var(--dsw-alias-brand-primary);
     border-radius: var(--se-radius-pill);
-    transition: width var(--se-transition-hover);
+    transform-origin: left center;
+    transition: transform var(--se-transition-enter);
   }
 
   .coverageBar[aria-valuenow="100"] .coverageFill {
@@ -2046,7 +2017,7 @@
     gap: var(--se-space-2);
     padding: var(--se-space-1) var(--se-space-2);
     border-radius: var(--se-radius-xs);
-    border-bottom: 0.5px solid var(--se-border-subtle);
+    border-bottom: var(--se-hairline) solid var(--se-border-subtle);
     transition: background-color var(--se-transition-fast);
   }
 
@@ -2065,7 +2036,7 @@
 
   .scopeUnitId {
     font-family: var(--se-code-font);
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     min-width: 48px;
   }
 
@@ -2127,7 +2098,8 @@
     gap: var(--se-space-1);
     padding: var(--se-space-2);
     border-radius: var(--se-radius-sm);
-    border: 0.5px solid color-mix(in oklch, var(--dsw-alias-state-warn-primary) 45%, var(--se-border-subtle));
+    border: var(--se-hairline) solid
+      color-mix(in oklch, var(--dsw-alias-state-warn-primary) 45%, var(--se-border-subtle));
     background: var(--se-surface-card);
   }
 
@@ -2138,7 +2110,7 @@
     padding: var(--se-space-2) var(--se-space-3);
     border-radius: var(--se-radius-sm);
     background: var(--dsw-alias-bg-base);
-    border: 0.5px solid var(--se-border-subtle);
+    border: var(--se-hairline) solid var(--se-border-subtle);
   }
 
   .domainGroupHeader {
@@ -2146,7 +2118,7 @@
     align-items: center;
     gap: var(--se-space-2);
     padding: var(--se-space-1) 0;
-    border-bottom: 0.5px solid var(--se-border-subtle);
+    border-bottom: var(--se-hairline) solid var(--se-border-subtle);
   }
 
   .diagramFrame {
@@ -2215,7 +2187,7 @@
     border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
     background: var(--se-surface-card);
     color: var(--dsw-alias-label-primary);
-    font-size: 12px;
+    font-size: var(--se-text-sm);
   }
 
   .diagramFrameExpanded .diagramSearchInput {
@@ -2249,6 +2221,9 @@
 
   .diagramMinimapViewport {
     position: absolute;
+    left: 0;
+    top: 0;
+    will-change: transform;
     border: 1.5px solid var(--dsw-alias-brand-primary);
     background: color-mix(in oklch, var(--dsw-alias-brand-primary) 16%, transparent);
     border-radius: 2px;
@@ -2298,7 +2273,7 @@
     justify-content: space-between;
     gap: var(--se-space-2);
     padding-bottom: var(--se-space-2);
-    border-bottom: 0.5px solid var(--se-border-subtle);
+    border-bottom: var(--se-hairline) solid var(--se-border-subtle);
     user-select: none;
   }
 
@@ -2324,7 +2299,7 @@
 
   .diagramToolbarHint {
     display: none;
-    font-size: 11px;
+    font-size: var(--se-text-xs);
     color: var(--dsw-alias-label-secondary);
     margin-right: var(--se-space-2);
   }
@@ -2347,7 +2322,7 @@
   }
 
   .diagramDomainPill {
-    font-size: 11px;
+    font-size: var(--se-text-xs);
     padding: 2px 8px;
   }
 
@@ -2360,7 +2335,7 @@
     border-radius: var(--se-radius-xs);
     border: 1px solid var(--se-border-subtle);
     background: var(--se-surface-card);
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     color: var(--dsw-alias-label-secondary);
   }
 
@@ -2378,13 +2353,15 @@
     word-break: break-word;
   }
 
-  .diagramLabelsCompact [data-graph-edge-label] {
+  .diagramLabelsCompact [data-graph-edge-label],
+  [data-diagram-frame][data-lod-compact="true"] [data-graph-edge-label] {
     opacity: 0;
     pointer-events: none;
-    transition: opacity var(--se-transition-fast);
+    transition: opacity var(--se-transition-exit);
   }
 
-  .diagramLabelsCompact [data-graph-edge-label].graphFocused {
+  .diagramLabelsCompact [data-graph-edge-label].graphFocused,
+  [data-diagram-frame][data-lod-compact="true"] [data-graph-edge-label].graphFocused {
     opacity: 1;
   }
 
@@ -2409,7 +2386,7 @@
     align-items: center;
     gap: 10px;
     padding-top: 2px;
-    font-size: 11px;
+    font-size: var(--se-text-xs);
     color: var(--dsw-alias-label-secondary);
   }
 
@@ -2478,7 +2455,7 @@
     color: var(--dsw-alias-label-primary);
     border-radius: var(--se-radius-xs);
     padding: 4px 8px;
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     font-weight: 600;
     line-height: 1.25;
     cursor: pointer;
@@ -2526,8 +2503,8 @@
     justify-content: space-between;
     gap: var(--se-space-3);
     padding: var(--se-space-2) 0;
-    border-bottom: 0.5px solid var(--se-border-subtle);
-    font-size: 12.5px;
+    border-bottom: var(--se-hairline) solid var(--se-border-subtle);
+    font-size: var(--se-text-sm);
   }
 
   .shortcutRow:last-child {
@@ -2556,7 +2533,7 @@
   }
 
   .protocolClusterLabel {
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     font-weight: 700;
     fill: var(--dsw-alias-label-primary);
   }
@@ -2595,7 +2572,7 @@
   }
 
   .protocolEdgeLabelSub {
-    font-size: 11px;
+    font-size: var(--se-text-xs);
     font-weight: 500;
     fill: color-mix(in oklch, var(--dsw-alias-label-primary) 82%, var(--dsw-alias-label-secondary));
   }
@@ -2652,7 +2629,7 @@
     border-radius: var(--se-radius-sm);
     border: 1px solid var(--dsw-alias-border-l2, var(--se-border-subtle));
     background: var(--dsw-alias-bg-base);
-    font-size: 13px;
+    font-size: var(--se-text-base);
     color: var(--dsw-alias-label-primary);
   }
 
@@ -2683,13 +2660,13 @@
   }
 
   .dagGroupLabel {
-    font-size: 11.5px;
+    font-size: var(--se-text-xs);
     font-weight: 700;
     fill: var(--dsw-alias-label-primary);
   }
 
   .diagramColHeader {
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     font-weight: 700;
     fill: var(--dsw-alias-label-primary);
   }
@@ -2711,11 +2688,11 @@
   }
 
   .insightSubTitle {
-    font-size: 13px;
+    font-size: var(--se-text-base);
     font-weight: 700;
     color: var(--dsw-alias-label-primary);
     padding-bottom: 4px;
-    border-bottom: 0.5px solid var(--se-border-subtle);
+    border-bottom: var(--se-hairline) solid var(--se-border-subtle);
   }
 
   .insightPillRow {
@@ -2775,12 +2752,12 @@
     stroke-width: 2;
   }
   .timelineLabel {
-    font-size: 11.5px;
+    font-size: var(--se-text-xs);
     font-weight: 600;
     fill: var(--dsw-alias-label-primary);
   }
   .timelineSeq {
-    font-size: 11px;
+    font-size: var(--se-text-xs);
     font-weight: 500;
     fill: color-mix(in oklch, var(--dsw-alias-label-primary) 80%, var(--dsw-alias-label-secondary));
   }
@@ -2820,7 +2797,7 @@
   .phaseStep-files {
     justify-content: center;
     padding: 6px 12px;
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     font-weight: 600;
   }
 
@@ -2933,7 +2910,7 @@
     align-items: center;
     min-height: 36px;
     padding: 8px 12px;
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     font-weight: 600;
     color: var(--dsw-alias-label-secondary);
     cursor: pointer;
@@ -2952,7 +2929,7 @@
   .evidenceDrawer[open] > .drawerSummary {
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
-    border-bottom: 0.5px solid var(--se-border-subtle);
+    border-bottom: var(--se-hairline) solid var(--se-border-subtle);
     margin-bottom: var(--se-space-2);
     color: var(--dsw-alias-label-primary);
   }
@@ -2994,7 +2971,7 @@
   .phaseStepGlyph {
     width: 14px;
     text-align: center;
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     line-height: 1;
     flex-shrink: 0;
   }
@@ -3006,7 +2983,7 @@
   }
 
   .phaseStepLabel {
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     font-weight: 600;
     line-height: 1.2;
     white-space: nowrap;
@@ -3015,7 +2992,7 @@
   }
 
   .phaseStepSub {
-    font-size: 11px;
+    font-size: var(--se-text-xs);
     line-height: 1.25;
     color: var(--dsw-alias-label-secondary);
     white-space: nowrap;
@@ -3032,7 +3009,7 @@
 
   .guidePhaseHeading {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--se-text-sm);
     font-weight: 700;
     letter-spacing: 0.02em;
     text-transform: uppercase;
@@ -3082,6 +3059,24 @@
     .phaseStep-active {
       border-color: Highlight;
       box-shadow: inset 0 0 0 1px Highlight;
+    }
+  }
+
+  .commandChip:active,
+  .iconButton:active,
+  .retryButton:active,
+  .diagramBtn:active {
+    transform: scale(0.98);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
     }
   }
 }

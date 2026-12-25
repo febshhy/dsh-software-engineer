@@ -113,19 +113,24 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       }</section>`;
     }
     let slices: PhaseWorkspaceSlices;
-    switch (vm.viewPhase) {
-      case "context":
-        slices = renderContextPhase(snap, ctx);
-        break;
-      case "execute":
-        slices = renderExecutePhase(snap, vm, ctx);
-        break;
-      case "impl":
-        slices = renderImplPhase(snap, vm, ctx);
-        break;
-      case "files":
-        slices = renderFilesPhase(snap, ctx);
-        break;
+    try {
+      switch (vm.viewPhase) {
+        case "context":
+          slices = renderContextPhase(snap, ctx);
+          break;
+        case "execute":
+          slices = renderExecutePhase(snap, vm, ctx);
+          break;
+        case "impl":
+          slices = renderImplPhase(snap, vm, ctx);
+          break;
+        case "files":
+          slices = renderFilesPhase(snap, ctx);
+          break;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return `<section class="alert alertDanger graphSpanFull" role="alert"><p class="alertTitle">${glyphSpan("✕")} ${label("connectionError")}</p><p class="alertDetail">${escapeHtml(msg)}</p></section>`;
     }
     const primaryHtml = slices.primary
       ? `<section class="slotPrimary" aria-label="${label("currentFocus")}">${slices.primary}</section>`

@@ -256,7 +256,7 @@ function renderHandoffSummaryCard(snap: WorkflowUiSnapshot, ctx: PhaseRenderCont
   const pct = totalFrs > 0 ? Math.round((frCoverage.length / totalFrs) * 100) : 0;
   const barHtml =
     totalFrs > 0
-      ? `<div class="coverageBar" role="progressbar" aria-label="${ctx.label("frCoverageCount", { count: frCoverage.length })}" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div class="coverageFill" style="width:${pct}%"></div></div>`
+      ? `<div class="coverageBar" role="progressbar" aria-label="${ctx.label("frCoverageCount", { count: frCoverage.length })}" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div class="coverageFill" style="transform:scaleX(${(pct / 100).toFixed(4)})"></div></div>`
       : "";
   const pillsHtml =
     frCoverage.length > 0 || deferredFrs.length > 0

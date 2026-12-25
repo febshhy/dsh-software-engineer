@@ -188,8 +188,7 @@ export function syncMinimap(frame: HTMLElement, wrap: HTMLElement, svg: SVGSVGEl
     vp.className = "diagramMinimapViewport";
     mapEl.appendChild(vp);
   }
-  vp.style.left = `${layout.vpLeft}px`;
-  vp.style.top = `${layout.vpTop}px`;
+  vp.style.transform = `translate3d(${layout.vpLeft}px, ${layout.vpTop}px, 0)`;
   vp.style.width = `${layout.vpW}px`;
   vp.style.height = `${layout.vpH}px`;
 }

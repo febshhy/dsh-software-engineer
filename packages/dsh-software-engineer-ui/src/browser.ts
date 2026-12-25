@@ -304,14 +304,15 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         focusIdentity.current = null;
         focusSelectedTab.current = false;
         setFeedback(null);
-        function render(vm: UiViewModel): void {
-          setFeedback(noticeToFeedback(vm.notice));
-          const nextHtml = renderOperatorPanelHtml({ ...vm, copyAnnouncement: null }, t, instanceId);
+        let loadingTimer: ReturnType<typeof setTimeout> | undefined;
+        let skeletonShownAt = 0;
+        let pendingReady: { readonly html: string; readonly phase: UiViewModel["viewPhase"] } | null = null;
+        function commitHtml(nextHtml: string, nextPhase: UiViewModel["viewPhase"]): void {
           if (nextHtml === lastHtmlRef.current) return;
           lastHtmlRef.current = nextHtml;
           const container = root.current;
           const visibleTab = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.dataset.phase;
-          focusSelectedTab.current = Boolean(visibleTab && visibleTab !== vm.viewPhase);
+          focusSelectedTab.current = Boolean(visibleTab && visibleTab !== nextPhase);
           if (visibleTab && container) {
             const diagrams = captureDiagramSnapshot(container);
             const expanded = new Map<string, boolean>();
@@ -337,6 +338,43 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
               : null;
           setHtml(nextHtml);
         }
+        function render(vm: UiViewModel): void {
+          setFeedback(noticeToFeedback(vm.notice));
+          const nextHtml = renderOperatorPanelHtml({ ...vm, copyAnnouncement: null }, t, instanceId);
+          if (vm.remote.tag === "Loading" && lastHtmlRef.current !== "") {
+            if (skeletonShownAt === 0 && loadingTimer === undefined) {
+              loadingTimer = setTimeout(() => {
+                loadingTimer = undefined;
+                if (!alive) return;
+                skeletonShownAt = performance.now();
+                commitHtml(nextHtml, vm.viewPhase);
+              }, 160);
+            }
+            return;
+          }
+          if (loadingTimer !== undefined) {
+            clearTimeout(loadingTimer);
+            loadingTimer = undefined;
+          }
+          if (skeletonShownAt > 0) {
+            const remaining = 300 - (performance.now() - skeletonShownAt);
+            if (remaining > 0) {
+              pendingReady = { html: nextHtml, phase: vm.viewPhase };
+              loadingTimer = setTimeout(() => {
+                loadingTimer = undefined;
+                skeletonShownAt = 0;
+                if (alive && pendingReady) {
+                  const next = pendingReady;
+                  pendingReady = null;
+                  commitHtml(next.html, next.phase);
+                }
+              }, remaining);
+              return;
+            }
+            skeletonShownAt = 0;
+          }
+          commitHtml(nextHtml, vm.viewPhase);
+        }
         const off = c.subscribeViewModel(render);
         const offLocale = ctx.locale.subscribe(() => render(c.getViewModel()));
         function syncVisibility(): void {
@@ -348,6 +386,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         document.addEventListener("visibilitychange", syncVisibility);
         return () => {
           alive = false;
+          if (loadingTimer !== undefined) clearTimeout(loadingTimer);
           document.removeEventListener("visibilitychange", syncVisibility);
           if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
           offLocale();
@@ -578,7 +617,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       key: string;
       preventDefault: () => void;
     }): void {
-      if (!controller || !(event.target instanceof Element)) return;
+      if (!controller || !(event.target instanceof Element) || event.isComposing) return;
       if (event.target instanceof HTMLInputElement && event.target.matches("input[data-file-filter]")) {
         if (event.key === "Escape" && event.target.value && root.current) {
           event.preventDefault();

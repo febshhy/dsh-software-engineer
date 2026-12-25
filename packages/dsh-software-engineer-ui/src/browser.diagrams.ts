@@ -93,6 +93,9 @@ export function applyDiagramZoom(
     );
     scrollTarget = { wrap: anchor.wrap, ...nextScroll };
   }
+  const prevLod = frame.dataset.lodCompact === "true";
+  const nextLod = clamped < 0.55;
+  if (prevLod !== nextLod) frame.dataset.lodCompact = nextLod ? "true" : "false";
   frame.dataset.zoom = String(clamped);
   frame.dataset.fitted = fitted ? "true" : "false";
   const { width: baseW, height: baseH } = getSvgBaseSize(svg);
@@ -124,30 +127,50 @@ export function syncExpandButton(frame: HTMLElement, isExpanded: boolean): void 
 }
 
 export function autoFitInlineDiagrams(container: HTMLElement): void {
-  for (const frame of container.querySelectorAll<HTMLElement>("[data-diagram-frame]")) {
+  const frames = [...container.querySelectorAll<HTMLElement>("[data-diagram-frame]")];
+  const plans: {
+    readonly frame: HTMLElement;
+    readonly wrap: HTMLElement;
+    readonly svg: SVGSVGElement;
+    readonly fitZoom?: number;
+    readonly clearAuto?: boolean;
+  }[] = [];
+  for (const frame of frames) {
     const wrap = frame.querySelector<HTMLElement>(".protocolSvgWrap");
     const svg = wrap?.querySelector<SVGSVGElement>("svg");
     if (!wrap || !svg) continue;
-    syncWarningStepper(frame, svg);
-    if (frame.dataset.fitted !== "auto" || wrap.clientWidth <= 0) continue;
+    if (frame.dataset.fitted !== "auto" || wrap.clientWidth <= 0) {
+      plans.push({ frame, wrap, svg });
+      continue;
+    }
     const { width: baseW, height: baseH } = getSvgBaseSize(svg);
     if (baseW > wrap.clientWidth - 20 || baseH > 600) {
-      applyDiagramZoom(frame, svg, computeFitZoom(svg, wrap, false), true);
+      plans.push({ frame, wrap, svg, fitZoom: computeFitZoom(svg, wrap, false) });
     } else {
-      frame.dataset.fitted = "false";
+      plans.push({ frame, wrap, svg, clearAuto: true });
     }
+  }
+  for (const p of plans) {
+    syncWarningStepper(p.frame, p.svg);
+    if (p.fitZoom !== undefined) applyDiagramZoom(p.frame, p.svg, p.fitZoom, true);
+    else if (p.clearAuto) p.frame.dataset.fitted = "false";
   }
 }
 
 export function reframeFittedDiagrams(container: HTMLElement): void {
   autoFitInlineDiagrams(container);
+  const fittedPlans: { readonly frame: HTMLElement; readonly svg: SVGSVGElement; readonly zoom: number }[] = [];
   for (const frame of container.querySelectorAll<HTMLElement>('[data-diagram-frame][data-fitted="true"]')) {
     const wrap = frame.querySelector<HTMLElement>(".protocolSvgWrap");
     const svg = wrap?.querySelector<SVGSVGElement>("svg");
     if (!wrap || !svg || wrap.clientWidth <= 0) continue;
-    const isExpanded = frame.classList.contains("diagramFrameExpanded");
-    applyDiagramZoom(frame, svg, computeFitZoom(svg, wrap, isExpanded), true);
+    fittedPlans.push({
+      frame,
+      svg,
+      zoom: computeFitZoom(svg, wrap, frame.classList.contains("diagramFrameExpanded")),
+    });
   }
+  for (const p of fittedPlans) applyDiagramZoom(p.frame, p.svg, p.zoom, true);
   for (const frame of container.querySelectorAll<HTMLElement>(".diagramFrameExpanded")) {
     const wrap = frame.querySelector<HTMLElement>(".protocolSvgWrap");
     const svg = wrap?.querySelector<SVGSVGElement>("svg");
@@ -155,10 +178,27 @@ export function reframeFittedDiagrams(container: HTMLElement): void {
   }
 }
 
+function setFullscreenBackdropInert(frame: HTMLElement, active: boolean): void {
+  const root = frame.closest<HTMLElement>("[data-se-workflow]") ?? frame.parentElement;
+  if (!root) return;
+  for (const el of root.querySelectorAll<HTMLElement>(".stickyHeader, .phaseNav, .bannerSlot")) {
+    if (active) {
+      if (!el.hasAttribute("inert")) {
+        el.setAttribute("inert", "");
+        el.dataset.diagramInert = "true";
+      }
+    } else if (el.dataset.diagramInert === "true") {
+      el.removeAttribute("inert");
+      delete el.dataset.diagramInert;
+    }
+  }
+}
+
 export function collapseExpandedDiagram(frame: HTMLElement, restoreFocus = false): void {
   const wrap = frame.querySelector<HTMLElement>(".protocolSvgWrap");
   const svg = wrap?.querySelector<SVGSVGElement>("svg");
   frame.classList.remove("diagramFrameExpanded");
+  setFullscreenBackdropInert(frame, false);
   const mapEl = frame.querySelector<HTMLElement>("[data-diagram-minimap]");
   if (mapEl) mapEl.hidden = true;
   const searchInput = frame.querySelector<HTMLInputElement>("[data-diagram-search]");
@@ -245,6 +285,7 @@ const diagramToolbarTraits: Readonly<Record<DiagramToolbarAction, (ctx: DiagramT
       frame.dataset.inlineZoom = frame.dataset.zoom || "1";
       frame.dataset.inlineFitted = frame.dataset.fitted || "false";
       frame.classList.add("diagramFrameExpanded");
+      setFullscreenBackdropInert(frame, true);
       syncExpandButton(frame, true);
       populateDomainFilterBar(frame, svg);
       syncWarningStepper(frame, svg);
@@ -396,7 +437,8 @@ export function bindDiagramPanAndWheelZoom(
             if (p.tagName === "DETAILS") p.setAttribute("open", "");
             p = p.parentElement;
           }
-          frame.scrollIntoView({ behavior: "smooth", block: "center" });
+          const reduced = container.querySelector(".root")?.getAttribute("data-reduced-motion") === "true";
+          frame.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
           jumpToWarning(frame, wrap, svg, 1, container);
         }
         return;
@@ -431,7 +473,8 @@ export function bindDiagramPanAndWheelZoom(
             if (p.tagName === "DETAILS") p.setAttribute("open", "");
             p = p.parentElement;
           }
-          card.scrollIntoView({ behavior: "smooth", block: "center" });
+          const reduced = container.querySelector(".root")?.getAttribute("data-reduced-motion") === "true";
+          card.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
         }
         return;
       }
@@ -475,12 +518,14 @@ export function bindDiagramPanAndWheelZoom(
       const mapEl = event.target.closest<HTMLElement>("[data-diagram-minimap]");
       if (mapEl) {
         minimapDrag = mapEl;
+        mapEl.setPointerCapture?.(event.pointerId);
         scrubMinimapTo(mapEl, event.clientX, event.clientY);
         return;
       }
       if (event.target.closest("button, a, input, select, .diagramToolbar")) return;
       const wrap = event.target.closest<HTMLElement>(".protocolSvgWrap");
       if (!wrap) return;
+      wrap.setPointerCapture?.(event.pointerId);
       panState = {
         wrap,
         startX: event.clientX,
