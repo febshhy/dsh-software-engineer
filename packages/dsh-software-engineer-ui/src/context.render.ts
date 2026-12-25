@@ -8,6 +8,7 @@ import {
   mergeParsedProtocols,
   parseMessageProtocol,
   renderCausalEffectGraphSvg,
+  renderDiagnosticsHtml,
   renderDomainDependencyGraphSvg,
   renderPerDomainGraphsSvg,
   renderRelationGraphSvg,
@@ -210,6 +211,7 @@ export function renderContextMachines(
     );
     if (graph) cfsmGraphs.push(graph);
     const perDomain = renderPerDomainGraphsSvg(
+      entry.key,
       entry.effects,
       formatEffectTargetHint,
       renderRelationGraphSvg,
@@ -221,7 +223,8 @@ export function renderContextMachines(
     const seq = renderSequenceDiagramSvg(
       `ctx-${entry.key}`,
       entry.effects,
-      `${msg("sequenceDiagram")} · ${entry.labelSuffix}`
+      `${msg("sequenceDiagram")} · ${entry.labelSuffix}`,
+      extracted.scopes
     );
     if (seq) cfsmGraphs.push(seq);
   }
@@ -259,10 +262,7 @@ export function renderContextMachines(
     );
     domains.set(domain, cards);
   }
-  const diagsHtml =
-    extracted.diagnostics.length > 0
-      ? `<div class="protocolErrors">${extracted.diagnostics.map((d) => `<span class="badge ${d.severity === "error" ? "badgeDanger" : "badgeWarning"}" title="${escapeHtml(d.code)}">${escapeHtml(d.scope ? `${d.scope} · ${d.node}` : d.node)}: ${escapeHtml(d.message)}</span>`).join("")}</div>`
-      : "";
+  const diagsHtml = renderDiagnosticsHtml(extracted.diagnostics);
   if (!domains.size && !diagsHtml) return "";
   const groups = [...domains].map(
     ([name, cards]) =>

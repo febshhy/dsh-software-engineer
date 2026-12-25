@@ -241,16 +241,33 @@ export function diffTrace(expected: Trace, observed: Trace): Result<void, TraceM
 }
 
 export interface TraceSemanticError {
-  readonly code: "fact-rejected" | "error-atomicity-violation" | "idempotency-violation" | "direct-cross-node-call";
+  readonly code:
+    | "fact-rejected"
+    | "error-atomicity-violation"
+    | "idempotency-violation"
+    | "direct-cross-node-call"
+    | "unspecified-reception";
   readonly node: string;
   readonly message: string;
+}
+
+function normalizeTraceInput(label: string): string {
+  return label
+    .replace(
+      /\s+\((?:Fact|duplicate|S unchanged|Fx = \[\])(?:\s*,\s*(?:Fact|duplicate|S unchanged|Fx = \[\]))*\)\s*$/,
+      ""
+    )
+    .replace(/\([^()]*\)\s*$/, "")
+    .trim();
 }
 
 /** Pure EFSM/CFSM semantic linter enforced at write time on .context and W1/W2 protocol blocks. */
 export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSemanticError[] {
   const errors: TraceSemanticError[] = [];
+  const handlersByNode = new Map<string, Set<string>>();
+  const sends: { readonly fromNode: string; readonly toNode: string; readonly input: string }[] = [];
 
-  function walk(node: TraceNode, curScope: string | null, viaBoundary: boolean): void {
+  function walk(node: TraceNode, curScope: string | null, viaBoundary: boolean, inFx: boolean): void {
     const step = node.step;
     const stepNode = step.kind === "State" || step.kind === "In" || step.kind === "Query" ? step.node : null;
     const scope = stepNode ?? curScope;
@@ -262,6 +279,13 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
       });
     }
     if (step.kind === "In") {
+      const norm = normalizeTraceInput(step.input);
+      if (inFx && curScope && stepNode && stepNode !== curScope) {
+        sends.push({ fromNode: curScope, toNode: stepNode, input: norm });
+      }
+      if (scope && (!inFx || node.children.length > 0)) {
+        (handlersByNode.get(scope) ?? handlersByNode.set(scope, new Set()).get(scope)!).add(norm);
+      }
       const isFact = node.flags.includes("fact");
       const isDup = node.flags.includes("duplicate");
       for (const ch of node.children) {
@@ -299,6 +323,11 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
         }
       }
     }
+    if (step.kind === "Query" && scope) {
+      (handlersByNode.get(scope) ?? handlersByNode.set(scope, new Set()).get(scope)!).add(
+        normalizeTraceInput(step.query)
+      );
+    }
     if (step.kind === "Err") {
       for (const ch of node.children) {
         if (ch.step.kind === "Fx") {
@@ -312,11 +341,22 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
     }
     const isBound = step.kind === "Fx" || step.kind === "Query" || step.kind === "Port";
     const nextVia = isBound ? true : stepNode ? false : viaBoundary;
-    for (const ch of node.children) walk(ch, scope, nextVia);
+    const nextInFx = step.kind === "Fx" ? true : step.kind === "Port" ? inFx : stepNode ? false : inFx;
+    for (const ch of node.children) walk(ch, scope, nextVia, nextInFx);
   }
 
   for (const trace of traces) {
-    for (const root of trace.roots) walk(root, null, false);
+    for (const root of trace.roots) walk(root, null, false, false);
+  }
+  for (const s of sends) {
+    const targetHandlers = handlersByNode.get(s.toNode);
+    if (targetHandlers && targetHandlers.size > 0 && !targetHandlers.has(s.input)) {
+      errors.push({
+        code: "unspecified-reception",
+        node: s.toNode,
+        message: `Unspecified reception: '${s.fromNode}' sends '${s.input}' but '${s.toNode}' defines no handler`,
+      });
+    }
   }
   return errors;
 }
@@ -335,6 +375,7 @@ export function validateMarkdownProtocolBlocks(role: string, content: string): R
   let fenceLang = "";
   let fenceOpenLine = 0;
   let blockLines: string[] = [];
+  const parsedTraces: Trace[] = [];
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
@@ -376,13 +417,7 @@ export function validateMarkdownProtocolBlocks(role: string, content: string): R
                 `Artifact for '${role}' has invalid message-protocol at line ${absLine}: ${parsed.error.reason}`
               );
             }
-            const semanticErrors = lintTraceSemantics([parsed.value]);
-            if (semanticErrors.length > 0) {
-              const first = semanticErrors[0]!;
-              return err(
-                `Artifact for '${role}' violates message-protocol semantics (${first.code} in ${first.node}): ${first.message}`
-              );
-            }
+            parsedTraces.push(parsed.value);
           }
         }
       }
@@ -394,6 +429,15 @@ export function validateMarkdownProtocolBlocks(role: string, content: string): R
       continue;
     }
     blockLines.push(line);
+  }
+  if (parsedTraces.length > 0) {
+    const semanticErrors = lintTraceSemantics(parsedTraces);
+    if (semanticErrors.length > 0) {
+      const first = semanticErrors[0]!;
+      return err(
+        `Artifact for '${role}' violates message-protocol semantics (${first.code} in ${first.node}): ${first.message}`
+      );
+    }
   }
   return ok(undefined);
 }

@@ -1,6 +1,6 @@
 import { err, ok, type Result } from "./core.ids.js";
 import { stripBlankEdgeLines } from "./core.protocol.js";
-import { lintTraceSemantics, parseTrace } from "./core.trace.js";
+import { lintTraceSemantics, parseTrace, type Trace } from "./core.trace.js";
 
 const MAX_JSON_DEPTH = 12;
 
@@ -135,7 +135,7 @@ function dedentFenceLines(lines: readonly string[], fenceIndent: string): string
   return lines.map((line) => (line.startsWith(fenceIndent) ? line.slice(fenceIndent.length) : line)).join("\n");
 }
 
-function validateContextProtocolBlock(scopeLabel: string, rawBlock: string): string | null {
+function validateContextProtocolBlock(scopeLabel: string, rawBlock: string, parsedTraces: Trace[]): string | null {
   const preserved = stripBlankEdgeLines(rawBlock);
   if (!preserved || /^none$/i.test(preserved)) return null;
   const parsedTrace = parseTrace(preserved, "any");
@@ -149,11 +149,7 @@ function validateContextProtocolBlock(scopeLabel: string, rawBlock: string): str
       return `Invalid .context message-protocol in ${scopeLabel}.protocol: root address '[${rootNode}]' must match '[${scopeLabel}]'.`;
     }
   }
-  const semanticErrors = lintTraceSemantics([parsedTrace.value]);
-  if (semanticErrors.length > 0) {
-    const first = semanticErrors[0]!;
-    return `Invalid .context message-protocol in ${scopeLabel}.protocol (${first.code}): ${first.message}`;
-  }
+  parsedTraces.push(parsedTrace.value);
   return null;
 }
 
@@ -166,6 +162,7 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
   } | null = null;
   let fence: FenceState | null = null;
   let fenceLines: string[] = [];
+  const parsedTraces: Trace[] = [];
 
   function finalizeObject(): string | null {
     if (!currentObject) return null;
@@ -184,7 +181,11 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
           if (/\b(?:Before|After)\b/.test(block) && /(?:State:|->)/.test(block)) {
             return `Invalid .context format: '${currentObject.domain}.${currentObject.object}' State must use concrete domain state names, never generic 'Before' or 'After'.`;
           }
-          const errMsg = validateContextProtocolBlock(`${currentObject.domain}.${currentObject.object}`, block);
+          const errMsg = validateContextProtocolBlock(
+            `${currentObject.domain}.${currentObject.object}`,
+            block,
+            parsedTraces
+          );
           if (errMsg) return errMsg;
         }
         fence = null;
@@ -250,7 +251,16 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
   if (fence) {
     return "Invalid .context format: unclosed code fence in '## Domains'.";
   }
-  return finalizeObject();
+  const finalErr = finalizeObject();
+  if (finalErr) return finalErr;
+  if (parsedTraces.length > 0) {
+    const semanticErrors = lintTraceSemantics(parsedTraces);
+    if (semanticErrors.length > 0) {
+      const first = semanticErrors[0]!;
+      return `Invalid .context message-protocol in ${first.node}.protocol (${first.code}): ${first.message}`;
+    }
+  }
+  return null;
 }
 
 export function validateContextTemplate(content: string): string | null {

@@ -39,6 +39,15 @@ import {
 } from "../../packages/dsh-software-engineer-ui/src/indexer.js";
 import { precomputeSnapshotLayouts } from "../../packages/dsh-software-engineer-ui/src/indexer.elk.js";
 import { parseMessageProtocol } from "../../packages/dsh-software-engineer-ui/src/protocol.js";
+import {
+  calcAnchoredScroll,
+  calcFitZoom,
+  calcMinimapLayout,
+  clampDiagramZoom,
+  nextPathFilter,
+  parsePathFilter,
+  stepCyclicIndex,
+} from "../../packages/dsh-software-engineer-ui/src/browser.diagrams.nav.js";
 import { makeHandoffBytes } from "./workflow.fixtures.js";
 
 const CHECKOUT_TESTS = `[Web.Checkout] In: Click(Submit)
@@ -1401,4 +1410,113 @@ test("Whole-process proposals: write-time semantic lint, banner copy chips, dura
     assert.equal(hostParsed.ok, false, `host parseTrace accepted invalid sample:\n${sample}`);
     assert.ok((uiParsed.diagnostics?.length ?? 0) > 0, `UI parseProtocolAst accepted invalid sample:\n${sample}`);
   }
+});
+
+test("Hardening fixes: cross-object unspecified-reception, perDomain key isolation, sequence queries, idle/impl chips, and pure diagram math", async () => {
+  // #5: Cross-object unspecified-reception enforced at write time in .context
+  const missingHandlerCtx = [
+    "# Context: demo",
+    "",
+    "## Problem, Goals & Constraints",
+    "Orders reserve stock.",
+    "",
+    "## Domains",
+    "### Domain: Orders",
+    "#### Object: Order",
+    "```text",
+    "[Orders.Order] State: Draft",
+    "  → In: Submit",
+    "    → Draft -> Submitted",
+    "    → Fx: ReserveStock -> [Inventory.Stock] In: MissingHandler",
+    "```",
+    "### Domain: Inventory",
+    "#### Object: Stock",
+    "```text",
+    "[Inventory.Stock] State: Available",
+    "  → In: Reserve",
+    "    → Available -> Reserved",
+    "```",
+  ].join("\n");
+  const unspecErr = validateContextTemplate(missingHandlerCtx);
+  assert.ok(unspecErr && /unspecified-reception/.test(unspecErr), `expected unspecified-reception, got ${unspecErr}`);
+
+  // #1 & #11: Multi-block perDomainLayoutKey isolation + Query interactions in sequence diagram
+  const block1 = [
+    "[Orders.Order] State: Draft",
+    "  → In: Submit",
+    "    → Draft -> Paid",
+    "    → Fx: Reserve -> [Inventory.Stock] In: Reserve",
+    "[Orders.Order] Query: GetById -> readPort.db -> OrderView",
+    "[Inventory.Stock] State: Available",
+    "  → In: Reserve",
+    "    → Available -> Reserved",
+  ].join("\n");
+  const block2 = [
+    "[Orders.Invoice] State: Open",
+    "  → In: Settle",
+    "    → Open -> Settled",
+    "    → Fx: Notify -> [Inventory.Stock] In: Reserve",
+    "[Inventory.Stock] State: Available",
+    "  → In: Reserve",
+    "    → Available -> Reserved",
+  ].join("\n");
+  const multiProtocols = [
+    { sourcePath: "designs/01-system-overview.md", label: "Overview", text: block1 },
+    { sourcePath: "designs/02-app-architecture.md", label: "App", text: block2 },
+  ];
+  const multiLayouts = await precomputeSnapshotLayouts({ protocols: multiProtocols });
+  const ordersPerDomKeys = Object.keys(multiLayouts).filter((k) => k.startsWith("perdom:") && k.endsWith(":Orders"));
+  assert.equal(ordersPerDomKeys.length, 2, "expected distinct perDomainLayoutKey entries per protocol block");
+
+  // #9, #10, #11, #13, #14: Idle task card chips + health pill + NextImplFile chip + sequence Query
+  const implNextSnap = parseSnapshot({
+    schemaVersion: 1,
+    sequence: 2,
+    runId: "run-next-impl",
+    stateTag: "Impl",
+    slotDir: ".wave/demo-slug",
+    worktreeStage: "all",
+    unitId: "U1",
+    handoffFile: ".01.impl",
+    continuation: "NextImplFile",
+    requiredGates: ["GATE_BEH"],
+    passedGates: [],
+    bands: [],
+    attempts: [],
+    handoffUnits: [{ id: "U1", dependsOn: [], requiredGates: ["GATE_BEH"], writePaths: ["src/a.ts"] }],
+    artifacts: [],
+    protocols: multiProtocols,
+    activeScopes: [],
+    failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+    precomputedLayouts: multiLayouts,
+  });
+  assert.ok(implNextSnap.ok);
+  const c1 = createUiController("session-next-impl", {
+    rpc: { fetchSnapshot: async () => implNextSnap.value, subscribe: () => () => {} },
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const implHtml = c1.renderHtml();
+  c1.dispose();
+  assert.match(implHtml, /data-copy-text="IMPL demo-slug \.02\.impl"/);
+  assert.match(implHtml, /Query: GetById/);
+
+  // #15: Direct unit tests for pure browser.diagrams.nav.ts math helpers
+  assert.equal(parsePathFilter("happy"), "happy");
+  assert.equal(parsePathFilter("errors"), "errors");
+  assert.equal(parsePathFilter("bogus"), "all");
+  assert.equal(nextPathFilter("all"), "happy");
+  assert.equal(nextPathFilter("happy"), "errors");
+  assert.equal(nextPathFilter("errors"), "all");
+  assert.equal(clampDiagramZoom(0.01), 0.15);
+  assert.equal(clampDiagramZoom(9), 4);
+  assert.equal(calcFitZoom({ width: 1000, height: 200 }, { width: 520, height: 400 }, false), 0.5);
+  assert.equal(calcFitZoom({ width: 200, height: 100 }, { width: 1032, height: 532 }, true), 2.5);
+  assert.deepEqual(calcAnchoredScroll({ x: 100, y: 50 }, { x: 50, y: 25 }, 1, 2), { scrollLeft: 150, scrollTop: 75 });
+  assert.equal(stepCyclicIndex(Number.NaN, 1, 3), 0);
+  assert.equal(stepCyclicIndex(0, -1, 3), 2);
+  assert.equal(stepCyclicIndex(2, 1, 3), 0);
+  assert.equal(stepCyclicIndex(0, 1, 0), -1);
+  assert.equal(calcMinimapLayout({ width: 400, height: 300, left: 0, top: 0 }, { width: 400, height: 300 }), null);
+  const mm = calcMinimapLayout({ width: 1480, height: 740, left: 296, top: 148 }, { width: 740, height: 370 });
+  assert.ok(mm && mm.mapW === 148 && mm.vpLeft === 30 && mm.vpW === 74);
 });

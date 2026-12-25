@@ -43,7 +43,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p packages/dsh-software-engineer/tsconfig.json && tsc -p packages/dsh-software-engineer-ui/tsconfig.json && node packages/dsh-software-engineer-ui/scripts/build-client.ts",
+    "build": "node -e \"const fs=require('node:fs');for(const d of ['packages/dsh-software-engineer/dist','packages/dsh-software-engineer-ui/dist'])fs.rmSync(d,{recursive:true,force:true})\" && tsc -p packages/dsh-software-engineer/tsconfig.json && tsc -p packages/dsh-software-engineer-ui/tsconfig.json && node packages/dsh-software-engineer-ui/scripts/build-client.ts",
     "build:all": "npm run build",
     "prepare": "npm run build",
     "build:test": "tsc -p dev/tsconfig.test.json && node dev/scripts/build-test-assets.ts",

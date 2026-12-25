@@ -292,8 +292,17 @@ function renderWaveTasksSection(
           `<button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">.context</button>`
         );
       }
+      const taskArtifacts: UiArtifactLink[] = [];
+      if (task.hasContext) {
+        const p = `${task.slotDir}/.context`;
+        taskArtifacts.push({ kind: "context", label: ".context", path: p, exists: true, wave: 0 });
+        actions.push(
+          `<button type="button" class="commandChip" data-action="copy-command" data-copy-label="EXECUTE" data-copy-text="${escapeHtml(`EXECUTE ${task.slug}`)}" title="Copy: EXECUTE ${escapeHtml(task.slug)}">Copy: EXECUTE</button>`
+        );
+      }
       if (task.hasReview) {
         const p = `${task.slotDir}/REVIEW.md`;
+        taskArtifacts.push({ kind: "review", label: "REVIEW.md", path: p, exists: true, wave: 3 });
         actions.push(
           `<button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">REVIEW.md</button>`
         );
@@ -301,14 +310,21 @@ function renderWaveTasksSection(
       if (task.handoffFiles.length > 0) {
         const latest = task.handoffFiles[task.handoffFiles.length - 1]!;
         const p = `${task.slotDir}/${latest}`;
+        for (const hf of task.handoffFiles) {
+          taskArtifacts.push({ kind: "handoff", label: hf, path: `${task.slotDir}/${hf}`, exists: true, wave: 4 });
+        }
         actions.push(
-          `<button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">${escapeHtml(latest)}</button>`
+          `<button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">${escapeHtml(latest)}</button>`,
+          `<button type="button" class="commandChip" data-action="copy-command" data-copy-label="IMPL" data-copy-text="${escapeHtml(`IMPL ${task.slug} ${latest}`)}" title="Copy: IMPL ${escapeHtml(task.slug)} ${escapeHtml(latest)}">Copy: IMPL</button>`
         );
       }
       const actionsHtml = actions.length > 0 ? `<div class="taskCardActions">${actions.join("")}</div>` : "";
       const hasContextDiagram = Boolean(task.domainObjects && task.domainObjects.length > 0);
       const hasVerifiedProtocols = Boolean(task.protocols && task.protocols.length > 0);
       const taskScope = `task:${task.slug}`;
+      const taskHealthHtml = hasContextDiagram
+        ? renderProtocolHealthPill(extractContextDiagrams(task.domainObjects!).diagnostics, ctx)
+        : "";
       const contextDiagramsHtml = hasContextDiagram
         ? hasVerifiedProtocols
           ? `<details class="protocolBlock contextUnverifiedBlock"><summary class="protocolSummary">${escapeHtml(ctx.message("contextExamples"))}</summary><div class="protocolBody">${renderContextMachines(task.domainObjects!, ctx.message, precomputedLayouts, taskScope)}</div></details>`
@@ -331,10 +347,11 @@ function renderWaveTasksSection(
             [],
             ctx.message,
             `${ctx.prefix}-task-${escapeHtml(task.slug)}`,
-            false
+            false,
+            taskArtifacts
           )
         : "";
-      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${contextDiagramsHtml}${taskTraceHtml}${taskArchHtml}${hasVerifiedProtocols ? renderProtocolVisualizer(task.protocols!, ctx.message, `${ctx.prefix}-task-${escapeHtml(task.slug)}`, task.observedTraces, precomputedLayouts, taskScope) : ""}${taskInsightsHtml}${actionsHtml}</article>`;
+      return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${taskHealthHtml}${contextDiagramsHtml}${taskTraceHtml}${taskArchHtml}${hasVerifiedProtocols ? renderProtocolVisualizer(task.protocols!, ctx.message, `${ctx.prefix}-task-${escapeHtml(task.slug)}`, task.observedTraces, precomputedLayouts, taskScope) : ""}${taskInsightsHtml}${actionsHtml}</article>`;
     })
     .join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${ctx.prefix}-tasks-title"><div class="sectionHeader"><h3 id="${ctx.prefix}-tasks-title" class="sectionTitle">${ctx.label("projectTasks")}</h3><span class="sectionMeta">${tasks.length}</span></div><p class="graphHint">${ctx.label("projectTasksHint")}</p><div class="taskList">${cards}</div></section>`;
@@ -531,11 +548,18 @@ export function renderImplPhase(
             ? "continuationFinal"
             : undefined;
     const contPill = contKey ? `<span class="stagePill">${ctx.label(contKey)}</span>` : "";
+    const nextFileMatch = /^\.(\d+)\.impl$/.exec(snap.handoffFile);
+    const nextImplFile = nextFileMatch ? `.${String(Number(nextFileMatch[1]) + 1).padStart(2, "0")}.impl` : undefined;
+    const slotSlug = snap.slotDir?.replace(/^\.wave\//, "").replace(/\/+$/, "");
+    const nextImplChip =
+      snap.continuation === "NextImplFile" && slotSlug && nextImplFile
+        ? `<button type="button" class="commandChip" data-action="copy-command" data-copy-label="IMPL" data-copy-text="${escapeHtml(`IMPL ${slotSlug} ${nextImplFile}`)}" title="Copy: IMPL ${escapeHtml(slotSlug)} ${escapeHtml(nextImplFile)}">Copy: IMPL ${escapeHtml(nextImplFile)}</button>`
+        : "";
     const handoffPath = snap.slotDir ? `${snap.slotDir}/${snap.handoffFile}` : undefined;
     const progressEl = handoffPath
       ? `<button type="button" class="stagePill slotLink" data-action="open-artifact" data-path="${escapeHtml(handoffPath)}" title="${escapeHtml(handoffPath)}">${progress}</button>`
       : `<span class="sectionMeta">${progress}</span>`;
-    primaryParts.push(`<div class="bandRow graphSpanFull">${progressEl}${contPill}</div>`);
+    primaryParts.push(`<div class="bandRow graphSpanFull">${progressEl}${contPill}${nextImplChip}</div>`);
   }
 
   if (snap.handoffUnits.length > 0) {

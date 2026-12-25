@@ -663,9 +663,14 @@ function renderProtocolStep(step: ProtocolStep): string {
   return `<li class="protocolStep protocolStep-${step.kind}"${sym} style="padding-left:${indentPx}px"><span class="protocolStepText">${escapeHtml(step.label)}</span>${pills.join("")}</li>`;
 }
 
-function renderDiagnosticsHtml(diags: readonly ProtocolDiagnostic[]): string {
+export function renderDiagnosticsHtml(diags: readonly ProtocolDiagnostic[]): string {
   if (diags.length === 0) return "";
-  return `<div class="protocolErrors">${diags.map((d) => `<span class="badge ${d.severity === "error" ? "badgeDanger" : "badgeWarning"}" title="${escapeHtml(d.code)}">${escapeHtml(d.node)}: ${escapeHtml(d.message)}</span>`).join("")}</div>`;
+  return `<div class="protocolErrors">${diags
+    .map((d) => {
+      const loc = d.scope ? `${d.scope} · ${d.node}` : d.node;
+      return `<span class="badge ${d.severity === "error" ? "badgeDanger" : "badgeWarning"}" title="${escapeHtml(d.code)}">${escapeHtml(loc)}: ${escapeHtml(d.message)}</span>`;
+    })
+    .join("")}</div>`;
 }
 
 export function renderProtocolVisualizer(
@@ -757,6 +762,7 @@ export function renderProtocolVisualizer(
         diags
       );
       const perDomainHtml = renderPerDomainGraphsSvg(
+        key,
         parsed.effects,
         formatEffectTargetHint,
         renderRelationGraphSvg,
@@ -764,7 +770,7 @@ export function renderProtocolVisualizer(
         layoutScope,
         diags
       );
-      const seqHtml = renderSequenceDiagramSvg(key, parsed.effects, msg("sequenceDiagram"));
+      const seqHtml = renderSequenceDiagramSvg(key, parsed.effects, msg("sequenceDiagram"), parsed.machines);
       const diagsHtml = renderDiagnosticsHtml(diags);
       const flowHtml =
         parsed.steps.length > 0

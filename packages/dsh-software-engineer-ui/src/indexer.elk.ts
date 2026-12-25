@@ -442,7 +442,7 @@ export async function precomputeSnapshotLayouts(
         }
         for (const pm of extractPerDomainModels(parsed.effects)) {
           if (budget <= 0) break;
-          const pKey = perDomainLayoutKey(pm.domain, scope);
+          const pKey = perDomainLayoutKey(blockKey, pm.domain, scope);
           if (layouts[pKey]) continue;
           const pLayout = await computeEffectsElkLayout(pm.effects, cache);
           if (pLayout) {
@@ -488,7 +488,7 @@ export async function precomputeSnapshotLayouts(
       }
       for (const pm of extractPerDomainModels(entry.effects)) {
         if (budget <= 0) break;
-        const pKey = perDomainLayoutKey(pm.domain, scope);
+        const pKey = perDomainLayoutKey(entry.key, pm.domain, scope);
         if (layouts[pKey]) continue;
         const pLayout = await computeEffectsElkLayout(pm.effects, cache);
         if (pLayout) {

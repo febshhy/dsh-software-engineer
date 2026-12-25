@@ -84,8 +84,8 @@ export function domainDepsLayoutKey(key: string, scope?: string): string {
   return scope ? `domdeps:${scope}:${key}` : `domdeps:${key}`;
 }
 
-export function perDomainLayoutKey(domain: string, scope?: string): string {
-  return scope ? `perdom:${scope}:${domain}` : `perdom:${domain}`;
+export function perDomainLayoutKey(parentKey: string, domain: string, scope?: string): string {
+  return scope ? `perdom:${scope}:${parentKey}:${domain}` : `perdom:${parentKey}:${domain}`;
 }
 
 export function diagramLabel(value: string, columns = 28): string {

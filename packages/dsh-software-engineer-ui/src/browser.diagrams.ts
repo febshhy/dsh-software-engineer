@@ -124,10 +124,12 @@ export function syncExpandButton(frame: HTMLElement, isExpanded: boolean): void 
 }
 
 export function autoFitInlineDiagrams(container: HTMLElement): void {
-  for (const frame of container.querySelectorAll<HTMLElement>('[data-diagram-frame][data-fitted="auto"]')) {
+  for (const frame of container.querySelectorAll<HTMLElement>("[data-diagram-frame]")) {
     const wrap = frame.querySelector<HTMLElement>(".protocolSvgWrap");
     const svg = wrap?.querySelector<SVGSVGElement>("svg");
-    if (!wrap || !svg || wrap.clientWidth <= 0) continue;
+    if (!wrap || !svg) continue;
+    syncWarningStepper(frame, svg);
+    if (frame.dataset.fitted !== "auto" || wrap.clientWidth <= 0) continue;
     const { width: baseW, height: baseH } = getSvgBaseSize(svg);
     if (baseW > wrap.clientWidth - 20 || baseH > 600) {
       applyDiagramZoom(frame, svg, computeFitZoom(svg, wrap, false), true);
@@ -146,6 +148,11 @@ export function reframeFittedDiagrams(container: HTMLElement): void {
     const isExpanded = frame.classList.contains("diagramFrameExpanded");
     applyDiagramZoom(frame, svg, computeFitZoom(svg, wrap, isExpanded), true);
   }
+  for (const frame of container.querySelectorAll<HTMLElement>(".diagramFrameExpanded")) {
+    const wrap = frame.querySelector<HTMLElement>(".protocolSvgWrap");
+    const svg = wrap?.querySelector<SVGSVGElement>("svg");
+    if (wrap && svg) syncMinimap(frame, wrap, svg);
+  }
 }
 
 export function collapseExpandedDiagram(frame: HTMLElement, restoreFocus = false): void {
@@ -154,6 +161,19 @@ export function collapseExpandedDiagram(frame: HTMLElement, restoreFocus = false
   frame.classList.remove("diagramFrameExpanded");
   const mapEl = frame.querySelector<HTMLElement>("[data-diagram-minimap]");
   if (mapEl) mapEl.hidden = true;
+  const searchInput = frame.querySelector<HTMLInputElement>("[data-diagram-search]");
+  if (searchInput) searchInput.value = "";
+  delete frame.dataset.searchIndex;
+  if (svg) {
+    svg.classList.remove("graphHasFocus");
+    delete svg.dataset.focusedTarget;
+    for (const el of svg.querySelectorAll(".diagramSearchMatch, .graphFocused")) {
+      el.classList.remove("diagramSearchMatch", "graphFocused");
+    }
+  }
+  for (const pill of frame.querySelectorAll<HTMLElement>("[data-diagram-domain-filter]")) {
+    pill.setAttribute("aria-pressed", pill.dataset.diagramDomainFilter === "" ? "true" : "false");
+  }
   syncExpandButton(frame, false);
   const inlineZoom = Number(frame.dataset.inlineZoom);
   const inlineFitted = frame.dataset.inlineFitted === "true";
@@ -287,6 +307,20 @@ export function bindDiagramPanAndWheelZoom(
     scrollTop: number;
     moved: boolean;
   } | null = null;
+  let minimapDrag: HTMLElement | null = null;
+
+  function scrubMinimapTo(mapEl: HTMLElement, clientX: number, clientY: number): void {
+    const frame = mapEl.closest<HTMLElement>("[data-diagram-frame]");
+    const wrap = frame?.querySelector<HTMLElement>(".protocolSvgWrap");
+    const svg = wrap?.querySelector<SVGSVGElement>("svg");
+    if (!frame || !wrap || !svg) return;
+    const rect = mapEl.getBoundingClientRect();
+    const rx = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const ry = Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height)));
+    wrap.scrollLeft = Math.max(0, Math.round(rx * wrap.scrollWidth - wrap.clientWidth / 2));
+    wrap.scrollTop = Math.max(0, Math.round(ry * wrap.scrollHeight - wrap.clientHeight / 2));
+    syncMinimap(frame, wrap, svg);
+  }
 
   container.addEventListener(
     "click",
@@ -348,7 +382,11 @@ export function bindDiagramPanAndWheelZoom(
       }
       const healthBtn = event.target.closest<HTMLElement>("[data-diagram-jump-health]");
       if (healthBtn) {
-        const warnNode = container.querySelector<SVGGElement>(".protocolNodeWarn, .protocolNodeError");
+        const scopeRoot =
+          healthBtn.closest<HTMLElement>(".taskCard") ??
+          healthBtn.closest<HTMLElement>('[role="tabpanel"]:not([hidden])') ??
+          container;
+        const warnNode = scopeRoot.querySelector<SVGGElement>(".protocolNodeWarn, .protocolNodeError");
         const frame = warnNode?.closest<HTMLElement>("[data-diagram-frame]");
         const wrap = frame?.querySelector<HTMLElement>(".protocolSvgWrap");
         const svg = wrap?.querySelector<SVGSVGElement>("svg");
@@ -399,17 +437,7 @@ export function bindDiagramPanAndWheelZoom(
       }
       const mapEl = event.target.closest<HTMLElement>("[data-diagram-minimap]");
       if (mapEl) {
-        const frame = mapEl.closest<HTMLElement>("[data-diagram-frame]");
-        const wrap = frame?.querySelector<HTMLElement>(".protocolSvgWrap");
-        const svg = wrap?.querySelector<SVGSVGElement>("svg");
-        if (frame && wrap && svg) {
-          const rect = mapEl.getBoundingClientRect();
-          const rx = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)));
-          const ry = Math.max(0, Math.min(1, (event.clientY - rect.top) / Math.max(1, rect.height)));
-          wrap.scrollLeft = Math.max(0, Math.round(rx * wrap.scrollWidth - wrap.clientWidth / 2));
-          wrap.scrollTop = Math.max(0, Math.round(ry * wrap.scrollHeight - wrap.clientHeight / 2));
-          syncMinimap(frame, wrap, svg);
-        }
+        scrubMinimapTo(mapEl, event.clientX, event.clientY);
         return;
       }
       const svg = event.target.closest<SVGSVGElement>("svg[data-interactive-graph]");
@@ -444,6 +472,12 @@ export function bindDiagramPanAndWheelZoom(
         !(event.target instanceof Element)
       )
         return;
+      const mapEl = event.target.closest<HTMLElement>("[data-diagram-minimap]");
+      if (mapEl) {
+        minimapDrag = mapEl;
+        scrubMinimapTo(mapEl, event.clientX, event.clientY);
+        return;
+      }
       if (event.target.closest("button, a, input, select, .diagramToolbar")) return;
       const wrap = event.target.closest<HTMLElement>(".protocolSvgWrap");
       if (!wrap) return;
@@ -462,6 +496,10 @@ export function bindDiagramPanAndWheelZoom(
   window.addEventListener(
     "pointermove",
     (event) => {
+      if (minimapDrag) {
+        scrubMinimapTo(minimapDrag, event.clientX, event.clientY);
+        return;
+      }
       if (!panState) return;
       const dx = event.clientX - panState.startX;
       const dy = event.clientY - panState.startY;
@@ -477,6 +515,7 @@ export function bindDiagramPanAndWheelZoom(
   );
 
   function endPan(): void {
+    minimapDrag = null;
     if (!panState) return;
     if (panState.moved) {
       suppressNextClick = true;

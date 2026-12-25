@@ -40,6 +40,7 @@ function normalizeInputLabel(label: string): string {
       /\s+\((?:Fact|duplicate|S unchanged|Fx = \[\])(?:\s*,\s*(?:Fact|duplicate|S unchanged|Fx = \[\]))*\)\s*$/,
       ""
     )
+    .replace(/\([^()]*\)\s*$/, "")
     .trim();
 }
 

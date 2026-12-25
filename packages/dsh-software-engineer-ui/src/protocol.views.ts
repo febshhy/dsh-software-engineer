@@ -15,7 +15,7 @@ import {
   type LayoutTransition,
 } from "./layout.js";
 import { escapeHtml } from "./messages.js";
-import type { ProtocolEffectLink } from "./protocol.fsm.js";
+import type { ProtocolEffectLink, ProtocolMachine } from "./protocol.fsm.js";
 import type { ProtocolDiagnostic } from "./protocol.lint.js";
 
 /** Collect parsed leaf port symbols directly from ProtocolEffectLink.port (parse, don't guess). */
@@ -341,6 +341,7 @@ export function renderDomainDependencyGraphSvg(
 }
 
 export function renderPerDomainGraphsSvg(
+  parentKey: string,
   effects: readonly ProtocolEffectLink[],
   formatHint: (fx: ProtocolEffectLink) => string | undefined,
   renderRelation: RelationGraphRenderer,
@@ -373,7 +374,7 @@ export function renderPerDomainGraphsSvg(
       transitions,
       title,
       `${labels.length} nodes · ${bundled.length} links (${m.externalNodes.length} external)`,
-      precomputedLayouts?.[perDomainLayoutKey(m.domain, layoutScope)],
+      precomputedLayouts?.[perDomainLayoutKey(parentKey, m.domain, layoutScope)],
       {
         ...(diagnostics?.length ? { diagnostics } : {}),
         externalNodes: new Set(m.externalNodes),
@@ -383,15 +384,20 @@ export function renderPerDomainGraphsSvg(
     );
     if (svg) {
       cards.push(
-        `<details class="protocolMachine"><summary class="protocolMachineName" data-focus-key="perdom:${escapeHtml(m.domain)}">${escapeHtml(title)}</summary>${svg}</details>`
+        `<details class="protocolMachine"><summary class="protocolMachineName" data-focus-key="perdom:${escapeHtml(parentKey)}:${escapeHtml(m.domain)}">${escapeHtml(title)}</summary>${svg}</details>`
       );
     }
   }
   return cards.join("");
 }
 
-/** Render a UML Sequence Diagram from chronological cross-participant Fx/In interactions. */
-export function renderSequenceDiagramSvg(key: string, effects: readonly ProtocolEffectLink[], title: string): string {
+/** Render a UML Sequence Diagram from chronological cross-participant Fx/In and Query interactions. */
+export function renderSequenceDiagramSvg(
+  key: string,
+  effects: readonly ProtocolEffectLink[],
+  title: string,
+  machines?: readonly ProtocolMachine[]
+): string {
   interface SeqMsg {
     readonly from: string;
     readonly to: string;
@@ -399,6 +405,7 @@ export function renderSequenceDiagramSvg(key: string, effects: readonly Protocol
     readonly kind: "request" | "port" | "fact";
   }
   const messages: SeqMsg[] = [];
+  const portNodes = new Set<string>(collectPortNodes(effects));
   for (const fx of effects) {
     if (messages.length >= 48) break;
     const fxLabel = fx.key ? `Fx(${fx.key}): ${fx.intent}` : fx.intent;
@@ -425,6 +432,16 @@ export function renderSequenceDiagramSvg(key: string, effects: readonly Protocol
       messages.push({ from: fx.fromNode, to: fx.port, label: fxLabel, kind: "port" });
     }
   }
+  for (const m of machines ?? []) {
+    for (const q of m.queries) {
+      if (messages.length >= 48 || !q.port) break;
+      portNodes.add(q.port);
+      messages.push({ from: m.name, to: q.port, label: `Query: ${q.query}`, kind: "port" });
+      if (q.returns && messages.length < 48) {
+        messages.push({ from: q.port, to: m.name, label: q.returns, kind: "fact" });
+      }
+    }
+  }
   const participants: string[] = [];
   const pIndex = new Map<string, number>();
   for (const m of messages) {
@@ -448,7 +465,6 @@ export function renderSequenceDiagramSvg(key: string, effects: readonly Protocol
   const width = padX * 2 + participants.length * colW;
   const height = botY + headH + padY;
 
-  const portNodes = collectPortNodes(effects);
   const lifelines = participants
     .map((name, i) => {
       const cx = round1(padX + i * colW + colW / 2);
