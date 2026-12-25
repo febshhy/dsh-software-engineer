@@ -21,6 +21,14 @@
 - Explain **why** (context/problem), **what** changed, and **how** it was verified (checks/tests run). Include screenshots for UI changes.
 - Merge only after review and green CI; clean up the topic branch after merge.
 
+# Design & Engineering Principles
+
+- **Never cheat the 800-LOC cap:** when a file approaches 800 lines, split along cohesive domain or responsibility boundaries — never minify, cram unrelated code onto one line, or move helpers into an unrelated module just to fit under the limit.
+- **Respect domain boundaries:** keep each module aligned to a clear domain/subsystem responsibility; never mix unrelated concerns or introduce generic OOP/infra wrappers.
+- **Functional Core, Imperative Shell:** keep domain logic, state transitions, parsers, and view projections pure (zero I/O, DOM, timers, or async); confine side effects, persistence, and runtime wiring to a thin imperative shell.
+- **Parse, don't validate:** parse raw/untrusted inputs into closed, structured types at system boundaries rather than re-validating or regex-scraping strings inside core logic.
+- **Make illegal states unrepresentable:** model modes with closed discriminated unions and keyed per-entity state — never boolean flag soup, loose strings, or parallel maps that can drift out of sync.
+
 # Project map
 
 - `packages/dsh-software-engineer/`: `src/core.*` workflow, `host.*` runtime, `guards.*` policy, `store.*` persistence; `prompts/` agent instructions.
