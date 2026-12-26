@@ -248,6 +248,7 @@ export function populateDomainFilterBar(frame: HTMLElement, svg: SVGSVGElement):
   }
   bar.hidden = false;
   bar.replaceChildren();
+
   function makePill(label: string, domain: string, active: boolean): HTMLButtonElement {
     const b = document.createElement("button");
     b.type = "button";
@@ -257,6 +258,7 @@ export function populateDomainFilterBar(frame: HTMLElement, svg: SVGSVGElement):
     b.textContent = label;
     return b;
   }
+
   bar.appendChild(makePill("All domains", "", true));
   for (const dom of [...domains].sort()) bar.appendChild(makePill(dom, dom, false));
 }

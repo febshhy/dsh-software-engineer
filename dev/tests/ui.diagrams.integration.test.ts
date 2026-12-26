@@ -23,7 +23,17 @@ import {
 } from "../../packages/dsh-software-engineer-ui/src/browser.diagrams.nav.js";
 import { createUiShell } from "../../packages/dsh-software-engineer-ui/src/client.js";
 import { parseSnapshot } from "../../packages/dsh-software-engineer-ui/src/core.js";
+import {
+  renderArchitectureDiagram,
+  renderTraceabilityDiagram,
+} from "../../packages/dsh-software-engineer-ui/src/diagrams.js";
 import { precomputeSnapshotLayouts } from "../../packages/dsh-software-engineer-ui/src/indexer.elk.js";
+import {
+  architectureLayoutKey,
+  traceabilityLayoutKey,
+} from "../../packages/dsh-software-engineer-ui/src/layout.js";
+import { VIEW_MESSAGES } from "../../packages/dsh-software-engineer-ui/src/messages.js";
+import { evaluateSnapshotDiagrams } from "../../packages/dsh-software-engineer-ui/src/protocol.evaluate.js";
 
 test("Cross-domain map, per-domain focus views, parallel edge bundling, diagnostics overlay, and interactive controls", async () => {
   const trace = [
@@ -127,7 +137,35 @@ test("Workflow UI ergonomics: guide shortcuts, cross-diagram nav, W5 coverage ch
   const protocols = [
     { sourcePath: ".wave/demo/.01.impl", label: "Order Flow · order-flow", text: expectedTrace },
   ];
-  const layouts = await precomputeSnapshotLayouts({ protocols });
+  const handoffUnits = [
+    {
+      id: "U1",
+      slug: "orders-core",
+      dependsOn: [],
+      requiredGates: ["GATE_BEH" as const],
+      writePaths: ["src/orders.ts"],
+      frIds: ["FR-001"],
+    },
+  ];
+  const overview = {
+    frs: [{ id: "FR-001", statement: "Orders core submission", status: "addressed" as const }],
+    invariants: [],
+    modules: [{ name: "orders", action: "create" }],
+  };
+  const architecture = {
+    modules: [
+      { name: "orders", action: "create", types: ["Order"], errors: [], ports: ["payPort"] },
+    ],
+    surfaces: [],
+    errorBuckets: { ParseError: 0, DomainError: 1, InfraError: 0, Defect: 0 },
+    securityFindings: [],
+  };
+  const layouts = await precomputeSnapshotLayouts({
+    protocols,
+    handoffUnits,
+    overview,
+    architecture,
+  });
   const parsed = parseSnapshot({
     schemaVersion: 1,
     sequence: 5,
@@ -157,16 +195,7 @@ test("Workflow UI ergonomics: guide shortcuts, cross-diagram nav, W5 coverage ch
         verdict: "PASS",
       },
     ],
-    handoffUnits: [
-      {
-        id: "U1",
-        slug: "orders-core",
-        dependsOn: [],
-        requiredGates: ["GATE_BEH"],
-        writePaths: ["src/orders.ts"],
-        frIds: ["FR-001"],
-      },
-    ],
+    handoffUnits,
     artifacts: [
       {
         kind: "design",
@@ -177,17 +206,8 @@ test("Workflow UI ergonomics: guide shortcuts, cross-diagram nav, W5 coverage ch
         mtimeMs: 200,
       },
     ],
-    overview: {
-      frs: [{ id: "FR-001", statement: "Orders core submission", status: "addressed" }],
-      invariants: [],
-      modules: [{ name: "orders", action: "create" }],
-    },
-    architecture: {
-      modules: [{ name: "orders", action: "create", types: ["Order"], ports: ["payPort"] }],
-      surfaces: [],
-      errorBuckets: { ParseError: 0, DomainError: 1, InfraError: 0, Defect: 0 },
-      securityFindings: [],
-    },
+    overview,
+    architecture,
     protocols,
     observedTraces: [
       { flowId: "order-flow", trace: observedTrace, sourcePath: ".dsh-traces/order-flow.trace" },
@@ -582,5 +602,109 @@ severity: info`;
   assert.deepEqual(
     [...importSpecifiers("js", declarations)],
     nodes.map((node) => node.text.slice(1, -1)),
+  );
+});
+
+test("ELK-only traceability & architecture diagrams (no legacy layout fallback) and pure self-evaluation", async () => {
+  const msg = (k: keyof typeof VIEW_MESSAGES.en) => VIEW_MESSAGES.en[k];
+  const overview = {
+    modules: [{ name: "core.order", action: "create" }],
+    frs: [{ id: "FR-001", statement: "Order transitions cleanly", status: "addressed" as const }],
+    invariants: [{ name: "order_valid", derivation: "domain" }],
+  };
+  const architecture = {
+    modules: [
+      { name: "core.order", action: "create", types: ["Order"], errors: [], ports: ["db.orders"] },
+    ],
+    errorBuckets: { ParseError: 0, DomainError: 1, InfraError: 0, Defect: 0 },
+    surfaces: [{ name: "OrderPanel", type: "gui" }],
+    securityFindings: [],
+  };
+  const handoffUnits = [
+    {
+      id: "U1",
+      dependsOn: [],
+      requiredGates: ["GATE_BEH" as const],
+      writePaths: ["src/core.order.ts"],
+      frIds: ["FR-001"],
+      invariantSlugs: ["order_valid"],
+    },
+  ];
+
+  // Without ELK precomputed layouts, no legacy SVG is rendered
+  assert.equal(renderTraceabilityDiagram({ overview, architecture, handoffUnits }, msg, "se"), "");
+  const archNoElk = renderArchitectureDiagram(architecture, handoffUnits, msg, "se");
+  assert.doesNotMatch(archNoElk, /<svg\b/);
+
+  // With ELK precomputed layouts, both diagrams render using data-layout-engine="elk"
+  const layouts = await precomputeSnapshotLayouts({ overview, architecture, handoffUnits });
+  assert.ok(layouts[traceabilityLayoutKey()], "expected ELK layout for traceability diagram");
+  assert.ok(layouts[architectureLayoutKey()], "expected ELK layout for architecture diagram");
+
+  const traceHtml = renderTraceabilityDiagram(
+    { overview, architecture, handoffUnits },
+    msg,
+    "se",
+    true,
+    layouts[traceabilityLayoutKey()],
+  );
+  assert.match(traceHtml, /data-layout-engine="elk"/);
+  assert.match(traceHtml, /FR-001/);
+
+  const archHtml = renderArchitectureDiagram(
+    architecture,
+    handoffUnits,
+    msg,
+    "se",
+    true,
+    [],
+    layouts[architectureLayoutKey()],
+  );
+  assert.match(archHtml, /data-layout-engine="elk"/);
+  assert.match(archHtml, /core\.order/);
+  assert.match(archHtml, /db\.orders/);
+
+  // Pure self-evaluation detects dead-end-state and unspecified-reception and emits concrete improvement actions
+  const warnTrace = [
+    "[Orders.Order] State: Draft",
+    "  → In: Submit",
+    "    → Draft -> StuckState",
+    "    → Fx: Notify -> [Billing.Invoice] In: MissingHandler",
+    "[Billing.Invoice] State: Open",
+    "  → In: Close",
+    "    → Open -> Closed",
+  ].join("\n");
+  const snapParsed = parseSnapshot({
+    schemaVersion: 1,
+    sequence: 2,
+    runId: "run-eval",
+    stateTag: "Pipeline",
+    slotDir: ".wave/eval-demo",
+    worktreeStage: "all",
+    requiredGates: [],
+    passedGates: [],
+    bands: [],
+    attempts: [],
+    handoffUnits: [],
+    artifacts: [],
+    protocols: [{ sourcePath: "designs/02-arch.md", label: "Orders", text: warnTrace }],
+    activeScopes: [],
+    failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
+    precomputedLayouts: layouts,
+  });
+  assert.ok(snapParsed.ok);
+  const report = evaluateSnapshotDiagrams(snapParsed.value);
+  assert.equal(report.status, "warnings");
+  assert.equal(report.hasWarnings, true);
+  assert.equal(report.hasErrors, false);
+  assert.ok(report.diagnostics.some((d) => d.code === "dead-end-state"));
+  assert.ok(report.diagnostics.some((d) => d.code === "unspecified-reception"));
+  assert.ok(
+    report.improvements.some((i) => i.code === "dead-end-state" && /StuckState/.test(i.action)),
+  );
+  assert.ok(
+    report.improvements.some(
+      (i) => i.code === "unspecified-reception" && /Billing\.Invoice/.test(i.action),
+    ),
   );
 });

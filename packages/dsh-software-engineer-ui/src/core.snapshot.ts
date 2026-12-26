@@ -243,6 +243,7 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
             : {}),
         }))
     : [];
+
   function parseProtocols(input: unknown): UiProtocolBlock[] | undefined {
     if (!Array.isArray(input)) return undefined;
     return input
@@ -257,6 +258,7 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
         text: asSnapshotString(p.text)!,
       }));
   }
+
   const tasks: UiWaveTask[] | undefined = Array.isArray(raw.tasks)
     ? raw.tasks
         .filter(isRecord)

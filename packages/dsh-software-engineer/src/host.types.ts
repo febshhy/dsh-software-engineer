@@ -207,6 +207,12 @@ export interface TurnStoppingPayloadLike {
   readonly signal: AbortSignal;
 }
 
+export interface WorkflowUiObserverLike {
+  readonly readOnly: true;
+  evaluateDiagrams?(sessionId: string, workspace?: string): unknown;
+  evaluateDiagramsAsync?(sessionId: string, workspace?: string): Promise<unknown>;
+}
+
 export interface CordisContext {
   readonly tools: ToolsServiceLike;
   readonly systemPrompt?: SystemPromptServiceLike;
@@ -214,9 +220,16 @@ export interface CordisContext {
   readonly workingDirectory?: WorkingDirectoryServiceLike;
   readonly subagents?: SubagentsServiceLike;
   readonly agents?: AgentsServiceLike;
-  get<K extends "systemPrompt" | "skills" | "workingDirectory" | "subagents" | "agents">(
-    name: K,
-  ): CordisContext[K] | undefined;
+  readonly workflowUiObserver?: WorkflowUiObserverLike;
+  get<
+    K extends
+      | "systemPrompt"
+      | "skills"
+      | "workingDirectory"
+      | "subagents"
+      | "agents"
+      | "workflowUiObserver",
+  >(name: K): CordisContext[K] | undefined;
   inject(deps: readonly string[], callback: (ctx: CordisContext) => void): unknown;
   on(
     event: "agent/pre-step",
@@ -238,6 +251,7 @@ export interface CordisContext {
   ): () => void;
   on(event: "subagent/start", listener: (info: SubagentRunInfoLike) => void): () => void;
   on(event: "subagent/end", listener: (info: SubagentRunEndInfoLike) => void): () => void;
+  on(event: "workflow/ui-diagnostics", listener: (payload: unknown) => void): () => void;
   emit?(event: string, ...args: unknown[]): void;
   effect(fn: () => (() => void) | void): () => void;
 }

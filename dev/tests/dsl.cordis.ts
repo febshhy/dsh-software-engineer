@@ -179,6 +179,7 @@ export async function mountCordisHarness(opts: CordisHarnessOptions): Promise<Co
       },
     });
   }
+
   if (!opts.deferTools) provideTools();
 
   ctx.provide("workingDirectory", {
@@ -225,6 +226,7 @@ export async function mountCordisHarness(opts: CordisHarnessOptions): Promise<Co
       },
     });
   }
+
   if (opts.withConnection) provideConnection();
 
   const mainMod = opts.mainPlugin ?? defaultMainPlugin;
@@ -239,6 +241,7 @@ export async function mountCordisHarness(opts: CordisHarnessOptions): Promise<Co
   await new Promise((r) => setTimeout(r, 15));
 
   const sig = new AbortController().signal;
+
   function registerRoot(id: string, dir = opts.ws): RegisteredAgentHandle {
     const notices: UserMessageLike[] = [];
     const steers: UserMessageLike[] = [];

@@ -3,6 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cleanupTarget, parseGuardConfig } from "./core.config.js";
+import {
+  diagramReportFingerprint,
+  formatDiagramSelfImprovementNotice,
+} from "./core.diagnostics.js";
 import { BAND_ORDER } from "./core.pipeline.js";
 import {
   ALL_GATES,
@@ -56,6 +60,7 @@ const tags = [
   "GetRun",
   "ReadGraph",
   "ReadHandoff",
+  "EvaluateDiagrams",
   "StartPipeline",
   "AdvanceWave",
   "RewindPipeline",
@@ -273,7 +278,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
           "Your ONLY permitted file output is creating or updating `.wave/<slug>/.context` (if no `<slug>` followed `CONTEXT`, derive a short kebab-case `<slug>` from the workspace or topic).",
           "Communicate with the user in plain, easy-to-read language (never raw `.context` syntax). Ask only real, high-signal clarifying questions to resolve genuine ambiguities (never deadwood/filler questions). Do web search or current repository search only when explicitly asked by the user (never run web search automatically).",
           "Extract and synthesize the user's underlying intent in your own clear, precise problem-space language—never copy-paste or dump raw prompt text verbatim into `.context`. Preserve every factual detail, constraint, exact domain term, and existing valid domain object, integrating follow-up clarifications cleanly rather than appending raw chat snippets.",
-          "Do NOT implement code, create source/build files, run builds, call `workflow_transition`, or spawn subagents.",
+          'Do NOT implement code, create source/build files, run builds, start pipeline/impl transitions, or spawn subagents. You MAY call read-only `workflow_transition({tag:"EvaluateDiagrams"})` after writing `.context` to check Workflow UI diagram warnings and self-evaluate/self-improve before finishing.',
           "Write `.wave/<slug>/.context` as a single cohesive problem-space **world model** (how the problem world operates or must operate — never solution architecture or code) with ONLY these two sections:",
           "# Context: <slug>",
           "",
@@ -319,6 +324,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         'Do NOT edit files, delete files, run builds, or spawn subagents before activation. Activate the workflow first via `workflow_transition(tag:"StartMigration", slotDir:..., allowedTargets:..., targetsToDelete:...)`, then continue immediately as the active Migration Coordinator (never stop to wait for Coordinator instructions).',
       ),
   };
+
   function idleCommandDirective(command: IdleTurnCommand, stage: string): UserMessageLike | null {
     return idleCommandDirectives[command](stage);
   }
@@ -349,6 +355,22 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
   >();
   const activeTurnDirectives = new Map<string, number>();
   const activatedPendingProgress = new Set<string>();
+  const lastDiagramNoticeFingerprint = new Map<string, string>();
+
+  function pendingDiagramImprovementNotice(access: RunAccess | undefined): UserMessageLike | null {
+    if (!access?.isRoot) return null;
+    const report = host.refreshDiagramEvaluation(access);
+    if (!report || (!report.hasWarnings && !report.hasErrors)) {
+      lastDiagramNoticeFingerprint.delete(access.root.id);
+      return null;
+    }
+    const fp = diagramReportFingerprint(report);
+    if (lastDiagramNoticeFingerprint.get(access.root.id) === fp) return null;
+    const text = formatDiagramSelfImprovementNotice(report);
+    if (!text) return null;
+    lruSet(lastDiagramNoticeFingerprint, access.root.id, fp, 256);
+    return notice("Workflow UI diagram warnings (self-evaluate & improve)", text);
+  }
 
   ctx.inject(["systemPrompt"], function registerPromptSections(promptCtx) {
     const idlePrompt = canonicalPrompt.idleForStage(worktreeStage);
@@ -451,8 +473,8 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       const normalized = normalizeToolExecution(
         exec,
         (raw) => fs.existsSync(path.resolve(workspace, raw)),
-        (_agent, tool, target) => {
-          const previous = timestamps.get(`${tool}:${target}`);
+        (_agent, tool, pollTarget) => {
+          const previous = timestamps.get(`${tool}:${pollTarget}`);
           return previous === undefined ? undefined : Math.max(0, now - previous);
         },
         access?.attempt?.name ?? agent.id,
@@ -519,6 +541,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       ctx.tools.guard(guard),
       ctx.on("subagent/start", (info) => host.onStart(info)),
       ctx.on("subagent/end", (info) => host.onEnd(info)),
+      ctx.on("workflow/ui-diagnostics", (payload) => host.onUiDiagnostics(payload)),
       ctx.on("agent/pre-step", async function handlePreStep(payload, next) {
         const access = host.access(payload.agent);
         const isRoot = access?.isRoot === true;
@@ -545,9 +568,11 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
               idleTurnCommands.delete(payload.agent.id);
             }
           }
+          const diagNotice = isRoot ? pendingDiagramImprovementNotice(access) : null;
           const decision = await next();
-          if (directive && decision.kind === "enter") {
-            return { ...decision, messages: [...decision.messages, directive] };
+          if ((directive || diagNotice) && decision.kind === "enter") {
+            const extra = [directive, diagNotice].filter((m): m is UserMessageLike => m !== null);
+            return { ...decision, messages: [...decision.messages, ...extra] };
           }
           return decision;
         }
@@ -570,9 +595,11 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
           if (directive) {
             lruSet(activeTurnDirectives, payload.agent.id, payload.turn, 256);
           }
+          const diagNotice = pendingDiagramImprovementNotice(access);
           const decision = await next();
-          if (directive && decision.kind === "enter") {
-            return { ...decision, messages: [...decision.messages, directive] };
+          if ((directive || diagNotice) && decision.kind === "enter") {
+            const extra = [directive, diagNotice].filter((m): m is UserMessageLike => m !== null);
+            return { ...decision, messages: [...decision.messages, ...extra] };
           }
           return decision;
         }
@@ -650,12 +677,12 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         }
       }),
     ];
-    const READ_ONLY_TRANSITION_TAGS = new Set(["ReadGraph", "ReadHandoff"]);
+    const READ_ONLY_TRANSITION_TAGS = new Set(["ReadGraph", "ReadHandoff", "EvaluateDiagrams"]);
     const transitionTool: ToolDefinitionLike = {
       name: "workflow_transition",
       description: [
-        "Advance the caller's owned workflow, prepare named workers, or read bounded graph and handoff data.",
-        "GetRun() reconciles workers and retries journal recovery; call separately. Parallel-safe reads: ReadGraph(), ReadHandoff(runId?, slotDir?, fileName, unitId?). From Idle, supply slotDir without runId to inspect an unclaimed handoff.",
+        "Advance the caller's owned workflow, prepare named workers, or read bounded graph, diagram evaluation, and handoff data.",
+        "GetRun() reconciles workers and retries journal recovery; call separately. Parallel-safe reads: ReadGraph(), ReadHandoff(runId?, slotDir?, fileName, unitId?), EvaluateDiagrams() (queries Workflow UI for diagram warnings & self-improvement actions). From Idle, supply slotDir without runId to inspect an unclaimed handoff.",
         "Key mutating tags: StartPipeline(slotDir, verificationTier), ResumeRun(slotDir), ConfigureBand(runId, band, nodes), PrepareWorker(runId, nodeId, role, writeScope),",
         "RecordWorkerResult(runId, attemptId, status), CompleteBand(runId, band), AdvanceWave(runId, wave), RewindPipeline(runId, wave, reason),",
         "StartImplUnit(slotDir, fileName, unitId), PrepareRepair(runId, attemptId, writeScope), RecordGatePass/Fail(runId, epoch, gate, attemptId), RecordCommit(runId), CleanupCompleted(runId).",
@@ -692,7 +719,12 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
           if (agentId) {
             if (isActivation) {
               lruTouchSet(activatedPendingProgress, agentId, 256);
-            } else if (tag !== "GetRun" && tag !== "ReadGraph" && tag !== "ReadHandoff") {
+            } else if (
+              tag !== "GetRun"
+              && tag !== "ReadGraph"
+              && tag !== "ReadHandoff"
+              && tag !== "EvaluateDiagrams"
+            ) {
               activatedPendingProgress.delete(agentId);
             }
           }
@@ -719,6 +751,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       idleTurnCommands.clear();
       activeTurnDirectives.clear();
       activatedPendingProgress.clear();
+      lastDiagramNoticeFingerprint.clear();
       stopSteers.clear();
       pollTimes.clear();
     };

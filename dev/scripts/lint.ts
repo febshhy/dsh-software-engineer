@@ -80,6 +80,7 @@ function checkDiscriminantIfChains(
   let subject: string | null = null;
   let run = 0;
   let runStart: ts.IfStatement | null = null;
+
   function flush(): void {
     if (run >= 3 && runStart && subject) {
       reportNode(
@@ -94,6 +95,7 @@ function checkDiscriminantIfChains(
     run = 0;
     runStart = null;
   }
+
   for (const stmt of node.statements) {
     if (ts.isIfStatement(stmt)) {
       const nextSubject = discriminantSubject(stmt.expression, sf);
@@ -477,6 +479,7 @@ for (const file of allFiles) {
 {
   const visitState = new Map<string, "visiting" | "visited">();
   const stack: string[] = [];
+
   function dfs(node: string): void {
     visitState.set(node, "visiting");
     stack.push(node);
@@ -492,6 +495,7 @@ for (const file of allFiles) {
     stack.pop();
     visitState.set(node, "visited");
   }
+
   for (const node of srcImportGraph.keys()) {
     if (!visitState.has(node)) dfs(node);
   }

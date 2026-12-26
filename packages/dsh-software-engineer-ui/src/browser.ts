@@ -155,6 +155,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
   );
   const translate = ctx.locale.bind("softwareEngineer");
   const t = (key: string, fallback: string): string => translate(key) || fallback;
+
   function WorkflowView({ sessionId }: { sessionId: string }): unknown {
     const instanceId = React.useId();
     const root = React.useRef<HTMLDivElement | null>(null);
@@ -173,6 +174,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
     // not replace the open dialog, file input, or focused graph nodes.
     const markup = React.useMemo(() => ({ __html: html }), [html]);
     const [feedback, setFeedback] = React.useState<FeedbackState | null>(null);
+
     function noticeToFeedback(notice: UiViewModel["notice"]): FeedbackState | null {
       if (!notice || notice.tag === "None" || notice.tag === "CopyPending") return null;
       const keys = {
@@ -183,6 +185,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       const key = keys[notice.tag];
       return { text: t(key, en[key]), id: notice.noticeId };
     }
+
     React.useEffect(
       function mountSessionController() {
         let alive = true;
@@ -244,6 +247,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
           readonly html: string;
           readonly phase: UiViewModel["viewPhase"];
         } | null = null;
+
         function commitHtml(nextHtml: string, nextPhase: UiViewModel["viewPhase"]): void {
           if (nextHtml === lastHtmlRef.current) return;
           lastHtmlRef.current = nextHtml;
@@ -280,6 +284,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
           }
           setHtml(nextHtml);
         }
+
         function render(vm: UiViewModel): void {
           setFeedback(noticeToFeedback(vm.notice));
           const nextHtml = renderOperatorPanelHtml(
@@ -321,14 +326,17 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
           }
           commitHtml(nextHtml, vm.viewPhase);
         }
+
         const off = c.subscribeViewModel(render);
         const offLocale = ctx.locale.subscribe(() => render(c.getViewModel()));
+
         function syncVisibility(): void {
           c.dispatch({
             tag: "PanelVisibilityChanged",
             visibility: document.hidden ? "Hidden-Preserved" : "Foreground",
           });
         }
+
         document.addEventListener("visibilitychange", syncVisibility);
         return () => {
           alive = false;
@@ -419,8 +427,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
           input.value = files.current.value;
           if (files.current.selection) {
             const [start, end, direction] = files.current.selection;
-            if (direction) input.setSelectionRange(start, end, direction);
-            else {
+            if (direction) {
+              input.setSelectionRange(start, end, direction);
+            } else {
               input.setSelectionRange(start, end);
             }
           }
@@ -429,6 +438,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         const selected = container?.querySelector<HTMLElement>(
           '[role="tab"][aria-selected="true"]',
         );
+
         function restoreFocus(): void {
           if (focusSelectedTab.current) {
             selected?.focus({ preventScroll: true });
@@ -451,6 +461,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
               ?.focus({ preventScroll: true });
           }
         }
+
         restoreFocus();
         focusIdentity.current = null;
         const body = container?.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])");
@@ -471,6 +482,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       },
       [feedback, html],
     );
+
     function onInput(event: { target: EventTarget | null; currentTarget: HTMLDivElement }): void {
       if (
         !(event.target instanceof HTMLInputElement)
@@ -525,6 +537,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       const action = target.dataset.action;
       if (action) controller?.handleAction(action, target.dataset);
     }
+
     function keyDown(event: {
       target: EventTarget | null;
       altKey: boolean;
@@ -644,6 +657,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       if (!isGlobalShortcut && !event.target.closest('[role="tablist"]')) return;
       if (controller.handleKeyDown(event.key)) event.preventDefault();
     }
+
     React.useEffect(function setupDiagramPanAndWheelZoom() {
       return root.current
         ? bindDiagramPanAndWheelZoom(
@@ -662,6 +676,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
           )
         : undefined;
     }, []);
+
     function onDoubleClick(event: { target: EventTarget | null }): void {
       if (!(event.target instanceof Element) || !root.current) return;
       if (event.target.closest("button, a, input, select, [role='tab']")) return;
@@ -672,6 +687,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         root.current.querySelector(".root")?.getAttribute("data-reduced-motion") === "true";
       body.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
     }
+
     return h(
       "div",
       {
@@ -713,6 +729,7 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       ),
     );
   }
+
   ctx.effect(() =>
     ctx.slots.inject("conversation.view", () =>
       ctx.slots.register(

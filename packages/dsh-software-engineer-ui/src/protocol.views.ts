@@ -482,6 +482,7 @@ export function renderSequenceDiagramSvg(
       const isPort = portNodes.has(name);
       const tone = domainToneClass(name);
       const dot = !isPort ? name.indexOf(".") : -1;
+
       function box(y: number): string {
         let sub = `<text class="protocolNodeTitle" x="${cx}" y="${round1(y + 26)}" text-anchor="middle">${diagramLabel(name, 20)}</text>`;
         if (isPort) {
@@ -491,6 +492,7 @@ export function renderSequenceDiagramSvg(
         }
         return `<rect x="${left}" y="${round1(y)}" width="${round1(boxW)}" height="${headH}" rx="8" /><rect class="protocolNodeAccent" x="${left}" y="${round1(y)}" width="3.5" height="${headH}" rx="2" />${sub}`;
       }
+
       return `<g class="protocolSvgNode protocolRelationNode${isPort ? " protocolPortNode" : ""} ${tone}" data-graph-node="${i}" data-protocol-symbol="${escapeHtml(name)}" tabindex="0"><title>${escapeHtml(name)}</title><line class="seqLifeline" x1="${cx}" y1="${padY + headH}" x2="${cx}" y2="${botY}" />${box(padY)}${box(botY)}</g>`;
     })
     .join("");

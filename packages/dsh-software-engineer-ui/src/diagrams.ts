@@ -16,11 +16,13 @@ import type {
   UiTimelineEvent,
   WorkflowUiSnapshot,
 } from "./core.js";
+import type { PrecomputedGraphLayout } from "./extract.js";
 import {
   arrowHeadPoints,
   diagramLabel,
   domainToneClass,
   round1,
+  roundedOrthogonalPath,
   textWidth,
   wrapDiagramFrame,
 } from "./layout.js";
@@ -29,7 +31,7 @@ import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 type MsgKey = keyof typeof VIEW_MESSAGES.en;
 type MsgFn = (key: MsgKey, values?: Readonly<Record<string, string | number>>) => string;
 
-interface TraceInput {
+export interface TraceInput {
   readonly contextSummary?: UiContextSummary;
   readonly overview?: UiOverviewDigest;
   readonly architecture?: UiArchitectureDigest;
@@ -39,19 +41,42 @@ interface TraceInput {
   readonly artifacts?: readonly UiArtifactLink[];
 }
 
-export function renderTraceabilityDiagram(
-  input: TraceInput,
-  msg: MsgFn,
-  prefix: string,
-  defaultOpen = true,
-): string {
+export interface DiagramGraphNodeSpec {
+  readonly id: string;
+  readonly label: string;
+  readonly sub?: string | undefined;
+  readonly tone: string;
+  readonly cluster: string;
+  readonly w: number;
+  readonly h: number;
+}
+
+export interface DiagramGraphSpec {
+  readonly nodes: readonly DiagramGraphNodeSpec[];
+  readonly edges: readonly { readonly from: number; readonly to: number }[];
+  readonly clusters: readonly {
+    readonly name: string;
+    readonly tone: string;
+    readonly nodeIndices: readonly number[];
+  }[];
+}
+
+function tokensOf(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3);
+}
+
+/** Pure traceability graph spec shared by ELK layout precomputation and SVG rendering. */
+export function buildTraceabilityGraphSpec(input: TraceInput): DiagramGraphSpec | null {
   interface ColItem {
     readonly id: string;
     readonly label: string;
     readonly sub?: string | undefined;
     readonly tone: string;
   }
-  const cols: { readonly title: string; readonly items: ColItem[] }[] = [];
+  const cols: { readonly title: string; readonly tone: string; readonly items: ColItem[] }[] = [];
 
   const domItems: ColItem[] = (input.contextSummary?.domainObjects ?? []).slice(0, 32).map((d) => ({
     id: `dom:${d.domain}.${d.object}`,
@@ -59,7 +84,7 @@ export function renderTraceabilityDiagram(
     sub: d.domain,
     tone: domainToneClass(d.domain),
   }));
-  if (domItems.length) cols.push({ title: "Domains", items: domItems });
+  if (domItems.length) cols.push({ title: "Domains", tone: "protocolTone-0", items: domItems });
 
   const frMap = new Map<string, ColItem>();
   for (const f of input.overview?.frs ?? []) {
@@ -78,7 +103,7 @@ export function renderTraceabilityDiagram(
     }
   }
   const frItems = [...frMap.values()].slice(0, 32);
-  if (frItems.length) cols.push({ title: "FRs", items: frItems });
+  if (frItems.length) cols.push({ title: "FRs", tone: "protocolTone-0", items: frItems });
 
   const invMap = new Map<string, ColItem>();
   const invToneByStatus: Record<string, string> = {
@@ -111,7 +136,7 @@ export function renderTraceabilityDiagram(
     }
   }
   const invItems = [...invMap.values()].slice(0, 32);
-  if (invItems.length) cols.push({ title: "Invariants", items: invItems });
+  if (invItems.length) cols.push({ title: "Invariants", tone: "protocolTone-3", items: invItems });
 
   const modNames = [
     ...(input.architecture?.modules ?? []).map((m) => ({ name: m.name, sub: m.action })),
@@ -124,7 +149,7 @@ export function renderTraceabilityDiagram(
     modSeen.add(m.name);
     modItems.push({ id: `mod:${m.name}`, label: m.name, sub: m.sub, tone: "protocolTone-0" });
   }
-  if (modItems.length) cols.push({ title: "Modules", items: modItems });
+  if (modItems.length) cols.push({ title: "Modules", tone: "protocolTone-0", items: modItems });
 
   const unitItems: ColItem[] = (input.handoffUnits ?? []).slice(0, 32).map((u) => ({
     id: `unit:${u.id}`,
@@ -132,7 +157,7 @@ export function renderTraceabilityDiagram(
     sub: u.waveGroup !== undefined ? `G${u.waveGroup}` : undefined,
     tone: "protocolTone-1",
   }));
-  if (unitItems.length) cols.push({ title: "Units", items: unitItems });
+  if (unitItems.length) cols.push({ title: "Units", tone: "protocolTone-1", items: unitItems });
 
   const gateSet = new Set<string>();
   for (const u of input.handoffUnits ?? []) for (const g of u.requiredGates) gateSet.add(g);
@@ -143,76 +168,53 @@ export function renderTraceabilityDiagram(
     sub: passedSet.has(g) ? "PASS" : undefined,
     tone: passedSet.has(g) ? "protocolTone-1" : "protocolTone-3",
   }));
-  if (gateItems.length) cols.push({ title: "Gates", items: gateItems });
+  if (gateItems.length) cols.push({ title: "Gates", tone: "protocolTone-3", items: gateItems });
 
-  if (cols.length < 2) return "";
+  if (cols.length < 2) return null;
 
+  const nodes: DiagramGraphNodeSpec[] = [];
+  const clusters: {
+    readonly name: string;
+    readonly tone: string;
+    readonly nodeIndices: number[];
+  }[] = [];
   const nodeIdx = new Map<string, number>();
-  const pos = new Map<
-    string,
-    {
-      readonly x: number;
-      readonly y: number;
-      readonly w: number;
-      readonly h: number;
-      readonly colIdx: number;
-      readonly idx: number;
-      readonly item: ColItem;
-    }
-  >();
-  const nodeH = 36;
-  const gapY = 12;
-  const gapX = 56;
-  const headerH = 26;
-  const padX = 16;
-  const padY = 14;
-  const colWidths = cols.map((c) =>
-    Math.max(112, Math.min(184, ...c.items.map((it) => textWidth(it.label, 22)))),
-  );
-  const maxRows = Math.max(...cols.map((c) => c.items.length));
-  const bodyH = maxRows * nodeH + Math.max(0, maxRows - 1) * gapY;
 
-  let cursorX = padX;
-  const colHeaders: string[] = [];
-  cols.forEach((col, ci) => {
-    const cw = colWidths[ci]!;
-    const cx = cursorX + cw / 2;
-    colHeaders.push(
-      `<text class="diagramColHeader" x="${round1(cx)}" y="${round1(padY + 13)}" text-anchor="middle">${escapeHtml(col.title)} (${col.items.length})</text>`,
-    );
-    const colH = col.items.length * nodeH + Math.max(0, col.items.length - 1) * gapY;
-    const startY = padY + headerH + (bodyH - colH) / 2;
-    col.items.forEach((item, ri) => {
-      const idx = nodeIdx.size;
+  for (const col of cols) {
+    const colW = Math.max(112, Math.min(184, ...col.items.map((it) => textWidth(it.label, 22))));
+    const indices: number[] = [];
+    for (const item of col.items) {
+      const idx = nodes.length;
       nodeIdx.set(item.id, idx);
-      pos.set(item.id, {
-        x: cursorX,
-        y: startY + ri * (nodeH + gapY),
-        w: cw,
-        h: nodeH,
-        colIdx: ci,
-        idx,
-        item,
+      indices.push(idx);
+      nodes.push({
+        id: item.id,
+        label: item.label,
+        ...(item.sub ? { sub: item.sub } : {}),
+        tone: item.tone,
+        cluster: `${col.title} (${col.items.length})`,
+        w: colW,
+        h: 36,
       });
+    }
+    clusters.push({
+      name: `${col.title} (${col.items.length})`,
+      tone: col.tone,
+      nodeIndices: indices,
     });
-    cursorX += cw + (ci + 1 < cols.length ? gapX : 0);
-  });
-
-  const edges: [string, string][] = [];
-  const edgeSeen = new Set<string>();
-  function link(a: string, b: string) {
-    if (!pos.has(a) || !pos.has(b)) return;
-    const k = `${a}->${b}`;
-    if (edgeSeen.has(k)) return;
-    edgeSeen.add(k);
-    edges.push([a, b]);
   }
 
-  function tokensOf(text: string): string[] {
-    return text
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((t) => t.length >= 3);
+  const edges: { readonly from: number; readonly to: number }[] = [];
+  const edgeSeen = new Set<string>();
+
+  function link(a: string, b: string) {
+    const from = nodeIdx.get(a);
+    const to = nodeIdx.get(b);
+    if (from === undefined || to === undefined) return;
+    const k = `${from}->${to}`;
+    if (edgeSeen.has(k)) return;
+    edgeSeen.add(k);
+    edges.push({ from, to });
   }
 
   for (const d of input.contextSummary?.domainObjects ?? []) {
@@ -245,7 +247,6 @@ export function renderTraceabilityDiagram(
       }
     }
   }
-  // Pre-W4 links (when units do not yet exist): link FRs & Invariants to matching Modules by token overlap
   if ((input.handoffUnits?.length ?? 0) === 0 && modItems.length > 0) {
     for (const f of input.overview?.frs ?? []) {
       const toks = tokensOf(f.statement);
@@ -263,52 +264,59 @@ export function renderTraceabilityDiagram(
     }
   }
 
-  const width = Math.ceil(cursorX + padX);
-  const baseBottom = padY + headerH + bodyH;
-  let maxArcY = baseBottom;
-  let skipIdx = 0;
+  return { nodes, edges, clusters };
+}
 
-  const edgeSvg = edges
-    .map(([a, b]) => {
-      const pa = pos.get(a)!;
-      const pb = pos.get(b)!;
-      const x1 = pa.x + pa.w;
-      const y1 = pa.y + pa.h / 2;
-      const x2 = pb.x;
-      const y2 = pb.y + pb.h / 2;
-      const colDelta = pb.colIdx - pa.colIdx;
-      let d: string;
-      let head: string;
-      if (colDelta > 1) {
-        const laneY = baseBottom + 16 + (skipIdx % 4) * 10;
-        skipIdx += 1;
-        maxArcY = Math.max(maxArcY, laneY + 8);
-        d = `M ${round1(x1)} ${round1(y1)} C ${round1(x1 + 24)} ${round1(laneY)}, ${round1(x2 - 24)} ${round1(laneY)}, ${round1(x2 - 1)} ${round1(y2)}`;
-        head = arrowHeadPoints(x2 - 1, y2, x2 - 24, laneY, 6);
-      } else {
-        const cx = (x1 + x2) / 2;
-        d = `M ${round1(x1)} ${round1(y1)} C ${round1(cx)} ${round1(y1)}, ${round1(cx)} ${round1(y2)}, ${round1(x2 - 1)} ${round1(y2)}`;
-        head = arrowHeadPoints(x2 - 1, y2, cx, y2, 6);
-      }
-      return `<g data-graph-edge data-edge-from="${pa.idx}" data-edge-to="${pb.idx}"><title>${escapeHtml(`${pa.item.label} → ${pb.item.label}`)}</title><path class="edgeHitTarget" d="${d}" fill="none" /><path class="protocolEdge" d="${d}" fill="none" /><polygon class="protocolEdgeHead" points="${head}" /></g>`;
-    })
-    .join("");
-  const height = Math.ceil(maxArcY + padY);
+export function renderTraceabilityDiagram(
+  input: TraceInput,
+  msg: MsgFn,
+  prefix: string,
+  defaultOpen = true,
+  precomputed?: PrecomputedGraphLayout,
+): string {
+  const spec = buildTraceabilityGraphSpec(input);
+  if (!spec || !precomputed || precomputed.nodes.length !== spec.nodes.length) return "";
 
   const existingArtifacts = (input.artifacts ?? [])
     .filter((a) => a.exists)
     .map((a) => ({ path: a.path, pathLow: a.path.toLowerCase(), labelLow: a.label.toLowerCase() }));
+
   function findArtifactFor(needle: string): string | undefined {
     const low = needle.toLowerCase();
     return existingArtifacts.find((a) => a.pathLow.includes(low) || a.labelLow.includes(low))?.path;
   }
 
-  const nodeSvg = [...pos.values()]
-    .map(({ x, y, w, h, idx, item }) => {
-      const cx = round1(x + w / 2);
-      const labelY = item.sub ? round1(y + h / 2 - 2) : round1(y + h / 2 + 4);
+  const clusterToneByName = new Map(spec.clusters.map((c) => [c.name, c.tone]));
+  const clusterSvg = (precomputed.clusters ?? [])
+    .map((c) => {
+      const tone = clusterToneByName.get(c.name) ?? "protocolTone-0";
+      return `<g class="protocolCluster ${tone}"><rect x="${round1(c.x)}" y="${round1(c.y)}" width="${round1(c.w)}" height="${round1(c.h)}" rx="10" /><text class="protocolClusterLabel" x="${round1(c.x + 10)}" y="${round1(c.y + 15)}">${escapeHtml(c.name)}</text></g>`;
+    })
+    .join("");
+
+  const edgeSvg = precomputed.edges
+    .map((e) => {
+      if (e.points.length < 2) return "";
+      const a = spec.nodes[e.from];
+      const b = spec.nodes[e.to];
+      if (!a || !b) return "";
+      const d = roundedOrthogonalPath(e.points, 6);
+      const prev = e.points[e.points.length - 2]!;
+      const tip = e.points[e.points.length - 1]!;
+      const head = arrowHeadPoints(tip.x, tip.y, prev.x, prev.y, 6);
+      return `<g data-graph-edge data-edge-from="${e.from}" data-edge-to="${e.to}"><title>${escapeHtml(`${a.label} → ${b.label}`)}</title><path class="edgeHitTarget" d="${d}" fill="none" /><path class="protocolEdge" d="${d}" fill="none" /><polygon class="protocolEdgeHead" points="${head}" /></g>`;
+    })
+    .join("");
+
+  const nodeSvg = spec.nodes
+    .map((item, idx) => {
+      const nd = precomputed.nodes[idx]!;
+      const left = round1(nd.x - nd.w / 2);
+      const top = round1(nd.y - nd.h / 2);
+      const cx = round1(nd.x);
+      const labelY = item.sub ? round1(nd.y - 2) : round1(nd.y + 4);
       const subSvg = item.sub
-        ? `<text class="protocolNodeDomain" x="${cx}" y="${round1(y + h / 2 + 12)}" text-anchor="middle">${diagramLabel(item.sub, 20)}</text>`
+        ? `<text class="protocolNodeDomain" x="${cx}" y="${round1(nd.y + 12)}" text-anchor="middle">${diagramLabel(item.sub, 20)}</text>`
         : "";
       const navAttrs: string[] = [];
       const colonIdx = item.id.indexOf(":");
@@ -329,45 +337,26 @@ export function renderTraceabilityDiagram(
         }
       }
       const navStr = navAttrs.length > 0 ? ` ${navAttrs.join(" ")}` : "";
-      return `<g class="protocolSvgNode protocolRelationNode ${item.tone}" data-graph-node="${idx}"${navStr} tabindex="0"><title>${escapeHtml(item.label)}</title><rect x="${round1(x)}" y="${round1(y)}" width="${round1(w)}" height="${h}" rx="7" /><rect class="protocolNodeAccent" x="${round1(x)}" y="${round1(y)}" width="3.5" height="${h}" rx="2" /><text class="protocolNodeTitle" x="${cx}" y="${labelY}" text-anchor="middle">${diagramLabel(item.label, 22)}</text>${subSvg}</g>`;
+      return `<g class="protocolSvgNode protocolRelationNode ${item.tone}" data-graph-node="${idx}"${navStr} tabindex="0"><title>${escapeHtml(item.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="7" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="3.5" height="${round1(nd.h)}" rx="2" /><text class="protocolNodeTitle" x="${cx}" y="${labelY}" text-anchor="middle">${diagramLabel(item.label, 22)}</text>${subSvg}</g>`;
     })
     .join("");
 
   const title = msg("traceabilityGraph");
-  const svg = `<svg class="protocolSvg" data-interactive-graph viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${colHeaders.join("")}${edgeSvg}${nodeSvg}</svg>`;
-  return `<details class="graphCard graphSpanFull"${defaultOpen ? " open" : ""} aria-labelledby="${prefix}-traceability-title"><summary class="graphHeader protocolSummary" data-focus-key="traceability:${prefix}"><h3 id="${prefix}-traceability-title" class="graphTitle">${escapeHtml(title)}</h3><span class="sectionMeta">${cols.length} stages · ${edges.length} links</span></summary><p class="graphHint">${escapeHtml(msg("traceabilityHint"))}</p>${wrapDiagramFrame(title, `traceability:${prefix}`, svg, `${pos.size} nodes`)}</details>`;
+  const svg = `<svg class="protocolSvg" data-interactive-graph data-layout-engine="elk" viewBox="0 0 ${precomputed.width} ${precomputed.height}" width="${precomputed.width}" height="${precomputed.height}" role="img" aria-label="${escapeHtml(title)}">${clusterSvg}${edgeSvg}${nodeSvg}</svg>`;
+  return `<details class="graphCard graphSpanFull"${defaultOpen ? " open" : ""} aria-labelledby="${prefix}-traceability-title"><summary class="graphHeader protocolSummary" data-focus-key="traceability:${prefix}"><h3 id="${prefix}-traceability-title" class="graphTitle">${escapeHtml(title)}</h3><span class="sectionMeta">${spec.clusters.length} stages · ${spec.edges.length} links</span></summary><p class="graphHint">${escapeHtml(msg("traceabilityHint"))}</p>${wrapDiagramFrame(title, `traceability:${prefix}`, svg, `ELK · ${spec.nodes.length} nodes`)}</details>`;
 }
 
-export function renderArchitectureDiagram(
+/** Pure architecture graph spec shared by ELK layout precomputation and SVG rendering. */
+export function buildArchitectureGraphSpec(
   arch: UiArchitectureDigest,
   units: readonly UiHandoffUnit[],
-  msg: MsgFn,
-  prefix: string,
-  defaultOpen = true,
-  artifacts?: readonly UiArtifactLink[],
-): string {
+): (DiagramGraphSpec & { readonly moduleCount: number; readonly portCount: number }) | null {
   const portSet = new Set<string>();
   for (const m of arch.modules) for (const p of m.ports) portSet.add(p);
   for (const u of units) for (const p of u.portDeps ?? []) portSet.add(p);
   const ports = [...portSet].slice(0, 24);
   const surfaces = arch.surfaces.slice(0, 24);
   const modules = arch.modules.slice(0, 24);
-
-  const errTotal =
-    arch.errorBuckets.ParseError
-    + arch.errorBuckets.DomainError
-    + arch.errorBuckets.InfraError
-    + arch.errorBuckets.Defect;
-  const errorBucketBadge: Record<"ParseError" | "DomainError" | "InfraError" | "Defect", string> = {
-    Defect: "badgeDanger",
-    DomainError: "badgeWarning",
-    ParseError: "badge",
-    InfraError: "badge",
-  };
-  const errBar =
-    errTotal > 0
-      ? `<div class="insightPillRow"><span class="sectionMeta">${escapeHtml(msg("errorTopology"))}:</span>${(["ParseError", "DomainError", "InfraError", "Defect"] as const).map((k) => (arch.errorBuckets[k] > 0 ? `<span class="badge ${errorBucketBadge[k]}">${k}: ${arch.errorBuckets[k]}</span>` : "")).join("")}</div>`
-      : "";
 
   const cols: {
     readonly name: string;
@@ -399,95 +388,138 @@ export function renderArchitectureDiagram(
       items: ports.map((p) => ({ id: `p:${p}`, title: p, sub: "Port" })),
     });
   }
-  if (cols.length === 0 && !errBar) return "";
+  if (cols.length === 0) return null;
+
+  const nodes: DiagramGraphNodeSpec[] = [];
+  const clusters: {
+    readonly name: string;
+    readonly tone: string;
+    readonly nodeIndices: number[];
+  }[] = [];
+  const idxById = new Map<string, number>();
+  for (const col of cols) {
+    const indices: number[] = [];
+    for (const it of col.items) {
+      const idx = nodes.length;
+      idxById.set(it.id, idx);
+      indices.push(idx);
+      nodes.push({
+        id: it.id,
+        label: it.title,
+        ...(it.sub ? { sub: it.sub } : {}),
+        tone: col.tone,
+        cluster: col.name,
+        w: 164,
+        h: 40,
+      });
+    }
+    clusters.push({ name: col.name, tone: col.tone, nodeIndices: indices });
+  }
+
+  const edges: { readonly from: number; readonly to: number }[] = [];
+  const seen = new Set<string>();
+
+  function link(fromId: string, toId: string): void {
+    const from = idxById.get(fromId);
+    const to = idxById.get(toId);
+    if (from === undefined || to === undefined) return;
+    const k = `${from}->${to}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    edges.push({ from, to });
+  }
+
+  for (const m of modules) {
+    for (const p of m.ports) link(`m:${m.name}`, `p:${p}`);
+  }
+  if (surfaces.length && modules.length) {
+    for (const s of surfaces) {
+      if (modules.length === 1) {
+        link(`s:${s.name}`, `m:${modules[0]!.name}`);
+        continue;
+      }
+      const sToks = tokensOf(`${s.name} ${s.type}`);
+      for (const m of modules) {
+        const mText = `${m.name} ${m.types.join(" ")}`.toLowerCase();
+        if (sToks.some((t) => mText.includes(t))) link(`s:${s.name}`, `m:${m.name}`);
+      }
+    }
+  }
+
+  return { nodes, edges, clusters, moduleCount: modules.length, portCount: ports.length };
+}
+
+export function renderArchitectureDiagram(
+  arch: UiArchitectureDigest,
+  units: readonly UiHandoffUnit[],
+  msg: MsgFn,
+  prefix: string,
+  defaultOpen = true,
+  artifacts?: readonly UiArtifactLink[],
+  precomputed?: PrecomputedGraphLayout,
+): string {
+  const spec = buildArchitectureGraphSpec(arch, units);
+  const errTotal =
+    arch.errorBuckets.ParseError
+    + arch.errorBuckets.DomainError
+    + arch.errorBuckets.InfraError
+    + arch.errorBuckets.Defect;
+  const errorBucketBadge: Record<"ParseError" | "DomainError" | "InfraError" | "Defect", string> = {
+    Defect: "badgeDanger",
+    DomainError: "badgeWarning",
+    ParseError: "badge",
+    InfraError: "badge",
+  };
+  const errBar =
+    errTotal > 0
+      ? `<div class="insightPillRow"><span class="sectionMeta">${escapeHtml(msg("errorTopology"))}:</span>${(["ParseError", "DomainError", "InfraError", "Defect"] as const).map((k) => (arch.errorBuckets[k] > 0 ? `<span class="badge ${errorBucketBadge[k]}">${k}: ${arch.errorBuckets[k]}</span>` : "")).join("")}</div>`
+      : "";
 
   let diagramHtml = "";
-  if (cols.length > 0) {
-    const nodeH = 40;
-    const gapY = 12;
-    const gapX = 56;
-    const padX = 18;
-    const padY = 16;
-    const clusterTop = 26;
-    const colW = 164;
-    const maxItems = Math.max(...cols.map((c) => c.items.length));
-    const colBodyH = maxItems * nodeH + Math.max(0, maxItems - 1) * gapY;
-    const width = padX * 2 + cols.length * colW + Math.max(0, cols.length - 1) * gapX;
-    const height = padY * 2 + clusterTop + colBodyH + 14;
-
-    const pos = new Map<string, { x: number; y: number; idx: number; title: string }>();
-    const clusterSvg: string[] = [];
-    const nodeSvg: string[] = [];
-    cols.forEach((col, ci) => {
-      const x = padX + ci * (colW + gapX);
-      const ch =
-        clusterTop + col.items.length * nodeH + Math.max(0, col.items.length - 1) * gapY + 12;
-      const cy = padY + (colBodyH + clusterTop + 12 - ch) / 2;
-      clusterSvg.push(
-        `<g class="protocolCluster ${col.tone}"><rect x="${round1(x - 8)}" y="${round1(cy)}" width="${round1(colW + 16)}" height="${round1(ch)}" rx="10" /><text class="protocolClusterLabel" x="${round1(x + 2)}" y="${round1(cy + 15)}">${escapeHtml(col.name)}</text></g>`,
-      );
-      col.items.forEach((it, ri) => {
-        const idx = pos.size;
-        const ny = cy + clusterTop + ri * (nodeH + gapY);
-        pos.set(it.id, { x, y: ny, idx, title: it.title });
-        const cx = round1(x + colW / 2);
-        const low = it.title.toLowerCase();
+  if (spec && precomputed && precomputed.nodes.length === spec.nodes.length) {
+    const clusterToneByName = new Map(spec.clusters.map((c) => [c.name, c.tone]));
+    const clusterSvg = (precomputed.clusters ?? [])
+      .map((c) => {
+        const tone = clusterToneByName.get(c.name) ?? "protocolTone-0";
+        return `<g class="protocolCluster ${tone}"><rect x="${round1(c.x)}" y="${round1(c.y)}" width="${round1(c.w)}" height="${round1(c.h)}" rx="10" /><text class="protocolClusterLabel" x="${round1(c.x + 10)}" y="${round1(c.y + 15)}">${escapeHtml(c.name)}</text></g>`;
+      })
+      .join("");
+    const edgeSvg = precomputed.edges
+      .map((e) => {
+        if (e.points.length < 2) return "";
+        const a = spec.nodes[e.from];
+        const b = spec.nodes[e.to];
+        if (!a || !b) return "";
+        const d = roundedOrthogonalPath(e.points, 6);
+        const prev = e.points[e.points.length - 2]!;
+        const tip = e.points[e.points.length - 1]!;
+        const head = arrowHeadPoints(tip.x, tip.y, prev.x, prev.y, 6);
+        return `<g data-graph-edge data-edge-from="${e.from}" data-edge-to="${e.to}"><title>${escapeHtml(`${a.label} → ${b.label}`)}</title><path class="edgeHitTarget" d="${d}" fill="none" /><path class="protocolEdge" d="${d}" fill="none" /><polygon class="protocolEdgeHead" points="${head}" /></g>`;
+      })
+      .join("");
+    const nodeSvg = spec.nodes
+      .map((it, idx) => {
+        const nd = precomputed.nodes[idx]!;
+        const left = round1(nd.x - nd.w / 2);
+        const top = round1(nd.y - nd.h / 2);
+        const cx = round1(nd.x);
+        const low = it.label.toLowerCase();
         const hitPath = (artifacts ?? []).find(
           (a) =>
             a.exists && (a.path.toLowerCase().includes(low) || a.label.toLowerCase().includes(low)),
         )?.path;
         const navAttr = hitPath ? ` data-nav-artifact="${escapeHtml(hitPath)}"` : "";
-        nodeSvg.push(
-          `<g class="protocolSvgNode protocolRelationNode ${col.tone}" data-graph-node="${idx}"${navAttr} tabindex="0"><title>${escapeHtml(it.title)}</title><rect x="${round1(x)}" y="${round1(ny)}" width="${colW}" height="${nodeH}" rx="7" /><rect class="protocolNodeAccent" x="${round1(x)}" y="${round1(ny)}" width="3.5" height="${nodeH}" rx="2" /><text class="protocolNodeTitle" x="${cx}" y="${round1(ny + 17)}" text-anchor="middle">${diagramLabel(it.title, 22)}</text>${it.sub ? `<text class="protocolNodeDomain" x="${cx}" y="${round1(ny + 31)}" text-anchor="middle">${diagramLabel(it.sub, 22)}</text>` : ""}</g>`,
-        );
-      });
-    });
-
-    const edgeSvg: string[] = [];
-    function drawLink(fromId: string, toId: string) {
-      const a = pos.get(fromId);
-      const b = pos.get(toId);
-      if (!a || !b) return;
-      const x1 = a.x + colW;
-      const y1 = a.y + nodeH / 2;
-      const x2 = b.x;
-      const y2 = b.y + nodeH / 2;
-      const cx = (x1 + x2) / 2;
-      const d = `M ${round1(x1)} ${round1(y1)} C ${round1(cx)} ${round1(y1)}, ${round1(cx)} ${round1(y2)}, ${round1(x2 - 1)} ${round1(y2)}`;
-      edgeSvg.push(
-        `<g data-graph-edge data-edge-from="${a.idx}" data-edge-to="${b.idx}"><title>${escapeHtml(`${a.title} → ${b.title}`)}</title><path class="edgeHitTarget" d="${d}" fill="none" /><path class="protocolEdge" d="${d}" fill="none" /><polygon class="protocolEdgeHead" points="${arrowHeadPoints(x2 - 1, y2, cx, y2, 6)}" /></g>`,
-      );
-    }
-    for (const m of modules) {
-      for (const p of m.ports) drawLink(`m:${m.name}`, `p:${p}`);
-    }
-    if (surfaces.length && modules.length) {
-      const toks = (s: string) =>
-        s
-          .toLowerCase()
-          .split(/[^a-z0-9]+/)
-          .filter((t) => t.length >= 3);
-      function linkSurfaceToModules(s: (typeof surfaces)[number]): void {
-        if (modules.length === 1) {
-          drawLink(`s:${s.name}`, `m:${modules[0]!.name}`);
-          return;
-        }
-        const sToks = toks(`${s.name} ${s.type}`);
-        for (const m of modules) {
-          const mText = `${m.name} ${m.types.join(" ")}`.toLowerCase();
-          if (sToks.some((t) => mText.includes(t))) drawLink(`s:${s.name}`, `m:${m.name}`);
-        }
-      }
-      for (const s of surfaces) linkSurfaceToModules(s);
-    }
+        return `<g class="protocolSvgNode protocolRelationNode ${it.tone}" data-graph-node="${idx}"${navAttr} tabindex="0"><title>${escapeHtml(it.label)}</title><rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="7" /><rect class="protocolNodeAccent" x="${left}" y="${top}" width="3.5" height="${round1(nd.h)}" rx="2" /><text class="protocolNodeTitle" x="${cx}" y="${round1(top + 17)}" text-anchor="middle">${diagramLabel(it.label, 22)}</text>${it.sub ? `<text class="protocolNodeDomain" x="${cx}" y="${round1(top + 31)}" text-anchor="middle">${diagramLabel(it.sub, 22)}</text>` : ""}</g>`;
+      })
+      .join("");
 
     const title = msg("architectureGraph");
-    const svg = `<svg class="protocolSvg" data-interactive-graph viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${clusterSvg.join("")}${edgeSvg.join("")}${nodeSvg.join("")}</svg>`;
+    const svg = `<svg class="protocolSvg" data-interactive-graph data-layout-engine="elk" viewBox="0 0 ${precomputed.width} ${precomputed.height}" width="${precomputed.width}" height="${precomputed.height}" role="img" aria-label="${escapeHtml(title)}">${clusterSvg}${edgeSvg}${nodeSvg}</svg>`;
     diagramHtml = wrapDiagramFrame(
       title,
       `arch:${prefix}`,
       svg,
-      `${modules.length} modules · ${ports.length} ports`,
+      `ELK · ${spec.moduleCount} modules · ${spec.portCount} ports`,
     );
   }
 
@@ -496,7 +528,11 @@ export function renderArchitectureDiagram(
       ? `<div class="openQuestionsBox"><span class="badge badgeDanger">${escapeHtml(msg("securityFindings"))} (${arch.securityFindings.length})</span><ul class="contextTraces">${arch.securityFindings.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ul></div>`
       : "";
 
-  return `<details class="graphCard graphSpanFull"${defaultOpen ? " open" : ""} aria-labelledby="${prefix}-arch-title"><summary class="graphHeader protocolSummary" data-focus-key="arch:${prefix}"><h3 id="${prefix}-arch-title" class="graphTitle">${escapeHtml(msg("architectureGraph"))}</h3><span class="sectionMeta">${modules.length} modules · ${ports.length} ports</span></summary>${diagramHtml}${errBar}${secHtml}</details>`;
+  if (!diagramHtml && !errBar && !secHtml) return "";
+
+  const modCount = spec?.moduleCount ?? arch.modules.length;
+  const portCount = spec?.portCount ?? 0;
+  return `<details class="graphCard graphSpanFull"${defaultOpen ? " open" : ""} aria-labelledby="${prefix}-arch-title"><summary class="graphHeader protocolSummary" data-focus-key="arch:${prefix}"><h3 id="${prefix}-arch-title" class="graphTitle">${escapeHtml(msg("architectureGraph"))}</h3><span class="sectionMeta">${modCount} modules · ${portCount} ports</span></summary>${diagramHtml}${errBar}${secHtml}</details>`;
 }
 
 export function renderTimelineAndTelemetry(
@@ -521,12 +557,14 @@ export function renderTimelineAndTelemetry(
       gate: "timelineNodeGate",
       commit: "timelineNodeCommit",
     };
+
     function formatTimelineDuration(ms: number | undefined): string {
       if (ms === undefined || ms <= 0) return "";
       if (ms >= 60_000) return `${Math.floor(ms / 60_000)}m${Math.round((ms % 60_000) / 1000)}s`;
       if (ms >= 1_000) return `${Math.round(ms / 100) / 10}s`;
       return `${ms}ms`;
     }
+
     const nodes = items
       .map((ev, i) => {
         const cx = round1(padX + i * stepW + stepW / 2);

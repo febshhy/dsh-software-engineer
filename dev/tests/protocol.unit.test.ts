@@ -407,9 +407,9 @@ test("union state declarations, union source transitions, self-loop S shorthand,
   assert.equal(summary.domainObjects[0]?.domain, "Orders");
   assert.equal(summary.domainObjects[0]?.object, "Outcome");
 
-  const parsed = parseMessageProtocol(summary.domainObjects[0]!.protocols[0]!);
-  assert.equal(parsed.machines.length, 1);
-  const m = parsed.machines[0]!;
+  const proto = parseMessageProtocol(summary.domainObjects[0]!.protocols[0]!);
+  assert.equal(proto.machines.length, 1);
+  const m = proto.machines[0]!;
   assert.equal(m.initialState, "Pending");
   assert.deepEqual(m.states, ["Pending", "Succeeded", "Degraded"]);
   assert.ok(m.transitions.some((t) => t.from === "Pending" && t.to === "Degraded"));

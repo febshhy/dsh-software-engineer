@@ -147,9 +147,7 @@ export function parseClosingResult(
   const failed: ClosingResult = { verdict: "FAIL" };
   if (stopReason !== "completed") return failed;
   const closing = (lastAssistantMessage ?? [])
-    .flatMap((block) =>
-      block.type === "text" && typeof block.text === "string" ? [block.text] : [],
-    )
+    .flatMap((part) => (part.type === "text" && typeof part.text === "string" ? [part.text] : []))
     .join("\n");
   const block = parseResultBlock(closing);
   if (!block) return failed;

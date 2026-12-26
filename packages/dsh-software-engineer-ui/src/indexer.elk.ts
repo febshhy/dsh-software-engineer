@@ -8,9 +8,23 @@ import ELKImport, {
 } from "elkjs";
 import type { ContextDomainObject } from "./context.js";
 import { extractContextDiagrams } from "./context.render.js";
-import type { UiHandoffUnit, UiProtocolBlock, UiWaveTask } from "./core.js";
+import type {
+  UiArchitectureDigest,
+  UiContextSummary,
+  UiHandoffUnit,
+  UiInvariantView,
+  UiOverviewDigest,
+  UiProtocolBlock,
+  UiWaveTask,
+} from "./core.js";
+import {
+  buildArchitectureGraphSpec,
+  buildTraceabilityGraphSpec,
+  type DiagramGraphSpec,
+} from "./diagrams.js";
 import type { PrecomputedEdgeRoute, PrecomputedGraphLayout } from "./extract.js";
 import {
+  architectureLayoutKey,
   cfsmLayoutKey,
   classifyStateRole,
   computeStateNodeSpec,
@@ -26,6 +40,7 @@ import {
   protocolTextLimit,
   round1,
   textWidth,
+  traceabilityLayoutKey,
 } from "./layout.js";
 import {
   formatEffectTargetHint,
@@ -78,7 +93,12 @@ export interface ElkEdgeSpec {
   readonly label2?: string;
 }
 
-/** Run ELK layered orthogonal layout (with compound domain clusters in relation mode) using a bounded LRU cache. */
+export interface ElkClusterSpec {
+  readonly name: string;
+  readonly nodeIndices: readonly number[];
+}
+
+/** Run ELK layered orthogonal layout (with compound clusters) using a bounded LRU cache. */
 export async function computeElkGraphLayout(
   labels: readonly string[],
   edges: readonly ElkEdgeSpec[],
@@ -86,11 +106,15 @@ export async function computeElkGraphLayout(
   cache?: ElkLayoutCache,
   nodeSizes?: readonly NodeSizeSpec[],
   initialIndex?: number,
+  explicitClusters?: readonly ElkClusterSpec[],
 ): Promise<PrecomputedGraphLayout | null> {
   if (labels.length === 0 || labels.length > MAX_ELK_NODES || edges.length > MAX_ELK_EDGES) {
     return null;
   }
-  const cacheKey = `${elkCacheKey(labels, edges, mode, nodeSizes)}|init=${initialIndex ?? ""}`;
+  const clusterSig = explicitClusters
+    ? explicitClusters.map((c) => `${c.name}:${c.nodeIndices.join(",")}`).join(";")
+    : "";
+  const cacheKey = `${elkCacheKey(labels, edges, mode, nodeSizes)}|init=${initialIndex ?? ""}|cl=${clusterSig}`;
   const cached = cache?.get(cacheKey);
   if (cached && cache) {
     cache.delete(cacheKey);
@@ -121,15 +145,20 @@ export async function computeElkGraphLayout(
   const outNonSelfCount = new Array<number>(labels.length).fill(0);
   for (const e of edges) {
     if (e.from < 0 || e.from >= labels.length || e.to < 0 || e.to >= labels.length) continue;
-    if (e.from === e.to) selfLoopCount[e.from]! += 1;
-    else {
+    if (e.from === e.to) {
+      selfLoopCount[e.from]! += 1;
+    } else {
       outNonSelfCount[e.from]! += 1;
     }
   }
   const children: ElkNode[] = [];
   const clusterMap = new Map<string, number[]>();
 
-  if (mode === "relation") {
+  if (explicitClusters && explicitClusters.length > 0) {
+    for (const cl of explicitClusters) {
+      if (cl.nodeIndices.length > 0) clusterMap.set(cl.name, [...cl.nodeIndices]);
+    }
+  } else if (mode === "relation") {
     labels.forEach((lbl, i) => {
       const dot = lbl.indexOf(".");
       if (dot > 0 && dot < lbl.length - 1) {
@@ -162,8 +191,9 @@ export async function computeElkGraphLayout(
   }
 
   const clustered = new Set<number>();
+  const minClusterSize = explicitClusters && explicitClusters.length > 0 ? 1 : 2;
   for (const [dom, idxs] of clusterMap) {
-    if (idxs.length < 2) continue;
+    if (idxs.length < minClusterSize) continue;
     for (const i of idxs) clustered.add(i);
     children.push({
       id: `c:${dom}`,
@@ -301,6 +331,7 @@ export async function computeElkGraphLayout(
         }
       }
     }
+
     collect(res, 0, 0);
     if (positionedNodes.some((n) => !n)) return null;
 
@@ -419,10 +450,32 @@ async function computeDomainDepsElkLayout(
   return computeElkGraphLayout(model.labels, edges, "relation", cache);
 }
 
+async function computeDiagramSpecElkLayout(
+  spec: DiagramGraphSpec,
+  cache?: ElkLayoutCache,
+): Promise<PrecomputedGraphLayout | null> {
+  const labels = spec.nodes.map((n) => n.label);
+  const sizes = spec.nodes.map((n) => ({ w: n.w, h: n.h }));
+  return computeElkGraphLayout(
+    labels,
+    spec.edges,
+    "relation",
+    cache,
+    sizes,
+    undefined,
+    spec.clusters,
+  );
+}
+
 export interface SnapshotLayoutInput {
   readonly protocols?: readonly UiProtocolBlock[];
   readonly contextDomainObjects?: readonly ContextDomainObject[];
+  readonly contextSummary?: UiContextSummary;
+  readonly overview?: UiOverviewDigest;
+  readonly architecture?: UiArchitectureDigest;
+  readonly invariants?: readonly UiInvariantView[];
   readonly handoffUnits?: readonly UiHandoffUnit[];
+  readonly passedGates?: readonly string[];
   readonly tasks?: readonly UiWaveTask[];
 }
 
@@ -581,12 +634,59 @@ export async function precomputeSnapshotLayouts(
   if (input.contextDomainObjects?.length) {
     await addContext(input.contextDomainObjects);
   }
+  if (budget > 0) {
+    const traceSpec = buildTraceabilityGraphSpec({
+      ...(input.contextSummary ? { contextSummary: input.contextSummary } : {}),
+      ...(input.overview ? { overview: input.overview } : {}),
+      ...(input.architecture ? { architecture: input.architecture } : {}),
+      ...(input.invariants ? { invariants: input.invariants } : {}),
+      ...(input.handoffUnits ? { handoffUnits: input.handoffUnits } : {}),
+      ...(input.passedGates ? { passedGates: input.passedGates } : {}),
+    });
+    if (traceSpec) {
+      const traceLayout = await computeDiagramSpecElkLayout(traceSpec, cache);
+      if (traceLayout) {
+        layouts[traceabilityLayoutKey()] = traceLayout;
+        budget -= 1;
+      }
+    }
+  }
+  if (input.architecture && budget > 0) {
+    const archSpec = buildArchitectureGraphSpec(input.architecture, input.handoffUnits ?? []);
+    if (archSpec) {
+      const archLayout = await computeDiagramSpecElkLayout(archSpec, cache);
+      if (archLayout) {
+        layouts[architectureLayoutKey()] = archLayout;
+        budget -= 1;
+      }
+    }
+  }
   for (const task of input.tasks ?? []) {
     if (budget <= 0) break;
     const taskScope = `task:${task.slug}`;
     if (task.protocols?.length) await addProtocols(task.protocols, taskScope);
     if (task.domainObjects?.length) {
       await addContext(task.domainObjects, taskScope);
+    }
+    if (budget > 0) {
+      const taskTraceSpec = buildTraceabilityGraphSpec(task);
+      if (taskTraceSpec) {
+        const taskTraceLayout = await computeDiagramSpecElkLayout(taskTraceSpec, cache);
+        if (taskTraceLayout) {
+          layouts[traceabilityLayoutKey(taskScope)] = taskTraceLayout;
+          budget -= 1;
+        }
+      }
+    }
+    if (task.architecture && budget > 0) {
+      const taskArchSpec = buildArchitectureGraphSpec(task.architecture, []);
+      if (taskArchSpec) {
+        const taskArchLayout = await computeDiagramSpecElkLayout(taskArchSpec, cache);
+        if (taskArchLayout) {
+          layouts[architectureLayoutKey(taskScope)] = taskArchLayout;
+          budget -= 1;
+        }
+      }
     }
   }
   return layouts;

@@ -513,6 +513,7 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
           protocols.push(...(parsed.protocols ?? []));
         }
       }
+
       function resolveTaskStage(): WaveTaskStage {
         if (handoffFiles.length > 0) return "Handoff";
         if (reviewInfo.safe) return "Review";
@@ -520,6 +521,7 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
         if (contextInfo.safe) return "Context";
         return "Empty";
       }
+
       const stage = resolveTaskStage();
       const artifactCount =
         (contextInfo.safe ? 1 : 0)

@@ -299,12 +299,14 @@ function renderDirectedGraphSvg(
       mismatch: " protocolEdgeMismatch",
     };
     const statusCls = (status && edgeStatusClasses[status]) || "";
+
     function resolveEdgeKindClass(): string {
       if (isErrEdge) return " protocolEdgeError";
       if (isDupEdge) return " protocolEdgeDup";
       if (isFactEdge) return " protocolEdgeFact";
       return "";
     }
+
     const kindCls = resolveEdgeKindClass();
     let loopOrBackEdge = "";
     if (loop) loopOrBackEdge = " protocolEdgeSelf";
@@ -358,6 +360,7 @@ function renderDirectedGraphSvg(
       if (roots.length === 0 && nodes[0]) return [nodes[0]];
       return [];
     }
+
     const chosen = selectInitialNodes();
     for (const st of chosen) {
       startSet.add(st.index);
@@ -414,19 +417,7 @@ function renderDirectedGraphSvg(
       hasEdges: edges.length > 0,
       outNonSelf: outNonSelf[nd.index] ?? 0,
     });
-    const stateDiags =
-      role === "dead-end"
-        ? [
-            ...diags,
-            {
-              code: "dead-end-state" as const,
-              severity: "warn" as const,
-              node: nd.label,
-              message: "Dead-end state: no outgoing transitions",
-            },
-          ]
-        : diags;
-    if (role === "dead-end") hasDiagHighlight = true;
+    const stateDiags = diags;
     const stateHasErr = stateDiags.some((d) => d.severity === "error");
     const stateHasWarn = stateDiags.length > 0;
     let stateDiagCls = "";

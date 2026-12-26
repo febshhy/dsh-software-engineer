@@ -128,6 +128,7 @@ export function renderPipelineGraph(
           const tel = summarizeAttemptTelemetry(info.bandAttempts);
           const retryTag =
             tel.retries > 0 ? ` · ${tel.retries + 1}×${tel.escalated ? "↑" : ""}` : "";
+
           function formatBandMeta(): string {
             if (info.activeCount > 0) return `${info.activeCount}↻`;
             if (band.skipReason) return msg("statusSkipped");
@@ -135,6 +136,7 @@ export function renderPipelineGraph(
               ? `${subtitle} · ${band.nodeIds.length}${retryTag}`
               : `${band.nodeIds.length}${retryTag}`;
           }
+
           const meta = formatBandMeta();
           return `${connector}<button type="button" class="graphNode graphNode-${info.status}${isSelected ? " graphNodeSelected" : ""}" data-action="select-band" data-band="${escapeHtml(band.band)}" aria-pressed="${isSelected ? "true" : "false"}" title="${escapeHtml(`${band.band} · ${msg("nodeCount", { count: band.nodeIds.length })}`)}"><span class="graphNodeTop">${glyphNode(statusGlyphFor(info.status))}<span class="graphNodeName">${escapeHtml(band.band)}</span></span><span class="graphNodeMeta">${escapeHtml(meta)}</span></button>`;
         })
@@ -227,6 +229,7 @@ function computeCriticalPath(units: readonly UiHandoffUnit[]): {
   const memo = new Map<string, { readonly len: number; readonly prev?: string }>();
   const visiting = new Set<string>();
   const cycleNodes = new Set<string>();
+
   function longest(id: string): { readonly len: number; readonly prev?: string } {
     if (memo.has(id)) return memo.get(id)!;
     if (visiting.has(id)) {
@@ -252,6 +255,7 @@ function computeCriticalPath(units: readonly UiHandoffUnit[]): {
     memo.set(id, res);
     return res;
   }
+
   let tail: string | undefined;
   let maxLen = 1;
   for (const u of units) {
@@ -332,12 +336,14 @@ export function renderUnitDependencyGraph(
         selectedUnitId !== undefined
         && (target.unit.id === selectedUnitId || source.unit.id === selectedUnitId);
       const isCritical = critical.edges.has(`${source.unit.id}->${target.unit.id}`);
+
       function resolveDagEdgeClass(): string {
         if (isActiveEdge) return "dagEdge dagEdgeActive";
         if (selectedUnitId) return "dagEdge dagEdgeDim";
         if (isCritical) return "dagEdge dagEdgeCritical";
         return "dagEdge";
       }
+
       const cls = resolveDagEdgeClass();
       const marker = isActiveEdge || (!selectedUnitId && isCritical) ? "active" : "base";
       const d = roundedOrthogonalPath(elkPts, 6);

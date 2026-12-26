@@ -180,6 +180,7 @@ export function authorizeUnitWriteScope(params: {
     && role === "Ui.repair.code"
     && typeof lastErrorSig === "string"
     && lastErrorSig.startsWith("TRACE_MISMATCH:");
+
   function resolveAllowedPaths(): readonly string[] {
     if (traceMismatchLock) return codeWritePaths;
     switch (role) {
@@ -194,6 +195,7 @@ export function authorizeUnitWriteScope(params: {
         return [];
     }
   }
+
   const allow = resolveAllowedPaths();
   if (
     scope.tag === "Prefixes"

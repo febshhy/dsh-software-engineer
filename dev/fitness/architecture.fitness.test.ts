@@ -30,6 +30,7 @@ const PURE_UI_BASENAMES = new Set([
   "protocol.svg.ts",
   "protocol.fsm.ts",
   "protocol.lint.ts",
+  "protocol.evaluate.ts",
   "protocol.syntax.ts",
   "protocol.views.ts",
   "view.ts",
@@ -263,6 +264,19 @@ test("Fitness 2 (Flat Cordis Ratchet): src/ is flat (zero subfolders, <= 800 LOC
           );
         }
       }
+    }
+  }
+
+  // Diagramming fitness ratchet: all interactive graph SVGs in protocol.svg.ts, graph.ts, and diagrams.ts MUST use ELK (no legacy layout layer).
+  for (const diagFile of ["protocol.svg.ts", "graph.ts", "diagrams.ts"] as const) {
+    const abs = path.join(UI_SRC_ROOT, diagFile);
+    const source = fs.readFileSync(abs, "utf8");
+    for (const match of source.matchAll(/<svg\b[^>]*data-interactive-graph[^>]*>/g)) {
+      assert.equal(
+        /data-layout-engine="elk"/.test(match[0]),
+        true,
+        `Legacy non-ELK graph layout forbidden in ${toPosixRel(abs)}: ${match[0]}`,
+      );
     }
   }
 });

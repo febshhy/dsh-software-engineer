@@ -182,10 +182,12 @@ function projectJournalFrameToSnapshot(
     ];
   });
   const scopesMap = isRecord(st.workerScopes) ? st.workerScopes : {};
+
   function formatJournalWriteScope(ws: Record<string, unknown> | undefined): string | undefined {
     if (!ws) return undefined;
     return ws.tag === "ReadOnly" ? "read-only" : asStringArray(ws.prefixes).join(", ");
   }
+
   const attemptsObj = isRecord(rec.attempts) ? rec.attempts : {};
   const attempts = Object.entries(attemptsObj).flatMap(function mapAttemptEntry([attemptId, v]) {
     if (!isRecord(v) || typeof v.nodeId !== "string" || typeof v.role !== "string") return [];
@@ -333,6 +335,7 @@ export function hydrateSnapshotFromJournalReadOnly(
       .digest("hex");
     const journalDir = path.join(rootReal, ".wave", ".dsh-workflows", scope);
     if (!isSafeDir(rootReal, journalDir)) return null;
+
     function readVerifiedFrame(fileName: string): VerifiedJournalFrame | null {
       const full = path.join(journalDir, fileName);
       const info = statSafeRegularFile(rootReal, full);
@@ -340,10 +343,12 @@ export function hydrateSnapshotFromJournalReadOnly(
       const frame = parseVerifiedJournalFrame(fs.readFileSync(full, "utf8"));
       return frame ? { frame, mtimeMs: info.mtimeMs } : null;
     }
+
     const frames = fs
       .readdirSync(journalDir)
       .filter((f) => /^\d{16}\.frame$/.test(f))
       .sort();
+
     function collectPriorFrames(startIdx: number, runId: string): VerifiedJournalFrame[] {
       const collected: VerifiedJournalFrame[] = [];
       const floor = Math.max(0, startIdx - 31);
@@ -355,6 +360,7 @@ export function hydrateSnapshotFromJournalReadOnly(
       }
       return collected;
     }
+
     for (let i = frames.length - 1; i >= 0; i -= 1) {
       const verified = readVerifiedFrame(frames[i]!);
       if (!verified) continue;
@@ -387,6 +393,7 @@ export async function hydrateSnapshotFromJournalReadOnlyAsync(
       .digest("hex");
     const journalDir = path.join(rootReal, ".wave", ".dsh-workflows", scope);
     if (!(await isSafeDirAsync(rootReal, journalDir))) return null;
+
     async function readVerifiedFrameAsync(fileName: string): Promise<VerifiedJournalFrame | null> {
       const full = path.join(journalDir, fileName);
       const info = await statSafeRegularFileAsync(rootReal, full);
@@ -394,7 +401,9 @@ export async function hydrateSnapshotFromJournalReadOnlyAsync(
       const frame = parseVerifiedJournalFrame(await fsp.readFile(full, "utf8"));
       return frame ? { frame, mtimeMs: info.mtimeMs } : null;
     }
+
     const names = (await fsp.readdir(journalDir)).filter((f) => /^\d{16}\.frame$/.test(f)).sort();
+
     async function collectPriorFramesAsync(
       startIdx: number,
       runId: string,
@@ -409,6 +418,7 @@ export async function hydrateSnapshotFromJournalReadOnlyAsync(
       }
       return collected;
     }
+
     for (let i = names.length - 1; i >= 0; i -= 1) {
       const verified = await readVerifiedFrameAsync(names[i]!);
       if (!verified) continue;

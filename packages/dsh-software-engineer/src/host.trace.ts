@@ -162,13 +162,13 @@ function createImportMemoCache(maxEntries: number): {
       cache.set(key, hit);
       return hit;
     },
-    set(key, forbidden) {
+    set(key, violation) {
       if (cache.has(key)) cache.delete(key);
       else if (cache.size >= maxEntries) {
         const oldest = cache.keys().next().value;
         if (oldest !== undefined) cache.delete(oldest);
       }
-      cache.set(key, forbidden);
+      cache.set(key, violation);
     },
   };
 }

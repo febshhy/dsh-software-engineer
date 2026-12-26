@@ -263,6 +263,7 @@ export function diffTrace(expected: Trace, observed: Trace): Result<void, TraceM
     }
     return null;
   }
+
   const mismatch = compare(expected.roots, observed.roots, "");
   return mismatch ? err(mismatch) : ok(undefined);
 }
@@ -356,6 +357,7 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
       const isDup = node.flags.includes("duplicate");
       const stepInput = step.input;
       const rawInput = stepInput.trim();
+
       function checkInTransition(ch: TraceNode): void {
         if (ch.step.kind !== "Transition" || !scope) return;
         const from = normalizeStateName(ch.step.from);
@@ -375,6 +377,7 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
         }
         detTable.set(detKey, to);
       }
+
       function checkDupChildFx(ch: TraceNode): void {
         for (const gch of ch.children) {
           if (gch.step.kind !== "Fx") continue;
@@ -385,6 +388,7 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
           });
         }
       }
+
       for (const ch of node.children) {
         checkInTransition(ch);
         if (isFact && ch.step.kind === "Err") {

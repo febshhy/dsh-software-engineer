@@ -246,6 +246,7 @@ test("Integration I5: ReadHandoff pagination/symlink safety and real Git CLI Rec
 
       const scratch = path.join(slotDir, "scratchs");
       fs.mkdirSync(scratch);
+
       function cleanup(target: string) {
         return h.checkGuard({
           name: "bash",
@@ -253,6 +254,7 @@ test("Integration I5: ReadHandoff pagination/symlink safety and real Git CLI Rec
           agent: root.agent,
         });
       }
+
       assert.ok(cleanup(".wave/git-slot"));
       assert.equal(cleanup(".wave/git-slot/scratchs"), undefined);
       await h.dispatchTurnStopping({ agent: root.agent, turn: 2, signal: h.sig });

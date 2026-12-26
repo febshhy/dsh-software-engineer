@@ -139,6 +139,7 @@ function nextFailureStreak(
 
 type ImplState = Extract<PluginState, { tag: "Impl" }>;
 type MigrationState = Extract<PluginState, { tag: "Migration" }>;
+
 type GateInput = Extract<
   PluginInput,
   { tag: "RegisterGateAttempt" | "RecordGatePass" | "RecordGateFail" }

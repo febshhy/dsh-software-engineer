@@ -120,7 +120,7 @@ function renderStageCoordinator(
   stage: "trigger" | "impl",
 ): string {
   if (stage === "trigger") {
-    const drop = (heading: string): boolean =>
+    const dropTrigger = (heading: string): boolean =>
       heading.startsWith("W5 ")
       || heading.startsWith("Migration Mode")
       || heading.startsWith("Completion —")
@@ -131,9 +131,10 @@ function renderStageCoordinator(
       "This worktree is scoped strictly to the **trigger** stage (W0–W4 design pipeline -> ADRs, harnesses, proofs, and `.wave/<CURRENT_NAME>/.NN.impl`).",
       "- W4 EnterWaitingSignOff releases the slot. Report artifact paths and stop; no managed W5, migration, commit or cleanup.",
     ].join("\n");
-    const kept = sections.filter(({ heading }) => !drop(heading)).map((s) => s.body);
+    const kept = sections.filter(({ heading }) => !dropTrigger(heading)).map((s) => s.body);
     return `${[preamble, banner, ...kept].filter(Boolean).join("\n\n")}\n`;
   }
+
   function drop(heading: string): boolean {
     return (
       heading === "Host-Configured Pipeline Bands"
@@ -144,6 +145,7 @@ function renderStageCoordinator(
       || heading.startsWith("W4 ")
     );
   }
+
   const banner = [
     "## Active Worktree Stage: `impl`",
     "",
@@ -238,7 +240,11 @@ export function parseCanonicalPromptData(
     roles,
     text: sections.get(section)!.join("\n").trim(),
   }));
-  if (policies.some(({ text }) => /^ROLE\s*:/m.test(text) || text.includes(ROUTE_MARKER))) {
+  if (
+    policies.some(
+      ({ text: policyText }) => /^ROLE\s*:/m.test(policyText) || policyText.includes(ROUTE_MARKER),
+    )
+  ) {
     return err(parseError("Shared worker contract contains dispatch syntax", "INVALID_PROMPT"));
   }
 

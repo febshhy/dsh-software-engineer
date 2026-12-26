@@ -21,6 +21,7 @@ function getErrorStatus(error: unknown): number | undefined {
 export function createBrowserRpc(): ClientRpcLike & { dispose: () => void } {
   const lifetime = new AbortController();
   let afterSnapshot: ((raw: unknown) => void) | undefined;
+
   async function load(sessionId: string, signal: AbortSignal = lifetime.signal): Promise<unknown> {
     const signals = [signal, lifetime.signal, AbortSignal.timeout(10000)];
     const response = await fetch(
@@ -41,6 +42,7 @@ export function createBrowserRpc(): ClientRpcLike & { dispose: () => void } {
     }
     return response.json();
   }
+
   return {
     dispose: () => lifetime.abort(),
     async fetchSnapshot(sessionId: string, signal?: AbortSignal): Promise<unknown> {
@@ -58,12 +60,14 @@ export function createBrowserRpc(): ClientRpcLike & { dispose: () => void } {
       const abort = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       let failures = 0;
+
       function nextDelay(raw: unknown): number {
         if (failures === 0) return isIdleSnapshot(raw) ? 15000 : 2000;
         const base = Math.min(30000, 2000 * Math.pow(2, failures));
         const jitter = 0.85 + Math.random() * 0.3;
         return Math.round(base * jitter);
       }
+
       async function tick(): Promise<void> {
         let raw: unknown;
         try {
@@ -87,6 +91,7 @@ export function createBrowserRpc(): ClientRpcLike & { dispose: () => void } {
         }
         schedule(raw);
       }
+
       function schedule(raw: unknown): void {
         if (abort.signal.aborted || lifetime.signal.aborted) return;
         clearTimeout(timer);
@@ -94,6 +99,7 @@ export function createBrowserRpc(): ClientRpcLike & { dispose: () => void } {
           void tick();
         }, nextDelay(raw));
       }
+
       afterSnapshot = schedule;
       if (!fetching) void tick();
       return () => {

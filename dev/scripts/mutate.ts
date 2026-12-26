@@ -222,6 +222,7 @@ const NAMED_SUITES = new Set([
 function resolveSuiteFiles(root: string): string[] {
   if (explicitFiles && explicitFiles.length > 0) return explicitFiles;
   const testsDir = path.join(root, "dev", "tests");
+
   function list(suffix: string): string[] {
     if (!fs.existsSync(testsDir)) return [];
     return fs
@@ -230,6 +231,7 @@ function resolveSuiteFiles(root: string): string[] {
       .sort()
       .map((f) => `dev/tests/${f}`);
   }
+
   if (suite === "fast") {
     return [
       ...list(".unit.test.js"),

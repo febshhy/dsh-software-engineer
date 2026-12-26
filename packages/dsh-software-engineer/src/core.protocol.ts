@@ -104,9 +104,11 @@ export function measureProtocolIndent(
   let hasTab = false;
   while (rawLen < line.length) {
     const ch = line[rawLen];
-    if (ch === " ") hasSpace = true;
-    else if (ch === "\t") hasTab = true;
-    else {
+    if (ch === " ") {
+      hasSpace = true;
+    } else if (ch === "\t") {
+      hasTab = true;
+    } else {
       break;
     }
     rawLen += 1;
@@ -222,8 +224,9 @@ function protocolAnnotations(label: string): {
       const flag = Object.hasOwn(PROTOCOL_FLAG_TRAITS, norm)
         ? PROTOCOL_FLAG_TRAITS[norm]
         : undefined;
-      if (flag) flags.add(flag);
-      else {
+      if (flag) {
+        flags.add(flag);
+      } else {
         groupNotes.push(token);
       }
     }

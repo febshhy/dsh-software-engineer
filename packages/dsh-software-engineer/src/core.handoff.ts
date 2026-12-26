@@ -329,6 +329,7 @@ function decodeProtocolTraces(
       return handoffErr(`${field} contains unknown field '${key}'`);
     }
   }
+
   function decodeTraceFlow(
     item: unknown,
     itemField: string,
@@ -369,6 +370,7 @@ function decodeProtocolTraces(
     }
     return ok({ id: flow.id, trace: flow.trace });
   }
+
   const flows = decodeArray(record.flows, `${field}.flows`, decodeTraceFlow, MAX_TRACE_FLOWS, 1);
   if (!flows.ok) return flows;
   return ok({ tag: "Traces", flows: flows.value });

@@ -64,10 +64,12 @@ export function createUiShell(
 ): UiShell {
   let disposed = false;
   let reqCounter = 0;
+
   function nextId(prefix: string): string {
     reqCounter += 1;
     return `${prefix}-${reqCounter}`;
   }
+
   const activeTimers = new Map<string, () => void>();
   const activeSubs = new Map<string, { dispose: () => void }>();
   let activeFetch: { reqId: string; controller: AbortController } | undefined;
@@ -124,8 +126,9 @@ export function createUiShell(
         (raw) => {
           if (!isCurrent()) return;
           const parsed = parseSnapshot(raw);
-          if (parsed.ok) dispatch({ tag: "StreamPush", snapshot: parsed.value });
-          else {
+          if (parsed.ok) {
+            dispatch({ tag: "StreamPush", snapshot: parsed.value });
+          } else {
             dispatch({ tag: "StreamDropped" });
           }
         },
@@ -168,6 +171,7 @@ export function createUiShell(
         const request = { reqId: fx.reqId, controller: new AbortController() };
         activeFetch = request;
         const isCurrent = () => !disposed && activeFetch === request;
+
         function fail(error: unknown) {
           if (!isCurrent()) return;
           activeFetch = undefined;
@@ -178,13 +182,15 @@ export function createUiShell(
             errorKind: "network",
           });
         }
+
         try {
           ports.rpc.fetchSnapshot(fx.sessionId, request.controller.signal).then((raw) => {
             if (!isCurrent()) return;
             activeFetch = undefined;
             const parsed = parseSnapshot(raw);
-            if (parsed.ok) dispatch({ tag: "SnapshotOk", reqId: fx.reqId, snapshot: parsed.value });
-            else {
+            if (parsed.ok) {
+              dispatch({ tag: "SnapshotOk", reqId: fx.reqId, snapshot: parsed.value });
+            } else {
               dispatch({
                 tag: "SnapshotErr",
                 reqId: fx.reqId,

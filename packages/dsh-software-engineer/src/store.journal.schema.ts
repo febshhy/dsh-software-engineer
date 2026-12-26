@@ -18,6 +18,7 @@ export interface RouteBinding {
   model: string;
   reasoningEffort?: string;
 }
+
 const isRoute = (v: unknown): v is RouteBinding =>
   isObject(v)
   && isNonemptyString(v.provider)
