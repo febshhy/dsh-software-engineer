@@ -1,7 +1,5 @@
 import path from "node:path";
 import { checkResumeStage, checkWorktreeStage, cleanupTarget } from "./core.config.js";
-import { formatRunGraphFbp } from "./core.graph.js";
-import { evaluateSkipCleanUnitPreconditions } from "./core.workers.js";
 import {
   type BandName,
   checkWaveComplete,
@@ -15,7 +13,6 @@ import {
 import {
   assertNever,
   DEFAULT_WORKTREE_STAGE,
-  infraError,
   type ParseError,
   type PluginEffect,
   type PluginInput,
@@ -23,13 +20,23 @@ import {
   parseSessionId,
   parseSlotDir,
   type Result,
-  WorkflowInfraError,
   WorkflowParseError,
   type WorktreeStage,
 } from "./core.types.js";
-import type { AgentLike, CordisContext } from "./host.types.js";
-import { DEFAULT_GIT_PORT, DEFAULT_ID_PORT, type GitPort, type IdPort } from "./host.git.js";
+import { evaluateSkipCleanUnitPreconditions } from "./core.workers.js";
 import {
+  assertCleanWorktree,
+  assertOnlyPipelineOutputs as assertOnlyPipelineOutputsWithGit,
+  DEFAULT_GIT_PORT,
+  DEFAULT_ID_PORT,
+  expectWaveIgnored,
+  type GitPort,
+  gitHead as gitHeadWithPort,
+  type IdPort,
+  verifyUnitCommit,
+} from "./host.git.js";
+import {
+  buildReadGraphView,
   buildRunView,
   buildUiSnapshot,
   type ChildEnd,
@@ -49,6 +56,7 @@ import {
   type RunAccess,
   type RunCell,
   readHandoffSlice,
+  reloadFaultedCell,
   sanitizeResumedRun,
   textField,
   transition,
@@ -56,6 +64,7 @@ import {
   workerScope,
   workspaceOf,
 } from "./host.runtime.js";
+import type { AgentLike, CordisContext } from "./host.types.js";
 import { createHostWorkerOps } from "./host.workers.js";
 import {
   appendRunJournal,
@@ -64,9 +73,8 @@ import {
   loadRunJournal,
   openRunJournal,
   type PersistedRun,
-  recordSlotJournalLink,
   type RouteBinding,
-  readRunJournalEvents,
+  recordSlotJournalLink,
   type WorkerAttempt,
 } from "./store.journal.js";
 
@@ -92,79 +100,18 @@ export function createWorkflowHost(
   worktreeStage: WorktreeStage = DEFAULT_WORKTREE_STAGE,
   gitPort: GitPort = DEFAULT_GIT_PORT,
   preserveDesignCache = false,
-  idPort: IdPort = DEFAULT_ID_PORT
+  idPort: IdPort = DEFAULT_ID_PORT,
 ): WorkflowHost {
   const runs = new Map<string, Map<string, RunCell>>();
 
-  function gitHead(workspace: string): string | null {
-    const root = gitPort.realpath(gitPort.exec(workspace, "rev-parse", "--show-toplevel").trim());
-    if (root !== workspace) deny("The workflow must run at the Git worktree root.");
-    const commits = gitPort.exec(workspace, "for-each-ref", "--format=%(refname)", "refs/heads/").trim();
-    try {
-      return gitPort.exec(workspace, "rev-parse", "--verify", "HEAD").trim();
-    } catch (error) {
-      const symbolic = gitPort.exec(workspace, "symbolic-ref", "-q", "HEAD").trim();
-      if (symbolic.startsWith("refs/heads/") && !commits.split("\n").includes(symbolic)) return null;
-      throw error;
-    }
-  }
-
-  function assertClean(workspace: string): void {
-    if (
-      gitPort.exec(workspace, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none", "-z") !==
-      ""
-    ) {
-      deny("The Git worktree and index are not clean (including untracked files).");
-    }
-  }
-
-  function verifyCommit(workspace: string, baseline: string | null): string {
-    const head = gitHead(workspace);
-    if (head === null || head === baseline) deny("No Git commit was made for this unit.");
-    const parents = gitPort.exec(workspace, "show", "-s", "--format=%P", head).trim();
-    if (parents !== (baseline ?? "")) deny("Expected exactly one non-merge commit on the unit baseline.");
-    assertClean(workspace);
-    return head;
-  }
-
-  function expectIgnored(workspace: string, slot: string): void {
-    for (const probe of [".wave/.dsh-workflows/probe", `${slot}/.01.impl`]) {
-      try {
-        gitPort.exec(workspace, "check-ignore", "-q", "--", probe);
-      } catch (error) {
-        throw new WorkflowInfraError(
-          infraError(
-            "IO_FAILED",
-            "Configure Git to ignore .wave/ before starting a workflow (e.g. add '.wave/' to .git/info/exclude or a committed .gitignore).",
-            error
-          )
-        );
-      }
-    }
-  }
-
-  function assertOnlyPipelineOutputs(workspace: string): void {
-    const allowed = ["benchmarks/", "fitness/", "provness/", "adr/"];
-    const entries = gitPort
-      .exec(
-        workspace,
-        "status",
-        "--porcelain=v1",
-        "--untracked-files=all",
-        "--ignore-submodules=none",
-        "--no-renames",
-        "-z"
-      )
-      .split("\0")
-      .filter(Boolean);
-    if (
-      entries.some(
-        (entry) => !allowed.some((prefix) => entry.slice(3).startsWith(prefix)) || /[DU]/.test(entry.slice(0, 2))
-      )
-    ) {
-      deny("Only generated harness, proof, and ADR files may be dirty at the first pipeline handoff.");
-    }
-  }
+  const gitHead = (workspace: string): string | null => gitHeadWithPort(gitPort, workspace);
+  const assertClean = (workspace: string): void => assertCleanWorktree(gitPort, workspace);
+  const verifyCommit = (workspace: string, baseline: string | null): string =>
+    verifyUnitCommit(gitPort, workspace, baseline);
+  const expectIgnored = (workspace: string, slot: string): void =>
+    expectWaveIgnored(gitPort, workspace, slot);
+  const assertOnlyPipelineOutputs = (workspace: string): void =>
+    assertOnlyPipelineOutputsWithGit(gitPort, workspace);
 
   function assertHostStageAllows(tag: string): void {
     const denied = checkWorktreeStage(worktreeStage, tag);
@@ -188,7 +135,7 @@ export function createWorkflowHost(
     const attempt =
       root === agent || record === undefined
         ? undefined
-        : Object.values(record.attempts).find((item) => item.sessionId === agent.id);
+        : Object.values(record.attempts).findLast((item) => item.sessionId === agent.id);
     return {
       root,
       workspace,
@@ -203,20 +150,24 @@ export function createWorkflowHost(
     const selection: RouteBinding = {
       provider: requested.provider,
       model: requested.model,
-      ...(requested.reasoningEffort !== undefined ? { reasoningEffort: requested.reasoningEffort } : {}),
+      ...(requested.reasoningEffort !== undefined
+        ? { reasoningEffort: requested.reasoningEffort }
+        : {}),
     };
     const record = access.cell.record;
     if (!record || record.state.tag === "Idle") return undefined;
     if (!selection.provider || !selection.model) return "An exact provider and model are required.";
     const entry = access.isRoot
       ? undefined
-      : Object.entries(record.attempts).find(([, a]) => a.sessionId === access.attempt?.sessionId && inFlight(a));
+      : Object.entries(record.attempts).find(
+          ([, a]) => a.sessionId === access.attempt?.sessionId && inFlight(a),
+        );
     if (!access.isRoot && !entry) return "No active worker reservation for route binding.";
     const prior = access.isRoot ? record.coordinatorRoute : entry![1].binding;
     if (prior) {
-      return prior.provider === selection.provider &&
-        prior.model === selection.model &&
-        prior.reasoningEffort === selection.reasoningEffort
+      return prior.provider === selection.provider
+        && prior.model === selection.model
+        && prior.reasoningEffort === selection.reasoningEffort
         ? undefined
         : "The active workflow route is pinned; provider, model and reasoning effort cannot change.";
     }
@@ -226,8 +177,11 @@ export function createWorkflowHost(
       access.cell,
       access.isRoot
         ? { ...record, coordinatorRoute: selection }
-        : { ...record, attempts: { ...record.attempts, [entry![0]]: { ...entry![1], binding: selection } } },
-      { tag: "RouteBound", ...selection }
+        : {
+            ...record,
+            attempts: { ...record.attempts, [entry![0]]: { ...entry![1], binding: selection } },
+          },
+      { tag: "RouteBound", ...selection },
     );
     return undefined;
   }
@@ -243,7 +197,10 @@ export function createWorkflowHost(
   function activeAttempt(access: RunAccess, name: unknown): WorkerAttempt | undefined {
     return Object.values(access.cell.record?.attempts ?? {})
       .reverse()
-      .find((attempt) => attempt.name === name || (attempt.sessionId !== undefined && attempt.sessionId === name));
+      .find(
+        (attempt) =>
+          attempt.name === name || (attempt.sessionId !== undefined && attempt.sessionId === name),
+      );
   }
 
   function ownsSlot(access: RunAccess | undefined, target: string): boolean {
@@ -267,7 +224,10 @@ export function createWorkflowHost(
       return;
     }
     const entry = Object.entries(record.attempts).find(
-      ([, a]) => a.status === "reserved" && a.name === name && (a.sessionId === undefined || a.sessionId === info.id)
+      ([, a]) =>
+        a.status === "reserved"
+        && a.name === name
+        && (a.sessionId === undefined || a.sessionId === info.id),
     );
     if (!entry) return;
     const [attemptId, attempt] = entry;
@@ -293,7 +253,7 @@ export function createWorkflowHost(
           },
         },
       },
-      { tag: "WorkerStarted", attemptId, nodeId: attempt.nodeId, name: attempt.name }
+      { tag: "WorkerStarted", attemptId, nodeId: attempt.nodeId, name: attempt.name },
     );
   }
 
@@ -304,12 +264,16 @@ export function createWorkflowHost(
       if (!record || cell.fault) continue;
       const entry = Object.entries(record.attempts).find(
         ([, a]) =>
-          a.status === "running" &&
-          a.sessionId === info.id &&
-          (a.activationId === undefined || a.activationId === info.runId)
+          a.status === "running"
+          && a.sessionId === info.id
+          && (a.activationId === undefined || a.activationId === info.runId),
       );
       if (entry) {
-        const closing = parseClosingResult(info.stopReason, info.lastAssistantMessage, entry[1].role);
+        const closing = parseClosingResult(
+          info.stopReason,
+          info.lastAssistantMessage,
+          entry[1].role,
+        );
         settle(cell, record, entry, info.stopReason, closing);
       }
     }
@@ -318,55 +282,35 @@ export function createWorkflowHost(
   const queryTraits: Readonly<
     Record<
       string,
-      (access: RunAccess, value: Record<string, unknown>, signal: AbortSignal) => Promise<Record<string, unknown>>
+      (
+        access: RunAccess,
+        value: Record<string, unknown>,
+        signal: AbortSignal,
+      ) => Promise<Record<string, unknown>>
     >
   > = {
     GetRun: async (access, _value, signal) => {
       const { cell } = access;
-      if (cell.fault) {
-        try {
-          const loaded = loadRunJournal(cell.journal);
-          cell.record = loaded.record;
-          cell.sequence = loaded.sequence;
-          cell.recovering.clear();
-          for (const [id, attempt] of Object.entries(cell.record?.attempts ?? {}))
-            if (inFlight(attempt)) cell.recovering.add(id);
-          delete cell.fault;
-        } catch (error) {
-          cell.fault = `Cannot load workflow journal: ${errorText(error)}`;
-          throw new WorkflowInfraError(infraError("IO_FAILED", cell.fault, error));
-        }
-      }
+      reloadFaultedCell(cell);
       await reconcile(access, signal);
       const snapshot = view(cell);
       if (!cell.record || cell.record.state.tag === "Idle") {
         const resumableSlots = listResumableSlots(access.workspace).filter(
-          (slot) => checkResumeStage(worktreeStage, slot.stateTag) === null
+          (slot) => checkResumeStage(worktreeStage, slot.stateTag) === null,
         );
         if (resumableSlots.length > 0) return { ...snapshot, resumableSlots };
       }
       return snapshot;
     },
-    ReadGraph: async (access, value) => {
-      const { cell } = access;
-      if (cell.fault) deny(cell.fault);
-      const limit = value.limit ?? 12;
-      if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > 30)
-        deny("Graph limit must be 1–30.");
-      const rec = cell.record;
-      const fbpGraph = formatRunGraphFbp({
-        runId: rec?.state.tag === "Idle" ? null : (rec?.runId ?? null),
-        state: rec?.state ?? IDLE,
-        ...(rec?.pipelinePlan ? { pipelinePlan: rec.pipelinePlan } : {}),
-        ...(rec?.handoff ? { handoffFile: rec.handoff.fileName } : {}),
-        attempts: rec?.attempts ?? {},
-        ...(rec ? { currentPhase: phaseKey(rec) } : {}),
-      });
-      return { ...view(cell, false), fbpGraph, events: readRunJournalEvents(cell.journal, limit) };
-    },
+    ReadGraph: async (access, value) =>
+      buildReadGraphView(access.cell, value, view(access.cell, false)),
   };
 
-  async function execute(access: RunAccess, value: unknown, signal: AbortSignal): Promise<Record<string, unknown>> {
+  async function execute(
+    access: RunAccess,
+    value: unknown,
+    signal: AbortSignal,
+  ): Promise<Record<string, unknown>> {
     const { cell, workspace } = access;
     if (!access.isRoot) deny("Only the workflow's root coordinator can use workflow_transition.");
     if (!isRecord(value) || typeof value.tag !== "string") deny("Missing workflow transition tag.");
@@ -378,20 +322,28 @@ export function createWorkflowHost(
     const record = cell.record;
     const state = record?.state ?? IDLE;
     const starting =
-      state.tag === "Idle" &&
-      (tag === "StartPipeline" || tag === "StartImplUnit" || tag === "StartMigration" || tag === "ResumeRun");
+      state.tag === "Idle"
+      && (tag === "StartPipeline"
+        || tag === "StartImplUnit"
+        || tag === "StartMigration"
+        || tag === "ResumeRun");
     if (starting && value.runId !== undefined) deny("A new run does not accept a stale runId.");
     const preview = state.tag === "Idle" && tag === "ReadHandoff" && value.runId === undefined;
-    if (!starting && !preview && (record === undefined || state.tag === "Idle" || value.runId !== record.runId)) {
+    const hasMatchingRun =
+      record !== undefined && state.tag !== "Idle" && value.runId === record.runId;
+    if (!starting && !preview && !hasMatchingRun) {
       deny("No active owned run or wrong runId; use GetRun.");
     }
-    if (state.tag === "Halted" && tag !== "Reset" && tag !== "ReadHandoff")
+    if (state.tag === "Halted" && tag !== "Reset" && tag !== "ReadHandoff") {
       deny("Run is halted; inspect it or explicitly reset it.");
+    }
     signal.throwIfAborted();
 
     const specialTagHandlers: Readonly<Record<string, () => Record<string, unknown>>> = {
       ResumeRun: function handleResumeRun() {
-        if (state.tag !== "Idle") deny("ResumeRun requires an Idle session; reset or finish the active run first.");
+        if (state.tag !== "Idle") {
+          deny("ResumeRun requires an Idle session; reset or finish the active run first.");
+        }
         const parsedSlot = parseSlotDir(textField(value.slotDir, "slotDir"));
         if (!parsedSlot.ok) deny(parsedSlot.error.message);
         const slot = parsedSlot.value;
@@ -411,10 +363,12 @@ export function createWorkflowHost(
         return readHandoffSlice(cell, record, preview, value);
       },
       RetryRejectedResearch: function handleRetryRejectedResearch() {
-        if (!record || state.tag !== "Pipeline")
+        if (!record || state.tag !== "Pipeline") {
           deny("Research rejection retry is available only before REFS is declared.");
-        if (Object.values(record.attempts).some(inFlight))
+        }
+        if (Object.values(record.attempts).some(inFlight)) {
           deny("Drain the active band before retrying rejected research.");
+        }
         const nodeId = textField(value.nodeId, "nodeId", 64);
         const rejectionAttemptId = textField(value.rejectionAttemptId, "rejectionAttemptId");
         const decision = retryRejectedResearchDecision(
@@ -423,41 +377,48 @@ export function createWorkflowHost(
           record.attempts,
           phaseKey(record),
           nodeId,
-          rejectionAttemptId
+          rejectionAttemptId,
         );
         if (!decision.ok) deny(decision.error.message);
         const invalidSet = new Set(decision.value.invalidatedAttemptIds);
         const attempts = Object.fromEntries(
-          Object.entries(record.attempts).map(([id, a]) => [id, invalidSet.has(id) ? { ...a, invalidated: true } : a])
+          Object.entries(record.attempts).map(([id, a]) => [
+            id,
+            invalidSet.has(id) ? { ...a, invalidated: true } : a,
+          ]),
         );
         publish(
           cell,
           { ...record, attempts, pipelinePlan: decision.value.pipelinePlan },
-          { tag, nodeId, rejectionAttemptId }
+          { tag, nodeId, rejectionAttemptId },
         );
         return view(cell, false);
       },
       ConfigureBand: function handleConfigureBand() {
-        if (!record || state.tag !== "Pipeline") deny("Band declarations require an active pipeline.");
-        if (Object.values(record.attempts).some(inFlight)) deny("Drain workers before declaring or completing a band.");
+        if (!record || state.tag !== "Pipeline") {
+          deny("Band declarations require an active pipeline.");
+        }
+        if (Object.values(record.attempts).some(inFlight)) {
+          deny("Drain workers before declaring or completing a band.");
+        }
         const plan = record.pipelinePlan ?? {};
         const rawNodes = Array.isArray(value.nodes) ? value.nodes : [];
         const planNodes = rawNodes.map((n) =>
-          isRecord(n) ? { nodeId: n.nodeId, role: n.role, dependsOn: n.dependsOn } : n
+          isRecord(n) ? { nodeId: n.nodeId, role: n.role, dependsOn: n.dependsOn } : n,
         );
         const configured = configureBandResult(
           plan,
           state.wave,
           { ...value, nodes: planNodes },
-          state.verificationTier
+          state.verificationTier,
         );
         if (!configured.ok) deny(configured.error.message);
         const toPrepare = rawNodes.filter(
-          (n): n is Record<string, unknown> => isRecord(n) && n.writeScope !== undefined
+          (n): n is Record<string, unknown> => isRecord(n) && n.writeScope !== undefined,
         );
         toPrepare.forEach((n) => workerScope(n.writeScope));
         publish(cell, { ...record, pipelinePlan: configured.value }, { tag, band: value.band });
-        if (toPrepare.length > 0)
+        if (toPrepare.length > 0) {
           return {
             ...view(cell, false),
             prepared: toPrepare.map((n) =>
@@ -466,14 +427,19 @@ export function createWorkflowHost(
                 nodeId: n.nodeId,
                 role: n.role,
                 writeScope: n.writeScope,
-              })
+              }),
             ),
           };
+        }
         return view(cell, false);
       },
       CompleteBand: function handleCompleteBand() {
-        if (!record || state.tag !== "Pipeline") deny("Band declarations require an active pipeline.");
-        if (Object.values(record.attempts).some(inFlight)) deny("Drain workers before declaring or completing a band.");
+        if (!record || state.tag !== "Pipeline") {
+          deny("Band declarations require an active pipeline.");
+        }
+        if (Object.values(record.attempts).some(inFlight)) {
+          deny("Drain workers before declaring or completing a band.");
+        }
         const plan = record.pipelinePlan ?? {};
         const band = value.band as BandName;
         const completed = completeBandDecision(
@@ -482,7 +448,7 @@ export function createWorkflowHost(
           band,
           record.attempts,
           phaseKey(record),
-          record.pipelineRevision ?? 0
+          record.pipelineRevision ?? 0,
         );
         if (!completed.ok) deny(completed.error.message);
         if (band === "REVIEW") verifyReusedArtifacts(workspace, record);
@@ -490,9 +456,14 @@ export function createWorkflowHost(
         return view(cell, false);
       },
     };
-    const specialHandler = Object.hasOwn(specialTagHandlers, tag) ? specialTagHandlers[tag] : undefined;
+    const specialHandler = Object.hasOwn(specialTagHandlers, tag)
+      ? specialTagHandlers[tag]
+      : undefined;
     if (specialHandler) return specialHandler();
-    if (state.tag === "Pipeline" && ["AdvanceWave", "EnterWaitingSignOff", "StartImplUnit"].includes(tag)) {
+    if (
+      state.tag === "Pipeline"
+      && ["AdvanceWave", "EnterWaitingSignOff", "StartImplUnit"].includes(tag)
+    ) {
       const waveCheck = checkWaveComplete(record?.pipelinePlan, state.wave);
       if (!waveCheck.ok) deny(waveCheck.error.message);
     }
@@ -501,15 +472,22 @@ export function createWorkflowHost(
       return prepare(cell, record, value);
     }
     if (
-      tag === "CancelWorker" ||
-      tag === "RecordWorkerResult" ||
-      tag === "RecordGatePass" ||
-      tag === "RecordGateFail"
+      tag === "CancelWorker"
+      || tag === "RecordWorkerResult"
+      || tag === "RecordGatePass"
+      || tag === "RecordGateFail"
     ) {
       if (!record) deny("No active run.");
       return recordResult(cell, record, value);
     }
-    if (["RegisterWorkerScope", "UnregisterWorkerScope", "RegisterGateAttempt", "RecordPipelineFail"].includes(tag)) {
+    if (
+      [
+        "RegisterWorkerScope",
+        "UnregisterWorkerScope",
+        "RegisterGateAttempt",
+        "RecordPipelineFail",
+      ].includes(tag)
+    ) {
       deny("This is an internal transition. Use a worker attempt or result action.");
     }
     if (
@@ -521,14 +499,20 @@ export function createWorkflowHost(
         "RecordCommit",
         "SkipCleanUnit",
         "CleanupCompleted",
-      ].includes(tag) &&
-      record &&
-      Object.values(record.attempts).some(inFlight)
+      ].includes(tag)
+      && record
+      && Object.values(record.attempts).some(inFlight)
     ) {
-      deny("Resolve reserved workers or wait for running workers before changing the workflow phase.");
+      deny(
+        "Resolve reserved workers or wait for running workers before changing the workflow phase.",
+      );
     }
 
-    let next: PersistedRun = record ?? { runId: must(parseRunId(idPort.nextId())), state: IDLE, attempts: {} };
+    let next: PersistedRun = record ?? {
+      runId: must(parseRunId(idPort.nextId())),
+      state: IDLE,
+      attempts: {},
+    };
     if (starting && record) {
       next = { runId: must(parseRunId(idPort.nextId())), state: IDLE, attempts: {} };
     }
@@ -536,14 +520,23 @@ export function createWorkflowHost(
     let event: Record<string, unknown> = { tag };
     if (tag === "StartImplUnit") {
       const slot = starting ? textField(value.slotDir, "slotDir") : next.ownedSlot;
-      if (!slot || (!starting && value.slotDir !== undefined && value.slotDir !== slot))
+      if (!slot || (!starting && value.slotDir !== undefined && value.slotDir !== slot)) {
         deny("Implementation must use the owned workflow slot.");
-      if (state.tag === "Pipeline" && state.wave !== 4) deny("Pipeline implementation may start only after W4.");
+      }
+      if (state.tag === "Pipeline" && state.wave !== 4) {
+        deny("Pipeline implementation may start only after W4.");
+      }
       const { plan, fileName, digest } = inspectHandoff(cell, slot, value.fileName);
       const previous = next.handoff;
       const nextFile =
-        plan.metadata.sequence < 99 &&
-        gitPort.entryExists(path.join(workspace, slot, `.${String(plan.metadata.sequence + 1).padStart(2, "0")}.impl`));
+        plan.metadata.sequence < 99
+        && gitPort.entryExists(
+          path.join(
+            workspace,
+            slot,
+            `.${String(plan.metadata.sequence + 1).padStart(2, "0")}.impl`,
+          ),
+        );
       const step = resolveImplUnitStep({
         previousHandoff: previous,
         stateTag: state.tag,
@@ -560,10 +553,10 @@ export function createWorkflowHost(
       const unit = plan.units[unitIndex]!;
       const baselineHead = gitHead(workspace);
       if (starting) expectIgnored(workspace, slot);
-      if (!previous) {
-        assertOnlyPipelineOutputs(workspace);
-      } else {
+      if (previous) {
         assertClean(workspace);
+      } else {
+        assertOnlyPipelineOutputs(workspace);
       }
       input = checkedInput({
         tag,
@@ -604,11 +597,13 @@ export function createWorkflowHost(
           break;
         }
         case "SkipCleanUnit": {
-          if (!next.handoff || gitHead(workspace) !== next.handoff.baselineHead) deny("A no-op may not change HEAD.");
+          if (!next.handoff || gitHead(workspace) !== next.handoff.baselineHead) {
+            deny("A no-op may not change HEAD.");
+          }
           const cleanCheck = evaluateSkipCleanUnitPreconditions(
             implementationReady(next, true),
             next.attempts,
-            phaseKey(next)
+            phaseKey(next),
           );
           if (!cleanCheck.ok) deny(cleanCheck.error);
           assertClean(workspace);
@@ -616,7 +611,8 @@ export function createWorkflowHost(
           break;
         }
         case "RecordCommit": {
-          const baseline = state.tag === "Migration" ? next.migrationBaselineHead : next.handoff?.baselineHead;
+          const baseline =
+            state.tag === "Migration" ? next.migrationBaselineHead : next.handoff?.baselineHead;
           if (baseline === undefined) deny("No Git baseline is recorded for this commit.");
           const commitSha = verifyCommit(workspace, baseline);
           event = { tag, unitId: state.tag === "Impl" ? state.activeUnit : "migration", commitSha };
@@ -633,7 +629,7 @@ export function createWorkflowHost(
             input.affectedNodeIds,
             next.attempts,
             revision,
-            currentArtifactIds(workspace, next.attempts)
+            currentArtifactIds(workspace, next.attempts),
           );
           if (!decision.ok) deny(decision.error.message);
           next = { ...next, pipelineRevision: revision + 1, pipelinePlan: decision.value };
@@ -646,9 +642,11 @@ export function createWorkflowHost(
           const attempts = Object.fromEntries(
             Object.entries(next.attempts).map(([id, a]) => {
               if (!inFlight(a)) return [id, a];
-              const { activationId: _act, ...rest } = a as WorkerAttempt & { activationId?: string };
+              const { activationId: _act, ...rest } = a as WorkerAttempt & {
+                activationId?: string;
+              };
               return [id, { ...rest, status: "cancelled" as const, outcome }];
-            })
+            }),
           );
           next = { ...next, attempts };
           event = input.tag === "Halt" ? { tag, reason: input.reason } : { tag };
@@ -661,8 +659,9 @@ export function createWorkflowHost(
             deny("Design cache preservation requires the original slot to remain.");
           }
           const target = cleanupTarget(next.ownedSlot, preserveDesignCache);
-          if (gitPort.entryExists(path.join(workspace, target)))
+          if (gitPort.entryExists(path.join(workspace, target))) {
             deny(`Remove only '${target}' before recording cleanup.`);
+          }
           break;
         }
       }
@@ -684,7 +683,14 @@ export function createWorkflowHost(
     const paths = existingPaths ?? new Map<string, RunCell>();
     runs.set(rootId, paths);
     const journal = openRunJournal(workspace, rootId);
-    const cell: RunCell = { rootId, journal, workspace, sequence: undefined, record: undefined, recovering: new Set() };
+    const cell: RunCell = {
+      rootId,
+      journal,
+      workspace,
+      sequence: undefined,
+      record: undefined,
+      recovering: new Set(),
+    };
     try {
       const loaded = loadRunJournal(journal);
       cell.record = loaded.record;
@@ -709,11 +715,24 @@ export function createWorkflowHost(
 
   function publish(cell: RunCell, record: PersistedRun, event: object): void {
     const previousSlot = cell.record?.ownedSlot;
-    try {
-      cell.sequence = appendRunJournal(cell.journal, cell.sequence, record, event);
-    } catch (error) {
-      cell.fault = `Workflow journal write failed; reload before retrying: ${errorText(error)}`;
-      throw error;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        cell.sequence = appendRunJournal(cell.journal, cell.sequence, record, event);
+        break;
+      } catch (error) {
+        const isConcurrent = error instanceof Error && error.name === "ConcurrentAppend";
+        if (isConcurrent && attempt < 2) {
+          const loaded = loadRunJournal(cell.journal);
+          if (
+            loaded.record?.runId === cell.record?.runId
+            && loaded.sequence === (cell.sequence ?? 0)
+          ) {
+            continue;
+          }
+        }
+        cell.fault = `Workflow journal write failed; reload before retrying: ${errorText(error)}`;
+        throw error;
+      }
     }
     const slotToLink = record.ownedSlot ?? previousSlot;
     if (slotToLink) {

@@ -21,13 +21,31 @@
     "indentStyle": "space",
     "indentWidth": 2,
     "lineEnding": "lf",
-    "lineWidth": 120
+    "lineWidth": 100,
+    "bracketSpacing": true,
+    "expand": "auto"
   },
   "javascript": {
     "formatter": {
       "quoteStyle": "double",
       "semicolons": "always",
-      "trailingCommas": "es5"
+      "trailingCommas": "all",
+      "arrowParentheses": "always",
+      "bracketSameLine": false,
+      "quoteProperties": "asNeeded",
+      "operatorLinebreak": "before"
+    }
+  },
+  "json": {
+    "formatter": {
+      "trailingCommas": "none",
+      "expand": "auto"
+    }
+  },
+  "css": {
+    "formatter": {
+      "quoteStyle": "double",
+      "lineWidth": 100
     }
   },
   "linter": {
@@ -45,8 +63,14 @@
         "useValidTypeof": "error"
       },
       "style": {
+        "noUselessElse": "error",
+        "noYodaExpression": "error",
+        "useCollapsedElseIf": "error",
         "useConst": "error",
         "useImportType": "error"
+      },
+      "complexity": {
+        "noUselessTernary": "error"
       },
       "suspicious": {
         "noAssignInExpressions": "error",

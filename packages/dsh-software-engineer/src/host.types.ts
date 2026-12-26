@@ -1,10 +1,9 @@
-import { isRecord, type ContentBlock, type TextContentBlock } from "./core.types.js";
+import { type ContentBlock, isRecord, type TextContentBlock } from "./core.types.js";
 
 export type { ContentBlock, TextContentBlock };
 
-// ── Cordis & DSH Structural Contracts ───────────────────────────────────────
-
-export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+export type JsonValue =
+  null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 export interface JsonSchemaNode {
   type?: "object" | "array" | "string" | "number" | "integer" | "boolean" | "null";
@@ -59,7 +58,10 @@ export interface SubagentMemberNamesLike {
 export interface SubagentsServiceLike {
   namesOf(agent: AgentLike): SubagentMemberNamesLike;
   rootOf?(agent: AgentLike): AgentLike;
-  listDescendants?(rootId: string, signal?: AbortSignal): Promise<readonly SubagentDescendantLike[]>;
+  listDescendants?(
+    rootId: string,
+    signal?: AbortSignal,
+  ): Promise<readonly SubagentDescendantLike[]>;
 }
 
 export interface SubagentDescendantLike {
@@ -130,7 +132,9 @@ export interface ToolDefinitionLike {
 
 export interface ToolsServiceLike {
   register(definition: ToolDefinitionLike): () => void;
-  guard(guard: (execution: Readonly<ToolExecutionLike>) => string | ToolGuardDenialLike | undefined): () => void;
+  guard(
+    guard: (execution: Readonly<ToolExecutionLike>) => string | ToolGuardDenialLike | undefined,
+  ): () => void;
 }
 
 export interface SystemPromptServiceLike {
@@ -211,20 +215,26 @@ export interface CordisContext {
   readonly subagents?: SubagentsServiceLike;
   readonly agents?: AgentsServiceLike;
   get<K extends "systemPrompt" | "skills" | "workingDirectory" | "subagents" | "agents">(
-    name: K
+    name: K,
   ): CordisContext[K] | undefined;
   inject(deps: readonly string[], callback: (ctx: CordisContext) => void): unknown;
   on(
     event: "agent/pre-step",
-    listener: (payload: PreStepPayloadLike, next: () => Promise<PreStepDecisionLike>) => Promise<PreStepDecisionLike>
+    listener: (
+      payload: PreStepPayloadLike,
+      next: () => Promise<PreStepDecisionLike>,
+    ) => Promise<PreStepDecisionLike>,
   ): () => void;
-  on(event: "agent/turn-stopping", listener: (payload: TurnStoppingPayloadLike) => Promise<void> | void): () => void;
+  on(
+    event: "agent/turn-stopping",
+    listener: (payload: TurnStoppingPayloadLike) => Promise<void> | void,
+  ): () => void;
   on(
     event: "llm/stream",
     listener: (
       options: GenerateOptionsLike,
-      next: () => AsyncIterable<StreamChunkLike>
-    ) => AsyncIterable<StreamChunkLike>
+      next: () => AsyncIterable<StreamChunkLike>,
+    ) => AsyncIterable<StreamChunkLike>,
   ): () => void;
   on(event: "subagent/start", listener: (info: SubagentRunInfoLike) => void): () => void;
   on(event: "subagent/end", listener: (info: SubagentRunEndInfoLike) => void): () => void;
@@ -235,7 +245,9 @@ export interface CordisContext {
 export function toJsonValue(value: unknown): JsonValue {
   if (value === null || typeof value === "boolean" || typeof value === "string") return value;
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  if (Array.isArray(value)) return value.map((item) => (item === undefined ? null : toJsonValue(item)));
+  if (Array.isArray(value)) {
+    return value.map((item) => (item === undefined ? null : toJsonValue(item)));
+  }
   if (isRecord(value)) {
     const out: Record<string, JsonValue> = {};
     for (const [key, entry] of Object.entries(value)) {

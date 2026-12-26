@@ -1,7 +1,6 @@
 // Static renderer messages only; workflow data, commands and paths are never translated.
 export const VIEW_MESSAGES = {
   en: {
-    overview: "Workflow",
     files: "Files",
     filterFiles: "Filter files by name or path",
     clearFilter: "Clear filter",
@@ -48,7 +47,6 @@ export const VIEW_MESSAGES = {
     continuationFinal: "Final unit",
     unitGates: "Unit verification gates",
     implementationUnits: "Implementation units",
-    activeLocks: "Active Write Locks",
     unit: "Unit {id}",
     dependencies: "Dependencies",
     requiredGates: "Required gates",
@@ -97,9 +95,9 @@ export const VIEW_MESSAGES = {
     sequenceDiagram: "Sequence diagram",
     protocolFallback: "No diagram available. Open the source for the full trace.",
     protocolTrace: "Message trace",
-    protocolHint: "Design and handoff traces describe expected behavior, not recorded test results.",
+    protocolHint:
+      "Design and handoff traces describe expected behavior, not recorded test results.",
     protocolMeta: "{subsystems} subsystems · {transitions} transitions",
-    nextPromptHint: "Next prompt in chat (copy only)",
     invariantMatrix: "Invariants & proofs",
     adrDigest: "Architecture decisions (ADRs)",
     writeScopeMap: "Write-scope map",
@@ -108,7 +106,8 @@ export const VIEW_MESSAGES = {
     observedMatch: "Observed {matched}/{total}",
     criticalPathCount: "Critical path {count}",
     traceabilityGraph: "End-to-End Traceability",
-    traceabilityHint: "Domains → FRs → Invariants → Modules → Units → Gates. Click any node to focus its lineage.",
+    traceabilityHint:
+      "Domains → FRs → Invariants → Modules → Units → Gates. Click any node to focus its lineage.",
     architectureGraph: "Architecture & Port Map",
     errorTopology: "Error topology",
     securityFindings: "Security findings",
@@ -145,10 +144,17 @@ export const VIEW_MESSAGES = {
     shortcutNavEsc: "Close dialog, exit fullscreen, or clear diagram highlight",
     shortcutDiagramZoom: "Zoom in, zoom out, or fit diagram (when focused or fullscreen)",
     shortcutDiagramPan: "Zoom at cursor (Ctrl/Cmd + Scroll) or pan (Drag)",
-    shortcutDiagramDblClick: "Toggle Fit / 100% (Double-click canvas)",
+    shortcutDiagramDblClick:
+      "Toggle Fit / 100% (Double-click canvas) or zoom node (Double-click node)",
+    shortcutDiagramFullscreen: "Toggle diagram fullscreen (F inside diagram) or reset 100% (1)",
+    shortcutDiagramSearch: "Search nodes in fullscreen (/) or jump to warnings ([ / ])",
+    protocolCoverageTitle: "Observed vs expected protocol coverage",
+    uncoveredTransitions: "Uncovered transitions ({count})",
+    revisionDeltaTitle: "Rewind revision delta",
+    protocolHealthWarnings: "{count} protocol warnings",
+    protocolHealthErrors: "{count} protocol errors",
   },
   zh: {
-    overview: "工作流",
     files: "文件",
     filterFiles: "按名称或路径筛选文件",
     clearFilter: "清除筛选",
@@ -159,7 +165,8 @@ export const VIEW_MESSAGES = {
     commandGuide: "提示词指南",
     closeGuide: "关闭提示词指南",
     monitor: "软件工程师工作流监控",
-    guideIntro: "聊天提示词示例。复制不会发送任何内容。请将 invoice-currencies 替换为项目标识并编辑需求。",
+    guideIntro:
+      "聊天提示词示例。复制不会发送任何内容。请将 invoice-currencies 替换为项目标识并编辑需求。",
     guideContext: "保存项目上下文，不修改代码。",
     guideExecute: "调研并设计方案以供评审。",
     guideSignoff: "在确认阶段批准已评审的设计。",
@@ -194,7 +201,6 @@ export const VIEW_MESSAGES = {
     continuationFinal: "最终单元",
     unitGates: "单元验证关卡",
     implementationUnits: "实施单元",
-    activeLocks: "活动写入锁",
     unit: "单元 {id}",
     dependencies: "依赖项",
     requiredGates: "必需关卡",
@@ -245,7 +251,6 @@ export const VIEW_MESSAGES = {
     protocolTrace: "消息跟踪",
     protocolHint: "设计与交接中的跟踪记录描述预期行为，并非实测结果。",
     protocolMeta: "{subsystems} 个子系统 · {transitions} 次转换",
-    nextPromptHint: "聊天中的下一步提示（仅复制）",
     invariantMatrix: "不变量与证明",
     adrDigest: "架构决策（ADR）",
     writeScopeMap: "写入范围映射",
@@ -291,12 +296,23 @@ export const VIEW_MESSAGES = {
     shortcutNavEsc: "关闭弹窗、退出全屏或清除图表高亮",
     shortcutDiagramZoom: "放大、缩小或自适应图表（聚焦或全屏时）",
     shortcutDiagramPan: "以指针为中心缩放（Ctrl/Cmd + 滚轮）或拖拽平移",
-    shortcutDiagramDblClick: "切换自适应 / 100%（双击画布）",
+    shortcutDiagramDblClick: "切换自适应 / 100%（双击画布）或聚焦节点（双击节点）",
+    shortcutDiagramFullscreen: "切换图表全屏（图表内按 F）或重置 100%（1）",
+    shortcutDiagramSearch: "全屏搜索节点（/）或跳转警告（[ / ]）",
+    protocolCoverageTitle: "实测与预期协议覆盖率",
+    uncoveredTransitions: "未覆盖的转换（{count}）",
+    revisionDeltaTitle: "回退修订变化",
+    protocolHealthWarnings: "{count} 条协议警告",
+    protocolHealthErrors: "{count} 条协议错误",
   },
 };
 
 export type ViewTranslator = (key: string, fallback: string) => string;
 
 export function escapeHtml(text: string): string {
-  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
 }

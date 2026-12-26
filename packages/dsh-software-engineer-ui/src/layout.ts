@@ -30,6 +30,24 @@ export interface RectBox {
   readonly h: number;
 }
 
+export type StateRole = "start" | "terminal" | "error" | "dead-end" | "normal";
+
+const TERMINAL_STATE_RE =
+  /(?:done|complet|clos|cancel|fail|reject|expir|archiv|delet|refund|paid|captur|settl|final|terminat|stop|abort)/i;
+const ERROR_STATE_RE = /(?:error|fail|reject|cancel|abort|timeout|invalid|denied)/i;
+
+/** Single source of truth for state classification shared by ELK layer constraints and SVG rendering. */
+export function classifyStateRole(
+  label: string,
+  info: { readonly isStart: boolean; readonly hasEdges: boolean; readonly outNonSelf: number },
+): StateRole {
+  if (ERROR_STATE_RE.test(label)) return "error";
+  if (info.hasEdges && info.outNonSelf === 0) {
+    return TERMINAL_STATE_RE.test(label) ? "terminal" : "dead-end";
+  }
+  return info.isStart ? "start" : "normal";
+}
+
 export function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
@@ -62,6 +80,14 @@ export function contextCfsmLayoutKey(entryKey: string, scope?: string): string {
   return scope ? `cfsm:${scope}:${entryKey}` : `cfsm:${entryKey}`;
 }
 
+export function domainDepsLayoutKey(key: string, scope?: string): string {
+  return scope ? `domdeps:${scope}:${key}` : `domdeps:${key}`;
+}
+
+export function perDomainLayoutKey(parentKey: string, domain: string, scope?: string): string {
+  return scope ? `perdom:${scope}:${parentKey}:${domain}` : `perdom:${parentKey}:${domain}`;
+}
+
 export function diagramLabel(value: string, columns = 28): string {
   let width = 0;
   let prefix = "";
@@ -85,7 +111,11 @@ export function textWidth(value: string, columns = 28): number {
 
 export function computeStateNodeSpec(
   label: string,
-  detail?: { readonly params?: string; readonly views: readonly string[]; readonly subs: readonly string[] }
+  detail?: {
+    readonly params?: string;
+    readonly views: readonly string[];
+    readonly subs: readonly string[];
+  },
 ): StateCompartmentLayout {
   const headerText = detail?.params ? `${label}(${detail.params})` : label;
   const lines: string[] = [];
@@ -105,7 +135,7 @@ export function computeStateNodeSpec(
   }
   const maxLineW = Math.max(
     textWidth(headerText, 26),
-    ...lines.map((line) => Math.min(32, textColumns(line)) * 6.8 + 26)
+    ...lines.map((line) => Math.min(32, textColumns(line)) * 6.8 + 26),
   );
   return {
     w: Math.max(148, Math.min(256, maxLineW)),
@@ -125,11 +155,18 @@ export function formatTransitionLabels(t: LayoutTransition): {
   if (t.triggerKind === "duplicate" || t.flags?.includes("duplicate")) tagParts.push("DUP");
   if (t.flags?.includes("noFx")) tagParts.push("NO-FX");
   const tagPrefix = tagParts.length > 0 ? `[${tagParts.join("·")}] ` : "";
-  const labeledTrigger = t.trigger ? `${tagPrefix}${t.trigger}` : tagParts.length > 0 ? `[${tagParts.join("·")}]` : "";
-  const second = t.error ? `/ Err: ${t.error}` : t.output ? `/ ${t.output}` : undefined;
+  let labeledTrigger = "";
+  if (t.trigger) labeledTrigger = `${tagPrefix}${t.trigger}`;
+  else if (tagParts.length > 0) labeledTrigger = `[${tagParts.join("·")}]`;
+  let second: string | undefined;
+  if (t.error) second = `/ Err: ${t.error}`;
+  else if (t.output) second = `/ ${t.output}`;
   const line1 = labeledTrigger || second || "";
   const line2 = labeledTrigger && second ? second : undefined;
-  const plainLine1 = t.trigger ?? (t.output ? `/ ${t.output}` : t.error ? `/ Err: ${t.error}` : "");
+  let plainFallback = "";
+  if (t.output) plainFallback = `/ ${t.output}`;
+  else if (t.error) plainFallback = `/ Err: ${t.error}`;
+  const plainLine1 = t.trigger ?? plainFallback;
   const plainLine2 = t.trigger && second ? second : undefined;
   const trigger = plainLine2 ? `${plainLine1} ${plainLine2}` : plainLine1;
   return { trigger, line1, ...(line2 ? { line2 } : {}) };
@@ -142,7 +179,13 @@ export function domainToneClass(label: string): string {
   return `protocolTone-${hash % 4}`;
 }
 
-export function arrowHeadPoints(tipX: number, tipY: number, fromX: number, fromY: number, size = 7.5): string {
+export function arrowHeadPoints(
+  tipX: number,
+  tipY: number,
+  fromX: number,
+  fromY: number,
+  size = 7.5,
+): string {
   const dx = tipX - fromX;
   const dy = tipY - fromY;
   const len = Math.hypot(dx, dy);
@@ -165,7 +208,7 @@ export function cubicPoint(
   y2: number,
   x3: number,
   y3: number,
-  t = 0.5
+  t = 0.5,
 ): { readonly x: number; readonly y: number } {
   const u = 1 - t;
   const tt = t * t;
@@ -178,7 +221,10 @@ export function cubicPoint(
   };
 }
 
-export function roundedOrthogonalPath(pts: readonly { readonly x: number; readonly y: number }[], radius = 8): string {
+export function roundedOrthogonalPath(
+  pts: readonly { readonly x: number; readonly y: number }[],
+  radius = 8,
+): string {
   if (pts.length === 0) return "";
   if (pts.length === 1) return `M ${round1(pts[0]!.x)} ${round1(pts[0]!.y)}`;
   const parts = [`M ${round1(pts[0]!.x)} ${round1(pts[0]!.y)}`];
@@ -197,7 +243,9 @@ export function roundedOrthogonalPath(pts: readonly { readonly x: number; readon
     const ay = cur.y - ((cur.y - prev.y) / d1) * r;
     const bx = cur.x + ((next.x - cur.x) / d2) * r;
     const by = cur.y + ((next.y - cur.y) / d2) * r;
-    parts.push(`L ${round1(ax)} ${round1(ay)} Q ${round1(cur.x)} ${round1(cur.y)} ${round1(bx)} ${round1(by)}`);
+    parts.push(
+      `L ${round1(ax)} ${round1(ay)} Q ${round1(cur.x)} ${round1(cur.y)} ${round1(bx)} ${round1(by)}`,
+    );
   }
   const last = pts[pts.length - 1]!;
   parts.push(`L ${round1(last.x)} ${round1(last.y)}`);
@@ -210,13 +258,78 @@ function boxesOverlap(a: RectBox, b: RectBox, pad = 4): number {
   return ox > 0 && oy > 0 ? ox * oy : 0;
 }
 
+const SPATIAL_CELL_SIZE = 96;
+
+interface SpatialBoxEntry {
+  readonly box: RectBox;
+  readonly pad: number;
+  readonly weight: number;
+}
+
+export interface SpatialGridIndex {
+  readonly insert: (box: RectBox, pad: number, weight: number) => void;
+  readonly overlapScore: (box: RectBox) => number;
+}
+
+export function createSpatialGridIndex(cellSize = SPATIAL_CELL_SIZE): SpatialGridIndex {
+  const cells = new Map<string, SpatialBoxEntry[]>();
+  function cellRange(box: RectBox, pad: number): readonly [number, number, number, number] {
+    return [
+      Math.floor((box.x - pad) / cellSize),
+      Math.floor((box.x + box.w + pad) / cellSize),
+      Math.floor((box.y - pad) / cellSize),
+      Math.floor((box.y + box.h + pad) / cellSize),
+    ];
+  }
+  return {
+    insert(box, pad, weight) {
+      const entry: SpatialBoxEntry = { box, pad, weight };
+      const [x0, x1, y0, y1] = cellRange(box, pad);
+      for (let gx = x0; gx <= x1; gx++) {
+        for (let gy = y0; gy <= y1; gy++) {
+          const key = `${gx},${gy}`;
+          const list = cells.get(key);
+          if (list) list.push(entry);
+          else {
+            cells.set(key, [entry]);
+          }
+        }
+      }
+    },
+    overlapScore(box) {
+      const [x0, x1, y0, y1] = cellRange(box, 6);
+      const seen = new Set<SpatialBoxEntry>();
+      let score = 0;
+      for (let gx = x0; gx <= x1; gx++) {
+        for (let gy = y0; gy <= y1; gy++) {
+          const list = cells.get(`${gx},${gy}`);
+          if (!list) continue;
+          for (const entry of list) {
+            if (seen.has(entry)) continue;
+            seen.add(entry);
+            score += boxesOverlap(box, entry.box, entry.pad) * entry.weight;
+          }
+        }
+      }
+      return score;
+    },
+  };
+}
+
 export function placeEdgeLabel(
   candidates: readonly { readonly x: number; readonly y: number }[],
   w: number,
   h: number,
   nodeBoxes: readonly RectBox[],
-  placedLabels: RectBox[]
+  placedLabels: RectBox[],
+  spatialGrid?: SpatialGridIndex,
 ): { readonly x: number; readonly y: number } {
+  let grid = spatialGrid;
+  if (!grid && nodeBoxes.length + placedLabels.length > 24) {
+    grid = createSpatialGridIndex();
+    for (const nb of nodeBoxes) grid.insert(nb, 6, 20);
+    for (const lb of placedLabels) grid.insert(lb, 4, 35);
+  }
   let best = candidates[0] ?? { x: 0, y: 0 };
   let bestScore = Number.POSITIVE_INFINITY;
   const offsets = [0, -18, 18, -34, 34];
@@ -226,8 +339,12 @@ export function placeEdgeLabel(
       const cy = base.y + offsets[oi]!;
       const box: RectBox = { x: base.x - w / 2, y: cy - h / 2, w, h };
       let score = ci * 8 + Math.abs(offsets[oi]!) * 0.6;
-      for (const nb of nodeBoxes) score += boxesOverlap(box, nb, 6) * 20;
-      for (const lb of placedLabels) score += boxesOverlap(box, lb, 4) * 35;
+      if (grid) {
+        score += grid.overlapScore(box);
+      } else {
+        for (const nb of nodeBoxes) score += boxesOverlap(box, nb, 6) * 20;
+        for (const lb of placedLabels) score += boxesOverlap(box, lb, 4) * 35;
+      }
       if (score < bestScore) {
         bestScore = score;
         best = { x: base.x, y: cy };
@@ -236,11 +353,19 @@ export function placeEdgeLabel(
     }
     if (bestScore === 0) break;
   }
-  placedLabels.push({ x: best.x - w / 2, y: best.y - h / 2, w, h });
+  const placed: RectBox = { x: best.x - w / 2, y: best.y - h / 2, w, h };
+  placedLabels.push(placed);
+  if (spatialGrid) spatialGrid.insert(placed, 4, 35);
   return best;
 }
 
-export function renderEdgeLabelPill(cx: number, cy: number, line1: string, line2?: string, columns = 26): string {
+export function renderEdgeLabelPill(
+  cx: number,
+  cy: number,
+  line1: string,
+  line2?: string,
+  columns = 26,
+): string {
   const w1 = Math.min(columns, textColumns(line1)) * 7.6 + 20;
   const w2 = line2 ? Math.min(columns, textColumns(line2)) * 7.0 + 20 : 0;
   const w = Math.max(48, Math.min(236, Math.max(w1, w2)));
@@ -251,8 +376,53 @@ export function renderEdgeLabelPill(cx: number, cy: number, line1: string, line2
   return `<g class="protocolEdgeLabelGroup"><rect class="protocolEdgeLabelBg" x="${round1(cx - w / 2)}" y="${round1(cy - 11)}" width="${round1(w)}" height="22" rx="11" /><text class="protocolEdgeLabel" x="${round1(cx)}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(line1, columns)}</text></g>`;
 }
 
-export function wrapDiagramFrame(title: string, scrollKey: string, svgMarkup: string, extraMeta?: string): string {
+export interface DiagramLegendItem {
+  readonly kind:
+    | "start"
+    | "terminal"
+    | "request"
+    | "fact"
+    | "error"
+    | "self"
+    | "back"
+    | "port"
+    | "observed"
+    | "expected"
+    | "warning";
+  readonly label: string;
+}
+
+export function renderDiagramLegend(items: readonly DiagramLegendItem[]): string {
+  if (items.length === 0) return "";
+  const chips = items
+    .map(
+      (it) =>
+        `<span class="diagramLegendItem"><span class="diagramLegendSwatch diagramLegend-${it.kind}" aria-hidden="true"></span>${escapeHtml(it.label)}</span>`,
+    )
+    .join("");
+  return `<div class="diagramLegend" aria-label="Diagram legend">${chips}</div>`;
+}
+
+export function wrapDiagramFrame(
+  title: string,
+  scrollKey: string,
+  svgMarkup: string,
+  extraMeta?: string,
+  legendItems?: readonly DiagramLegendItem[],
+  options?: { readonly showPathFilter?: boolean; readonly showLabelToggle?: boolean },
+): string {
   const metaHtml = extraMeta ? `<span class="diagramMeta">${extraMeta}</span>` : "";
+  const titleHtml = `<span class="diagramToolbarTitle" title="${escapeHtml(title)}">${escapeHtml(title)}</span>`;
+  const hintHtml = `<span class="diagramToolbarHint">Drag pan · / search · F fullscreen · Esc close</span>`;
+  const searchHtml = `<input type="search" class="diagramSearchInput" data-diagram-search placeholder="Search nodes (/)" aria-label="Search nodes in diagram" />`;
+  const warnBtnHtml = `<button type="button" class="diagramBtn diagramWarnBtn" tabindex="-1" data-diagram-action="next-warning" hidden title="Jump to next warning (])" aria-label="Jump to next warning">⚠</button>`;
+  const filterBtn = options?.showPathFilter
+    ? `<button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="cycle-filter" title="Filter paths (All / Happy / Errors)" aria-label="Filter diagram paths">All</button>`
+    : "";
+  const labelsBtn = options?.showLabelToggle
+    ? `<button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="toggle-labels" aria-pressed="true" title="Toggle edge labels (always vs hover)" aria-label="Toggle edge labels">Labels</button>`
+    : "";
+  const legendHtml = legendItems?.length ? renderDiagramLegend(legendItems) : "";
   const key = escapeHtml(scrollKey);
-  return `<div class="diagramFrame" data-diagram-frame data-diagram-key="${key}" data-zoom="1" data-fitted="auto"><div class="diagramToolbar"><span class="diagramToolbarMeta">${metaHtml}</span><div class="diagramControls" role="toolbar" aria-label="${escapeHtml(title)}"><button type="button" class="diagramBtn" tabindex="0" data-diagram-action="zoom-out" aria-keyshortcuts="-" title="Zoom out (−)" aria-label="Zoom out">−</button><button type="button" class="diagramBtn diagramZoomValue" tabindex="-1" data-diagram-action="zoom-reset" data-diagram-zoom-label title="Reset zoom to 100%">100%</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="zoom-in" aria-keyshortcuts="+" title="Zoom in (+)" aria-label="Zoom in">+</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="zoom-fit" aria-pressed="false" aria-keyshortcuts="0" title="Fit diagram to frame (0)" aria-label="Fit diagram to frame">Fit</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="expand" aria-pressed="false" title="Expand diagram" aria-label="Expand diagram">⤢</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="copy-svg" title="Copy SVG" aria-label="Copy SVG">SVG</button></div></div><div class="protocolSvgWrap" tabindex="0" data-scroll-key="${key}" role="group" aria-label="${escapeHtml(title)}">${svgMarkup}</div></div>`;
+  return `<div class="diagramFrame" data-diagram-frame data-diagram-key="${key}" data-zoom="1" data-fitted="auto" data-path-filter="all"><div class="diagramToolbar"><span class="diagramToolbarMeta">${titleHtml}${metaHtml}</span><div class="diagramControls" role="toolbar" aria-label="${escapeHtml(title)}">${hintHtml}${searchHtml}${warnBtnHtml}${filterBtn}${labelsBtn}<button type="button" class="diagramBtn" tabindex="0" data-diagram-action="zoom-out" aria-keyshortcuts="-" title="Zoom out (−)" aria-label="Zoom out">−</button><button type="button" class="diagramBtn diagramZoomValue" tabindex="-1" data-diagram-action="zoom-reset" data-diagram-zoom-label aria-keyshortcuts="1" title="Reset zoom to 100% (1)">100%</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="zoom-in" aria-keyshortcuts="+" title="Zoom in (+)" aria-label="Zoom in">+</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="zoom-fit" aria-pressed="false" aria-keyshortcuts="0" title="Fit diagram to frame (0)" aria-label="Fit diagram to frame">Fit</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="expand" aria-pressed="false" aria-keyshortcuts="f" title="Expand diagram (F)" aria-label="Expand diagram">⤢</button><button type="button" class="diagramBtn" tabindex="-1" data-diagram-action="copy-svg" title="Copy SVG" aria-label="Copy SVG">SVG</button></div></div><div class="diagramFilterBar" data-diagram-domain-bar hidden></div><div class="diagramStage"><div class="protocolSvgWrap" tabindex="0" data-scroll-key="${key}" role="group" aria-label="${escapeHtml(title)}">${svgMarkup}</div><div class="diagramMinimap" data-diagram-minimap hidden aria-hidden="true"></div></div><div class="diagramInspector" data-diagram-inspector hidden role="status" aria-live="polite"></div>${legendHtml}</div>`;
 }

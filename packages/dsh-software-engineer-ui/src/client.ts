@@ -2,19 +2,17 @@ import {
   createInitialUiState,
   mapActionToInput,
   mapKeyToInput,
+  type PhaseSelection,
   parseSnapshot,
   stepUi,
   subscriptionsOf,
-  type PhaseSelection,
   type UiEffect,
   type UiInput,
   type UiState,
   type UiSubscription,
 } from "./core.js";
-import { deriveViewModel, type UiViewModel } from "./viewmodel.js";
 import { renderOperatorPanelHtml } from "./view.js";
-
-// ── Structural Client Port Contracts ────────────────────────────────────────
+import { deriveViewModel, type UiViewModel } from "./viewmodel.js";
 
 export interface SidebarRightLike {
   openResource(address: string): void;
@@ -26,7 +24,7 @@ export interface ClientRpcLike {
     sessionId: string,
     onEvent: (raw: unknown) => void,
     onDrop: (fatalReason?: string) => void,
-    fetching?: boolean
+    fetching?: boolean,
   ): () => void;
 }
 
@@ -38,21 +36,22 @@ export interface ClientUiConfig {
 
 export const name = "dsh-software-engineer-ui-client";
 
-// ── Thin Shell Runtime (FIFO Dispatch, Fx, Sub(S), Focus Ownership) ─────────
-
-export interface UiController {
+export interface UiShell {
   readonly getState: () => UiState;
   readonly getViewModel: () => UiViewModel;
   readonly renderHtml: () => string;
   readonly dispatch: (input: UiInput) => void;
   readonly handleKeyDown: (key: string) => boolean;
-  readonly handleAction: (action: string, dataset?: Readonly<Record<string, string | undefined>>) => void;
+  readonly handleAction: (
+    action: string,
+    dataset?: Readonly<Record<string, string | undefined>>,
+  ) => void;
   readonly subscribeViewModel: (listener: (vm: UiViewModel) => void) => () => void;
   readonly subscribe: (listener: (vm: UiViewModel, html: string) => void) => () => void;
   readonly dispose: () => void;
 }
 
-export function createUiController(
+export function createUiShell(
   sessionId: string,
   ports: {
     rpc?: ClientRpcLike;
@@ -61,11 +60,14 @@ export function createUiController(
     focusTarget?: (target: "guide-modal" | "guide-trigger") => void;
     setTimer?: (ms: number, fn: () => void) => () => void;
   },
-  config?: ClientUiConfig
-): UiController {
+  config?: ClientUiConfig,
+): UiShell {
   let disposed = false;
   let reqCounter = 0;
-  const nextId = (prefix: string) => `${prefix}-${++reqCounter}`;
+  function nextId(prefix: string): string {
+    reqCounter += 1;
+    return `${prefix}-${reqCounter}`;
+  }
   const activeTimers = new Map<string, () => void>();
   const activeSubs = new Map<string, { dispose: () => void }>();
   let activeFetch: { reqId: string; controller: AbortController } | undefined;
@@ -113,42 +115,52 @@ export function createUiController(
       }
     }
     for (const [key, sub] of wanted) {
-      if (!activeSubs.has(key) && ports.rpc) {
-        const entry = { dispose: () => {} };
-        const isCurrent = () => !disposed && activeSubs.get(key) === entry;
-        activeSubs.set(key, entry); // subscribe may synchronously publish its first value.
-        const dispose = ports.rpc.subscribe(
-          sub.sessionId,
-          (raw) => {
-            if (!isCurrent()) return;
-            const parsed = parseSnapshot(raw);
-            if (parsed.ok) dispatch({ tag: "StreamPush", snapshot: parsed.value });
-            else dispatch({ tag: "StreamDropped" });
-          },
-          (fatalReason) => {
-            if (!isCurrent()) return;
-            if (fatalReason) dispatch({ tag: "StreamFailed", reason: fatalReason, errorKind: "auth" });
-            else dispatch({ tag: "StreamDropped" });
-          },
-          state.remote.tag === "Loading"
-        );
-        entry.dispose = dispose;
-        if (!isCurrent()) dispose();
-      }
+      if (activeSubs.has(key) || !ports.rpc) continue;
+      const entry = { dispose: () => {} };
+      const isCurrent = () => !disposed && activeSubs.get(key) === entry;
+      activeSubs.set(key, entry); // subscribe may synchronously publish its first value.
+      const dispose = ports.rpc.subscribe(
+        sub.sessionId,
+        (raw) => {
+          if (!isCurrent()) return;
+          const parsed = parseSnapshot(raw);
+          if (parsed.ok) dispatch({ tag: "StreamPush", snapshot: parsed.value });
+          else {
+            dispatch({ tag: "StreamDropped" });
+          }
+        },
+        (fatalReason) => {
+          if (!isCurrent()) return;
+          if (fatalReason) {
+            dispatch({ tag: "StreamFailed", reason: fatalReason, errorKind: "auth" });
+          } else {
+            dispatch({ tag: "StreamDropped" });
+          }
+        },
+        state.remote.tag === "Loading",
+      );
+      entry.dispose = dispose;
+      if (!isCurrent()) dispose();
     }
   }
 
   function runEffect(fx: UiEffect) {
     switch (fx.tag) {
       case "FetchSnapshot": {
-        if (state.panelVisibility !== "Foreground" || state.remote.tag !== "Loading" || state.remote.reqId !== fx.reqId)
+        if (
+          state.panelVisibility !== "Foreground"
+          || state.remote.tag !== "Loading"
+          || state.remote.reqId !== fx.reqId
+        ) {
           return;
+        }
         cancelFetch();
         if (!ports.rpc) {
           dispatch({
             tag: "SnapshotErr",
             reqId: fx.reqId,
-            reason: "Workflow connection is unavailable. Enable the Software Engineer UI host plugin, then refresh.",
+            reason:
+              "Workflow connection is unavailable. Enable the Software Engineer UI host plugin, then refresh.",
             errorKind: "unavailable",
           });
           return;
@@ -172,7 +184,14 @@ export function createUiController(
             activeFetch = undefined;
             const parsed = parseSnapshot(raw);
             if (parsed.ok) dispatch({ tag: "SnapshotOk", reqId: fx.reqId, snapshot: parsed.value });
-            else dispatch({ tag: "SnapshotErr", reqId: fx.reqId, reason: parsed.error, errorKind: "parse" });
+            else {
+              dispatch({
+                tag: "SnapshotErr",
+                reqId: fx.reqId,
+                reason: parsed.error,
+                errorKind: "parse",
+              });
+            }
           }, fail);
         } catch (error) {
           fail(error);
@@ -182,12 +201,14 @@ export function createUiController(
       case "CopyToClipboard": {
         const fail = () => dispatch({ tag: "CopyFailed", noticeId: fx.noticeId });
         try {
-          if (!ports.copyText) fail();
-          else
+          if (ports.copyText) {
             Promise.resolve(ports.copyText(fx.text)).then(
               () => dispatch({ tag: "CopySucceeded", noticeId: fx.noticeId }),
-              fail
+              fail,
             );
+          } else {
+            fail();
+          }
         } catch {
           fail();
         }
@@ -199,7 +220,10 @@ export function createUiController(
         const cancel = ports.setTimer
           ? ports.setTimer(ms, () => dispatch({ tag: "CopyNoticeExpired", noticeId: fx.noticeId }))
           : (function scheduleDefaultTimer() {
-              const handle = setTimeout(() => dispatch({ tag: "CopyNoticeExpired", noticeId: fx.noticeId }), ms);
+              const handle = setTimeout(
+                () => dispatch({ tag: "CopyNoticeExpired", noticeId: fx.noticeId }),
+                ms,
+              );
               return () => clearTimeout(handle);
             })();
         activeTimers.set(fx.key, cancel);
@@ -223,12 +247,13 @@ export function createUiController(
       if (stateChanged) {
         state = outcome.state;
         if (
-          activeFetch &&
-          (state.panelVisibility !== "Foreground" ||
-            state.remote.tag !== "Loading" ||
-            state.remote.reqId !== activeFetch.reqId)
-        )
+          activeFetch
+          && (state.panelVisibility !== "Foreground"
+            || state.remote.tag !== "Loading"
+            || state.remote.reqId !== activeFetch.reqId)
+        ) {
           cancelFetch();
+        }
         cachedVm = deriveViewModel(state);
         cachedHtml = null;
         dirty = true;
@@ -263,7 +288,10 @@ export function createUiController(
     return true;
   }
 
-  function handleAction(action: string, dataset: Readonly<Record<string, string | undefined>> = {}): boolean {
+  function handleAction(
+    action: string,
+    dataset: Readonly<Record<string, string | undefined>> = {},
+  ): boolean {
     const mapped = mapActionToInput(action, dataset, {
       reqId: nextId("req"),
       noticeId: nextId("notice"),

@@ -1,10 +1,12 @@
 import { err, ok, type Result } from "./core.ids.js";
 import { stripBlankEdgeLines } from "./core.protocol.js";
-import { parseTrace } from "./core.trace.js";
+import { lintTraceSemantics, parseTrace, type Trace } from "./core.trace.js";
 
 const MAX_JSON_DEPTH = 12;
 
-const JSON_BRACKET_HANDLERS: Readonly<Record<string, (frames: (Set<string> | null)[]) => string | null>> = {
+const JSON_BRACKET_HANDLERS: Readonly<
+  Record<string, (frames: (Set<string> | null)[]) => string | null>
+> = {
   "{": (frames) => {
     if (frames.length === MAX_JSON_DEPTH) return "JSON nesting is too deep";
     frames.push(new Set<string>());
@@ -36,7 +38,9 @@ export function parseDocumentJson(text: string): Result<unknown, string> {
   }
   const frames: (Set<string> | null)[] = [];
   for (const [token, colon] of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"(\s*:)?|[{}[\]]/g)) {
-    const bracketHandler = Object.hasOwn(JSON_BRACKET_HANDLERS, token) ? JSON_BRACKET_HANDLERS[token] : undefined;
+    const bracketHandler = Object.hasOwn(JSON_BRACKET_HANDLERS, token)
+      ? JSON_BRACKET_HANDLERS[token]
+      : undefined;
     if (bracketHandler) {
       const failure = bracketHandler(frames);
       if (failure !== null) return err(failure);
@@ -71,14 +75,15 @@ export function parseResultBlock(text: string): ResultBlock | null {
     .replace(/^\uFEFF/, "")
     .replace(/\r\n?/g, "\n")
     .trim();
-  if (
-    new TextEncoder().encode(block).byteLength > MAX_RESULT_BYTES ||
-    !block.startsWith(`${OPEN}\n`) ||
-    !block.endsWith(`\n${CLOSE}`) ||
-    block.lastIndexOf(OPEN) !== 0 ||
-    block.indexOf(CLOSE) !== block.length - CLOSE.length
-  )
+  const withinBudget = new TextEncoder().encode(block).byteLength <= MAX_RESULT_BYTES;
+  const hasUniqueDelimiters =
+    block.startsWith(`${OPEN}\n`)
+    && block.endsWith(`\n${CLOSE}`)
+    && block.lastIndexOf(OPEN) === 0
+    && block.indexOf(CLOSE) === block.length - CLOSE.length;
+  if (!withinBudget || !hasUniqueDelimiters) {
     return null;
+  }
 
   const fields: Record<string, string> = {};
   const body = block.slice(OPEN.length + 1, -CLOSE.length - 1).trim();
@@ -100,7 +105,8 @@ const ENTERPRISE_OOP_SUFFIX =
   /(?:Service|Repository|Controller|Manager|Factory|Helper|Utils?|DTO|DAO|ViewModel|Presenter|Handler|Adapter|Middleware)$/i;
 const PROTOCOL_IDENT = /^[A-Z][A-Za-z0-9]*$/;
 
-const PROBLEM_HEADING = /^##[ \t]+Problem,[ \t]*Goals(?:,)?[ \t]+(?:&|and)[ \t]+Constraints[ \t]*$/i;
+const PROBLEM_HEADING =
+  /^##[ \t]+Problem,[ \t]*Goals(?:,)?[ \t]+(?:&|and)[ \t]+Constraints[ \t]*$/i;
 const DOMAINS_HEADING = /^##[ \t]+Domains[ \t]*$/i;
 const DOMAIN_SUBHEADING = /^###[ \t]+Domain:[ \t]*(.+?)[ \t]*$/i;
 const OBJECT_SUBHEADING = /^####[ \t]+Object:[ \t]*(.+?)[ \t]*$/i;
@@ -132,10 +138,16 @@ function isFenceClose(line: string, fence: FenceState): boolean {
 
 function dedentFenceLines(lines: readonly string[], fenceIndent: string): string {
   if (!fenceIndent) return lines.join("\n");
-  return lines.map((line) => (line.startsWith(fenceIndent) ? line.slice(fenceIndent.length) : line)).join("\n");
+  return lines
+    .map((line) => (line.startsWith(fenceIndent) ? line.slice(fenceIndent.length) : line))
+    .join("\n");
 }
 
-function validateContextProtocolBlock(scopeLabel: string, rawBlock: string): string | null {
+function validateContextProtocolBlock(
+  scopeLabel: string,
+  rawBlock: string,
+  parsedTraces: Trace[],
+): string | null {
   const preserved = stripBlankEdgeLines(rawBlock);
   if (!preserved || /^none$/i.test(preserved)) return null;
   const parsedTrace = parseTrace(preserved, "any");
@@ -144,11 +156,14 @@ function validateContextProtocolBlock(scopeLabel: string, rawBlock: string): str
   }
   for (const root of parsedTrace.value.roots) {
     const rootNode =
-      root.step.kind === "State" || root.step.kind === "In" || root.step.kind === "Query" ? root.step.node : null;
+      root.step.kind === "State" || root.step.kind === "In" || root.step.kind === "Query"
+        ? root.step.node
+        : null;
     if (rootNode && rootNode !== scopeLabel) {
       return `Invalid .context message-protocol in ${scopeLabel}.protocol: root address '[${rootNode}]' must match '[${scopeLabel}]'.`;
     }
   }
+  parsedTraces.push(parsedTrace.value);
   return null;
 }
 
@@ -161,6 +176,7 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
   } | null = null;
   let fence: FenceState | null = null;
   let fenceLines: string[] = [];
+  const parsedTraces: Trace[] = [];
 
   function finalizeObject(): string | null {
     if (!currentObject) return null;
@@ -172,21 +188,25 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
 
   for (const line of lines) {
     if (fence) {
-      if (isFenceClose(line, fence)) {
-        if (currentObject) {
-          currentObject.hasContent = true;
-          const block = dedentFenceLines(fenceLines, fence.indent);
-          if (/\b(?:Before|After)\b/.test(block) && /(?:State:|->)/.test(block)) {
-            return `Invalid .context format: '${currentObject.domain}.${currentObject.object}' State must use concrete domain state names, never generic 'Before' or 'After'.`;
-          }
-          const errMsg = validateContextProtocolBlock(`${currentObject.domain}.${currentObject.object}`, block);
-          if (errMsg) return errMsg;
-        }
-        fence = null;
-        fenceLines = [];
-      } else {
+      if (!isFenceClose(line, fence)) {
         fenceLines.push(line);
+        continue;
       }
+      if (currentObject) {
+        currentObject.hasContent = true;
+        const block = dedentFenceLines(fenceLines, fence.indent);
+        if (/\b(?:Before|After)\b/.test(block) && /(?:State:|->)/.test(block)) {
+          return `Invalid .context format: '${currentObject.domain}.${currentObject.object}' State must use concrete domain state names, never generic 'Before' or 'After'.`;
+        }
+        const errMsg = validateContextProtocolBlock(
+          `${currentObject.domain}.${currentObject.object}`,
+          block,
+          parsedTraces,
+        );
+        if (errMsg) return errMsg;
+      }
+      fence = null;
+      fenceLines = [];
       continue;
     }
 
@@ -222,7 +242,9 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
         return "Invalid .context format: '#### Object:' must appear under a '### Domain: <DomainName>' heading.";
       }
       const objectName = objectMatch[1]!.replace(/[*`]/g, "").trim();
-      if (!objectName) return "Invalid .context format: '#### Object:' must include an object name.";
+      if (!objectName) {
+        return "Invalid .context format: '#### Object:' must include an object name.";
+      }
       if (!PROTOCOL_IDENT.test(objectName)) {
         return `Invalid .context domain object '${currentDomain}.${objectName}': use a PascalCase identifier (e.g. 'Order') matching [DomainName.ObjectName] message-protocol addressing.`;
       }
@@ -245,7 +267,16 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
   if (fence) {
     return "Invalid .context format: unclosed code fence in '## Domains'.";
   }
-  return finalizeObject();
+  const finalErr = finalizeObject();
+  if (finalErr) return finalErr;
+  if (parsedTraces.length > 0) {
+    const semanticErrors = lintTraceSemantics(parsedTraces);
+    if (semanticErrors.length > 0) {
+      const first = semanticErrors[0]!;
+      return `Invalid .context message-protocol in ${first.node}.protocol (${first.code}): ${first.message}`;
+    }
+  }
+  return null;
 }
 
 export function validateContextTemplate(content: string): string | null {
@@ -276,7 +307,9 @@ export function validateContextTemplate(content: string): string | null {
     }
     if (/^##[ \t]+/.test(line)) {
       if (PROBLEM_HEADING.test(line)) {
-        if (seenProblem) return "Invalid .context format: duplicate '## Problem, Goals & Constraints' section.";
+        if (seenProblem) {
+          return "Invalid .context format: duplicate '## Problem, Goals & Constraints' section.";
+        }
         seenProblem = true;
         section = "problem";
         continue;

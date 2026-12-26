@@ -37,7 +37,10 @@ type FailureStreak =
       readonly gate?: GateName;
     };
 
-function outcome(state: PluginState, effects: readonly PluginEffect[] = []): Result<StepOutcome, never> {
+function outcome(
+  state: PluginState,
+  effects: readonly PluginEffect[] = [],
+): Result<StepOutcome, never> {
   return ok({ state, effects });
 }
 
@@ -48,7 +51,7 @@ function prefixesOverlap(a: string, b: string): boolean {
 function findScopeConflict(
   existing: Readonly<Record<string, { readonly writeScope: WriteScope }>>,
   sessionId: SessionId,
-  incoming: WriteScope
+  incoming: WriteScope,
 ): { conflictSessionId: SessionId; prefix: string } | null {
   if (incoming.tag === "ReadOnly") return null;
   for (const [otherId, entry] of Object.entries(existing)) {
@@ -69,7 +72,7 @@ function registerScope(
   scopes: Readonly<Record<string, WorkerScopeEntry>>,
   sessionId: SessionId,
   role: WorkerRole,
-  writeScope: WriteScope
+  writeScope: WriteScope,
 ): Result<Readonly<Record<string, WorkerScopeEntry>>, StateError> {
   const conflict = findScopeConflict(scopes, sessionId, writeScope);
   if (conflict !== null) {
@@ -88,14 +91,17 @@ function registerScope(
 
 function unregisterScope(
   scopes: Readonly<Record<string, WorkerScopeEntry>>,
-  sessionId: SessionId
+  sessionId: SessionId,
 ): { readonly scopes: Readonly<Record<string, WorkerScopeEntry>>; readonly changed: boolean } {
   if (!Object.hasOwn(scopes, sessionId)) return { scopes, changed: false };
   const { [sessionId]: _removed, ...nextScopes } = scopes;
   return { scopes: nextScopes, changed: true };
 }
 
-function incrementFailure(counts: Readonly<Record<string, number>>, sig: string): Readonly<Record<string, number>> {
+function incrementFailure(
+  counts: Readonly<Record<string, number>>,
+  sig: string,
+): Readonly<Record<string, number>> {
   const previous = Object.hasOwn(counts, sig) ? (counts[sig] ?? 0) : 0;
   return { ...counts, [sig]: previous + 1 };
 }
@@ -103,7 +109,7 @@ function incrementFailure(counts: Readonly<Record<string, number>>, sig: string)
 function readFailureStreak(
   lastErrorSig: string | null,
   consecutiveFailureCount: number | undefined,
-  lastFailedGate?: GateName
+  lastFailedGate?: GateName,
 ): FailureStreak {
   if (lastErrorSig === null) return { tag: "None" };
   return {
@@ -117,12 +123,12 @@ function readFailureStreak(
 function nextFailureStreak(
   prev: FailureStreak,
   errorSig: string,
-  gate?: GateName
+  gate?: GateName,
 ): Extract<FailureStreak, { tag: "Active" }> {
   const same =
-    prev.tag === "Active" &&
-    prev.errorSig === errorSig &&
-    (gate === undefined ? prev.gate === undefined : prev.gate === gate);
+    prev.tag === "Active"
+    && prev.errorSig === errorSig
+    && (gate === undefined ? prev.gate === undefined : prev.gate === gate);
   return {
     tag: "Active",
     errorSig,
@@ -133,14 +139,26 @@ function nextFailureStreak(
 
 type ImplState = Extract<PluginState, { tag: "Impl" }>;
 type MigrationState = Extract<PluginState, { tag: "Migration" }>;
-type GateInput = Extract<PluginInput, { tag: "RegisterGateAttempt" | "RecordGatePass" | "RecordGateFail" }>;
+type GateInput = Extract<
+  PluginInput,
+  { tag: "RegisterGateAttempt" | "RecordGatePass" | "RecordGateFail" }
+>;
 
 function isUnitTerminal(state: ImplState): boolean {
   return state.unitOutcome.tag !== "Active";
 }
 
-function invalidTransition(state: PluginState, input: PluginInput, detail?: string): Result<never, StateError> {
-  return err({ tag: "InvalidTransition", state: state.tag, input: input.tag, ...(detail ? { detail } : {}) });
+function invalidTransition(
+  state: PluginState,
+  input: PluginInput,
+  detail?: string,
+): Result<never, StateError> {
+  return err({
+    tag: "InvalidTransition",
+    state: state.tag,
+    input: input.tag,
+    ...(detail ? { detail } : {}),
+  });
 }
 
 function activeSessionIds(state: PluginState): readonly SessionId[] {
@@ -148,13 +166,15 @@ function activeSessionIds(state: PluginState): readonly SessionId[] {
   return Object.keys(state.workerScopes) as SessionId[];
 }
 
-function hasActiveScopes(state: { readonly workerScopes: Readonly<Record<string, WorkerScopeEntry>> }): boolean {
+function hasActiveScopes(state: {
+  readonly workerScopes: Readonly<Record<string, WorkerScopeEntry>>;
+}): boolean {
   return Object.keys(state.workerScopes).length > 0;
 }
 
 function openImplUnit(
   input: Extract<PluginInput, { tag: "StartImplUnit" }>,
-  gateEpoch: PositiveEpoch = 1 as PositiveEpoch
+  gateEpoch: PositiveEpoch = 1 as PositiveEpoch,
 ): ImplState {
   return {
     tag: "Impl",
@@ -175,43 +195,80 @@ function openImplUnit(
   };
 }
 
-function applyGateInput(state: ImplState | MigrationState, input: GateInput): Result<StepOutcome, StateError> {
+function applyGateInput(
+  state: ImplState | MigrationState,
+  input: GateInput,
+): Result<StepOutcome, StateError> {
   const isImpl = state.tag === "Impl";
   const unitId = isImpl ? state.activeUnit : MIGRATION_UNIT_ID;
   const required = isImpl ? state.requiredGates : MIGRATION_GATES;
   if (isImpl ? isUnitTerminal(state) : state.commitStatus === "Committed") {
-    return invalidTransition(state, input, `Cannot change gate state after '${unitId}' is terminal.`);
+    return invalidTransition(
+      state,
+      input,
+      `Cannot change gate state after '${unitId}' is terminal.`,
+    );
   }
   if (input.unitId !== unitId) {
-    return invalidTransition(state, input, `Gate unit mismatch: expected '${unitId}', got '${input.unitId}'.`);
+    return invalidTransition(
+      state,
+      input,
+      `Gate unit mismatch: expected '${unitId}', got '${input.unitId}'.`,
+    );
   }
   if (!required.includes(input.gate)) {
     return invalidTransition(state, input, `Gate '${input.gate}' is not required for '${unitId}'.`);
   }
   if (input.epoch !== state.gateEpoch) {
-    return invalidTransition(state, input, `Stale gate epoch: expected ${state.gateEpoch}, got ${input.epoch}.`);
+    return invalidTransition(
+      state,
+      input,
+      `Stale gate epoch: expected ${state.gateEpoch}, got ${input.epoch}.`,
+    );
   }
   if (state.passedGates.includes(input.gate)) {
-    return invalidTransition(state, input, `Gate '${input.gate}' already passed in epoch ${state.gateEpoch}.`);
+    return invalidTransition(
+      state,
+      input,
+      `Gate '${input.gate}' already passed in epoch ${state.gateEpoch}.`,
+    );
   }
   const registeredAttempt = state.gateAttempts[input.gate];
   if (input.tag === "RegisterGateAttempt") {
     if (typeof input.attemptId !== "string" || input.attemptId.trim() === "") {
       return invalidTransition(state, input, "Gate attemptId must be non-empty.");
     }
-    if (registeredAttempt !== undefined || Object.values(state.gateAttempts).includes(input.attemptId)) {
-      return invalidTransition(state, input, `Duplicate gate registration in epoch ${state.gateEpoch}.`);
+    if (
+      registeredAttempt !== undefined
+      || Object.values(state.gateAttempts).includes(input.attemptId)
+    ) {
+      return invalidTransition(
+        state,
+        input,
+        `Duplicate gate registration in epoch ${state.gateEpoch}.`,
+      );
     }
-    return outcome({ ...state, gateAttempts: { ...state.gateAttempts, [input.gate]: input.attemptId } });
+    return outcome({
+      ...state,
+      gateAttempts: { ...state.gateAttempts, [input.gate]: input.attemptId },
+    });
   }
   if (registeredAttempt === undefined || input.attemptId !== registeredAttempt) {
-    return invalidTransition(state, input, `No matching registered attempt for gate '${input.gate}'.`);
+    return invalidTransition(
+      state,
+      input,
+      `No matching registered attempt for gate '${input.gate}'.`,
+    );
   }
   if (input.tag === "RecordGatePass") {
     return outcome({ ...state, passedGates: [...state.passedGates, input.gate].sort() });
   }
   if (state.gateEpoch >= Number.MAX_SAFE_INTEGER) {
-    return invalidTransition(state, input, "Cannot rotate gate epoch beyond the safe-integer range.");
+    return invalidTransition(
+      state,
+      input,
+      "Cannot rotate gate epoch beyond the safe-integer range.",
+    );
   }
   const nextEpoch = (state.gateEpoch + 1) as PositiveEpoch;
   const reset = { passedGates: [], gateEpoch: nextEpoch, gateAttempts: {} };
@@ -219,7 +276,11 @@ function applyGateInput(state: ImplState | MigrationState, input: GateInput): Re
     { tag: "InvalidateGateWorkers", slotDir: state.slotDir, gateEpoch: nextEpoch },
   ];
   if (!isImpl) return outcome({ ...state, ...reset }, effects);
-  const prevStreak = readFailureStreak(state.lastErrorSig, state.consecutiveFailureCount, state.lastFailedGate);
+  const prevStreak = readFailureStreak(
+    state.lastErrorSig,
+    state.consecutiveFailureCount,
+    state.lastFailedGate,
+  );
   const nextStreak = nextFailureStreak(prevStreak, input.errorSig, input.gate);
   return outcome(
     {
@@ -230,11 +291,15 @@ function applyGateInput(state: ImplState | MigrationState, input: GateInput): Re
       lastFailedGate: input.gate,
       consecutiveFailureCount: nextStreak.count,
     },
-    effects
+    effects,
   );
 }
 
-export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepContext): Result<StepOutcome, StateError> {
+export function stepPlugin(
+  state: PluginState,
+  input: PluginInput,
+  ctx?: StepContext,
+): Result<StepOutcome, StateError> {
   const stageError = checkWorktreeStage(ctx?.worktreeStage, input.tag);
   if (stageError !== null) return err(stageError);
 
@@ -252,7 +317,9 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
     const slotDir = state.tag === "Idle" ? (".wave/halted" as SlotDir) : state.slotDir;
     const active = activeSessionIds(state);
     const effects: PluginEffect[] =
-      active.length > 0 ? [{ tag: "CancelActiveWorkers", sessionIds: active, reason: input.reason }] : [];
+      active.length > 0
+        ? [{ tag: "CancelActiveWorkers", sessionIds: active, reason: input.reason }]
+        : [];
     return outcome({ tag: "Halted", slotDir, reason: input.reason }, effects);
   }
 
@@ -271,7 +338,7 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
               failureCounts: {},
               lastErrorSig: null,
             },
-            [{ tag: "ClaimSlot", slotDir: input.slotDir }]
+            [{ tag: "ClaimSlot", slotDir: input.slotDir }],
           );
         case "StartImplUnit":
           return outcome(openImplUnit(input), [{ tag: "ClaimSlot", slotDir: input.slotDir }]);
@@ -289,7 +356,7 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
               gateAttempts: {},
               commitStatus: "Pending",
             },
-            [{ tag: "ClaimSlot", slotDir: input.slotDir }]
+            [{ tag: "ClaimSlot", slotDir: input.slotDir }],
           );
         case "AdvanceWave":
         case "RewindPipeline":
@@ -311,7 +378,12 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
     case "Pipeline":
       switch (input.tag) {
         case "RegisterWorkerScope": {
-          const nextScopes = registerScope(state.workerScopes, input.sessionId, input.role, input.writeScope);
+          const nextScopes = registerScope(
+            state.workerScopes,
+            input.sessionId,
+            input.role,
+            input.writeScope,
+          );
           return nextScopes.ok ? outcome({ ...state, workerScopes: nextScopes.value }) : nextScopes;
         }
         case "UnregisterWorkerScope": {
@@ -323,7 +395,7 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
             return invalidTransition(
               state,
               input,
-              `Advance exactly one pipeline wave with drained scopes (current W${state.wave}, got W${input.wave}).`
+              `Advance exactly one pipeline wave with drained scopes (current W${state.wave}, got W${input.wave}).`,
             );
           }
           {
@@ -335,9 +407,17 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
             return invalidTransition(state, input, "Only W3 may rewind, and only to W0 or W2.");
           }
           if (hasActiveScopes(state)) {
-            return invalidTransition(state, input, "Drain all active scopes before rewinding the pipeline.");
+            return invalidTransition(
+              state,
+              input,
+              "Drain all active scopes before rewinding the pipeline.",
+            );
           }
-          return outcome({ ...state, wave: input.wave, lastRewind: { wave: input.wave, reason: input.reason } });
+          return outcome({
+            ...state,
+            wave: input.wave,
+            lastRewind: { wave: input.wave, reason: input.reason },
+          });
         case "RecordPipelineFail": {
           const prevStreak = readFailureStreak(state.lastErrorSig, state.consecutiveFailureCount);
           const nextStreak = nextFailureStreak(prevStreak, input.errorSig);
@@ -353,7 +433,7 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
             return invalidTransition(
               state,
               input,
-              "Finish W3 (pre-ADR) or W4 and drain all active scopes before entering sign-off."
+              "Finish W3 (pre-ADR) or W4 and drain all active scopes before entering sign-off.",
             );
           }
           return state.wave === 4 && ctx?.worktreeStage === "trigger"
@@ -365,16 +445,22 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
                 afterWave: state.wave,
               });
         case "StartImplUnit":
-          if (state.wave !== 4) return invalidTransition(state, input, "Finish W4 before starting implementation.");
+          if (state.wave !== 4) {
+            return invalidTransition(state, input, "Finish W4 before starting implementation.");
+          }
           if (input.slotDir !== state.slotDir) {
             return invalidTransition(
               state,
               input,
-              `Cannot start an implementation unit in a different slot than '${state.slotDir}'.`
+              `Cannot start an implementation unit in a different slot than '${state.slotDir}'.`,
             );
           }
           if (hasActiveScopes(state)) {
-            return invalidTransition(state, input, "Drain all active scopes before starting implementation.");
+            return invalidTransition(
+              state,
+              input,
+              "Drain all active scopes before starting implementation.",
+            );
           }
           return outcome(openImplUnit(input));
         case "StartPipeline":
@@ -397,7 +483,7 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
             return invalidTransition(
               state,
               input,
-              "AdvanceWave(4) from WaitingSignOff is allowed only after W3 pre-ADR sign-off."
+              "AdvanceWave(4) from WaitingSignOff is allowed only after W3 pre-ADR sign-off.",
             );
           }
           return outcome({
@@ -414,7 +500,7 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
             return invalidTransition(
               state,
               input,
-              "RewindPipeline from WaitingSignOff is allowed only from W3 pre-ADR sign-off."
+              "RewindPipeline from WaitingSignOff is allowed only from W3 pre-ADR sign-off.",
             );
           }
           return outcome({
@@ -432,14 +518,14 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
             return invalidTransition(
               state,
               input,
-              "Approve W3 sign-off via AdvanceWave(4) and finish W4 (ADR_WRITER + IMPL_PROMPT) before starting implementation."
+              "Approve W3 sign-off via AdvanceWave(4) and finish W4 (ADR_WRITER + IMPL_PROMPT) before starting implementation.",
             );
           }
           if (input.slotDir !== state.slotDir) {
             return invalidTransition(
               state,
               input,
-              `Cannot start an implementation unit in a different slot than '${state.slotDir}'.`
+              `Cannot start an implementation unit in a different slot than '${state.slotDir}'.`,
             );
           }
           return outcome(openImplUnit(input));
@@ -464,9 +550,18 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
       switch (input.tag) {
         case "RegisterWorkerScope": {
           if (isUnitTerminal(state)) {
-            return invalidTransition(state, input, "Cannot register a worker scope after the unit is terminal.");
+            return invalidTransition(
+              state,
+              input,
+              "Cannot register a worker scope after the unit is terminal.",
+            );
           }
-          const nextScopes = registerScope(state.workerScopes, input.sessionId, input.role, input.writeScope);
+          const nextScopes = registerScope(
+            state.workerScopes,
+            input.sessionId,
+            input.role,
+            input.writeScope,
+          );
           return nextScopes.ok ? outcome({ ...state, workerScopes: nextScopes.value }) : nextScopes;
         }
         case "UnregisterWorkerScope": {
@@ -479,18 +574,26 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
           return applyGateInput(state, input);
         case "RecordCommit": {
           if (isUnitTerminal(state)) {
-            return invalidTransition(state, input, `Unit '${state.activeUnit}' is already terminal.`);
+            return invalidTransition(
+              state,
+              input,
+              `Unit '${state.activeUnit}' is already terminal.`,
+            );
           }
           const missing = state.requiredGates.filter((g) => !state.passedGates.includes(g));
           if (missing.length > 0) {
             return invalidTransition(
               state,
               input,
-              `Cannot commit ${state.activeUnit} before required gates pass: ${missing.join(", ")}.`
+              `Cannot commit ${state.activeUnit} before required gates pass: ${missing.join(", ")}.`,
             );
           }
           if (hasActiveScopes(state)) {
-            return invalidTransition(state, input, "Drain all active scopes before recording commit.");
+            return invalidTransition(
+              state,
+              input,
+              "Drain all active scopes before recording commit.",
+            );
           }
           return outcome({ ...state, unitOutcome: { tag: "Committed" } });
         }
@@ -499,39 +602,56 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
             return invalidTransition(
               state,
               input,
-              `Skip applies only to the active, non-terminal unit '${state.activeUnit}'.`
+              `Skip applies only to the active, non-terminal unit '${state.activeUnit}'.`,
             );
           }
           if (hasActiveScopes(state)) {
-            return invalidTransition(state, input, "Drain all active scopes before skipping a clean unit.");
+            return invalidTransition(
+              state,
+              input,
+              "Drain all active scopes before skipping a clean unit.",
+            );
           }
-          return outcome({ ...state, unitOutcome: { tag: "Skipped" }, gateAttempts: {}, passedGates: [] });
+          return outcome({
+            ...state,
+            unitOutcome: { tag: "Skipped" },
+            gateAttempts: {},
+            passedGates: [],
+          });
         case "StartImplUnit":
           if (!isUnitTerminal(state)) {
             return invalidTransition(
               state,
               input,
-              `Cannot start '${input.unitId}' before '${state.activeUnit}' is committed or skipped.`
+              `Cannot start '${input.unitId}' before '${state.activeUnit}' is committed or skipped.`,
             );
           }
           if (
-            input.slotDir !== state.slotDir ||
-            (state.continuation === "NextUnit" && input.unitId === state.activeUnit)
+            input.slotDir !== state.slotDir
+            || (state.continuation === "NextUnit" && input.unitId === state.activeUnit)
           ) {
             return invalidTransition(
               state,
               input,
-              "The next unit must stay in the same slot and use a different ID within the current artifact."
+              "The next unit must stay in the same slot and use a different ID within the current artifact.",
             );
           }
           if (state.continuation === "Final") {
             return invalidTransition(state, input, "There is no next unit or implementation file.");
           }
           if (hasActiveScopes(state)) {
-            return invalidTransition(state, input, "Drain all active scopes before starting the next unit.");
+            return invalidTransition(
+              state,
+              input,
+              "Drain all active scopes before starting the next unit.",
+            );
           }
           if (state.gateEpoch >= Number.MAX_SAFE_INTEGER) {
-            return invalidTransition(state, input, "Cannot rotate gate epoch beyond the safe-integer range.");
+            return invalidTransition(
+              state,
+              input,
+              "Cannot rotate gate epoch beyond the safe-integer range.",
+            );
           }
           {
             const nextEpoch = (state.gateEpoch + 1) as PositiveEpoch;
@@ -544,7 +664,7 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
             return invalidTransition(
               state,
               input,
-              "Cleanup requires a committed or skipped final unit, no remaining unit or implementation file, and drained scopes."
+              "Cleanup requires a committed or skipped final unit, no remaining unit or implementation file, and drained scopes.",
             );
           }
           return outcome({ tag: "Idle" }, [{ tag: "ReleaseSlot", slotDir: state.slotDir }]);
@@ -563,9 +683,18 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
       switch (input.tag) {
         case "RegisterWorkerScope": {
           if (state.commitStatus === "Committed") {
-            return invalidTransition(state, input, "Cannot register a worker scope after the unit is terminal.");
+            return invalidTransition(
+              state,
+              input,
+              "Cannot register a worker scope after the unit is terminal.",
+            );
           }
-          const nextScopes = registerScope(state.workerScopes, input.sessionId, input.role, input.writeScope);
+          const nextScopes = registerScope(
+            state.workerScopes,
+            input.sessionId,
+            input.role,
+            input.writeScope,
+          );
           return nextScopes.ok ? outcome({ ...state, workerScopes: nextScopes.value }) : nextScopes;
         }
         case "UnregisterWorkerScope": {
@@ -581,17 +710,25 @@ export function stepPlugin(state: PluginState, input: PluginInput, ctx?: StepCon
             return invalidTransition(
               state,
               input,
-              "Migration cannot record a duplicate commit or commit with active scopes."
+              "Migration cannot record a duplicate commit or commit with active scopes.",
             );
           }
           const missing = MIGRATION_GATES.filter((g) => !state.passedGates.includes(g));
           return missing.length > 0
-            ? invalidTransition(state, input, `Cannot commit migration before gates pass: ${missing.join(", ")}.`)
+            ? invalidTransition(
+                state,
+                input,
+                `Cannot commit migration before gates pass: ${missing.join(", ")}.`,
+              )
             : outcome({ ...state, commitStatus: "Committed" });
         }
         case "CleanupCompleted":
           if (state.commitStatus !== "Committed" || hasActiveScopes(state)) {
-            return invalidTransition(state, input, "Migration cleanup requires a commit and drained scopes.");
+            return invalidTransition(
+              state,
+              input,
+              "Migration cleanup requires a commit and drained scopes.",
+            );
           }
           return outcome({ tag: "Idle" }, [{ tag: "ReleaseSlot", slotDir: state.slotDir }]);
         case "StartPipeline":

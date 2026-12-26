@@ -4,15 +4,13 @@ import {
   ALL_WORKER_ROLES,
   err,
   ok,
-  parseError,
-  VALID_ROLES,
   type ParseError,
+  parseError,
   type Result,
+  VALID_ROLES,
   type WorkerRole,
   type WorktreeStage,
 } from "./core.types.js";
-
-// ── Pure Canonical Prompt & Skill Frontmatter Parsers ───────────────────────
 
 export interface CanonicalPromptData {
   readonly idle: Readonly<Record<WorktreeStage, string>>;
@@ -59,7 +57,11 @@ function splitSections(source: string): PromptSections {
 
 function renderIdle({ preamble, sections }: PromptSections, stage: WorktreeStage): string {
   const routes = sections.filter(({ heading }) => heading.split(" ").includes(stage));
-  return [preamble, `Stage: ${stage}.`, ...routes.map(({ body }) => body.slice(body.indexOf("\n") + 1))].join("\n");
+  return [
+    preamble,
+    `Stage: ${stage}.`,
+    ...routes.map(({ body }) => body.slice(body.indexOf("\n") + 1)),
+  ].join("\n");
 }
 
 // Keep the wire contract, not the worker's procedure or worked examples.
@@ -68,7 +70,11 @@ type ContractSection = "inputs" | "task" | "outputs";
 const CONTRACT_SECTION_HANDLERS: Readonly<
   Record<
     ContractSection,
-    (acc: { inputs: string[]; outputs: string[] }, line: string, field: { key: string; value: string }) => void
+    (
+      acc: { inputs: string[]; outputs: string[] },
+      line: string,
+      field: { key: string; value: string },
+    ) => void
   >
 > = {
   inputs: (acc, line, field) => {
@@ -97,18 +103,28 @@ function dispatchContract(role: string, lines: readonly string[]): string {
     const field = readContractField(line);
     if (field) CONTRACT_SECTION_HANDLERS[section](acc, line, field);
   }
-  return ["```text", `Dispatch: ${role}`, ...acc.inputs, `Result fields: ${acc.outputs.join(", ")}`, observe, "```"]
+  return [
+    "```text",
+    `Dispatch: ${role}`,
+    ...acc.inputs,
+    `Result fields: ${acc.outputs.join(", ")}`,
+    observe,
+    "```",
+  ]
     .filter(Boolean)
     .join("\n");
 }
 
-function renderStageCoordinator({ preamble, sections }: PromptSections, stage: "trigger" | "impl"): string {
+function renderStageCoordinator(
+  { preamble, sections }: PromptSections,
+  stage: "trigger" | "impl",
+): string {
   if (stage === "trigger") {
     const drop = (heading: string): boolean =>
-      heading.startsWith("W5 ") ||
-      heading.startsWith("Migration Mode") ||
-      heading.startsWith("Completion —") ||
-      heading === "Implementation Dispatch Contracts";
+      heading.startsWith("W5 ")
+      || heading.startsWith("Migration Mode")
+      || heading.startsWith("Completion —")
+      || heading === "Implementation Dispatch Contracts";
     const banner = [
       "## Active Worktree Stage: `trigger`",
       "",
@@ -120,12 +136,12 @@ function renderStageCoordinator({ preamble, sections }: PromptSections, stage: "
   }
   function drop(heading: string): boolean {
     return (
-      heading === "Host-Configured Pipeline Bands" ||
-      heading.startsWith("W0 ") ||
-      heading.startsWith("W1 ") ||
-      heading.startsWith("W2 ") ||
-      heading.startsWith("W3 ") ||
-      heading.startsWith("W4 ")
+      heading === "Host-Configured Pipeline Bands"
+      || heading.startsWith("W0 ")
+      || heading.startsWith("W1 ")
+      || heading.startsWith("W2 ")
+      || heading.startsWith("W3 ")
+      || heading.startsWith("W4 ")
     );
   }
   const banner = [
@@ -139,7 +155,10 @@ function renderStageCoordinator({ preamble, sections }: PromptSections, stage: "
   return `${[preamble, banner, ...kept].filter(Boolean).join("\n\n")}\n`;
 }
 
-export function parseCanonicalPromptData(text: string, routeTable: string): Result<CanonicalPromptData, ParseError> {
+export function parseCanonicalPromptData(
+  text: string,
+  routeTable: string,
+): Result<CanonicalPromptData, ParseError> {
   const sections = new Map<string, string[]>();
   const stack: string[] = [];
   const coordinatorLines: string[] = [];
@@ -153,20 +172,24 @@ export function parseCanonicalPromptData(text: string, routeTable: string): Resu
       }
       if (marker[3] === "BEGIN") {
         if (sections.has(section)) {
-          return err(parseError(`Duplicate canonical prompt section: ${section}`, "INVALID_PROMPT"));
+          return err(
+            parseError(`Duplicate canonical prompt section: ${section}`, "INVALID_PROMPT"),
+          );
         }
-        if (section.startsWith("ROLE:")) {
-          if (stack.length !== 1 || stack[0] !== "COORDINATOR") {
-            return err(parseError(`Role template outside coordinator: ${section}`, "INVALID_PROMPT"));
-          }
-        } else if (stack.length !== 0) {
+        const isRole = section.startsWith("ROLE:");
+        if (isRole && (stack.length !== 1 || stack[0] !== "COORDINATOR")) {
+          return err(parseError(`Role template outside coordinator: ${section}`, "INVALID_PROMPT"));
+        }
+        if (!isRole && stack.length !== 0) {
           return err(parseError(`Nested canonical prompt section: ${section}`, "INVALID_PROMPT"));
         }
         sections.set(section, []);
         stack.push(section);
       } else {
         if (stack.pop() !== section) {
-          return err(parseError(`Mismatched canonical prompt marker: ${section}`, "INVALID_PROMPT"));
+          return err(
+            parseError(`Mismatched canonical prompt marker: ${section}`, "INVALID_PROMPT"),
+          );
         }
         if (marker[2]) coordinatorLines.push(dispatchContract(marker[2], sections.get(section)!));
       }
@@ -198,13 +221,17 @@ export function parseCanonicalPromptData(text: string, routeTable: string): Resu
   ];
   for (const section of required) {
     if (!sections.get(section)?.join("\n").trim()) {
-      return err(parseError(`Missing or empty canonical prompt section: ${section}`, "INVALID_PROMPT"));
+      return err(
+        parseError(`Missing or empty canonical prompt section: ${section}`, "INVALID_PROMPT"),
+      );
     }
   }
 
   const coordinatorSource = coordinatorLines.join("\n").trim();
   if (coordinatorSource.split(ROUTE_MARKER).length !== 2) {
-    return err(parseError("Canonical coordinator requires exactly one route table marker", "INVALID_PROMPT"));
+    return err(
+      parseError("Canonical coordinator requires exactly one route table marker", "INVALID_PROMPT"),
+    );
   }
 
   const policies = Object.entries(WORKER_POLICIES).map(([section, roles]) => ({
@@ -226,7 +253,9 @@ export function parseCanonicalPromptData(text: string, routeTable: string): Resu
       return err(parseError(`Invalid canonical role header: ${role}`, "INVALID_PROMPT"));
     }
     const instructions = template.replace(/^ROLE\s*:\s*.+$/gm, `Assigned role: ${role}`);
-    const prefix = policies.filter((policy) => policy.roles.includes(role)).map((policy) => policy.text);
+    const prefix = policies
+      .filter((policy) => policy.roles.includes(role))
+      .map((policy) => policy.text);
     workers[role] = `${[...prefix, instructions].join("\n\n")}\n`;
   }
 
@@ -257,11 +286,21 @@ export interface ParsedSkillDocument {
 export function parseSkillDocument(raw: string): Result<ParsedSkillDocument, ParseError> {
   const normalized = raw.replace(/\r\n/g, "\n");
   if (!normalized.startsWith("---\n")) {
-    return err(parseError("Skill document must start with YAML frontmatter delimiter '---'.", "INVALID_SKILL"));
+    return err(
+      parseError(
+        "Skill document must start with YAML frontmatter delimiter '---'.",
+        "INVALID_SKILL",
+      ),
+    );
   }
   const closing = normalized.indexOf("\n---\n", 4);
   if (closing === -1) {
-    return err(parseError("Skill document is missing closing YAML frontmatter delimiter '---'.", "INVALID_SKILL"));
+    return err(
+      parseError(
+        "Skill document is missing closing YAML frontmatter delimiter '---'.",
+        "INVALID_SKILL",
+      ),
+    );
   }
 
   const header = normalized.slice(4, closing);
@@ -305,7 +344,9 @@ export function parseSkillDocument(raw: string): Result<ParsedSkillDocument, Par
     .join(" ")
     .trim();
   if (!name || !description) {
-    return err(parseError("Skill frontmatter requires non-empty 'name' and 'description'.", "INVALID_SKILL"));
+    return err(
+      parseError("Skill frontmatter requires non-empty 'name' and 'description'.", "INVALID_SKILL"),
+    );
   }
 
   return ok({ name, description, content: body });

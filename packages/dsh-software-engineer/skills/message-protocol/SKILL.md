@@ -77,3 +77,5 @@ DomainError, Idempotency & Read:
 - Use `Fx(key)` when async work is cancellable, superseded, or scoped per `EntityId`
 - Separate Production and Tests when leaf ports differ
 - One `In` = one transaction; commit `S'` before dispatching `Fx`; duplicate `In` is a no-op (`Fx = []`)
+- **Closed reception (no unspecified receptions):** every `Fx: <Intent> -> [Target.Node] In: <Msg>` (or `-> port.adapter -> [Target.Node] In: <Msg>`) MUST have a matching `In: <Msg>` (or `Query: <Msg>`) handler defined on `[Target.Node]` with the exact same input name (never use synonyms or omit the receiver's handler)
+- **Complete, reachable, deterministic FSMs:** every `Fx` must target a port (`port.adapter`) or `[Target.Node]` (no dangling `Fx`); every declared state must be reachable from the initial `State:`; and every `(State, In)` pair must transition deterministically to a single target state (use distinct input names when outcomes differ)

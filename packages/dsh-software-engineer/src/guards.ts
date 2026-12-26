@@ -2,10 +2,10 @@ import path from "node:path";
 import { cleanupTarget } from "./core.config.js";
 import {
   assertNever,
-  isRecord,
   type GuardConfig,
   type GuardDecision,
   HANDOFF_FILE_PATTERN,
+  isRecord,
   MIGRATION_GATES,
   type PluginState,
   type PollCheckDetails,
@@ -74,7 +74,7 @@ function evaluateNonPathTool(
   state: PluginState,
   call: ToolCallCheck,
   oracle: PathOraclePort,
-  config?: GuardConfig
+  config?: GuardConfig,
 ): GuardDecision | null {
   switch (call.operation) {
     case "poll":
@@ -94,13 +94,15 @@ function evaluateNonPathTool(
       if (state.tag !== "Impl") {
         return {
           kind: "deny",
-          reason: "Delegation guard: send_message is only permitted for warm repair in W5 Impl Mode.",
+          reason:
+            "Delegation guard: send_message is only permitted for warm repair in W5 Impl Mode.",
         };
       }
       if (!isCoordinator(state, call)) {
         return {
           kind: "deny",
-          reason: "Delegation guard: only the active coordinator can send_message during W5 Impl Mode.",
+          reason:
+            "Delegation guard: only the active coordinator can send_message during W5 Impl Mode.",
         };
       }
       if (state.lastFailedGate === "GATE_SEC") {
@@ -120,7 +122,8 @@ function evaluateNonPathTool(
       if (referencesWavePath(message)) {
         return {
           kind: "deny",
-          reason: "Context firewall: send_message payloads in W5 Impl Mode cannot reference .wave/ paths.",
+          reason:
+            "Context firewall: send_message payloads in W5 Impl Mode cannot reference .wave/ paths.",
         };
       }
       return { kind: "allow" };
@@ -140,7 +143,7 @@ export function evaluatePreToolPure(
   state: PluginState,
   call: ToolCallCheck,
   oracle: PathOraclePort = NOOP_PATH_ORACLE,
-  config?: GuardConfig
+  config?: GuardConfig,
 ): GuardDecision {
   const reserved = evaluateReservedToolMutationPure(call, oracle);
   if (reserved.kind === "deny") return reserved;
@@ -198,26 +201,26 @@ export function evaluatePreToolPure(
 
   if (!isActive(state)) {
     if (
-      state.tag === "Idle" &&
-      config?.worktreeStage === "context" &&
-      (call.operation === "write" || call.operation === "delete")
+      state.tag !== "Idle"
+      || config?.worktreeStage !== "context"
+      || (call.operation !== "write" && call.operation !== "delete")
     ) {
-      if (call.operation === "write" && CONTEXT_FILE_PATTERN.test(target)) {
-        if (call.content !== undefined) {
-          const invalid = call.isPartialEdit
-            ? validateContextFragment(call.content)
-            : validateContextTemplate(call.content);
-          if (invalid) return { kind: "deny", reason: invalid };
-        }
-        return { kind: "allow" };
-      }
-      return {
-        kind: "deny",
-        reason:
-          "Worktree stage 'context' only writes .wave/<slot>/.context; run W0-W4 in a 'trigger' worktree or W5 in an 'impl' worktree.",
-      };
+      return { kind: "allow" };
     }
-    return { kind: "allow" };
+    if (call.operation === "write" && CONTEXT_FILE_PATTERN.test(target)) {
+      if (call.content !== undefined) {
+        const invalid = call.isPartialEdit
+          ? validateContextFragment(call.content)
+          : validateContextTemplate(call.content);
+        if (invalid) return { kind: "deny", reason: invalid };
+      }
+      return { kind: "allow" };
+    }
+    return {
+      kind: "deny",
+      reason:
+        "Worktree stage 'context' only writes .wave/<slot>/.context; run W0-W4 in a 'trigger' worktree or W5 in an 'impl' worktree.",
+    };
   }
   const worker = registeredWorker(state, call.sessionId);
   const coordinator = isCoordinator(state, call);
@@ -225,14 +228,17 @@ export function evaluatePreToolPure(
   if (state.tag === "Pipeline" && call.operation === "read" && worker) {
     const physical = oracle.resolvePhysical(target);
     if (physical === null) {
-      return { kind: "deny", reason: "Context firewall: pipeline inputs must resolve inside the workspace." };
+      return {
+        kind: "deny",
+        reason: "Context firewall: pipeline inputs must resolve inside the workspace.",
+      };
     }
     const direct = evaluatePipelineReadFirewall(
       state.slotDir,
       worker.role,
       target,
       state.lastRewind?.wave === 2,
-      worker.writeScope
+      worker.writeScope,
     );
     return direct.kind === "deny"
       ? direct
@@ -241,15 +247,15 @@ export function evaluatePreToolPure(
           worker.role,
           physical,
           state.lastRewind?.wave === 2,
-          worker.writeScope
+          worker.writeScope,
         );
   }
 
   if (
-    state.tag === "Pipeline" &&
-    coordinator &&
-    call.operation === "write" &&
-    target === `${canonicalizeWorkspacePath(state.slotDir) ?? ""}/.context`
+    state.tag === "Pipeline"
+    && coordinator
+    && call.operation === "write"
+    && target === `${canonicalizeWorkspacePath(state.slotDir) ?? ""}/.context`
   ) {
     if (call.content !== undefined) {
       const invalid = call.isPartialEdit
@@ -262,24 +268,29 @@ export function evaluatePreToolPure(
 
   if (state.tag === "Impl") {
     const realTarget = oracle.resolvePhysical(target);
-    if (target === "" || realTarget === null || underPath(target, ".wave") || underPath(realTarget, ".wave")) {
+    if (
+      target === ""
+      || realTarget === null
+      || underPath(target, ".wave")
+      || underPath(realTarget, ".wave")
+    ) {
       const slot = terminalSlot(state);
-      if (
-        coordinator &&
-        call.operation === "delete" &&
-        slot &&
-        target === cleanupTarget(slot, config?.preserveDesignCache) &&
-        exactShellPath(call.targetPath, oracle) === target
-      ) {
+      const isTerminalCleanup =
+        coordinator
+        && call.operation === "delete"
+        && Boolean(slot)
+        && target === cleanupTarget(slot!, config?.preserveDesignCache)
+        && exactShellPath(call.targetPath, oracle) === target;
+      if (isTerminalCleanup) {
         return { kind: "allow" };
       }
-      if (
-        coordinator &&
-        call.operation === "read" &&
-        realTarget === target &&
-        path.posix.dirname(target) === canonicalizeWorkspacePath(state.slotDir) &&
-        HANDOFF_FILE_PATTERN.test(path.posix.basename(target))
-      ) {
+      const isDirectHandoffRead =
+        coordinator
+        && call.operation === "read"
+        && realTarget === target
+        && path.posix.dirname(target) === canonicalizeWorkspacePath(state.slotDir)
+        && HANDOFF_FILE_PATTERN.test(path.posix.basename(target));
+      if (isDirectHandoffRead) {
         return { kind: "deny", reason: "Use ReadHandoff to validate and read the selected unit." };
       }
       return {
@@ -288,19 +299,19 @@ export function evaluatePreToolPure(
       };
     }
     if (call.operation === "read" && worker) {
-      const forbiddenPrefixes =
-        worker.role === "Ui.tests"
-          ? state.codeWritePaths
-          : worker.role === "Ui.code"
-            ? state.testWritePaths
-            : undefined;
+      let forbiddenPrefixes: readonly string[] | undefined;
+      if (worker.role === "Ui.tests") {
+        forbiddenPrefixes = state.codeWritePaths;
+      } else if (worker.role === "Ui.code") {
+        forbiddenPrefixes = state.testWritePaths;
+      }
       if (
         forbiddenPrefixes?.some(
           (prefix) =>
-            underPath(target, prefix) ||
-            underPath(realTarget, prefix) ||
-            prefix.startsWith(`${target}/`) ||
-            prefix.startsWith(`${realTarget}/`)
+            underPath(target, prefix)
+            || underPath(realTarget, prefix)
+            || prefix.startsWith(`${target}/`)
+            || prefix.startsWith(`${realTarget}/`),
         )
       ) {
         return {
@@ -317,13 +328,13 @@ export function evaluatePreToolPure(
   if (call.operation !== "write" && call.operation !== "delete") return { kind: "allow" };
 
   if (state.tag === "Migration") {
-    if (
-      state.commitStatus === "Committed" ||
-      Object.keys(state.gateAttempts).length > 0 ||
-      underPath(target, ".wave") ||
-      !migrationAllows(state, target, call.operation) ||
-      exactShellPath(call.targetPath, oracle) !== target
-    ) {
+    const canModifyMigrationTarget =
+      state.commitStatus !== "Committed"
+      && Object.keys(state.gateAttempts).length === 0
+      && !underPath(target, ".wave")
+      && migrationAllows(state, target, call.operation)
+      && exactShellPath(call.targetPath, oracle) === target;
+    if (!canModifyMigrationTarget) {
       return {
         kind: "deny",
         reason: `Migration guard: '${target}' is not an authorized ${call.operation} target of this migration.`,
@@ -340,9 +351,9 @@ export function evaluatePreToolPure(
   }
   if (call.operation === "write") {
     if (
-      state.tag === "Impl" &&
-      worker.role === "Ui.repair.code" &&
-      /(?:^|\/)tests\/[^/]+\.conformance(?:\.[^/]+)+$/i.test(target)
+      state.tag === "Impl"
+      && worker.role === "Ui.repair.code"
+      && /(?:^|\/)tests\/[^/]+\.conformance(?:\.[^/]+)+$/i.test(target)
     ) {
       return {
         kind: "deny",
@@ -363,12 +374,25 @@ export function evaluatePreToolPure(
   return { kind: "allow" };
 }
 
-export function evaluatePreStep(state: PluginState, req: PreStepCheck, _config?: GuardConfig): GuardDecision {
-  const worker = isActive(state) && req.sessionId ? registeredWorker(state, req.sessionId) : undefined;
+export function evaluatePreStep(
+  state: PluginState,
+  req: PreStepCheck,
+  _config?: GuardConfig,
+): GuardDecision {
+  const worker =
+    isActive(state) && req.sessionId ? registeredWorker(state, req.sessionId) : undefined;
   if (!req.humanOverride && isActive(state) && req.sessionId) {
-    if (!worker) return { kind: "deny", reason: "Role enforcement: the worker step has no exact registered scope." };
+    if (!worker) {
+      return {
+        kind: "deny",
+        reason: "Role enforcement: the worker step has no exact registered scope.",
+      };
+    }
     if (!isAllowedRole(state, worker.role)) {
-      return { kind: "deny", reason: `Role enforcement: '${worker.role}' cannot execute during ${state.tag}.` };
+      return {
+        kind: "deny",
+        reason: `Role enforcement: '${worker.role}' cannot execute during ${state.tag}.`,
+      };
     }
     const route = matchRoleRoute(worker.role, req.provider, req.modelId);
     if (!route) return denyRoleRoute(worker.role, req.provider, req.modelId);
@@ -383,7 +407,9 @@ export function evaluatePreStep(state: PluginState, req: PreStepCheck, _config?:
         reason: `Effort cap: '${req.effort}' is banned in automated runs; use 'medium' (or 'high' after 2 failed retries).`,
       };
     }
-    const bound = Object.hasOwn(MODEL_EFFORT_BOUNDS, req.modelId) ? MODEL_EFFORT_BOUNDS[req.modelId] : undefined;
+    const bound = Object.hasOwn(MODEL_EFFORT_BOUNDS, req.modelId)
+      ? MODEL_EFFORT_BOUNDS[req.modelId]
+      : undefined;
     if (bound) {
       if (bound.lockLow && req.effort !== "low") {
         return { kind: "deny", reason: bound.lockLow };
@@ -410,7 +436,7 @@ export function evaluatePreStep(state: PluginState, req: PreStepCheck, _config?:
 export function evaluateStop(
   state: PluginState,
   cleanupTargetExists: boolean,
-  preserveDesignCache = false
+  preserveDesignCache = false,
 ): StopDecision {
   switch (state.tag) {
     case "Idle":
@@ -463,7 +489,8 @@ function evaluateNewAdrPolicy(content: string): GuardDecision {
   const statusLines = [...content.matchAll(/^[ \t]*(?:-[ \t]+)?Status:[ \t]*(.*)$/gim)];
   const hasAccepted = statusLines.some((m) => (m[1] ?? "").trim() === "Accepted");
   const hasBadStatus = statusLines.some((m) => (m[1] ?? "").trim() !== "Accepted");
-  const hasForbiddenHeader = /^[ \t]*(?:-[ \t]+)?(?:Evolves|Supersedes|Supercedes|Replaces)[ \t]*:/im.test(content);
+  const hasForbiddenHeader =
+    /^[ \t]*(?:-[ \t]+)?(?:Evolves|Supersedes|Supercedes|Replaces)[ \t]*:/im.test(content);
   if (!hasAccepted || hasBadStatus || hasForbiddenHeader) {
     return {
       kind: "deny",
@@ -487,8 +514,12 @@ function asFiniteNumberField(obj: Record<string, unknown>, key: string): number 
 export function normalizeToolExecution(
   exec: Readonly<RawToolExecution>,
   fileExists: (rawPath: string) => boolean,
-  lookupElapsedPollMs?: (sessionId: string, toolName: PollToolName, targetKey: string) => number | undefined,
-  resolvedSessionId?: string
+  lookupElapsedPollMs?: (
+    sessionId: string,
+    toolName: PollToolName,
+    targetKey: string,
+  ) => number | undefined,
+  resolvedSessionId?: string,
 ): ToolCallCheck | null {
   const sessionId = resolvedSessionId ?? exec.agent?.id ?? "host";
   const args = isRecord(exec.arguments) ? exec.arguments : {};
@@ -558,12 +589,19 @@ export function normalizeToolExecution(
     case "agy_tool": {
       const innerTool = asStringField(args, "tool");
       const innerInput = args.input;
-      if (!innerTool || typeof innerInput !== "object" || innerInput === null || Array.isArray(innerInput)) return null;
+      if (
+        !innerTool
+        || typeof innerInput !== "object"
+        || innerInput === null
+        || Array.isArray(innerInput)
+      ) {
+        return null;
+      }
       return normalizeToolExecution(
         { ...exec, name: innerTool, arguments: innerInput as Readonly<Record<string, unknown>> },
         fileExists,
         lookupElapsedPollMs,
-        sessionId
+        sessionId,
       );
     }
     case "run_command":
@@ -582,8 +620,12 @@ export function normalizeToolExecution(
     case "view_file":
     case "open_file": {
       const filePath =
-        asStringField(args, "file_path") ?? asStringField(args, "Path") ?? asStringField(args, "AbsolutePath");
-      return filePath ? { sessionId, operation: "read", targetPath: filePath, isExistingFile: true } : null;
+        asStringField(args, "file_path")
+        ?? asStringField(args, "Path")
+        ?? asStringField(args, "AbsolutePath");
+      return filePath
+        ? { sessionId, operation: "read", targetPath: filePath, isExistingFile: true }
+        : null;
     }
     case "glob":
     case "grep":
@@ -594,28 +636,30 @@ export function normalizeToolExecution(
     case "search_files":
     case "search_file_content": {
       const dir =
-        asStringField(args, "path") ??
-        asStringField(args, "DirectoryPath") ??
-        asStringField(args, "SearchDirectory") ??
-        asStringField(args, "SearchPath") ??
-        ".";
+        asStringField(args, "path")
+        ?? asStringField(args, "DirectoryPath")
+        ?? asStringField(args, "SearchDirectory")
+        ?? asStringField(args, "SearchPath")
+        ?? ".";
       const pattern =
         exec.name === "glob" || exec.name === "find_by_name"
           ? (asStringField(args, "pattern") ?? asStringField(args, "Pattern"))?.replace(/^\.\//, "")
           : undefined;
       const first = pattern?.split("/")[0];
-      const dirPath =
-        pattern && referencesWavePath(pattern)
-          ? ".wave"
-          : dir === "." &&
-              first &&
-              pattern?.includes("/") &&
-              /^[A-Za-z0-9_.-]+$/.test(first) &&
-              first !== "." &&
-              first !== ".." &&
-              !pattern.split("/").includes("..")
-            ? first
-            : dir;
+      const hasScopedPrefix =
+        dir === "."
+        && Boolean(first)
+        && Boolean(pattern?.includes("/"))
+        && /^[A-Za-z0-9_.-]+$/.test(first!)
+        && first !== "."
+        && first !== ".."
+        && !pattern!.split("/").includes("..");
+      let dirPath = dir;
+      if (pattern && referencesWavePath(pattern)) {
+        dirPath = ".wave";
+      } else if (hasScopedPrefix) {
+        dirPath = first!;
+      }
       return {
         sessionId,
         operation: "read",
@@ -628,10 +672,14 @@ export function normalizeToolExecution(
     case "write_to_file":
     case "create_file": {
       const filePath =
-        asStringField(args, "file_path") ?? asStringField(args, "Path") ?? asStringField(args, "TargetFile");
+        asStringField(args, "file_path")
+        ?? asStringField(args, "Path")
+        ?? asStringField(args, "TargetFile");
       if (!filePath) return null;
       const content =
-        asStringField(args, "content") ?? asStringField(args, "Content") ?? asStringField(args, "CodeContent");
+        asStringField(args, "content")
+        ?? asStringField(args, "Content")
+        ?? asStringField(args, "CodeContent");
       return {
         sessionId,
         operation: "write",
@@ -645,13 +693,15 @@ export function normalizeToolExecution(
     case "replace_file_content":
     case "multi_replace_file_content": {
       const filePath =
-        asStringField(args, "file_path") ?? asStringField(args, "Path") ?? asStringField(args, "TargetFile");
+        asStringField(args, "file_path")
+        ?? asStringField(args, "Path")
+        ?? asStringField(args, "TargetFile");
       if (!filePath) return null;
       const newStr =
-        asStringField(args, "new_string") ??
-        asStringField(args, "Replacement") ??
-        asStringField(args, "ReplacementContent") ??
-        "";
+        asStringField(args, "new_string")
+        ?? asStringField(args, "Replacement")
+        ?? asStringField(args, "ReplacementContent")
+        ?? "";
       return {
         sessionId,
         operation: "write",
@@ -664,7 +714,12 @@ export function normalizeToolExecution(
     case "delete_file": {
       const filePath = asStringField(args, "file_path") ?? asStringField(args, "Path");
       if (!filePath) return null;
-      return { sessionId, operation: "delete", targetPath: filePath, isExistingFile: fileExists(filePath) };
+      return {
+        sessionId,
+        operation: "delete",
+        targetPath: filePath,
+        isExistingFile: fileExists(filePath),
+      };
     }
     default:
       return null;

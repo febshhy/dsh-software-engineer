@@ -24,7 +24,8 @@ function check(samples: number[], round: number) {
 try {
   for (let round = 0; round < 36; round++) {
     // Change every content fingerprint without changing the import graph.
-    for (const { name, text } of files) fs.writeFileSync(path.join(dir, name), `${text}\n// round ${round}`);
+    for (const { name, text } of files)
+      fs.writeFileSync(path.join(dir, name), `${text}\n// round ${round}`);
     check(results.changed, round);
     check(results.unchanged, round);
     fs.appendFileSync(path.join(dir, "core.pipeline.ts"), "\n// edited");
@@ -33,7 +34,9 @@ try {
   console.log(`${files.length} files; 5 warmups, 31 samples per workload, file writes excluded`);
   for (const [workload, samples] of Object.entries(results)) {
     samples.sort((a, b) => a - b);
-    console.log(`${workload}: median ${samples[15]!.toFixed(3)} ms, p95 ${samples[29]!.toFixed(3)} ms`);
+    console.log(
+      `${workload}: median ${samples[15]!.toFixed(3)} ms, p95 ${samples[29]!.toFixed(3)} ms`,
+    );
   }
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });

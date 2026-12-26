@@ -1,6 +1,5 @@
-// ── Pure GUI Design Graph Core (Zero DOM, Zero I/O, Zero Async) ─────────────
-
-export type Result<T, E> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E };
+export type Result<T, E> =
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E };
 export const ok = <T>(value: T): Result<T, never> => ({ ok: true, value });
 export const err = <E>(error: E): Result<never, E> => ({ ok: false, error });
 
@@ -91,7 +90,8 @@ export interface UiHandoffSummary {
   readonly fileCount?: number;
 }
 
-export type WaveTaskStage = "Empty" | "Context" | "Designing" | "Review" | "Handoff" | "Implementing";
+export type WaveTaskStage =
+  "Empty" | "Context" | "Designing" | "Review" | "Handoff" | "Implementing";
 
 import { type ContextDomainObject, contextDomainObjects } from "./context.js";
 import type {
@@ -199,15 +199,22 @@ export interface WorkflowUiSnapshot extends UiSnapshotExtras {
   readonly failureSummary: UiFailureSummary;
 }
 
-// ── §1 & §2: Closed State (4 Lifetimes, Zero Boolean Flags) ─────────────────
-
 export type UiErrorKind = "parse" | "auth" | "network" | "unavailable";
 
 export type RemoteData =
   | { readonly tag: "Loading"; readonly reqId: string }
   | { readonly tag: "Empty" }
-  | { readonly tag: "Ready"; readonly snapshot: WorkflowUiSnapshot; readonly freshness: "Live" | "Stale" }
-  | { readonly tag: "Failed"; readonly reason: string; readonly canRetry: boolean; readonly errorKind?: UiErrorKind };
+  | {
+      readonly tag: "Ready";
+      readonly snapshot: WorkflowUiSnapshot;
+      readonly freshness: "Live" | "Stale";
+    }
+  | {
+      readonly tag: "Failed";
+      readonly reason: string;
+      readonly canRetry: boolean;
+      readonly errorKind?: UiErrorKind;
+    };
 
 export type StreamState =
   | { readonly tag: "Idle" }
@@ -240,23 +247,34 @@ export interface UiState {
   readonly reducedMotion: boolean;
 }
 
-// ── §5: Closed Inputs (User, Host/OS, Async) ────────────────────────────────
-
 export type UiInput =
   | { readonly tag: "SelectPhase"; readonly phase: ViewPhase }
   | { readonly tag: "FollowLivePhase" }
   | { readonly tag: "SelectTarget"; readonly selection: Selection }
-  | { readonly tag: "CopyCommand"; readonly noticeId: string; readonly label: string; readonly text: string }
+  | {
+      readonly tag: "CopyCommand";
+      readonly noticeId: string;
+      readonly label: string;
+      readonly text: string;
+    }
   | { readonly tag: "OpenArtifact"; readonly path: string }
   | { readonly tag: "OpenGuide" }
   | { readonly tag: "CloseGuide" }
   | { readonly tag: "RetryFetch"; readonly reqId: string }
   | { readonly tag: "SessionChanged"; readonly sessionId: string; readonly reqId: string }
-  | { readonly tag: "PanelVisibilityChanged"; readonly visibility: "Foreground" | "Hidden-Preserved" }
+  | {
+      readonly tag: "PanelVisibilityChanged";
+      readonly visibility: "Foreground" | "Hidden-Preserved";
+    }
   | { readonly tag: "PaneResized"; readonly width: number }
   | { readonly tag: "ReducedMotionChanged"; readonly reducedMotion: boolean }
   | { readonly tag: "SnapshotOk"; readonly reqId: string; readonly snapshot: WorkflowUiSnapshot }
-  | { readonly tag: "SnapshotErr"; readonly reqId: string; readonly reason: string; readonly errorKind?: UiErrorKind }
+  | {
+      readonly tag: "SnapshotErr";
+      readonly reqId: string;
+      readonly reason: string;
+      readonly errorKind?: UiErrorKind;
+    }
   | { readonly tag: "StreamPush"; readonly snapshot: WorkflowUiSnapshot }
   | { readonly tag: "StreamDropped" }
   | { readonly tag: "StreamFailed"; readonly reason: string; readonly errorKind?: UiErrorKind }
@@ -264,8 +282,6 @@ export type UiInput =
   | { readonly tag: "CopyFailed"; readonly noticeId: string }
   | { readonly tag: "OpenResourceFailed"; readonly noticeId: string }
   | { readonly tag: "CopyNoticeExpired"; readonly noticeId: string };
-
-// ── §6: Cancellable Keyed Effects, Subscriptions & Host Commands ────────────
 
 export type UiEffect =
   | {
@@ -275,7 +291,11 @@ export type UiEffect =
       readonly reqId: string;
     }
   | { readonly tag: "CopyToClipboard"; readonly text: string; readonly noticeId: string }
-  | { readonly tag: "ScheduleCopyNoticeExpiry"; readonly key: "copy-notice"; readonly noticeId: string }
+  | {
+      readonly tag: "ScheduleCopyNoticeExpiry";
+      readonly key: "copy-notice";
+      readonly noticeId: string;
+    }
   | { readonly tag: "OpenResource"; readonly address: string }
   | { readonly tag: "Focus"; readonly target: "guide-modal" | "guide-trigger" };
 

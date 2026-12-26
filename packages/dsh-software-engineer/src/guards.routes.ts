@@ -1,26 +1,30 @@
 import path from "node:path";
-export { CONTEXT_FILE_PATTERN, validateContextFragment, validateContextTemplate } from "./core.documents.js";
+
+export {
+  CONTEXT_FILE_PATTERN,
+  validateContextFragment,
+  validateContextTemplate,
+} from "./core.documents.js";
+
 import {
   assertNever,
   DEFAULT_MAX_OPENAI_PAYLOAD_BYTES,
   DEFAULT_MIN_WAIT_TIMEOUT_MS,
   DEFAULT_POLL_COOLDOWN_MS,
-  MIGRATION_GATES,
-  VALID_ROLES,
   type EffortLevel,
   type GuardConfig,
   type GuardDecision,
+  MIGRATION_GATES,
   type PluginState,
   type PollCheckDetails,
   type RoleRoute,
   type SpawnCheckDetails,
   type ToolCallCheck,
+  VALID_ROLES,
   type WorkerRole,
   type WorkerScopeEntry,
   type WriteScope,
 } from "./core.types.js";
-
-// ── Request & Normal-Execution Policy ───────────────────────────────────────
 
 const FORBIDDEN_ROUTE = /(?:^|[-_/:])(fast|ultrafast|priority)(?:$|[-_/:])/i;
 const POLICY_CONTAINERS: ReadonlySet<string> = new Set([
@@ -40,12 +44,17 @@ const FORBIDDEN_SPEED_KEYS: ReadonlySet<string> = new Set([
   "ultrafastmode",
   "priority",
 ]);
-const TIER_KEYS: ReadonlySet<string> = new Set(["servicetier", "speed", "speedmode", "executionmode"]);
+const TIER_KEYS: ReadonlySet<string> = new Set([
+  "servicetier",
+  "speed",
+  "speedmode",
+  "executionmode",
+]);
 
 function inspectPolicyRecord(
   record: Readonly<Record<string, unknown>>,
   depth: number,
-  nestedPolicy: boolean
+  nestedPolicy: boolean,
 ): string | undefined {
   if (depth > 6) return "Cannot verify deeply nested execution-mode settings.";
   for (const [key, field] of Object.entries(record)) {
@@ -56,10 +65,18 @@ function inspectPolicyRecord(
     if (TIER_KEYS.has(normalized) && (typeof field !== "string" || !NORMAL_TIERS.has(field))) {
       return "Only explicit normal/default execution tiers are permitted.";
     }
-    if (nestedPolicy && normalized === "mode" && typeof field === "string" && /fast|priority/i.test(field)) {
+    if (
+      nestedPolicy
+      && normalized === "mode"
+      && typeof field === "string"
+      && /fast|priority/i.test(field)
+    ) {
       return "Accelerated provider execution modes are forbidden.";
     }
-    if ((POLICY_CONTAINERS.has(key) || (nestedPolicy && typeof field === "object")) && field !== undefined) {
+    if (
+      (POLICY_CONTAINERS.has(key) || (nestedPolicy && typeof field === "object"))
+      && field !== undefined
+    ) {
       if (field === null || typeof field !== "object" || Array.isArray(field)) {
         return "Cannot verify provider execution settings.";
       }
@@ -75,14 +92,13 @@ export function normalExecutionViolation(selection: unknown): string | undefined
     return "Cannot verify the model execution settings.";
   }
   const value = selection as Readonly<Record<string, unknown>>;
-  if (
-    typeof value.provider !== "string" ||
-    !value.provider ||
-    FORBIDDEN_ROUTE.test(value.provider) ||
-    typeof value.model !== "string" ||
-    !value.model ||
-    FORBIDDEN_ROUTE.test(value.model)
-  ) {
+  const validProvider =
+    typeof value.provider === "string"
+    && value.provider.length > 0
+    && !FORBIDDEN_ROUTE.test(value.provider);
+  const validModel =
+    typeof value.model === "string" && value.model.length > 0 && !FORBIDDEN_ROUTE.test(value.model);
+  if (!validProvider || !validModel) {
     return "Normal execution requires an explicit non-fast provider and model route.";
   }
   return inspectPolicyRecord(value, 0, false);
@@ -93,13 +109,13 @@ export function evaluateRequestPolicy(selection: unknown): GuardDecision {
   return violation === undefined ? { kind: "allow" } : { kind: "deny", reason: violation };
 }
 
-// ── Pure Guard Policy Engine ────────────────────────────────────────────────
-
 export interface PathOraclePort {
   readonly workspaceRoot?: string;
   resolvePhysical(relativeTarget: string): string | null;
   hasSymlinkSegment(relativeTarget: string): boolean;
-  statTarget(relativeTarget: string): { readonly isDirectory: boolean; readonly nlink: number } | "missing" | "error";
+  statTarget(
+    relativeTarget: string,
+  ): { readonly isDirectory: boolean; readonly nlink: number } | "missing" | "error";
 }
 
 export const NOOP_PATH_ORACLE: PathOraclePort = Object.freeze({
@@ -118,7 +134,11 @@ export const NOOP_PATH_ORACLE: PathOraclePort = Object.freeze({
 export const OPENAI_HANDOFF_MODELS: ReadonlySet<string> = new Set(["gpt-6.3-astra"]);
 export const MAX_WARM_REPAIR_MESSAGE_BYTES = 16_384;
 
-export const PIPELINE_VERIFICATION_ROLES: ReadonlySet<WorkerRole> = new Set(["W2.FVi", "W2.HARNESS", "W3.AFVi"]);
+export const PIPELINE_VERIFICATION_ROLES: ReadonlySet<WorkerRole> = new Set([
+  "W2.FVi",
+  "W2.HARNESS",
+  "W3.AFVi",
+]);
 export const ALLOWED_VERIFICATION_BINARIES: ReadonlySet<string> = new Set([
   "cargo",
   "go",
@@ -148,7 +168,12 @@ export const ALLOWED_VERIFICATION_BINARIES: ReadonlySet<string> = new Set([
   "oha",
   "samply",
 ]);
-export const INLINE_EVAL_RUNTIMES: ReadonlySet<string> = new Set(["node", "bun", "python", "python3"]);
+export const INLINE_EVAL_RUNTIMES: ReadonlySet<string> = new Set([
+  "node",
+  "bun",
+  "python",
+  "python3",
+]);
 export const VERIFICATION_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "run",
   "verify",
@@ -224,20 +249,65 @@ export const ROLE_ROUTE: Readonly<Record<WorkerRole, RoleRoute>> = {
   "W0.RCi": { provider: "agy-acp", model: "gemini-4-helium", minEffort: "low", maxEffort: "low" },
   "W0.REFS": { provider: "openai-codex", model: "gpt-6-luna", minEffort: "low", maxEffort: "low" },
   "W0.RSi": { provider: "agy-acp", model: "gemini-4-helium", minEffort: "low", maxEffort: "low" },
-  "W1.DESIGN_CORE": { provider: "agy-acp", model: "gemini-4-helium", minEffort: "medium", maxEffort: "medium" },
-  "W2.APP_DESIGN": { provider: "agy-acp", model: "gemini-4-helium", minEffort: "medium", maxEffort: "medium" },
+  "W1.DESIGN_CORE": {
+    provider: "agy-acp",
+    model: "gemini-4-helium",
+    minEffort: "medium",
+    maxEffort: "medium",
+  },
+  "W2.APP_DESIGN": {
+    provider: "agy-acp",
+    model: "gemini-4-helium",
+    minEffort: "medium",
+    maxEffort: "medium",
+  },
   "W2.FVi": { provider: "agy-acp", model: "gemini-4-helium", minEffort: "low", maxEffort: "low" },
   "W2.Si": { provider: "agy-acp", model: "gemini-4-helium", minEffort: "low", maxEffort: "low" },
-  "W2.HARNESS": { provider: "agy-acp", model: "gemini-4-helium", minEffort: "low", maxEffort: "low" },
+  "W2.HARNESS": {
+    provider: "agy-acp",
+    model: "gemini-4-helium",
+    minEffort: "low",
+    maxEffort: "low",
+  },
   "W3.AFVi": { provider: "agy-acp", model: "gemini-4-helium", minEffort: "low", maxEffort: "low" },
   "W3.Pi": { provider: "agy-acp", model: "gemini-4-helium", minEffort: "low", maxEffort: "low" },
-  "W3.REVIEW": { provider: "agy-acp", model: "gemini-4-helium", minEffort: "medium", maxEffort: "medium" },
-  "W4.ADR_WRITER": { provider: "openai-codex", model: "gpt-6-luna", minEffort: "low", maxEffort: "low" },
-  "W4.IMPL_PROMPT": { provider: "agy-acp", model: "gemini-4-helium", minEffort: "low", maxEffort: "low" },
-  "Ui.code": { provider: "openai-codex", model: "gpt-6.3-astra", minEffort: "low", maxEffort: "low" },
+  "W3.REVIEW": {
+    provider: "agy-acp",
+    model: "gemini-4-helium",
+    minEffort: "medium",
+    maxEffort: "medium",
+  },
+  "W4.ADR_WRITER": {
+    provider: "openai-codex",
+    model: "gpt-6-luna",
+    minEffort: "low",
+    maxEffort: "low",
+  },
+  "W4.IMPL_PROMPT": {
+    provider: "agy-acp",
+    model: "gemini-4-helium",
+    minEffort: "low",
+    maxEffort: "low",
+  },
+  "Ui.code": {
+    provider: "openai-codex",
+    model: "gpt-6.3-astra",
+    minEffort: "low",
+    maxEffort: "low",
+  },
   "Ui.tests": { provider: "agy-acp", model: "gemini-4-helium", minEffort: "low", maxEffort: "low" },
-  "Ui.repair.code": { provider: "openai-codex", model: "gpt-6.3-astra", minEffort: "low", maxEffort: "high" },
-  "Ui.repair.sec": { provider: "agy-acp", model: "gemini-4-helium", minEffort: "medium", maxEffort: "medium" },
+  "Ui.repair.code": {
+    provider: "openai-codex",
+    model: "gpt-6.3-astra",
+    minEffort: "low",
+    maxEffort: "high",
+  },
+  "Ui.repair.sec": {
+    provider: "agy-acp",
+    model: "gemini-4-helium",
+    minEffort: "medium",
+    maxEffort: "medium",
+  },
   GATE_BEH: { provider: "agy-acp", model: "gemini-4-helium", minEffort: "low", maxEffort: "low" },
   GATE_PERF: { provider: "agy-acp", model: "gemini-4-helium", minEffort: "low", maxEffort: "low" },
   GATE_RUN: { provider: "openai-codex", model: "gpt-6-luna", minEffort: "low", maxEffort: "low" },
@@ -249,19 +319,37 @@ export function routesForRole(role: WorkerRole): readonly [RoleRoute, RoleRoute]
   const preferred = ROLE_ROUTE[role];
   const { minEffort, maxEffort } = preferred;
   const geminiMaxEffort: EffortLevel = maxEffort === "high" ? "medium" : maxEffort;
-  const helium: RoleRoute = { provider: "agy-acp", model: "gemini-4-helium", minEffort, maxEffort: geminiMaxEffort };
-  const astra: RoleRoute = { provider: "openai-codex", model: "gpt-6.3-astra", minEffort: "low", maxEffort };
+  const helium: RoleRoute = {
+    provider: "agy-acp",
+    model: "gemini-4-helium",
+    minEffort,
+    maxEffort: geminiMaxEffort,
+  };
+  const astra: RoleRoute = {
+    provider: "openai-codex",
+    model: "gpt-6.3-astra",
+    minEffort: "low",
+    maxEffort,
+  };
   if (preferred.model === "gpt-6.3-astra" || preferred.model === "gpt-6-luna") {
     return [preferred, helium];
   }
   return [preferred, astra];
 }
 
-export function matchRoleRoute(role: WorkerRole, provider: string | undefined, model: string): RoleRoute | undefined {
+export function matchRoleRoute(
+  role: WorkerRole,
+  provider: string | undefined,
+  model: string,
+): RoleRoute | undefined {
   return routesForRole(role).find((route) => route.provider === provider && route.model === model);
 }
 
-export function denyRoleRoute(role: WorkerRole, provider: string | undefined, model: string): GuardDecision {
+export function denyRoleRoute(
+  role: WorkerRole,
+  provider: string | undefined,
+  model: string,
+): GuardDecision {
   const allowed = routesForRole(role)
     .map((route) => `${route.provider}/${route.model}`)
     .join(", ");
@@ -274,7 +362,7 @@ export function denyRoleRoute(role: WorkerRole, provider: string | undefined, mo
 export function canonicalizeWorkspacePath(raw: string, workspaceRoot?: string): string | null {
   if (raw.includes("\0")) return null;
   const unified = raw.replace(/\\/g, "/").trim();
-  if (unified === "") return null;
+  if (unified === "" || /^[A-Za-z]:/.test(unified)) return null;
 
   if (unified.startsWith("/")) {
     if (!workspaceRoot) return null;
@@ -285,7 +373,7 @@ export function canonicalizeWorkspacePath(raw: string, workspaceRoot?: string): 
       return null;
     }
     const rel = targetPosix.slice(rootPosix.length + 1).replace(/\/+$/, "");
-    if (rel === ".." || rel.startsWith("../")) return null;
+    if (rel === ".." || rel.startsWith("../") || /^[A-Za-z]:/.test(rel)) return null;
     return rel;
   }
 
@@ -295,7 +383,7 @@ export function canonicalizeWorkspacePath(raw: string, workspaceRoot?: string): 
   }
   const stripped = normalized.replace(/\/+$/, "");
   const result = stripped === "." ? "" : stripped;
-  if (result.trim() !== result) {
+  if (result.trim() !== result || /^[A-Za-z]:/.test(result)) {
     return null;
   }
   return result;
@@ -317,8 +405,9 @@ export function matchesScope(target: string, scope: WriteScope): boolean {
 
 export function implUnitComplete(state: Extract<PluginState, { tag: "Impl" }>): boolean {
   return (
-    state.unitOutcome.tag === "Skipped" ||
-    (state.unitOutcome.tag === "Committed" && state.requiredGates.every((gate) => state.passedGates.includes(gate)))
+    state.unitOutcome.tag === "Skipped"
+    || (state.unitOutcome.tag === "Committed"
+      && state.requiredGates.every((gate) => state.passedGates.includes(gate)))
   );
 }
 
@@ -326,18 +415,27 @@ export function isReservedWorkflowPath(target: string): boolean {
   return underPath(target, ".wave/.dsh-workflows");
 }
 
-export function terminalSlot(state: Extract<PluginState, { tag: "Impl" | "Migration" }>): string | null {
+export function terminalSlot(
+  state: Extract<PluginState, { tag: "Impl" | "Migration" }>,
+): string | null {
   const complete =
     state.tag === "Impl"
       ? implUnitComplete(state) && state.continuation === "Final"
-      : state.commitStatus === "Committed" && MIGRATION_GATES.every((gate) => state.passedGates.includes(gate));
+      : state.commitStatus === "Committed"
+        && MIGRATION_GATES.every((gate) => state.passedGates.includes(gate));
   if (!complete || Object.keys(state.workerScopes).length > 0) return null;
   const slot = canonicalizeWorkspacePath(state.slotDir);
-  return slot && /^\.wave\/[A-Za-z0-9_.-]+$/.test(slot) && !isReservedWorkflowPath(slot) ? slot : null;
+  return slot && /^\.wave\/[A-Za-z0-9_.-]+$/.test(slot) && !isReservedWorkflowPath(slot)
+    ? slot
+    : null;
 }
 
 export function mayEscalate(state: ActiveState, role: WorkerRole): boolean {
-  if (state.tag === "Migration" || (state.consecutiveFailureCount ?? 0) < 2 || !state.lastErrorSig) {
+  if (
+    state.tag === "Migration"
+    || (state.consecutiveFailureCount ?? 0) < 2
+    || !state.lastErrorSig
+  ) {
     return false;
   }
   if (state.tag === "Pipeline") return state.lastErrorSig.startsWith(`${role}:`);
@@ -376,7 +474,7 @@ export function evaluateEffortForRoute(
   state: ActiveState,
   role: WorkerRole,
   route: RoleRoute,
-  effort: EffortLevel
+  effort: EffortLevel,
 ): GuardDecision {
   if (effort === "xhigh" || effort === "max") {
     return {
@@ -416,7 +514,11 @@ export function referencesWavePath(text: string): boolean {
   return /(^|[^A-Za-z0-9_.-])\.wave(?=$|[^A-Za-z0-9_.-])/.test(text);
 }
 
-export function evaluateSpawn(state: ActiveState, spawn: SpawnCheckDetails, config?: GuardConfig): GuardDecision {
+export function evaluateSpawn(
+  state: ActiveState,
+  spawn: SpawnCheckDetails,
+  config?: GuardConfig,
+): GuardDecision {
   if (spawn.toolName === "subagent_fork") {
     return {
       kind: "deny",
@@ -453,7 +555,10 @@ export function evaluateSpawn(state: ActiveState, spawn: SpawnCheckDetails, conf
 
   const effort = parseEffort(spawn.reasoningEffort);
   if (effort === null) {
-    return { kind: "deny", reason: `Unsupported reasoning_effort '${spawn.reasoningEffort}' for '${role}'.` };
+    return {
+      kind: "deny",
+      reason: `Unsupported reasoning_effort '${spawn.reasoningEffort}' for '${role}'.`,
+    };
   }
   const effortDecision = evaluateEffortForRoute(state, role, route, effort);
   if (effortDecision.kind === "deny") {
@@ -495,7 +600,12 @@ export function evaluatePoll(poll: PollCheckDetails, config?: GuardConfig): Guar
   }
 
   if (poll.toolName === "job_output") {
-    if (minWaitMs > 0 && poll.wait === true && poll.timeoutMs !== undefined && poll.timeoutMs < minWaitMs) {
+    if (
+      minWaitMs > 0
+      && poll.wait === true
+      && poll.timeoutMs !== undefined
+      && poll.timeoutMs < minWaitMs
+    ) {
       return {
         kind: "deny",
         reason: `Quick-poll guard: job_output(wait=true) timeout_ms (${poll.timeoutMs}ms) is below minimum ${minWaitMs}ms; wait for the completion notification instead of tight polling.`,
@@ -503,7 +613,11 @@ export function evaluatePoll(poll: PollCheckDetails, config?: GuardConfig): Guar
     }
   }
 
-  if (cooldownMs > 0 && poll.elapsedSinceLastMs !== undefined && poll.elapsedSinceLastMs < cooldownMs) {
+  if (
+    cooldownMs > 0
+    && poll.elapsedSinceLastMs !== undefined
+    && poll.elapsedSinceLastMs < cooldownMs
+  ) {
     return {
       kind: "deny",
       reason: `Quick-poll guard: repeated '${poll.toolName}' within ${cooldownMs}ms cooldown (${poll.elapsedSinceLastMs}ms elapsed); stop polling and end your turn to receive DSH completion notifications automatically.`,
@@ -514,14 +628,18 @@ export function evaluatePoll(poll: PollCheckDetails, config?: GuardConfig): Guar
 }
 
 const CONFORMANCE_SUBDIR_PATTERN = /(?:^|\/)tests\/conformance(?:\/|$)/i;
-const CONTRACT_TEST_PATTERN = /(?:^|\/)tests\/contract(?:\/|$)|(?:^|\/)tests\/[^/]+\.contract(?:\.[^/]+)+$/i;
+const CONTRACT_TEST_PATTERN =
+  /(?:^|\/)tests\/contract(?:\/|$)|(?:^|\/)tests\/[^/]+\.contract(?:\.[^/]+)+$/i;
 const CONFORMANCE_FILE_PATTERN = /(?:^|\/)tests\/[^/]+\.conformance(?:\.[^/]+)+$/i;
 const CONFORMANCE_MISCLASSIFIED_NAME =
   /(?:^|\/)tests\/[^/]*?(?:pbt|fuzz|proptest|hypothesis|kani|lean|fv)[^/]*\.conformance(?:\.[^/]+)+$/i;
 const CONFORMANCE_NON_SPEC_ENGINE =
   /\b(?:fast-check|fc\.(?:property|assert|sample)|assertProperty|checkProperty|assertStateMachine|proptest!|hypothesis\.given|libfuzzer|kani::)\b/;
 
-export function evaluateConformanceWritePolicy(targetPath: string, content?: string): GuardDecision {
+export function evaluateConformanceWritePolicy(
+  targetPath: string,
+  content?: string,
+): GuardDecision {
   const canonical = canonicalizeWorkspacePath(targetPath);
   if (!canonical) return { kind: "allow" };
   if (CONTRACT_TEST_PATTERN.test(canonical)) {
@@ -545,7 +663,11 @@ export function evaluateConformanceWritePolicy(targetPath: string, content?: str
         "Conformance purity guard: do not place PBT, fuzz, or FV suites inside *.conformance.* files; keep conformance strictly black-box spec/contract tests.",
     };
   }
-  if (CONFORMANCE_FILE_PATTERN.test(canonical) && content && CONFORMANCE_NON_SPEC_ENGINE.test(content)) {
+  if (
+    CONFORMANCE_FILE_PATTERN.test(canonical)
+    && content
+    && CONFORMANCE_NON_SPEC_ENGINE.test(content)
+  ) {
     return {
       kind: "deny",
       reason:

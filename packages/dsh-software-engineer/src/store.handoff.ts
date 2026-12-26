@@ -3,16 +3,16 @@ import fs from "node:fs";
 import {
   formatHandoffIndexText,
   formatHandoffUnitText,
-  MAX_FILE_BYTES,
-  MAX_TRACE_FLOWS,
-  MAX_UNIT_BYTES,
-  parseHandoffBytes,
   type HandoffIndexEntry,
   type HandoffPlan,
   type HandoffRoleInputs,
   type HandoffUnit,
+  MAX_FILE_BYTES,
+  MAX_TRACE_FLOWS,
+  MAX_UNIT_BYTES,
   type ProtocolTraceFlow,
   type ProtocolTraces,
+  parseHandoffBytes,
 } from "./core.handoff.js";
 import {
   HANDOFF_FILE_PATTERN,
@@ -26,19 +26,17 @@ import {
 export {
   formatHandoffIndexText,
   formatHandoffUnitText,
-  MAX_FILE_BYTES,
-  MAX_TRACE_FLOWS,
-  MAX_UNIT_BYTES,
-  parseHandoffBytes,
   type HandoffIndexEntry,
   type HandoffPlan,
   type HandoffRoleInputs,
   type HandoffUnit,
+  MAX_FILE_BYTES,
+  MAX_TRACE_FLOWS,
+  MAX_UNIT_BYTES,
   type ProtocolTraceFlow,
   type ProtocolTraces,
+  parseHandoffBytes,
 };
-
-// ── TOCTOU-Hardened Filesystem Handoff Loader ───────────────────────────────
 
 class InvalidHandoff extends WorkflowParseError {
   constructor(message: string) {
@@ -60,7 +58,10 @@ function descriptorChild(parent: number, component: string): string {
 }
 
 function withDirectory<T>(name: string, run: (fd: number) => T): T {
-  const fd = fs.openSync(name, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+  const fd = fs.openSync(
+    name,
+    fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW,
+  );
   try {
     return run(fd);
   } finally {
@@ -85,12 +86,22 @@ function withWorkspace<T>(workspace: string, run: (fd: number) => T): T {
 function readSource(slot: number, fileName: string): Buffer {
   const target = descriptorChild(slot, fileName);
   const initial = fs.lstatSync(target, { bigint: true });
-  if (!initial.isFile() || initial.nlink !== 1n) invalid("source must be a regular, non-linked file");
+  if (!initial.isFile() || initial.nlink !== 1n) {
+    invalid("source must be a regular, non-linked file");
+  }
   if (initial.size > MAX_FILE_BYTES) invalid(`source exceeds ${MAX_FILE_BYTES} bytes`);
-  const fd = fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  const fd = fs.openSync(
+    target,
+    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+  );
   try {
     const before = fs.fstatSync(fd, { bigint: true });
-    if (!before.isFile() || before.nlink !== 1n || before.dev !== initial.dev || before.ino !== initial.ino) {
+    if (
+      !before.isFile()
+      || before.nlink !== 1n
+      || before.dev !== initial.dev
+      || before.ino !== initial.ino
+    ) {
       invalid("source changed while opening");
     }
     if (before.size > MAX_FILE_BYTES) invalid(`source exceeds ${MAX_FILE_BYTES} bytes`);
@@ -102,13 +113,13 @@ function readSource(slot: number, fileName: string): Buffer {
       length += count;
     }
     const after = fs.fstatSync(fd, { bigint: true });
-    if (
-      BigInt(length) !== before.size ||
-      after.size !== before.size ||
-      after.mtimeNs !== before.mtimeNs ||
-      after.ctimeNs !== before.ctimeNs ||
-      after.nlink !== 1n
-    ) {
+    const unchanged =
+      BigInt(length) === before.size
+      && after.size === before.size
+      && after.mtimeNs === before.mtimeNs
+      && after.ctimeNs === before.ctimeNs
+      && after.nlink === 1n;
+    if (!unchanged) {
       invalid("source changed while reading");
     }
     return source.subarray(0, length);
@@ -174,11 +185,14 @@ function loadHandoff(
   slotDir: string,
   fileName: string,
   maxUnitBytes: number,
-  previous?: ParsedHandoff
+  previous?: ParsedHandoff,
 ): ParsedHandoff {
   const slotParts = slotDir.split("/");
   const slotName =
-    slotParts.length === 2 && slotParts[0] === ".wave" && slotParts[1] && SLOT_SEGMENT_PATTERN.test(slotParts[1])
+    slotParts.length === 2
+    && slotParts[0] === ".wave"
+    && slotParts[1]
+    && SLOT_SEGMENT_PATTERN.test(slotParts[1])
       ? slotParts[1]
       : undefined;
   if (!slotName) invalid("slotDir must be a canonical .wave/<slot> path");
@@ -190,7 +204,7 @@ function loadHandoff(
   try {
     return withWorkspace(workspace, (root) => {
       const source = withDirectory(descriptorChild(root, ".wave"), (wave) =>
-        withDirectory(descriptorChild(wave, slotName), (slot) => readSource(slot, fileName))
+        withDirectory(descriptorChild(wave, slotName), (slot) => readSource(slot, fileName)),
       );
       const digest = createHash("sha256").update(source).digest("hex");
       if (previous?.digest === digest && previous.plan.metadata.sequence === sequence) {
@@ -212,8 +226,8 @@ function loadHandoff(
       infraError(
         "IO_FAILED",
         `Invalid handoff: could not safely read the source or inspect write paths${code ? ` (${code})` : ""}`,
-        error
-      )
+        error,
+      ),
     );
   }
 }

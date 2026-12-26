@@ -18,8 +18,6 @@ import type {
   WorktreeStage,
 } from "./core.ids.js";
 
-// ── Core Domain Shapes ──────────────────────────────────────────────────────
-
 export interface GateAttemptIdentity {
   readonly unitId: UnitId;
   readonly gate: GateName;
@@ -49,7 +47,8 @@ export interface WorkerScopeEntry {
   readonly writeScope: WriteScope;
 }
 
-export type UnitOutcome = { readonly tag: "Active" } | { readonly tag: "Committed" } | { readonly tag: "Skipped" };
+export type UnitOutcome =
+  { readonly tag: "Active" } | { readonly tag: "Committed" } | { readonly tag: "Skipped" };
 
 export type ImplContinuation = "NextUnit" | "NextImplFile" | "Final";
 
@@ -113,7 +112,10 @@ export type PluginInput =
       readonly verificationTier: VerificationTier;
     }
   | { readonly tag: "AdvanceWave"; readonly wave: WaveNumber }
-  | ({ readonly tag: "RewindPipeline"; readonly affectedNodeIds?: readonly NodeId[] } & PipelineRewind)
+  | ({
+      readonly tag: "RewindPipeline";
+      readonly affectedNodeIds?: readonly NodeId[];
+    } & PipelineRewind)
   | { readonly tag: "RecordPipelineFail"; readonly errorSig: string }
   | { readonly tag: "EnterWaitingSignOff" }
   | {
@@ -150,13 +152,19 @@ export type PluginInput =
   | { readonly tag: "Halt"; readonly reason: string }
   | { readonly tag: "Reset" };
 
-// ── Step Effects & Read-Before-Decide Context ───────────────────────────────
-
 export type PluginEffect =
   | { readonly tag: "ClaimSlot"; readonly slotDir: SlotDir }
   | { readonly tag: "ReleaseSlot"; readonly slotDir: SlotDir }
-  | { readonly tag: "CancelActiveWorkers"; readonly sessionIds: readonly SessionId[]; readonly reason: string }
-  | { readonly tag: "InvalidateGateWorkers"; readonly slotDir: SlotDir; readonly gateEpoch: PositiveEpoch };
+  | {
+      readonly tag: "CancelActiveWorkers";
+      readonly sessionIds: readonly SessionId[];
+      readonly reason: string;
+    }
+  | {
+      readonly tag: "InvalidateGateWorkers";
+      readonly slotDir: SlotDir;
+      readonly gateEpoch: PositiveEpoch;
+    };
 
 export interface StepContext {
   readonly worktreeStage?: WorktreeStage;
@@ -166,10 +174,6 @@ export interface StepOutcome {
   readonly state: PluginState;
   readonly effects: readonly PluginEffect[];
 }
-
-// ── Guard & Cordis Snapshot Types ───────────────────────────────────────────
-
-export type ToolOperation = "read" | "write" | "delete" | "exec" | "spawn" | "poll" | "message";
 
 export type PollToolName = "list_agents" | "wait_agent" | "job_list" | "job_output";
 
@@ -244,9 +248,11 @@ export interface GuardConfig {
   readonly preserveDesignCache?: boolean;
 }
 
-export type GuardDecision = { readonly kind: "allow" } | { readonly kind: "deny"; readonly reason: string };
+export type GuardDecision =
+  { readonly kind: "allow" } | { readonly kind: "deny"; readonly reason: string };
 
-export type StopDecision = { readonly kind: "allow" } | { readonly kind: "block"; readonly reason: string };
+export type StopDecision =
+  { readonly kind: "allow" } | { readonly kind: "block"; readonly reason: string };
 
 export interface CordisGuardAttemptView {
   readonly name: string;
@@ -271,8 +277,6 @@ export interface CordisGuardSnapshot {
   readonly spawnAttempt?: CordisGuardAttemptView;
   readonly messageAttempt?: CordisGuardAttemptView;
 }
-
-// ── Pure Content & Tool Execution Shapes ────────────────────────────────────
 
 export interface TextContentBlock {
   readonly type: "text";

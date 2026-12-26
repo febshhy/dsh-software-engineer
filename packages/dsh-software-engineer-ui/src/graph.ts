@@ -1,4 +1,10 @@
-import type { Selection, UiAttemptView, UiBandSummary, UiHandoffUnit, WorkflowUiSnapshot } from "./core.js";
+import type {
+  Selection,
+  UiAttemptView,
+  UiBandSummary,
+  UiHandoffUnit,
+  WorkflowUiSnapshot,
+} from "./core.js";
 import { roundedOrthogonalPath } from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 
@@ -13,9 +19,35 @@ function glyphNode(glyph: string): string {
 
 export type BandVisualStatus = "done" | "running" | "failed" | "skipped" | "pending";
 
+export interface AttemptTelemetrySummary {
+  readonly totalAttempts: number;
+  readonly retries: number;
+  readonly escalated: boolean;
+}
+
+/** Pure telemetry projection: count retries and detect model/effort escalation per nodeId. */
+export function summarizeAttemptTelemetry(
+  attempts: readonly UiAttemptView[],
+): AttemptTelemetrySummary {
+  const byNode = new Map<string, { count: number; routes: Set<string> }>();
+  for (const a of attempts) {
+    const entry = byNode.get(a.nodeId) ?? { count: 0, routes: new Set<string>() };
+    entry.count += 1;
+    if (a.model || a.effort) entry.routes.add(`${a.model ?? ""}:${a.effort ?? ""}`);
+    byNode.set(a.nodeId, entry);
+  }
+  let retries = 0;
+  let escalated = false;
+  for (const entry of byNode.values()) {
+    if (entry.count > 1) retries += entry.count - 1;
+    if (entry.routes.size > 1) escalated = true;
+  }
+  return { totalAttempts: attempts.length, retries, escalated };
+}
+
 function resolveBandStatus(
   band: UiBandSummary,
-  attempts: readonly UiAttemptView[]
+  attempts: readonly UiAttemptView[],
 ): {
   readonly status: BandVisualStatus;
   readonly activeCount: number;
@@ -24,10 +56,14 @@ function resolveBandStatus(
   const nodeSet = new Set(band.nodeIds);
   const roleSuffix = `.${band.band}`;
   const bandAttempts = attempts.filter((a) => nodeSet.has(a.nodeId) || a.role.endsWith(roleSuffix));
-  const activeCount = bandAttempts.filter((a) => a.status === "running" || a.status === "reserved").length;
+  const activeCount = bandAttempts.filter(
+    (a) => a.status === "running" || a.status === "reserved",
+  ).length;
   if (band.skipReason) return { status: "skipped", activeCount: 0, bandAttempts };
   if (activeCount > 0) return { status: "running", activeCount, bandAttempts };
-  const hasFail = bandAttempts.some((a) => !a.invalidated && (a.verdict === "FAIL" || a.result === "failed"));
+  const hasFail = bandAttempts.some(
+    (a) => !a.invalidated && (a.verdict === "FAIL" || a.result === "failed"),
+  );
   if (!band.completed && hasFail) return { status: "failed", activeCount: 0, bandAttempts };
   if (band.completed) return { status: "done", activeCount: 0, bandAttempts };
   return { status: "pending", activeCount: 0, bandAttempts };
@@ -70,7 +106,7 @@ export function renderPipelineGraph(
   selection: Selection,
   msg: MsgFn,
   prefix: string,
-  renderWorkerRow: (attempt: UiAttemptView) => string
+  renderWorkerRow: (attempt: UiAttemptView) => string,
 ): string {
   if (snap.bands.length === 0) return "";
   const waves = [...new Set(snap.bands.map((b) => b.wave))].sort((a, b) => a - b);
@@ -89,14 +125,17 @@ export function renderPipelineGraph(
           const isSelected = selectedBand === band.band;
           const connector = rowIdx > 0 ? `<span class="bandEdge" aria-hidden="true"></span>` : "";
           const subtitle = BAND_SUBTITLES[band.band];
-          const meta =
-            info.activeCount > 0
-              ? `${info.activeCount}↻`
-              : band.skipReason
-                ? msg("statusSkipped")
-                : subtitle
-                  ? `${subtitle} · ${band.nodeIds.length}`
-                  : `${band.nodeIds.length}`;
+          const tel = summarizeAttemptTelemetry(info.bandAttempts);
+          const retryTag =
+            tel.retries > 0 ? ` · ${tel.retries + 1}×${tel.escalated ? "↑" : ""}` : "";
+          function formatBandMeta(): string {
+            if (info.activeCount > 0) return `${info.activeCount}↻`;
+            if (band.skipReason) return msg("statusSkipped");
+            return subtitle
+              ? `${subtitle} · ${band.nodeIds.length}${retryTag}`
+              : `${band.nodeIds.length}${retryTag}`;
+          }
+          const meta = formatBandMeta();
           return `${connector}<button type="button" class="graphNode graphNode-${info.status}${isSelected ? " graphNodeSelected" : ""}" data-action="select-band" data-band="${escapeHtml(band.band)}" aria-pressed="${isSelected ? "true" : "false"}" title="${escapeHtml(`${band.band} · ${msg("nodeCount", { count: band.nodeIds.length })}`)}"><span class="graphNodeTop">${glyphNode(statusGlyphFor(info.status))}<span class="graphNodeName">${escapeHtml(band.band)}</span></span><span class="graphNodeMeta">${escapeHtml(meta)}</span></button>`;
         })
         .join("");
@@ -149,9 +188,9 @@ export function renderPipelineGraph(
           ? `<div class="inspectorRow"><span class="inspectorLabel">${escapeHtml(msg("bandArtifacts"))} (${waveArtifacts.length})</span><div class="inspectorArtifacts">${waveArtifacts
               .map((a) => {
                 const updated =
-                  snap.lastSignOffRewindAtMs !== undefined &&
-                  a.mtimeMs !== undefined &&
-                  a.mtimeMs > snap.lastSignOffRewindAtMs;
+                  snap.lastSignOffRewindAtMs !== undefined
+                  && a.mtimeMs !== undefined
+                  && a.mtimeMs > snap.lastSignOffRewindAtMs;
                 const updatedTag = updated
                   ? `<span class="badge badgeActive" data-updated-since-signoff="true">${escapeHtml(msg("updatedSinceSignOff"))}</span>`
                   : "";
@@ -182,13 +221,18 @@ interface DagNodePos {
 function computeCriticalPath(units: readonly UiHandoffUnit[]): {
   readonly nodes: ReadonlySet<string>;
   readonly edges: ReadonlySet<string>;
+  readonly cycleNodes: ReadonlySet<string>;
 } {
   const byId = new Map(units.map((u) => [u.id, u]));
   const memo = new Map<string, { readonly len: number; readonly prev?: string }>();
   const visiting = new Set<string>();
+  const cycleNodes = new Set<string>();
   function longest(id: string): { readonly len: number; readonly prev?: string } {
     if (memo.has(id)) return memo.get(id)!;
-    if (visiting.has(id)) return { len: 1 };
+    if (visiting.has(id)) {
+      cycleNodes.add(id);
+      return { len: 1 };
+    }
     visiting.add(id);
     const u = byId.get(id);
     let bestLen = 1;
@@ -228,14 +272,14 @@ function computeCriticalPath(units: readonly UiHandoffUnit[]): {
       cur = prev;
     }
   }
-  return { nodes, edges };
+  return { nodes, edges, cycleNodes };
 }
 
 export function renderUnitDependencyGraph(
   snap: WorkflowUiSnapshot,
   selectedUnitId: string | undefined,
   msg: MsgFn,
-  prefix: string
+  prefix: string,
 ): { readonly html: string; readonly downstreamIds: readonly string[] } {
   if (snap.handoffUnits.length === 0) return { html: "", downstreamIds: [] };
 
@@ -268,7 +312,9 @@ export function renderUnitDependencyGraph(
   const critical = computeCriticalPath(snap.handoffUnits);
   const posById = new Map<string, DagNodePos>();
   for (const p of positions) posById.set(p.unit.id, p);
-  const selectedUnit = selectedUnitId ? snap.handoffUnits.find((u) => u.id === selectedUnitId) : undefined;
+  const selectedUnit = selectedUnitId
+    ? snap.handoffUnits.find((u) => u.id === selectedUnitId)
+    : undefined;
   const relatedIds = new Set<string>([
     ...(selectedUnitId ? [selectedUnitId] : []),
     ...(selectedUnit ? selectedUnit.dependsOn : []),
@@ -283,19 +329,20 @@ export function renderUnitDependencyGraph(
       const elkPts = elkEdgeMap.get(`${source.unit.id}->${target.unit.id}`);
       if (!elkPts || elkPts.length < 2) continue;
       const isActiveEdge =
-        selectedUnitId !== undefined && (target.unit.id === selectedUnitId || source.unit.id === selectedUnitId);
+        selectedUnitId !== undefined
+        && (target.unit.id === selectedUnitId || source.unit.id === selectedUnitId);
       const isCritical = critical.edges.has(`${source.unit.id}->${target.unit.id}`);
-      const cls = isActiveEdge
-        ? "dagEdge dagEdgeActive"
-        : selectedUnitId
-          ? "dagEdge dagEdgeDim"
-          : isCritical
-            ? "dagEdge dagEdgeCritical"
-            : "dagEdge";
+      function resolveDagEdgeClass(): string {
+        if (isActiveEdge) return "dagEdge dagEdgeActive";
+        if (selectedUnitId) return "dagEdge dagEdgeDim";
+        if (isCritical) return "dagEdge dagEdgeCritical";
+        return "dagEdge";
+      }
+      const cls = resolveDagEdgeClass();
       const marker = isActiveEdge || (!selectedUnitId && isCritical) ? "active" : "base";
       const d = roundedOrthogonalPath(elkPts, 6);
       edgePaths.push(
-        `<path class="${cls}"${isCritical ? ' data-critical="true"' : ""} d="${d}" marker-end="url(#${prefix}-arrow-${marker})"/>`
+        `<path class="${cls}"${isCritical ? ' data-critical="true"' : ""} d="${d}" marker-end="url(#${prefix}-arrow-${marker})"/>`,
       );
     }
   }
@@ -305,7 +352,9 @@ export function renderUnitDependencyGraph(
   const byGroup = new Map<number, DagNodePos[]>();
   for (const p of positions) {
     if (p.unit.waveGroup !== undefined) {
-      (byGroup.get(p.unit.waveGroup) ?? byGroup.set(p.unit.waveGroup, []).get(p.unit.waveGroup)!).push(p);
+      (
+        byGroup.get(p.unit.waveGroup) ?? byGroup.set(p.unit.waveGroup, []).get(p.unit.waveGroup)!
+      ).push(p);
     }
   }
   if (byGroup.size > 1) {
@@ -315,15 +364,21 @@ export function renderUnitDependencyGraph(
       const gx2 = Math.max(...members.map((m) => m.x + m.w)) + 6;
       const gy2 = Math.max(...members.map((m) => m.y + m.h)) + 6;
       groupBoxes.push(
-        `<rect class="dagGroupBox" x="${gx1}" y="${gy1}" width="${gx2 - gx1}" height="${gy2 - gy1}" rx="8" /><text class="dagGroupLabel" x="${gx1 + 6}" y="${gy1 + 10}">G${grp}</text>`
+        `<rect class="dagGroupBox" x="${gx1}" y="${gy1}" width="${gx2 - gx1}" height="${gy2 - gy1}" rx="8" /><text class="dagGroupLabel" x="${gx1 + 6}" y="${gy1 + 10}">G${grp}</text>`,
       );
     }
   }
 
   const svgOverlay = `<svg class="dagEdges" data-layout-engine="elk" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" aria-hidden="true" focusable="false"><defs><marker id="${prefix}-arrow-base" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 7 4 L 0 7 z" class="dagArrowBase"/></marker><marker id="${prefix}-arrow-active" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 7 4 L 0 7 z" class="dagArrowActive"/></marker></defs>${groupBoxes.join("")}${edgePaths.join("")}</svg>`;
 
-  function formatUnitNodeMeta(u: UiHandoffUnit, isActiveUnit: boolean, status: string | null): string {
-    if (isActiveUnit && snap.requiredGates.length > 0) return `${snap.passedGates.length}/${snap.requiredGates.length}`;
+  function formatUnitNodeMeta(
+    u: UiHandoffUnit,
+    isActiveUnit: boolean,
+    status: string | null,
+  ): string {
+    if (isActiveUnit && snap.requiredGates.length > 0) {
+      return `${snap.passedGates.length}/${snap.requiredGates.length}`;
+    }
     if (status === "done") return msg("statusDone");
     if (status === "skipped") return msg("statusSkipped");
     if (u.requiredGates.length > 0) return msg("gateCount", { count: u.requiredGates.length });
@@ -337,15 +392,17 @@ export function renderUnitDependencyGraph(
       const isSelected = u.id === selectedUnitId;
       const isRelated = relatedIds.has(u.id);
       const isCritical = !selectedUnitId && critical.nodes.has(u.id);
-      const explicitOutcome = snap.unitStatuses?.[u.id] ?? (isActiveUnit ? snap.unitOutcome : undefined);
+      const explicitOutcome =
+        snap.unitStatuses?.[u.id] ?? (isActiveUnit ? snap.unitOutcome : undefined);
+      const statusByOutcome = {
+        Committed: "done",
+        Skipped: "skipped",
+        Active: "running",
+      } as const;
       const status =
-        explicitOutcome === "Committed"
-          ? "done"
-          : explicitOutcome === "Skipped"
-            ? "skipped"
-            : explicitOutcome === "Active"
-              ? "running"
-              : null;
+        explicitOutcome && explicitOutcome in statusByOutcome
+          ? statusByOutcome[explicitOutcome as keyof typeof statusByOutcome]
+          : null;
       const cls = [
         "dagNode",
         status ? `graphNode-${status}` : "",

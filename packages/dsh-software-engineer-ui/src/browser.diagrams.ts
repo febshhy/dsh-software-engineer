@@ -1,20 +1,68 @@
 // Browser-side diagram zoom, fit, fullscreen, drag-to-pan, shortcuts, and Ctrl/Cmd+wheel zoom helpers.
 
-export function getSvgBaseSize(svg: SVGSVGElement): { readonly width: number; readonly height: number } {
-  const width = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
-  const height = Number(svg.getAttribute("height")) || svg.viewBox.baseVal.height || 200;
-  return { width, height };
+import {
+  applyDiagramFramePrefs,
+  calcAnchoredScroll,
+  calcFitZoom,
+  captureDiagramSnapshot,
+  clampDiagramZoom,
+  type DiagramFrameSnapshot,
+  type DiagramFrameState,
+  type DiagramPathFilter,
+  getSvgBaseSize,
+  jumpToWarning,
+  MAX_DIAGRAM_ZOOM,
+  MIN_DIAGRAM_ZOOM,
+  nextPathFilter,
+  parsePathFilter,
+  populateDomainFilterBar,
+  syncMinimap,
+  syncWarningStepper,
+} from "./browser.diagrams.nav.js";
+
+export {
+  captureDiagramSnapshot,
+  type DiagramFrameSnapshot,
+  type DiagramFrameState,
+  type DiagramPathFilter,
+  getSvgBaseSize,
+};
+
+export function restoreDiagramSnapshot(container: HTMLElement, snap: DiagramFrameSnapshot): void {
+  for (const el of container.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
+    const key = el.dataset.scrollKey;
+    const state = key !== undefined ? snap.frames.get(key) : undefined;
+    if (!state) continue;
+    const frame = el.closest<HTMLElement>("[data-diagram-frame]");
+    const svg = el.querySelector<SVGSVGElement>("svg");
+    if (frame && svg) {
+      const isExpanded = snap.expandedDiagramKey === key;
+      if (isExpanded) {
+        frame.classList.add("diagramFrameExpanded");
+        syncExpandButton(frame, true);
+        populateDomainFilterBar(frame, svg);
+        syncWarningStepper(frame, svg);
+      }
+      if (typeof state.inlineZoom === "number") frame.dataset.inlineZoom = String(state.inlineZoom);
+      if (state.zoom !== 1) applyDiagramZoom(frame, svg, state.zoom, state.fitMode === "fit");
+      else if (state.fitMode === "fit") frame.dataset.fitted = "true";
+      applyDiagramFramePrefs(frame, state);
+      el.scrollLeft = state.scrollLeft;
+      el.scrollTop = state.scrollTop;
+      if (isExpanded) syncMinimap(frame, el, svg);
+    } else {
+      el.scrollLeft = state.scrollLeft;
+      el.scrollTop = state.scrollTop;
+    }
+  }
 }
 
 export function computeFitZoom(svg: SVGSVGElement, wrap: HTMLElement, isExpanded: boolean): number {
-  const { width: baseW, height: baseH } = getSvgBaseSize(svg);
-  const pad = isExpanded ? 32 : 20;
-  const availW = Math.max(180, wrap.clientWidth - pad);
-  const availH = Math.max(140, wrap.clientHeight - pad);
-  if (isExpanded) {
-    return Math.max(0.25, Math.min(2.5, Math.min(availW / baseW, availH / baseH)));
-  }
-  return Math.max(0.25, Math.min(1, availW / baseW));
+  return calcFitZoom(
+    getSvgBaseSize(svg),
+    { width: wrap.clientWidth, height: wrap.clientHeight },
+    isExpanded,
+  );
 }
 
 export interface ZoomAnchor {
@@ -28,23 +76,27 @@ export function applyDiagramZoom(
   svg: SVGSVGElement,
   z: number,
   fitted: boolean,
-  anchor?: ZoomAnchor
+  anchor?: ZoomAnchor,
 ): void {
   const prevZoom = Number(frame.dataset.zoom) || 1;
-  const clamped = Math.max(0.25, Math.min(3, Math.round(z * 100) / 100));
-  let scrollTarget: { wrap: HTMLElement; contentX: number; contentY: number; relX: number; relY: number } | null = null;
+  const clamped = clampDiagramZoom(z);
+  let scrollTarget: { wrap: HTMLElement; scrollLeft: number; scrollTop: number } | null = null;
   if (anchor && prevZoom > 0 && clamped !== prevZoom) {
-    const rect = anchor.wrap.getBoundingClientRect();
-    const relX = (anchor.clientX ?? rect.left + rect.width / 2) - rect.left;
-    const relY = (anchor.clientY ?? rect.top + rect.height / 2) - rect.top;
-    scrollTarget = {
-      wrap: anchor.wrap,
-      contentX: anchor.wrap.scrollLeft + relX,
-      contentY: anchor.wrap.scrollTop + relY,
-      relX,
-      relY,
-    };
+    const wrapRect = anchor.wrap.getBoundingClientRect();
+    const svgRect = svg.getBoundingClientRect();
+    const pointerX = anchor.clientX ?? wrapRect.left + wrapRect.width / 2;
+    const pointerY = anchor.clientY ?? wrapRect.top + wrapRect.height / 2;
+    const nextScroll = calcAnchoredScroll(
+      { x: pointerX - svgRect.left, y: pointerY - svgRect.top },
+      { x: pointerX - wrapRect.left, y: pointerY - wrapRect.top },
+      prevZoom,
+      clamped,
+    );
+    scrollTarget = { wrap: anchor.wrap, ...nextScroll };
   }
+  const prevLod = frame.dataset.lodCompact === "true";
+  const nextLod = clamped < 0.55;
+  if (prevLod !== nextLod) frame.dataset.lodCompact = nextLod ? "true" : "false";
   frame.dataset.zoom = String(clamped);
   frame.dataset.fitted = fitted ? "true" : "false";
   const { width: baseW, height: baseH } = getSvgBaseSize(svg);
@@ -55,14 +107,15 @@ export function applyDiagramZoom(
   const fitBtn = frame.querySelector<HTMLButtonElement>('[data-diagram-action="zoom-fit"]');
   if (fitBtn) fitBtn.setAttribute("aria-pressed", fitted ? "true" : "false");
   const outBtn = frame.querySelector<HTMLButtonElement>('[data-diagram-action="zoom-out"]');
-  if (outBtn) outBtn.disabled = clamped <= 0.25;
+  if (outBtn) outBtn.disabled = clamped <= MIN_DIAGRAM_ZOOM;
   const inBtn = frame.querySelector<HTMLButtonElement>('[data-diagram-action="zoom-in"]');
-  if (inBtn) inBtn.disabled = clamped >= 3;
+  if (inBtn) inBtn.disabled = clamped >= MAX_DIAGRAM_ZOOM;
   if (scrollTarget) {
-    const ratio = clamped / prevZoom;
-    scrollTarget.wrap.scrollLeft = Math.max(0, Math.round(scrollTarget.contentX * ratio - scrollTarget.relX));
-    scrollTarget.wrap.scrollTop = Math.max(0, Math.round(scrollTarget.contentY * ratio - scrollTarget.relY));
+    scrollTarget.wrap.scrollLeft = scrollTarget.scrollLeft;
+    scrollTarget.wrap.scrollTop = scrollTarget.scrollTop;
   }
+  const wrap = anchor?.wrap ?? frame.querySelector<HTMLElement>(".protocolSvgWrap");
+  if (wrap) syncMinimap(frame, wrap, svg);
 }
 
 export function syncExpandButton(frame: HTMLElement, isExpanded: boolean): void {
@@ -75,27 +128,76 @@ export function syncExpandButton(frame: HTMLElement, isExpanded: boolean): void 
 }
 
 export function autoFitInlineDiagrams(container: HTMLElement): void {
-  for (const frame of container.querySelectorAll<HTMLElement>('[data-diagram-frame][data-fitted="auto"]')) {
+  const frames = [...container.querySelectorAll<HTMLElement>("[data-diagram-frame]")];
+  const plans: {
+    readonly frame: HTMLElement;
+    readonly wrap: HTMLElement;
+    readonly svg: SVGSVGElement;
+    readonly fitZoom?: number;
+    readonly clearAuto?: boolean;
+  }[] = [];
+  for (const frame of frames) {
     const wrap = frame.querySelector<HTMLElement>(".protocolSvgWrap");
     const svg = wrap?.querySelector<SVGSVGElement>("svg");
-    if (!wrap || !svg || wrap.clientWidth <= 0) continue;
-    const { width: baseW } = getSvgBaseSize(svg);
-    if (baseW > wrap.clientWidth - 20) {
-      applyDiagramZoom(frame, svg, computeFitZoom(svg, wrap, false), true);
-    } else {
-      frame.dataset.fitted = "false";
+    if (!wrap || !svg) continue;
+    if (frame.dataset.fitted !== "auto" || wrap.clientWidth <= 0) {
+      plans.push({ frame, wrap, svg });
+      continue;
     }
+    const { width: baseW, height: baseH } = getSvgBaseSize(svg);
+    if (baseW > wrap.clientWidth - 20 || baseH > 600) {
+      plans.push({ frame, wrap, svg, fitZoom: computeFitZoom(svg, wrap, false) });
+    } else {
+      plans.push({ frame, wrap, svg, clearAuto: true });
+    }
+  }
+  for (const p of plans) {
+    syncWarningStepper(p.frame, p.svg);
+    if (p.fitZoom !== undefined) applyDiagramZoom(p.frame, p.svg, p.fitZoom, true);
+    else if (p.clearAuto) p.frame.dataset.fitted = "false";
   }
 }
 
 export function reframeFittedDiagrams(container: HTMLElement): void {
   autoFitInlineDiagrams(container);
-  for (const frame of container.querySelectorAll<HTMLElement>('[data-diagram-frame][data-fitted="true"]')) {
+  const fittedPlans: {
+    readonly frame: HTMLElement;
+    readonly svg: SVGSVGElement;
+    readonly zoom: number;
+  }[] = [];
+  for (const frame of container.querySelectorAll<HTMLElement>(
+    '[data-diagram-frame][data-fitted="true"]',
+  )) {
     const wrap = frame.querySelector<HTMLElement>(".protocolSvgWrap");
     const svg = wrap?.querySelector<SVGSVGElement>("svg");
     if (!wrap || !svg || wrap.clientWidth <= 0) continue;
-    const isExpanded = frame.classList.contains("diagramFrameExpanded");
-    applyDiagramZoom(frame, svg, computeFitZoom(svg, wrap, isExpanded), true);
+    fittedPlans.push({
+      frame,
+      svg,
+      zoom: computeFitZoom(svg, wrap, frame.classList.contains("diagramFrameExpanded")),
+    });
+  }
+  for (const p of fittedPlans) applyDiagramZoom(p.frame, p.svg, p.zoom, true);
+  for (const frame of container.querySelectorAll<HTMLElement>(".diagramFrameExpanded")) {
+    const wrap = frame.querySelector<HTMLElement>(".protocolSvgWrap");
+    const svg = wrap?.querySelector<SVGSVGElement>("svg");
+    if (wrap && svg) syncMinimap(frame, wrap, svg);
+  }
+}
+
+function setFullscreenBackdropInert(frame: HTMLElement, active: boolean): void {
+  const root = frame.closest<HTMLElement>("[data-se-workflow]") ?? frame.parentElement;
+  if (!root) return;
+  for (const el of root.querySelectorAll<HTMLElement>(".stickyHeader, .phaseNav, .bannerSlot")) {
+    if (active) {
+      if (!el.hasAttribute("inert")) {
+        el.setAttribute("inert", "");
+        el.dataset.diagramInert = "true";
+      }
+    } else if (el.dataset.diagramInert === "true") {
+      el.removeAttribute("inert");
+      delete el.dataset.diagramInert;
+    }
   }
 }
 
@@ -103,18 +205,39 @@ export function collapseExpandedDiagram(frame: HTMLElement, restoreFocus = false
   const wrap = frame.querySelector<HTMLElement>(".protocolSvgWrap");
   const svg = wrap?.querySelector<SVGSVGElement>("svg");
   frame.classList.remove("diagramFrameExpanded");
+  setFullscreenBackdropInert(frame, false);
+  const mapEl = frame.querySelector<HTMLElement>("[data-diagram-minimap]");
+  if (mapEl) mapEl.hidden = true;
+  const searchInput = frame.querySelector<HTMLInputElement>("[data-diagram-search]");
+  if (searchInput) searchInput.value = "";
+  delete frame.dataset.searchIndex;
+  if (svg) {
+    svg.classList.remove("graphHasFocus");
+    delete svg.dataset.focusedTarget;
+    for (const el of svg.querySelectorAll(".diagramSearchMatch, .graphFocused")) {
+      el.classList.remove("diagramSearchMatch", "graphFocused");
+    }
+  }
+  for (const pill of frame.querySelectorAll<HTMLElement>("[data-diagram-domain-filter]")) {
+    pill.setAttribute("aria-pressed", pill.dataset.diagramDomainFilter === "" ? "true" : "false");
+  }
   syncExpandButton(frame, false);
   const inlineZoom = Number(frame.dataset.inlineZoom);
+  const inlineFitted = frame.dataset.inlineFitted === "true";
   delete frame.dataset.inlineZoom;
+  delete frame.dataset.inlineFitted;
   if (svg) {
-    applyDiagramZoom(frame, svg, Number.isFinite(inlineZoom) && inlineZoom > 0 ? inlineZoom : 1, false);
+    const targetZoom = Number.isFinite(inlineZoom) && inlineZoom > 0 ? inlineZoom : 1;
+    applyDiagramZoom(frame, svg, targetZoom, inlineFitted);
   }
   if (restoreFocus) {
-    frame.querySelector<HTMLElement>('[data-diagram-action="expand"]')?.focus({ preventScroll: true });
+    frame
+      .querySelector<HTMLElement>('[data-diagram-action="expand"]')
+      ?.focus({ preventScroll: true });
   }
 }
 
-function toggleFitZoom(frame: HTMLElement, svg: SVGSVGElement, wrap: HTMLElement): void {
+export function toggleFitZoom(frame: HTMLElement, svg: SVGSVGElement, wrap: HTMLElement): void {
   const current = Number(frame.dataset.zoom) || 1;
   const isExpanded = frame.classList.contains("diagramFrameExpanded");
   const fit = computeFitZoom(svg, wrap, isExpanded);
@@ -122,35 +245,71 @@ function toggleFitZoom(frame: HTMLElement, svg: SVGSVGElement, wrap: HTMLElement
   applyDiagramZoom(frame, svg, toggleToOne ? 1 : fit, !toggleToOne);
 }
 
-type DiagramToolbarAction = "zoom-in" | "zoom-out" | "zoom-reset" | "zoom-fit" | "expand" | "copy-svg";
+type DiagramToolbarAction =
+  | "zoom-in"
+  | "zoom-out"
+  | "zoom-reset"
+  | "zoom-fit"
+  | "expand"
+  | "copy-svg"
+  | "toggle-labels"
+  | "cycle-filter"
+  | "next-warning";
 type DiagramToolbarCtx = {
+  readonly container: HTMLElement;
   readonly frame: HTMLElement;
   readonly wrap: HTMLElement;
   readonly svg: SVGSVGElement;
+  readonly btn: HTMLElement;
   readonly current: number;
   readonly applyZoom: (z: number, fitted?: boolean, anchor?: ZoomAnchor) => void;
   readonly onCopySvg: (svgMarkup: string) => void;
 };
 
-const diagramToolbarTraits: Readonly<Record<DiagramToolbarAction, (ctx: DiagramToolbarCtx) => void>> = {
+const diagramToolbarTraits: Readonly<
+  Record<DiagramToolbarAction, (ctx: DiagramToolbarCtx) => void>
+> = {
   "zoom-in": ({ current, wrap, applyZoom }) => applyZoom(current * 1.2, false, { wrap }),
   "zoom-out": ({ current, wrap, applyZoom }) => applyZoom(current / 1.2, false, { wrap }),
   "zoom-reset": ({ frame, svg, wrap, current, applyZoom }) => {
     if (Math.abs(current - 1) < 0.04) toggleFitZoom(frame, svg, wrap);
-    else applyZoom(1, false, { wrap });
+    else {
+      applyZoom(1, false, { wrap });
+    }
   },
   "zoom-fit": ({ frame, svg, wrap }) => toggleFitZoom(frame, svg, wrap),
+  "toggle-labels": ({ frame, btn }) => {
+    const compact = frame.classList.toggle("diagramLabelsCompact");
+    btn.setAttribute("aria-pressed", compact ? "false" : "true");
+    btn.textContent = compact ? "Hover" : "Labels";
+  },
+  "cycle-filter": ({ frame, btn }) => {
+    const next = nextPathFilter(parsePathFilter(frame.dataset.pathFilter));
+    const labels: Record<typeof next, string> = { all: "All", happy: "Happy", errors: "Errors" };
+    frame.dataset.pathFilter = next;
+    btn.setAttribute("aria-pressed", next !== "all" ? "true" : "false");
+    btn.textContent = labels[next];
+  },
+  "next-warning": ({ container, frame, wrap, svg }) => {
+    jumpToWarning(frame, wrap, svg, 1, container);
+  },
   expand: ({ frame, wrap, svg }) => {
     const willExpand = !frame.classList.contains("diagramFrameExpanded");
     if (willExpand) {
       frame.dataset.inlineZoom = frame.dataset.zoom || "1";
+      frame.dataset.inlineFitted = frame.dataset.fitted || "false";
       frame.classList.add("diagramFrameExpanded");
+      setFullscreenBackdropInert(frame, true);
       syncExpandButton(frame, true);
+      populateDomainFilterBar(frame, svg);
+      syncWarningStepper(frame, svg);
       requestAnimationFrame(() => {
         if (!frame.classList.contains("diagramFrameExpanded")) return;
         applyDiagramZoom(frame, svg, computeFitZoom(svg, wrap, true), true);
         wrap.scrollLeft = 0;
         wrap.scrollTop = 0;
+        syncMinimap(frame, wrap, svg);
+        wrap.focus({ preventScroll: true });
       });
     } else {
       collapseExpandedDiagram(frame, false);
@@ -161,7 +320,11 @@ const diagramToolbarTraits: Readonly<Record<DiagramToolbarAction, (ctx: DiagramT
   },
 };
 
-export function handleDiagramToolbarAction(btn: HTMLElement, onCopySvg: (svgMarkup: string) => void): boolean {
+export function handleDiagramToolbarAction(
+  btn: HTMLElement,
+  container: HTMLElement,
+  onCopySvg: (svgMarkup: string) => void,
+): boolean {
   const action = btn.dataset.diagramAction;
   const trait =
     action && Object.hasOwn(diagramToolbarTraits, action)
@@ -177,197 +340,87 @@ export function handleDiagramToolbarAction(btn: HTMLElement, onCopySvg: (svgMark
   function applyZoom(z: number, fitted = false, anchor?: ZoomAnchor) {
     applyDiagramZoom(targetFrame, targetSvg, z, fitted, anchor);
   }
-  trait({ frame, wrap, svg, current: Number(frame.dataset.zoom) || 1, applyZoom, onCopySvg });
+  trait({
+    container,
+    frame,
+    wrap,
+    svg,
+    btn,
+    current: Number(frame.dataset.zoom) || 1,
+    applyZoom,
+    onCopySvg,
+  });
   return true;
 }
 
-export function bindDiagramPanAndWheelZoom(container: HTMLElement): () => void {
-  const lifetime = new AbortController();
-  let suppressNextClick = false;
-  let panState: {
-    wrap: HTMLElement;
-    startX: number;
-    startY: number;
-    scrollLeft: number;
-    scrollTop: number;
-    moved: boolean;
-  } | null = null;
-
-  container.addEventListener(
-    "click",
-    (event) => {
-      if (!suppressNextClick) return;
-      suppressNextClick = false;
-      event.stopPropagation();
-      event.preventDefault();
-    },
-    { capture: true, signal: lifetime.signal }
-  );
-
-  // Close fullscreen diagram when clicking anywhere on the dimmed backdrop outside the expanded frame.
-  window.addEventListener(
-    "pointerdown",
-    (event) => {
-      const expanded = container.querySelector<HTMLElement>(".diagramFrameExpanded");
-      if (!expanded || !(event.target instanceof Element)) return;
-      if (expanded.contains(event.target)) return;
-      event.stopPropagation();
-      event.preventDefault();
-      collapseExpandedDiagram(expanded, true);
-    },
-    { capture: true, signal: lifetime.signal }
-  );
-
-  container.addEventListener(
-    "pointerdown",
-    (event) => {
-      if (event.pointerType !== "mouse" || event.button !== 0 || !(event.target instanceof Element)) return;
-      if (event.target.closest("button, a, input, select, .diagramToolbar")) return;
-      const wrap = event.target.closest<HTMLElement>(".protocolSvgWrap");
-      if (!wrap) return;
-      panState = {
-        wrap,
-        startX: event.clientX,
-        startY: event.clientY,
-        scrollLeft: wrap.scrollLeft,
-        scrollTop: wrap.scrollTop,
-        moved: false,
-      };
-    },
-    { signal: lifetime.signal }
-  );
-
-  window.addEventListener(
-    "pointermove",
-    (event) => {
-      if (!panState) return;
-      const dx = event.clientX - panState.startX;
-      const dy = event.clientY - panState.startY;
-      if (!panState.moved && Math.hypot(dx, dy) < 4) return;
-      if (!panState.moved) {
-        panState.moved = true;
-        panState.wrap.classList.add("isPanning");
-      }
-      panState.wrap.scrollLeft = panState.scrollLeft - dx;
-      panState.wrap.scrollTop = panState.scrollTop - dy;
-    },
-    { signal: lifetime.signal }
-  );
-
-  function endPan(): void {
-    if (!panState) return;
-    if (panState.moved) {
-      suppressNextClick = true;
-      requestAnimationFrame(() => {
-        suppressNextClick = false;
-      });
-    }
-    panState.wrap.classList.remove("isPanning");
-    panState = null;
+export function clearSvgFocus(svg: Element): void {
+  svg.classList.remove("graphHasFocus");
+  delete (svg as HTMLElement).dataset.focusedTarget;
+  for (const el of svg.querySelectorAll(".graphFocused")) el.classList.remove("graphFocused");
+  const block = svg.closest(".protocolBlock");
+  if (!block) return;
+  for (const el of block.querySelectorAll(".protocolCrossFocused")) {
+    el.classList.remove("protocolCrossFocused");
   }
-  window.addEventListener("pointerup", endPan, { signal: lifetime.signal });
-  window.addEventListener("pointercancel", endPan, { signal: lifetime.signal });
-  window.addEventListener("blur", endPan, { signal: lifetime.signal });
+}
 
-  container.addEventListener(
-    "dblclick",
-    (event) => {
-      if (!(event.target instanceof Element)) return;
-      if (event.target.closest("button, a, input, select, [data-graph-node], [data-graph-edge]")) {
-        return;
-      }
-      const toolbar = event.target.closest<HTMLElement>(".diagramToolbar");
-      if (toolbar) {
-        const expandBtn = toolbar.querySelector<HTMLElement>('[data-diagram-action="expand"]');
-        if (expandBtn) handleDiagramToolbarAction(expandBtn, () => {});
-        return;
-      }
-      const wrap = event.target.closest<HTMLElement>(".protocolSvgWrap");
-      const frame = wrap?.closest<HTMLElement>("[data-diagram-frame]");
-      const svg = wrap?.querySelector<SVGSVGElement>("svg");
-      if (!wrap || !frame || !svg) return;
-      toggleFitZoom(frame, svg, wrap);
-    },
-    { signal: lifetime.signal }
-  );
-
-  container.addEventListener(
-    "keydown",
-    function handleDiagramKeyDown(event) {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
-      if (!(event.target instanceof Element) || event.target.closest("input,textarea,select")) return;
-      const expanded = container.querySelector<HTMLElement>(".diagramFrameExpanded");
-      if (expanded && event.key === "Tab") {
-        const focusables = [
-          ...expanded.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex]:not([tabindex="-1"])'),
-        ];
-        if (focusables.length > 0) {
-          const idx = focusables.indexOf(document.activeElement as HTMLElement);
-          const next = event.shiftKey
-            ? idx <= 0
-              ? focusables.length - 1
-              : idx - 1
-            : idx < 0 || idx >= focusables.length - 1
-              ? 0
-              : idx + 1;
-          event.preventDefault();
-          focusables[next]?.focus();
+export function handleSvgGraphInteraction(target: Element): boolean {
+  const svg = target.closest<SVGSVGElement>("svg[data-interactive-graph]");
+  if (!svg) return false;
+  const node = target.closest<SVGGElement>("[data-graph-node]");
+  const edge = target.closest<SVGElement>("[data-graph-edge]");
+  if (!node && !edge) {
+    clearSvgFocus(svg);
+    return true;
+  }
+  const key = node
+    ? `n:${node.dataset.graphNode}`
+    : `e:${edge!.dataset.edgeFrom}->${edge!.dataset.edgeTo}`;
+  if (svg.dataset.focusedTarget === key) {
+    clearSvgFocus(svg);
+    return true;
+  }
+  clearSvgFocus(svg);
+  svg.classList.add("graphHasFocus");
+  svg.dataset.focusedTarget = key;
+  const activeNodes = new Set<string>();
+  function markEdge(e: Element): void {
+    e.classList.add("graphFocused");
+    if (e.tagName.toLowerCase() === "path" && e.parentElement) {
+      e.parentElement.classList.add("graphFocused");
+    }
+  }
+  if (node && node.dataset.graphNode !== undefined) {
+    const id = node.dataset.graphNode;
+    activeNodes.add(id);
+    for (const e of svg.querySelectorAll<SVGElement>("[data-graph-edge],[data-graph-edge-label]")) {
+      if (e.dataset.edgeFrom !== id && e.dataset.edgeTo !== id) continue;
+      markEdge(e);
+      if (e.dataset.edgeFrom) activeNodes.add(e.dataset.edgeFrom);
+      if (e.dataset.edgeTo) activeNodes.add(e.dataset.edgeTo);
+    }
+    const sym = node.dataset.protocolSymbol;
+    const block = sym ? svg.closest(".protocolBlock") : null;
+    if (sym && block) {
+      for (const peer of block.querySelectorAll<Element>("[data-protocol-symbol]")) {
+        if ((peer as HTMLElement).dataset.protocolSymbol === sym) {
+          peer.classList.add("protocolCrossFocused");
         }
-        return;
       }
-      const frame = event.target.closest<HTMLElement>("[data-diagram-frame]") ?? expanded;
-      if (!frame) return;
-      const wrap = frame.querySelector<HTMLElement>(".protocolSvgWrap");
-      const svg = wrap?.querySelector<SVGSVGElement>("svg");
-      if (!wrap || !svg) return;
-      const current = Number(frame.dataset.zoom) || 1;
-      const ARROW_PAN: Readonly<Record<string, readonly [number, number]>> = {
-        ArrowLeft: [-1, 0],
-        ArrowRight: [1, 0],
-        ArrowUp: [0, -1],
-        ArrowDown: [0, 1],
-      };
-      const panDir = event.target === wrap ? ARROW_PAN[event.key] : undefined;
-      if (panDir) {
-        const step = event.shiftKey ? 160 : 48;
-        wrap.scrollLeft += panDir[0] * step;
-        wrap.scrollTop += panDir[1] * step;
-        event.preventDefault();
-        return;
-      }
-      if (event.key === "+" || event.key === "=") {
-        event.preventDefault();
-        applyDiagramZoom(frame, svg, current * 1.2, false, { wrap });
-      } else if (event.key === "-" || event.key === "_") {
-        event.preventDefault();
-        applyDiagramZoom(frame, svg, current / 1.2, false, { wrap });
-      } else if (event.key === "0") {
-        event.preventDefault();
-        toggleFitZoom(frame, svg, wrap);
-      }
-    },
-    { signal: lifetime.signal }
-  );
-
-  container.addEventListener(
-    "wheel",
-    (event) => {
-      if (!(event.ctrlKey || event.metaKey) || !(event.target instanceof Element)) return;
-      const wrap = event.target.closest<HTMLElement>(".protocolSvgWrap");
-      const frame = wrap?.closest<HTMLElement>("[data-diagram-frame]");
-      const svg = wrap?.querySelector<SVGSVGElement>("svg");
-      if (!wrap || !frame || !svg) return;
-      event.preventDefault();
-      const current = Number(frame.dataset.zoom) || 1;
-      const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
-      applyDiagramZoom(frame, svg, current * factor, false, {
-        wrap,
-        clientX: event.clientX,
-        clientY: event.clientY,
-      });
-    },
-    { passive: false, signal: lifetime.signal }
-  );
-
-  return () => lifetime.abort();
+    }
+  } else if (edge) {
+    const from = edge.dataset.edgeFrom ?? "";
+    const to = edge.dataset.edgeTo ?? "";
+    if (from) activeNodes.add(from);
+    if (to) activeNodes.add(to);
+    for (const e of svg.querySelectorAll<SVGElement>("[data-graph-edge],[data-graph-edge-label]")) {
+      if (e.dataset.edgeFrom === from && e.dataset.edgeTo === to) markEdge(e);
+    }
+  }
+  for (const n of svg.querySelectorAll<SVGGElement>("[data-graph-node]")) {
+    if (n.dataset.graphNode && activeNodes.has(n.dataset.graphNode)) {
+      n.classList.add("graphFocused");
+    }
+  }
+  return true;
 }

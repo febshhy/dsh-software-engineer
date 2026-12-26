@@ -1,9 +1,9 @@
 import { contextDomainObjects } from "./context.js";
 import {
   err,
+  type GateName,
   isRecord,
   ok,
-  type GateName,
   type Result,
   type UiAdrDigest,
   type UiArtifactLink,
@@ -22,8 +22,6 @@ import {
 } from "./core.types.js";
 import { parseSnapshotExtras } from "./extract.js";
 
-// ── Snapshot Anti-Corruption Layer (Untrusted JSON -> WorkflowUiSnapshot) ───
-
 const VALID_STATE_TAGS: ReadonlySet<string> = new Set([
   "Idle",
   "Pipeline",
@@ -33,7 +31,13 @@ const VALID_STATE_TAGS: ReadonlySet<string> = new Set([
   "Halted",
 ]);
 const VALID_STAGES: ReadonlySet<string> = new Set(["all", "context", "trigger", "impl"]);
-const VALID_GATES: ReadonlySet<string> = new Set(["GATE_BEH", "GATE_PERF", "GATE_RUN", "GATE_SEC", "GATE_DOCS"]);
+const VALID_GATES: ReadonlySet<string> = new Set([
+  "GATE_BEH",
+  "GATE_PERF",
+  "GATE_RUN",
+  "GATE_SEC",
+  "GATE_DOCS",
+]);
 const VALID_ARTIFACT_KINDS: ReadonlySet<string> = new Set([
   "context",
   "design",
@@ -74,8 +78,8 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
     return err("Invalid snapshot stateTag.");
   }
   if (
-    raw.worktreeStage !== undefined &&
-    (typeof raw.worktreeStage !== "string" || !VALID_STAGES.has(raw.worktreeStage))
+    raw.worktreeStage !== undefined
+    && (typeof raw.worktreeStage !== "string" || !VALID_STAGES.has(raw.worktreeStage))
   ) {
     return err("Invalid snapshot worktreeStage.");
   }
@@ -84,27 +88,41 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
   const bands: UiBandSummary[] = Array.isArray(raw.bands)
     ? raw.bands
         .filter(isRecord)
-        .filter((b) => typeof b.band === "string" && typeof b.wave === "number" && typeof b.completed === "boolean")
+        .filter(
+          (b) =>
+            typeof b.band === "string"
+            && typeof b.wave === "number"
+            && typeof b.completed === "boolean",
+        )
         .map((b) => ({
           band: b.band as string,
           wave: b.wave as number,
           completed: b.completed as boolean,
-          nodeIds: Array.isArray(b.nodeIds) ? b.nodeIds.filter((n): n is string => typeof n === "string") : [],
-          ...(asSnapshotString(b.skipReason) ? { skipReason: asSnapshotString(b.skipReason)! } : {}),
+          nodeIds: Array.isArray(b.nodeIds)
+            ? b.nodeIds.filter((n): n is string => typeof n === "string")
+            : [],
+          ...(asSnapshotString(b.skipReason)
+            ? { skipReason: asSnapshotString(b.skipReason)! }
+            : {}),
         }))
     : [];
   const attempts: UiAttemptView[] = [];
   if (Array.isArray(raw.attempts)) {
     for (const a of raw.attempts) {
       if (
-        !isRecord(a) ||
-        typeof a.attemptId !== "string" ||
-        typeof a.nodeId !== "string" ||
-        typeof a.role !== "string"
+        !isRecord(a)
+        || typeof a.attemptId !== "string"
+        || typeof a.nodeId !== "string"
+        || typeof a.role !== "string"
       ) {
         return err("Invalid snapshot attempt entry.");
       }
-      if (a.status !== "reserved" && a.status !== "running" && a.status !== "settled" && a.status !== "cancelled") {
+      if (
+        a.status !== "reserved"
+        && a.status !== "running"
+        && a.status !== "settled"
+        && a.status !== "cancelled"
+      ) {
         return err(`Invalid snapshot attempt status '${String(a.status)}'.`);
       }
       attempts.push({
@@ -114,8 +132,12 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
         role: a.role,
         status: a.status,
         ...(a.verdict === "PASS" || a.verdict === "FAIL" ? { verdict: a.verdict } : {}),
-        ...(a.result === "done" || a.result === "evolved" || a.result === "failed" ? { result: a.result } : {}),
-        ...(asSnapshotString(a.contentVerdict) ? { contentVerdict: asSnapshotString(a.contentVerdict)! } : {}),
+        ...(a.result === "done" || a.result === "evolved" || a.result === "failed"
+          ? { result: a.result }
+          : {}),
+        ...(asSnapshotString(a.contentVerdict)
+          ? { contentVerdict: asSnapshotString(a.contentVerdict)! }
+          : {}),
         ...(asSnapshotString(a.provider) ? { provider: asSnapshotString(a.provider)! } : {}),
         ...(asSnapshotString(a.model) ? { model: asSnapshotString(a.model)! } : {}),
         ...(asSnapshotString(a.effort) ? { effort: asSnapshotString(a.effort)! } : {}),
@@ -135,7 +157,9 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
             id: u.id as string,
             ...(asSnapshotString(u.slug) ? { slug: asSnapshotString(u.slug)! } : {}),
             ...(typeof u.waveGroup === "number" ? { waveGroup: u.waveGroup } : {}),
-            dependsOn: Array.isArray(u.dependsOn) ? u.dependsOn.filter((d): d is string => typeof d === "string") : [],
+            dependsOn: Array.isArray(u.dependsOn)
+              ? u.dependsOn.filter((d): d is string => typeof d === "string")
+              : [],
             requiredGates: parseGates(u.requiredGates),
             writePaths: Array.isArray(u.writePaths)
               ? u.writePaths.filter((p): p is string => typeof p === "string")
@@ -144,7 +168,11 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
               ? { frIds: u.frIds.filter((x): x is string => typeof x === "string") }
               : {}),
             ...(Array.isArray(u.invariantSlugs) && u.invariantSlugs.length
-              ? { invariantSlugs: u.invariantSlugs.filter((x): x is string => typeof x === "string") }
+              ? {
+                  invariantSlugs: u.invariantSlugs.filter(
+                    (x): x is string => typeof x === "string",
+                  ),
+                }
               : {}),
             ...(Array.isArray(u.domainShapes) && u.domainShapes.length
               ? { domainShapes: u.domainShapes.filter((x): x is string => typeof x === "string") }
@@ -171,15 +199,24 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
               ? (function extractGateCriteria() {
                   const gc = Object.fromEntries(
                     Object.entries(u.gateCriteria)
-                      .filter((e): e is [string, unknown[]] => isGateName(e[0]) && Array.isArray(e[1]))
-                      .map(([k, v]): [string, string[]] => [k, v.filter((x): x is string => typeof x === "string")])
-                      .filter(([, v]) => v.length > 0)
+                      .filter(
+                        (e): e is [string, unknown[]] => isGateName(e[0]) && Array.isArray(e[1]),
+                      )
+                      .map(([k, v]): [string, string[]] => [
+                        k,
+                        v.filter((x): x is string => typeof x === "string"),
+                      ])
+                      .filter(([, v]) => v.length > 0),
                   );
                   return Object.keys(gc).length ? { gateCriteria: gc } : {};
                 })()
               : {}),
-            ...(asSnapshotString(u.protocolReason) ? { protocolReason: asSnapshotString(u.protocolReason)! } : {}),
-            ...(asSnapshotString(u.handoffFile) ? { handoffFile: asSnapshotString(u.handoffFile)! } : {}),
+            ...(asSnapshotString(u.protocolReason)
+              ? { protocolReason: asSnapshotString(u.protocolReason)! }
+              : {}),
+            ...(asSnapshotString(u.handoffFile)
+              ? { handoffFile: asSnapshotString(u.handoffFile)! }
+              : {}),
           };
         })
     : [];
@@ -188,10 +225,10 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
         .filter(isRecord)
         .filter(
           (f) =>
-            typeof f.kind === "string" &&
-            VALID_ARTIFACT_KINDS.has(f.kind) &&
-            typeof f.label === "string" &&
-            typeof f.path === "string"
+            typeof f.kind === "string"
+            && VALID_ARTIFACT_KINDS.has(f.kind)
+            && typeof f.label === "string"
+            && typeof f.path === "string",
         )
         .map((f) => ({
           kind: f.kind as UiArtifactLink["kind"],
@@ -210,7 +247,10 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
     if (!Array.isArray(input)) return undefined;
     return input
       .filter(isRecord)
-      .filter((p) => asSnapshotString(p.sourcePath) && asSnapshotString(p.label) && asSnapshotString(p.text))
+      .filter(
+        (p) =>
+          asSnapshotString(p.sourcePath) && asSnapshotString(p.label) && asSnapshotString(p.text),
+      )
       .map((p) => ({
         sourcePath: asSnapshotString(p.sourcePath)!,
         label: asSnapshotString(p.label)!,
@@ -222,13 +262,15 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
         .filter(isRecord)
         .filter(
           (t) =>
-            asSnapshotString(t.slug) &&
-            asSnapshotString(t.slotDir) &&
-            typeof t.stage === "string" &&
-            VALID_TASK_STAGES.has(t.stage)
+            asSnapshotString(t.slug)
+            && asSnapshotString(t.slotDir)
+            && typeof t.stage === "string"
+            && VALID_TASK_STAGES.has(t.stage),
         )
         .map((t) => {
-          const taskDomainObjects = Array.isArray(t.domainObjects) ? contextDomainObjects(t.domainObjects) : [];
+          const taskDomainObjects = Array.isArray(t.domainObjects)
+            ? contextDomainObjects(t.domainObjects)
+            : [];
           const taskProtocols = parseProtocols(t.protocols);
           return {
             slug: asSnapshotString(t.slug)!,
@@ -238,7 +280,9 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
             ...(taskProtocols && taskProtocols.length > 0 ? { protocols: taskProtocols } : {}),
             ...(asSnapshotString(t.problem) ? { problem: asSnapshotString(t.problem)! } : {}),
             artifactCount:
-              typeof t.artifactCount === "number" && Number.isInteger(t.artifactCount) && t.artifactCount >= 0
+              typeof t.artifactCount === "number"
+              && Number.isInteger(t.artifactCount)
+              && t.artifactCount >= 0
                 ? t.artifactCount
                 : 0,
             handoffFiles: Array.isArray(t.handoffFiles)
@@ -260,7 +304,10 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
   const invariants: UiInvariantView[] | undefined = Array.isArray(raw.invariants)
     ? raw.invariants
         .filter(isRecord)
-        .filter((inv) => asSnapshotString(inv.id) && asSnapshotString(inv.version) && asSnapshotString(inv.path))
+        .filter(
+          (inv) =>
+            asSnapshotString(inv.id) && asSnapshotString(inv.version) && asSnapshotString(inv.path),
+        )
         .map((inv) => ({
           id: asSnapshotString(inv.id)!,
           version: asSnapshotString(inv.version)!,
@@ -270,14 +317,20 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
             ? { versions: inv.versions.filter((x): x is string => typeof x === "string") }
             : {}),
           ...(inv.appSurface === true ? { appSurface: true } : {}),
-          ...(inv.tool === "quint" || inv.tool === "bend2" || inv.tool === "pbt_fuzz" ? { tool: inv.tool } : {}),
-          ...(asSnapshotString(inv.statement) ? { statement: asSnapshotString(inv.statement)! } : {}),
+          ...(inv.tool === "quint" || inv.tool === "bend2" || inv.tool === "pbt_fuzz"
+            ? { tool: inv.tool }
+            : {}),
+          ...(asSnapshotString(inv.statement)
+            ? { statement: asSnapshotString(inv.statement)! }
+            : {}),
         }))
     : undefined;
   const adrs: UiAdrDigest[] | undefined = Array.isArray(raw.adrs)
     ? raw.adrs
         .filter(isRecord)
-        .filter((a) => asSnapshotString(a.id) && asSnapshotString(a.title) && asSnapshotString(a.path))
+        .filter(
+          (a) => asSnapshotString(a.id) && asSnapshotString(a.title) && asSnapshotString(a.path),
+        )
         .map((a) => ({
           id: asSnapshotString(a.id)!,
           title: asSnapshotString(a.title)!,
@@ -293,8 +346,17 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
   const activeScopes: UiWriteLock[] = Array.isArray(raw.activeScopes)
     ? raw.activeScopes
         .filter(isRecord)
-        .filter((s) => typeof s.sessionId === "string" && typeof s.role === "string" && typeof s.scope === "string")
-        .map((s) => ({ sessionId: s.sessionId as string, role: s.role as string, scope: s.scope as string }))
+        .filter(
+          (s) =>
+            typeof s.sessionId === "string"
+            && typeof s.role === "string"
+            && typeof s.scope === "string",
+        )
+        .map((s) => ({
+          sessionId: s.sessionId as string,
+          role: s.role as string,
+          scope: s.scope as string,
+        }))
     : [];
   const fsRaw = isRecord(raw.failureSummary) ? raw.failureSummary : {};
   const failureSummary: UiFailureSummary = {
@@ -306,26 +368,34 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
     ...(isGateName(fsRaw.lastFailedGate) ? { lastFailedGate: fsRaw.lastFailedGate } : {}),
   };
   const verificationTier =
-    raw.verificationTier === "pbt_fuzz" || raw.verificationTier === "targeted_fv" || raw.verificationTier === "fv_fuzz"
+    raw.verificationTier === "pbt_fuzz"
+    || raw.verificationTier === "targeted_fv"
+    || raw.verificationTier === "fv_fuzz"
       ? raw.verificationTier
       : undefined;
   const lastRewind =
-    isRecord(raw.lastRewind) && typeof raw.lastRewind.wave === "number" && asSnapshotString(raw.lastRewind.reason)
+    isRecord(raw.lastRewind)
+    && typeof raw.lastRewind.wave === "number"
+    && asSnapshotString(raw.lastRewind.reason)
       ? { wave: raw.lastRewind.wave, reason: asSnapshotString(raw.lastRewind.reason)! }
       : undefined;
   const continuation =
-    raw.continuation === "NextUnit" || raw.continuation === "NextImplFile" || raw.continuation === "Final"
+    raw.continuation === "NextUnit"
+    || raw.continuation === "NextImplFile"
+    || raw.continuation === "Final"
       ? raw.continuation
       : undefined;
   const unitStatusesRaw = isRecord(raw.unitStatuses) ? raw.unitStatuses : undefined;
-  const unitStatuses: Record<string, "Active" | "Committed" | "Skipped"> | undefined = unitStatusesRaw
-    ? Object.fromEntries(
-        Object.entries(unitStatusesRaw).filter(
-          (entry): entry is [string, "Active" | "Committed" | "Skipped"] =>
-            entry[0].length > 0 && (entry[1] === "Active" || entry[1] === "Committed" || entry[1] === "Skipped")
+  const unitStatuses: Record<string, "Active" | "Committed" | "Skipped"> | undefined =
+    unitStatusesRaw
+      ? Object.fromEntries(
+          Object.entries(unitStatusesRaw).filter(
+            (entry): entry is [string, "Active" | "Committed" | "Skipped"] =>
+              entry[0].length > 0
+              && (entry[1] === "Active" || entry[1] === "Committed" || entry[1] === "Skipped"),
+          ),
         )
-      )
-    : undefined;
+      : undefined;
   return ok({
     schemaVersion: 1,
     sequence: raw.sequence,
@@ -342,16 +412,22 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
     requiredGates: parseGates(raw.requiredGates),
     passedGates: parseGates(raw.passedGates),
     ...(asSnapshotString(raw.haltReason) ? { haltReason: asSnapshotString(raw.haltReason)! } : {}),
-    ...(typeof raw.lastSignOffRewindAtMs === "number" &&
-    Number.isFinite(raw.lastSignOffRewindAtMs) &&
-    raw.lastSignOffRewindAtMs >= 0
+    ...(typeof raw.lastSignOffRewindAtMs === "number"
+    && Number.isFinite(raw.lastSignOffRewindAtMs)
+    && raw.lastSignOffRewindAtMs >= 0
       ? { lastSignOffRewindAtMs: Math.floor(raw.lastSignOffRewindAtMs) }
       : {}),
-    ...(asSnapshotString(raw.handoffFile) ? { handoffFile: asSnapshotString(raw.handoffFile)! } : {}),
-    ...(typeof raw.handoffUnitIndex === "number" && Number.isInteger(raw.handoffUnitIndex) && raw.handoffUnitIndex >= 0
+    ...(asSnapshotString(raw.handoffFile)
+      ? { handoffFile: asSnapshotString(raw.handoffFile)! }
+      : {}),
+    ...(typeof raw.handoffUnitIndex === "number"
+    && Number.isInteger(raw.handoffUnitIndex)
+    && raw.handoffUnitIndex >= 0
       ? { handoffUnitIndex: raw.handoffUnitIndex }
       : {}),
-    ...(raw.unitOutcome === "Active" || raw.unitOutcome === "Committed" || raw.unitOutcome === "Skipped"
+    ...(raw.unitOutcome === "Active"
+    || raw.unitOutcome === "Committed"
+    || raw.unitOutcome === "Skipped"
       ? { unitOutcome: raw.unitOutcome }
       : {}),
     ...(continuation ? { continuation } : {}),
@@ -366,7 +442,9 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
               ? raw.handoffSummary.frCoverage.filter((x): x is string => typeof x === "string")
               : [],
             verifiedInvariants: Array.isArray(raw.handoffSummary.verifiedInvariants)
-              ? raw.handoffSummary.verifiedInvariants.filter((x): x is string => typeof x === "string")
+              ? raw.handoffSummary.verifiedInvariants.filter(
+                  (x): x is string => typeof x === "string",
+                )
               : [],
             deferredFrs: Array.isArray(raw.handoffSummary.deferredFrs)
               ? raw.handoffSummary.deferredFrs.filter((x): x is string => typeof x === "string")
@@ -375,10 +453,18 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
               ? { variant: asSnapshotString(raw.handoffSummary.variant)! }
               : {}),
             ...(Array.isArray(raw.handoffSummary.strategies) && raw.handoffSummary.strategies.length
-              ? { strategies: raw.handoffSummary.strategies.filter((x): x is string => typeof x === "string") }
+              ? {
+                  strategies: raw.handoffSummary.strategies.filter(
+                    (x): x is string => typeof x === "string",
+                  ),
+                }
               : {}),
-            ...(typeof raw.handoffSummary.sequence === "number" ? { sequence: raw.handoffSummary.sequence } : {}),
-            ...(typeof raw.handoffSummary.fileCount === "number" ? { fileCount: raw.handoffSummary.fileCount } : {}),
+            ...(typeof raw.handoffSummary.sequence === "number"
+              ? { sequence: raw.handoffSummary.sequence }
+              : {}),
+            ...(typeof raw.handoffSummary.fileCount === "number"
+              ? { fileCount: raw.handoffSummary.fileCount }
+              : {}),
           },
         }
       : {}),
