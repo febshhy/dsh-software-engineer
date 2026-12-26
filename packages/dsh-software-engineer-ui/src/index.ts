@@ -67,15 +67,20 @@ const MAX_OBSERVER_CACHE_ENTRIES = 256;
 
 function getLru<K, V>(map: Map<K, V>, key: K): V | undefined {
   const val = map.get(key);
-  if (val === undefined) return undefined;
+  if (val === undefined) {
+    return undefined;
+  }
   map.delete(key);
   map.set(key, val);
   return val;
 }
 
 function setLru<K, V>(map: Map<K, V>, key: K, value: V, max = MAX_OBSERVER_CACHE_ENTRIES): void {
-  if (map.has(key)) map.delete(key);
-  else if (map.size >= max) map.delete(map.keys().next().value!);
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= max) {
+    map.delete(map.keys().next().value!);
+  }
   map.set(key, value);
 }
 
@@ -147,9 +152,13 @@ export function apply(ctx: HostCordisContext): void {
     sessionId?: string,
     workspace?: string,
   ): Promise<Readonly<Record<string, PrecomputedGraphLayout>>> | undefined {
-    if (!alive || !hasLayoutWork(input)) return undefined;
+    if (!alive || !hasLayoutWork(input)) {
+      return undefined;
+    }
     const inflight = elkPending.get(cacheKey);
-    if (inflight) return inflight;
+    if (inflight) {
+      return inflight;
+    }
     const promise = precomputeSnapshotLayouts(input, elkGraphCache)
       .then((layouts) => {
         if (alive && Object.keys(layouts).length > 0) {
@@ -171,7 +180,9 @@ export function apply(ctx: HostCordisContext): void {
     workspace?: string,
   ): Readonly<Record<string, PrecomputedGraphLayout>> | undefined {
     const cached = getLru(elkCache, cacheKey);
-    if (cached) return cached;
+    if (cached) {
+      return cached;
+    }
     void startElkLayouts(cacheKey, input, sessionId, workspace);
     return undefined;
   }
@@ -179,7 +190,9 @@ export function apply(ctx: HostCordisContext): void {
   function getCachedWorkspaceTasks(workspace: string): readonly UiWaveTask[] {
     const now = Date.now();
     const cached = getLru(workspaceTasksCache, workspace);
-    if (cached && now - cached.at < TASKS_CACHE_TTL_MS) return cached.tasks;
+    if (cached && now - cached.at < TASKS_CACHE_TTL_MS) {
+      return cached.tasks;
+    }
     const tasks = indexWorkspaceTasksReadOnly(workspace);
     setLru(workspaceTasksCache, workspace, { at: now, tasks }, 64);
     return tasks;
@@ -189,7 +202,9 @@ export function apply(ctx: HostCordisContext): void {
     const key = `${workspace}\0${sessionId}`;
     const now = Date.now();
     const cached = getLru(hydrationCache, key);
-    if (cached && now - cached.at < HYDRATION_CACHE_TTL_MS) return cached.snapshot;
+    if (cached && now - cached.at < HYDRATION_CACHE_TTL_MS) {
+      return cached.snapshot;
+    }
     const snapshot = hydrateSnapshotFromJournalReadOnly(workspace, sessionId);
     setLru(hydrationCache, key, { at: now, snapshot });
     return snapshot;
@@ -203,7 +218,9 @@ export function apply(ctx: HostCordisContext): void {
     const key = `${workspace}\0${slotDir}\0${handoffFile ?? ""}`;
     const now = Date.now();
     const cached = getLru(indexCache, key);
-    if (cached && now - cached.at < INDEX_CACHE_TTL_MS) return cached.result;
+    if (cached && now - cached.at < INDEX_CACHE_TTL_MS) {
+      return cached.result;
+    }
     const fresh = indexSlotArtifactsReadOnly(workspace, slotDir, handoffFile);
     if (fresh.handoffUnits.length > 0) {
       setLru(lastGoodHandoff, key, {
@@ -235,9 +252,13 @@ export function apply(ctx: HostCordisContext): void {
       getLru(latestBySession, sessionId)
       ?? (workspace ? getCachedHydration(workspace, sessionId) : null);
     if (!base) {
-      if (!workspace) return { snapshot: null };
+      if (!workspace) {
+        return { snapshot: null };
+      }
       const tasks = getCachedWorkspaceTasks(workspace);
-      if (tasks.length === 0) return { snapshot: null };
+      if (tasks.length === 0) {
+        return { snapshot: null };
+      }
       const elkInput: SnapshotLayoutInput = { tasks };
       const elkKey = elkKeyFor(workspace, undefined, elkInput);
       const precomputedLayouts = warmElkLayouts(elkKey, elkInput, sessionId, workspace);
@@ -262,7 +283,9 @@ export function apply(ctx: HostCordisContext): void {
         : undefined;
     const withMetrics: WorkflowUiSnapshot =
       liveMetrics && liveMetrics.length > 0 ? { ...snap, gateMetrics: liveMetrics } : snap;
-    if (!workspace) return { snapshot: withMetrics };
+    if (!workspace) {
+      return { snapshot: withMetrics };
+    }
     const tasks =
       withMetrics.stateTag === "Idle" && (!withMetrics.tasks || withMetrics.tasks.length === 0)
         ? getCachedWorkspaceTasks(workspace)
@@ -411,7 +434,9 @@ export function apply(ctx: HostCordisContext): void {
           if (!inflight) {
             inflight = hydrateSnapshotFromJournalReadOnlyAsync(workspace, sessionId)
               .then((snapshot) => {
-                if (alive) setLru(hydrationCache, hKey, { at: Date.now(), snapshot });
+                if (alive) {
+                  setLru(hydrationCache, hKey, { at: Date.now(), snapshot });
+                }
                 return snapshot;
               })
               .finally(() => {
@@ -432,7 +457,9 @@ export function apply(ctx: HostCordisContext): void {
         return built.snapshot;
       }
       const pending = startElkLayouts(built.elkKey, built.elkInput, sessionId, workspace);
-      if (!pending) return built.snapshot;
+      if (!pending) {
+        return built.snapshot;
+      }
       let timer: ReturnType<typeof setTimeout> | undefined;
       let layouts: Readonly<Record<string, PrecomputedGraphLayout>> | undefined;
       try {
@@ -444,20 +471,28 @@ export function apply(ctx: HostCordisContext): void {
           }),
         ]);
       } finally {
-        if (timer !== undefined) clearTimeout(timer);
+        if (timer !== undefined) {
+          clearTimeout(timer);
+        }
       }
-      if (!layouts || Object.keys(layouts).length === 0) return built.snapshot;
+      if (!layouts || Object.keys(layouts).length === 0) {
+        return built.snapshot;
+      }
       return { ...built.snapshot, precomputedLayouts: layouts };
     },
     evaluateDiagrams(sessionId: string, workspace?: string): DiagramEvaluationReport | null {
       if (workspace) {
         workspaceTasksCache.delete(workspace);
         for (const key of indexCache.keys()) {
-          if (key.startsWith(`${workspace}\0`)) indexCache.delete(key);
+          if (key.startsWith(`${workspace}\0`)) {
+            indexCache.delete(key);
+          }
         }
       }
       const snap = buildSnapshot(sessionId, workspace).snapshot;
-      if (!snap) return null;
+      if (!snap) {
+        return null;
+      }
       return emitUiDiagnostics(sessionId, workspace, snap);
     },
     async evaluateDiagramsAsync(
@@ -467,11 +502,15 @@ export function apply(ctx: HostCordisContext): void {
       if (workspace) {
         workspaceTasksCache.delete(workspace);
         for (const key of indexCache.keys()) {
-          if (key.startsWith(`${workspace}\0`)) indexCache.delete(key);
+          if (key.startsWith(`${workspace}\0`)) {
+            indexCache.delete(key);
+          }
         }
       }
       const snap = await observer.getLatestSnapshotAsync(sessionId, workspace);
-      if (!snap) return null;
+      if (!snap) {
+        return null;
+      }
       return emitUiDiagnostics(sessionId, workspace, snap);
     },
     subscribe(sessionId: string, listener: (snapshot: WorkflowUiSnapshot) => void): () => void {
@@ -480,7 +519,9 @@ export function apply(ctx: HostCordisContext): void {
       listenersBySession.set(sessionId, bucket);
       return () => {
         bucket.delete(listener);
-        if (bucket.size === 0) listenersBySession.delete(sessionId);
+        if (bucket.size === 0) {
+          listenersBySession.delete(sessionId);
+        }
       };
     },
   };
@@ -493,20 +534,29 @@ export function apply(ctx: HostCordisContext): void {
     const off = ctx.on(
       "workflow/snapshot-updated",
       function handleSnapshotUpdated(payload: unknown) {
-        if (payload === null || typeof payload !== "object") return;
+        if (payload === null || typeof payload !== "object") {
+          return;
+        }
         const record = payload as { sessionId?: unknown; workspace?: unknown; snapshot?: unknown };
-        if (typeof record.sessionId !== "string" || !record.sessionId) return;
+        if (typeof record.sessionId !== "string" || !record.sessionId) {
+          return;
+        }
         const workspace =
           typeof record.workspace === "string" && record.workspace ? record.workspace : undefined;
         const parsed = parseSnapshot(record.snapshot);
-        if (!parsed.ok) return;
+        if (!parsed.ok) {
+          return;
+        }
         const prev = latestBySession.get(record.sessionId);
         if (prev && prev.runId === parsed.value.runId && parsed.value.sequence <= prev.sequence) {
           return;
         }
         const sessionSuffix = `\0${record.sessionId}`;
-        for (const key of hydrationCache.keys())
-          if (key.endsWith(sessionSuffix)) hydrationCache.delete(key);
+        for (const key of hydrationCache.keys()) {
+          if (key.endsWith(sessionSuffix)) {
+            hydrationCache.delete(key);
+          }
+        }
         const runReset =
           parsed.value.stateTag === "Idle" || (prev && prev.runId !== parsed.value.runId);
         if (runReset) {
@@ -523,11 +573,22 @@ export function apply(ctx: HostCordisContext): void {
             || prev?.handoffFile !== parsed.value.handoffFile)
         ) {
           const needle = `\0${slotDir}\0`;
-          for (const key of indexCache.keys()) if (key.includes(needle)) indexCache.delete(key);
-          for (const key of elkCache.keys()) if (key.includes(needle)) elkCache.delete(key);
+          for (const key of indexCache.keys()) {
+            if (key.includes(needle)) {
+              indexCache.delete(key);
+            }
+          }
+          for (const key of elkCache.keys()) {
+            if (key.includes(needle)) {
+              elkCache.delete(key);
+            }
+          }
           if (runReset) {
-            for (const key of lastGoodHandoff.keys())
-              if (key.includes(needle)) lastGoodHandoff.delete(key);
+            for (const key of lastGoodHandoff.keys()) {
+              if (key.includes(needle)) {
+                lastGoodHandoff.delete(key);
+              }
+            }
           }
         }
         const rewindAt =
@@ -537,7 +598,9 @@ export function apply(ctx: HostCordisContext): void {
             ? { ...parsed.value, lastSignOffRewindAtMs: rewindAt }
             : parsed.value;
         setLru(latestBySession, record.sessionId, nextSnap);
-        for (const fn of listenersBySession.get(record.sessionId) ?? []) fn(nextSnap);
+        for (const fn of listenersBySession.get(record.sessionId) ?? []) {
+          fn(nextSnap);
+        }
         const enriched = workspace
           ? (buildSnapshot(record.sessionId, workspace).snapshot ?? nextSnap)
           : nextSnap;
@@ -547,15 +610,21 @@ export function apply(ctx: HostCordisContext): void {
     const offEvalReq = ctx.on(
       "workflow/evaluate-request",
       function handleEvaluateRequest(payload: unknown) {
-        if (payload === null || typeof payload !== "object") return;
+        if (payload === null || typeof payload !== "object") {
+          return;
+        }
         const rec = payload as { sessionId?: unknown; workspace?: unknown };
-        if (typeof rec.sessionId !== "string" || !rec.sessionId) return;
+        if (typeof rec.sessionId !== "string" || !rec.sessionId) {
+          return;
+        }
         const workspace =
           typeof rec.workspace === "string" && rec.workspace ? rec.workspace : undefined;
         if (workspace) {
           workspaceTasksCache.delete(workspace);
           for (const key of indexCache.keys()) {
-            if (key.startsWith(`${workspace}\0`)) indexCache.delete(key);
+            if (key.startsWith(`${workspace}\0`)) {
+              indexCache.delete(key);
+            }
           }
         }
         observer.evaluateDiagrams(rec.sessionId, workspace);

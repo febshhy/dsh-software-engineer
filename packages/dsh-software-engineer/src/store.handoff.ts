@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { formatHandoffIndexText, formatHandoffUnitText } from "./core.handoff.format.js";
 import {
-  formatHandoffIndexText,
-  formatHandoffUnitText,
   type HandoffIndexEntry,
   type HandoffPlan,
   type HandoffRoleInputs,
@@ -91,7 +90,9 @@ function readSource(slot: number, fileName: string): Buffer {
   if (!initial.isFile() || initial.nlink !== 1n) {
     invalid("source must be a regular, non-linked file");
   }
-  if (initial.size > MAX_FILE_BYTES) invalid(`source exceeds ${MAX_FILE_BYTES} bytes`);
+  if (initial.size > MAX_FILE_BYTES) {
+    invalid(`source exceeds ${MAX_FILE_BYTES} bytes`);
+  }
   const fd = fs.openSync(
     target,
     fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
@@ -106,12 +107,16 @@ function readSource(slot: number, fileName: string): Buffer {
     ) {
       invalid("source changed while opening");
     }
-    if (before.size > MAX_FILE_BYTES) invalid(`source exceeds ${MAX_FILE_BYTES} bytes`);
+    if (before.size > MAX_FILE_BYTES) {
+      invalid(`source exceeds ${MAX_FILE_BYTES} bytes`);
+    }
     const source = Buffer.allocUnsafe(Number(before.size) + 1);
     let length = 0;
     while (length < source.length) {
       const count = fs.readSync(fd, source, length, source.length - length, null);
-      if (count === 0) break;
+      if (count === 0) {
+        break;
+      }
       length += count;
     }
     const after = fs.fstatSync(fd, { bigint: true });
@@ -133,12 +138,20 @@ function readSource(slot: number, fileName: string): Buffer {
 function verifyWritePath(parent: number, components: string[], field: string, index = 0): void {
   const target = descriptorChild(parent, components[index]!);
   const info = fs.lstatSync(target, { throwIfNoEntry: false });
-  if (!info) return;
-  if (info.isSymbolicLink()) invalid(`${field} traverses a symbolic link`);
+  if (!info) {
+    return;
+  }
+  if (info.isSymbolicLink()) {
+    invalid(`${field} traverses a symbolic link`);
+  }
   if (index + 1 === components.length) {
-    if (!info.isFile() && !info.isDirectory()) invalid(`${field} is not a file or directory path`);
+    if (!info.isFile() && !info.isDirectory()) {
+      invalid(`${field} is not a file or directory path`);
+    }
   } else {
-    if (!info.isDirectory()) invalid(`${field} has a non-directory ancestor`);
+    if (!info.isDirectory()) {
+      invalid(`${field} has a non-directory ancestor`);
+    }
     withDirectory(target, (fd) => verifyWritePath(fd, components, field, index + 1));
   }
 }
@@ -159,8 +172,12 @@ function verifyPlanWritePaths(workspaceFd: number, plan: HandoffPlan): void {
 }
 
 function freezeParsed(value: unknown): void {
-  if (value === null || typeof value !== "object") return;
-  for (const child of Object.values(value)) freezeParsed(child);
+  if (value === null || typeof value !== "object") {
+    return;
+  }
+  for (const child of Object.values(value)) {
+    freezeParsed(child);
+  }
   Object.freeze(value);
 }
 
@@ -176,7 +193,9 @@ export function createHandoffReader(): HandoffReader {
   let previous: ParsedHandoff | undefined;
   return (workspace: string, slot: string, file: string): ParsedHandoff => {
     const next = loadHandoff(workspace, slot, file, MAX_UNIT_BYTES, previous);
-    if (next !== previous) freezeParsed(next);
+    if (next !== previous) {
+      freezeParsed(next);
+    }
     previous = next;
     return next;
   };
@@ -197,8 +216,12 @@ function loadHandoff(
     && SLOT_SEGMENT_PATTERN.test(slotParts[1])
       ? slotParts[1]
       : undefined;
-  if (!slotName) invalid("slotDir must be a canonical .wave/<slot> path");
-  if (!HANDOFF_FILE_PATTERN.test(fileName)) invalid("fileName must be .NN.impl");
+  if (!slotName) {
+    invalid("slotDir must be a canonical .wave/<slot> path");
+  }
+  if (!HANDOFF_FILE_PATTERN.test(fileName)) {
+    invalid("fileName must be .NN.impl");
+  }
   if (!Number.isSafeInteger(maxUnitBytes) || maxUnitBytes <= 0) {
     invalid("maxUnitBytes must be a positive safe integer");
   }
@@ -214,12 +237,16 @@ function loadHandoff(
         return previous;
       }
       const parsed = parseHandoffBytes(source, sequence, maxUnitBytes);
-      if (!parsed.ok) invalid(parsed.error.message);
+      if (!parsed.ok) {
+        invalid(parsed.error.message);
+      }
       verifyPlanWritePaths(root, parsed.value);
       return { plan: parsed.value, digest };
     });
   } catch (error) {
-    if (error instanceof InvalidHandoff || error instanceof WorkflowInfraError) throw error;
+    if (error instanceof InvalidHandoff || error instanceof WorkflowInfraError) {
+      throw error;
+    }
     const code = errorCode(error);
     if (code === "ELOOP" || code === "ENOTDIR") {
       invalid("directory components must be real directories, not symlinks");

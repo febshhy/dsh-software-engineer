@@ -25,6 +25,7 @@ const PURE_UI_BASENAMES = new Set([
   "messages.ts",
   "layout.ts",
   "graph.ts",
+  "diagrams.insights.ts",
   "diagrams.ts",
   "protocol.ts",
   "protocol.svg.ts",
@@ -41,7 +42,9 @@ const PURE_UI_BASENAMES = new Set([
 const MAX_FILE_LOC = 800;
 
 function collectTsFiles(dir: string): string[] {
-  if (!fs.existsSync(dir)) return [];
+  if (!fs.existsSync(dir)) {
+    return [];
+  }
   const out: string[] = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -58,7 +61,9 @@ function extractImports(source: string): string[] {
   const imports: string[] = [];
   const regex = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g;
   for (const match of source.matchAll(regex)) {
-    if (match[1]) imports.push(match[1]);
+    if (match[1]) {
+      imports.push(match[1]);
+    }
   }
   return imports;
 }
@@ -68,9 +73,13 @@ function toPosixRel(absPath: string): string {
 }
 
 function resolveLocalImport(fromFile: string, spec: string): string | null {
-  if (!spec.startsWith(".")) return null;
+  if (!spec.startsWith(".")) {
+    return null;
+  }
   const base = path.resolve(path.dirname(fromFile), spec.replace(/\.js$/, ".ts"));
-  if (fs.existsSync(base)) return toPosixRel(base);
+  if (fs.existsSync(base)) {
+    return toPosixRel(base);
+  }
   return null;
 }
 
@@ -99,14 +108,18 @@ test("Fitness 1: src/ module import graph is strictly acyclic across all package
         const cycle = [...stack.slice(cycleStart), next].join(" -> ");
         assert.fail(`Cyclic import detected in src/: ${cycle}`);
       }
-      if (s === undefined) dfs(next);
+      if (s === undefined) {
+        dfs(next);
+      }
     }
     stack.pop();
     state.set(node, "visited");
   }
 
   for (const node of graph.keys()) {
-    if (!state.has(node)) dfs(node);
+    if (!state.has(node)) {
+      dfs(node);
+    }
   }
 });
 
@@ -167,8 +180,11 @@ test("Fitness 2 (Flat Cordis Ratchet): src/ is flat (zero subfolders, <= 800 LOC
     const isCore = allowedCoreTargets.has(rel);
     const isUiPure = allowedUiTargets.has(rel);
     let allowedTargets = allowedGuardTargets;
-    if (isCore) allowedTargets = allowedCoreTargets;
-    else if (isUiPure) allowedTargets = allowedUiTargets;
+    if (isCore) {
+      allowedTargets = allowedCoreTargets;
+    } else if (isUiPure) {
+      allowedTargets = allowedUiTargets;
+    }
     const abs = path.join(REPO_ROOT, rel);
     const source = fs.readFileSync(abs, "utf8");
     const imports = extractImports(source);
@@ -231,7 +247,9 @@ test("Fitness 2 (Flat Cordis Ratchet): src/ is flat (zero subfolders, <= 800 LOC
     while (walkPkg.length > 0) {
       const dir = walkPkg.pop()!;
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (entry.name === "node_modules" || entry.name === "dist") continue;
+        if (entry.name === "node_modules" || entry.name === "dist") {
+          continue;
+        }
         const full = path.join(dir, entry.name);
         const rel = toPosixRel(full);
         if (entry.isDirectory()) {

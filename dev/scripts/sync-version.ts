@@ -24,9 +24,13 @@ const packagesDir = path.join(rootDir, "packages");
 const updatedFiles: string[] = [];
 
 for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
-  if (!entry.isDirectory()) continue;
+  if (!entry.isDirectory()) {
+    continue;
+  }
   const pkgPath = path.join(packagesDir, entry.name, "package.json");
-  if (!fs.existsSync(pkgPath)) continue;
+  if (!fs.existsSync(pkgPath)) {
+    continue;
+  }
   const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as PackageJson;
   if (pkg.version !== version) {
     pkg.version = version;

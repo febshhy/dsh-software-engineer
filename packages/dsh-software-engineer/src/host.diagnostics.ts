@@ -22,18 +22,25 @@ export function createUiDiagnosticsBridge(ctx: CordisContext): UiDiagnosticsBrid
   const bySession = new Map<string, UiDiagramEvaluation>();
 
   function store(sessionId: string, report: UiDiagramEvaluation): void {
-    if (bySession.has(sessionId)) bySession.delete(sessionId);
-    else if (bySession.size >= MAX_DIAGNOSTIC_CACHE) {
+    if (bySession.has(sessionId)) {
+      bySession.delete(sessionId);
+    } else if (bySession.size >= MAX_DIAGNOSTIC_CACHE) {
       const oldest = bySession.keys().next().value;
-      if (oldest !== undefined) bySession.delete(oldest);
+      if (oldest !== undefined) {
+        bySession.delete(oldest);
+      }
     }
     bySession.set(sessionId, report);
   }
 
   function onUiDiagnostics(payload: unknown): void {
-    if (!isRecord(payload) || typeof payload.sessionId !== "string" || !payload.sessionId) return;
+    if (!isRecord(payload) || typeof payload.sessionId !== "string" || !payload.sessionId) {
+      return;
+    }
     const parsed = parseUiDiagramEvaluation(payload.report);
-    if (parsed.ok) store(payload.sessionId, parsed.value);
+    if (parsed.ok) {
+      store(payload.sessionId, parsed.value);
+    }
   }
 
   function latest(sessionId: string): UiDiagramEvaluation | undefined {
@@ -72,7 +79,9 @@ export function createUiDiagnosticsBridge(ctx: CordisContext): UiDiagnosticsBrid
         // Fall back to synchronous or event-cached report below.
       }
     }
-    if (!report) report = refreshSync(sessionId, workspace);
+    if (!report) {
+      report = refreshSync(sessionId, workspace);
+    }
     if (!report && ctx.emit) {
       try {
         ctx.emit("workflow/evaluate-request", { sessionId, workspace });
@@ -103,7 +112,9 @@ export function createUiDiagnosticsBridge(ctx: CordisContext): UiDiagnosticsBrid
 
   function summary(sessionId: string, workspace: string): Record<string, unknown> | undefined {
     const report = refreshSync(sessionId, workspace);
-    if (!report) return undefined;
+    if (!report) {
+      return undefined;
+    }
     const selfImprovementNotice = formatDiagramSelfImprovementNotice(report);
     return {
       status: report.status,

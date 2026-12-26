@@ -46,14 +46,16 @@ test("Integration I1: Cordis waterfall hooks (agent/pre-step & llm/stream) enfor
     assert.equal(root.notices.length, 0);
     for (const sessionId of [root.agent.id, undefined]) {
       const chunks = [];
-      for await (const chunk of h.dispatchLlmStream({ sessionId, ...fast }, ["idle"]))
+      for await (const chunk of h.dispatchLlmStream({ sessionId, ...fast }, ["idle"])) {
         chunks.push(chunk);
+      }
       assert.deepEqual(chunks, ["idle"]);
     }
     const tool = h.tools.get("workflow_transition")!;
     assert.equal(tool.isConcurrencySafe?.({ tag: "GetRun" }), false);
-    for (const tag of ["ReadGraph", "ReadHandoff"])
+    for (const tag of ["ReadGraph", "ReadHandoff"]) {
       assert.equal(tool.isConcurrencySafe?.({ tag }), true);
+    }
 
     const started = await h.transition(root.agent, {
       tag: "StartImplUnit",
@@ -397,7 +399,9 @@ test("GetRun covers a wide band and blocks duplicate successful or unrecorded di
             { type: "text", text: "---RESULT---\nSTATUS: done\nVERDICT: PASS\n---END---" },
           ],
         });
-        if (!i) assert.equal((await prepare("C0")).ok, false);
+        if (!i) {
+          assert.equal((await prepare("C0")).ok, false);
+        }
         assert.ok(
           (
             await h.transition(agent, {

@@ -18,19 +18,29 @@ function isContextRecord(v: unknown): v is Record<string, unknown> {
 
 // Project only explicit domain object summaries; never forward the whole context to the client.
 export function contextDomainObjects(raw: unknown): readonly ContextDomainObject[] {
-  if (!Array.isArray(raw) || raw.length > 64) return [];
+  if (!Array.isArray(raw) || raw.length > 64) {
+    return [];
+  }
   const items: ContextDomainObject[] = [];
   let budget = 98_304;
 
   function takeStrings(value: unknown): string[] | null {
-    if (!Array.isArray(value) || value.length > 64) return null;
+    if (!Array.isArray(value) || value.length > 64) {
+      return null;
+    }
     const out: string[] = [];
     for (const v of value) {
-      if (typeof v !== "string" || v.length > 8_192) return null;
+      if (typeof v !== "string" || v.length > 8_192) {
+        return null;
+      }
       const normalized = v.includes("\n") ? stripBlankEdgeLines(v) : v.trim();
-      if (!normalized.trim()) continue;
+      if (!normalized.trim()) {
+        continue;
+      }
       budget -= normalized.length;
-      if (budget < 0) return null;
+      if (budget < 0) {
+        return null;
+      }
       out.push(normalized);
     }
     return out;
@@ -46,11 +56,17 @@ export function contextDomainObjects(raw: unknown): readonly ContextDomainObject
     }
     const domain = entry.domain.trim();
     const object = entry.object.trim();
-    if (!domain || !object || domain.length > 80 || object.length > 80) continue;
+    if (!domain || !object || domain.length > 80 || object.length > 80) {
+      continue;
+    }
     budget -= domain.length + object.length;
-    if (budget < 0) return [];
+    if (budget < 0) {
+      return [];
+    }
     const protocols = takeStrings(entry.protocols);
-    if (!protocols) continue;
+    if (!protocols) {
+      continue;
+    }
     items.push({ domain, object, protocols });
   }
   return items;
@@ -71,17 +87,23 @@ interface FenceState {
 
 function parseFenceOpen(line: string): FenceState | null {
   const m = /^([ \t]*)(`{3,}|~{3,})([^\n]*)$/.exec(line);
-  if (!m) return null;
+  if (!m) {
+    return null;
+  }
   const marker = m[2]!;
   const char = marker[0] as "`" | "~";
   const info = m[3] ?? "";
-  if (char === "`" && info.includes("`")) return null;
+  if (char === "`" && info.includes("`")) {
+    return null;
+  }
   return { char, len: marker.length, indent: m[1] ?? "" };
 }
 
 function isFenceClose(line: string, fence: FenceState): boolean {
   const m = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
-  if (!m) return false;
+  if (!m) {
+    return false;
+  }
   const marker = m[1]!;
   return marker[0] === fence.char && marker.length >= fence.len;
 }
@@ -105,16 +127,24 @@ export function parseMarkdownContextParts(text: string): {
 
   for (const line of lines) {
     if (topFence) {
-      if (isFenceClose(line, topFence)) topFence = null;
-      if (section === "problem") problemLines.push(line);
-      else if (section === "domains") domainLines.push(line);
+      if (isFenceClose(line, topFence)) {
+        topFence = null;
+      }
+      if (section === "problem") {
+        problemLines.push(line);
+      } else if (section === "domains") {
+        domainLines.push(line);
+      }
       continue;
     }
     const opened = parseFenceOpen(line);
     if (opened) {
       topFence = opened;
-      if (section === "problem") problemLines.push(line);
-      else if (section === "domains") domainLines.push(line);
+      if (section === "problem") {
+        problemLines.push(line);
+      } else if (section === "domains") {
+        domainLines.push(line);
+      }
       continue;
     }
     if (/^##[ \t]+/.test(line)) {
@@ -129,8 +159,11 @@ export function parseMarkdownContextParts(text: string): {
       section = "header";
       continue;
     }
-    if (section === "problem") problemLines.push(line);
-    else if (section === "domains") domainLines.push(line);
+    if (section === "problem") {
+      problemLines.push(line);
+    } else if (section === "domains") {
+      domainLines.push(line);
+    }
   }
 
   const rawDomainObjects: {
@@ -145,7 +178,9 @@ export function parseMarkdownContextParts(text: string): {
   let fenceLines: string[] = [];
 
   function pushCurrent(): void {
-    if (currentObj) rawDomainObjects.push(currentObj);
+    if (currentObj) {
+      rawDomainObjects.push(currentObj);
+    }
     currentObj = null;
   }
 

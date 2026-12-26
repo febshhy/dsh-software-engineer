@@ -9,7 +9,9 @@ function countConditionBooleanOps(expr: ts.Expression): number {
   let count = 0;
 
   function walk(n: ts.Node): void {
-    if (ts.isFunctionLike(n)) return;
+    if (ts.isFunctionLike(n)) {
+      return;
+    }
     if (
       ts.isBinaryExpression(n)
       && (n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
@@ -26,13 +28,17 @@ function countConditionBooleanOps(expr: ts.Expression): number {
 
 function unwrapParens(expr: ts.Expression): ts.Expression {
   let cur = expr;
-  while (ts.isParenthesizedExpression(cur)) cur = cur.expression;
+  while (ts.isParenthesizedExpression(cur)) {
+    cur = cur.expression;
+  }
   return cur;
 }
 
 function ternaryDepth(expr: ts.Expression): number {
   const inner = unwrapParens(expr);
-  if (!ts.isConditionalExpression(inner)) return 0;
+  if (!ts.isConditionalExpression(inner)) {
+    return 0;
+  }
   return 1 + Math.max(ternaryDepth(inner.whenTrue), ternaryDepth(inner.whenFalse));
 }
 
@@ -45,7 +51,9 @@ function nodeLineSpan(sf: ts.SourceFile, n: ts.Node): number {
 }
 
 function endsWithExit(stmt: ts.Statement | undefined): boolean {
-  if (!stmt) return false;
+  if (!stmt) {
+    return false;
+  }
   if (
     ts.isReturnStatement(stmt)
     || ts.isThrowStatement(stmt)
@@ -100,17 +108,6 @@ function isNegatedCondition(expr: ts.Expression): boolean {
   return false;
 }
 
-function isMultilineOrNextLineBody(
-  sf: ts.SourceFile,
-  headerEndPos: number,
-  body: ts.Statement,
-): boolean {
-  if (nodeLineSpan(sf, body) > 1) return true;
-  const headerLine = sf.getLineAndCharacterOfPosition(headerEndPos).line;
-  const bodyLine = sf.getLineAndCharacterOfPosition(body.getStart(sf)).line;
-  return bodyLine !== headerLine;
-}
-
 function isTopLevelBlockDecl(stmt: ts.Statement): boolean {
   return (
     ts.isFunctionDeclaration(stmt)
@@ -141,8 +138,12 @@ function checkBlockSpacing(
     const cur = stmts[i]!;
     let needsBlank = false;
     if (isTopLevel) {
-      if (ts.isImportDeclaration(prev) && ts.isImportDeclaration(cur)) continue;
-      if (ts.isVariableStatement(prev) && ts.isVariableStatement(cur)) continue;
+      if (ts.isImportDeclaration(prev) && ts.isImportDeclaration(cur)) {
+        continue;
+      }
+      if (ts.isVariableStatement(prev) && ts.isVariableStatement(cur)) {
+        continue;
+      }
       if (
         (isTopLevelBlockDecl(prev) && nodeLineSpan(sf, prev) >= 3)
         || (isTopLevelBlockDecl(cur) && nodeLineSpan(sf, cur) >= 3)
@@ -152,7 +153,9 @@ function checkBlockSpacing(
     } else if (ts.isFunctionDeclaration(prev) || ts.isFunctionDeclaration(cur)) {
       needsBlank = true;
     }
-    if (!needsBlank) continue;
+    if (!needsBlank) {
+      continue;
+    }
     const prevEndLine = sf.getLineAndCharacterOfPosition(prev.getEnd()).line;
     const curStartLine = firstLineWithLeadingComments(sf, cur);
     if (curStartLine - prevEndLine < 2) {
@@ -256,45 +259,27 @@ function checkHappyPathControlFlow(
       );
     }
 
-    if (
-      node.elseStatement
-      && !ts.isIfStatement(node.elseStatement)
-      && ts.isBlock(node.thenStatement) !== ts.isBlock(node.elseStatement)
-    ) {
-      reportNode(
-        rel,
-        sf,
-        node.elseStatement.getStart(sf),
-        "consistent-if-else-braces",
-        "Asymmetric `if / else` braces; when either branch uses `{ ... }`, both branches must use `{ ... }`.",
-      );
-    }
-
-    if (
-      !ts.isBlock(node.thenStatement)
-      && isMultilineOrNextLineBody(sf, node.expression.getEnd(), node.thenStatement)
-    ) {
+    if (!ts.isBlock(node.thenStatement)) {
       reportNode(
         rel,
         sf,
         node.thenStatement.getStart(sf),
-        "require-braces-multiline",
-        "Multiline or next-line `if` body must use `{ ... }` braces for Go/Rust/Odin clarity.",
+        "require-1tbs-braces",
+        "1TBS (One True Brace Style) requires `{ ... }` braces on every `if` body.",
       );
     }
 
     if (
       node.elseStatement
-      && !ts.isBlock(node.elseStatement)
       && !ts.isIfStatement(node.elseStatement)
-      && isMultilineOrNextLineBody(sf, node.thenStatement.getEnd(), node.elseStatement)
+      && !ts.isBlock(node.elseStatement)
     ) {
       reportNode(
         rel,
         sf,
         node.elseStatement.getStart(sf),
-        "require-braces-multiline",
-        "Multiline or next-line `else` body must use `{ ... }` braces for Go/Rust/Odin clarity.",
+        "require-1tbs-braces",
+        "1TBS (One True Brace Style) requires `{ ... }` braces on every `else` body.",
       );
     }
 
@@ -323,22 +308,20 @@ function checkHappyPathControlFlow(
     }
   }
 
-  if (
+  const isLoopStatement =
     ts.isForStatement(node)
     || ts.isForOfStatement(node)
     || ts.isForInStatement(node)
     || ts.isWhileStatement(node)
-  ) {
-    if (
-      !ts.isBlock(node.statement)
-      && isMultilineOrNextLineBody(sf, node.statement.getStart(sf) - 1, node.statement)
-    ) {
+    || ts.isDoStatement(node);
+  if (isLoopStatement) {
+    if (!ts.isBlock(node.statement)) {
       reportNode(
         rel,
         sf,
         node.statement.getStart(sf),
-        "require-braces-multiline",
-        "Multiline loop body must use `{ ... }` braces.",
+        "require-1tbs-braces",
+        "1TBS (One True Brace Style) requires `{ ... }` braces on every loop body.",
       );
     }
     if (ts.isBlock(node.statement) && node.statement.statements.length === 1) {
@@ -433,7 +416,9 @@ function checkReadabilityPrimitives(
     && nodeLineSpan(sf, node) > 35
   ) {
     let parent: ts.Node = node.parent;
-    while (ts.isParenthesizedExpression(parent)) parent = parent.parent;
+    while (ts.isParenthesizedExpression(parent)) {
+      parent = parent.parent;
+    }
     const isTestBlockCall =
       (rel.startsWith("dev/tests/") || rel.startsWith("dev/fitness/"))
       && ts.isCallExpression(parent)
@@ -480,7 +465,9 @@ function checkReadabilityPrimitives(
 
   if (ts.isConditionalExpression(node)) {
     let parent: ts.Node = node.parent;
-    while (ts.isParenthesizedExpression(parent)) parent = parent.parent;
+    while (ts.isParenthesizedExpression(parent)) {
+      parent = parent.parent;
+    }
     if (!ts.isConditionalExpression(parent)) {
       const depth = ternaryDepth(node);
       if (depth >= 2) {

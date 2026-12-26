@@ -64,7 +64,9 @@ function buildPhases(
   const activeIdx = order.indexOf(livePhase);
 
   function statusOf(idx: number): "done" | "active" | "pending" {
-    if (idx < activeIdx) return "done";
+    if (idx < activeIdx) {
+      return "done";
+    }
     return idx === activeIdx ? "active" : "pending";
   }
 
@@ -81,13 +83,17 @@ function buildPhases(
 }
 
 function slotSlugOf(slotDir?: string): string | null {
-  if (!slotDir) return null;
+  if (!slotDir) {
+    return null;
+  }
   const slug = slotDir.replace(/^\.wave\//, "").replace(/\/+$/, "");
   return slug || null;
 }
 
 function buildAlertBanner(snap: WorkflowUiSnapshot | null): AlertBannerView | null {
-  if (!snap) return null;
+  if (!snap) {
+    return null;
+  }
   const slug = slotSlugOf(snap.slotDir);
   if (snap.stateTag === "Halted") {
     return {
@@ -171,7 +177,9 @@ const HEADER_BADGE_HANDLERS: Readonly<
 };
 
 function buildHeaderBadge(snap: WorkflowUiSnapshot | null): UiViewModel["headerBadge"] {
-  if (!snap) return { glyph: "○", label: "Idle", tone: "neutral" };
+  if (!snap) {
+    return { glyph: "○", label: "Idle", tone: "neutral" };
+  }
   return HEADER_BADGE_HANDLERS[snap.stateTag](snap);
 }
 

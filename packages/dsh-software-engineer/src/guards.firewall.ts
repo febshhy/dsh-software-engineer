@@ -7,10 +7,14 @@ import {
 import { canonicalizeWorkspacePath, matchesScope, underPath } from "./guards.routes.js";
 
 function extractRciIndex(writeScope?: WriteScope): string | null {
-  if (!writeScope || writeScope.tag !== "Prefixes") return null;
+  if (!writeScope || writeScope.tag !== "Prefixes") {
+    return null;
+  }
   for (const prefix of writeScope.prefixes) {
     const match = /(?:^|\/)scratchs\/rc(\d+)_/.exec(prefix);
-    if (match) return match[1]!;
+    if (match) {
+      return match[1]!;
+    }
   }
   return null;
 }

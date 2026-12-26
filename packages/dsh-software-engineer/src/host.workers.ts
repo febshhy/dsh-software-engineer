@@ -33,7 +33,9 @@ import type { CordisContext } from "./host.types.js";
 import type { PersistedRun, WorkerAttempt } from "./store.journal.js";
 
 function must<T>(res: Result<T, ParseError>): T {
-  if (!res.ok) throw new WorkflowParseError(res.error);
+  if (!res.ok) {
+    throw new WorkflowParseError(res.error);
+  }
   return res.value;
 }
 
@@ -99,7 +101,9 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
       nodeId,
       implementationReady: state.tag === "Impl" && implementationReady(record, true),
     });
-    if (!prep.ok) deny(prep.error);
+    if (!prep.ok) {
+      deny(prep.error);
+    }
     if (state.tag === "Impl") {
       validateUnitScope(cell, record, role, scope);
     }
@@ -155,7 +159,9 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
         : {}),
     };
     let attempts = { ...record.attempts, [attemptId]: attempt };
-    if (role === "GATE_BEH" && state.tag === "Impl") resetObservedTraces(cell.workspace);
+    if (role === "GATE_BEH" && state.tag === "Impl") {
+      resetObservedTraces(cell.workspace);
+    }
     if (warm && priorId) {
       const old = attempts[priorId]!;
       if (old.status === "settled") {
@@ -286,7 +292,9 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
               (u) => u.id === activeUnit,
             ),
           );
-          if (!check.ok) deny(check.error);
+          if (!check.ok) {
+            deny(check.error);
+          }
         }
         state = transition(state, input, { worktreeStage: worktreeStage }).state;
         updated = {
@@ -363,7 +371,9 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
   }
 
   function awaitWithSignal(job: Promise<void>, signal: AbortSignal): Promise<void> {
-    if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Aborted"));
+    if (signal.aborted) {
+      return Promise.reject(signal.reason ?? new Error("Aborted"));
+    }
     return new Promise<void>((resolve, reject) => {
       const onAbort = () => reject(signal.reason ?? new Error("Aborted"));
       signal.addEventListener("abort", onAbort, { once: true });
@@ -389,7 +399,9 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
     const before = cell.record;
     const manager = ctx.get("subagents");
     const hasRunning = Object.values(before?.attempts ?? {}).some((a) => a.status === "running");
-    if (!before || !manager?.listDescendants || (cell.recovering.size === 0 && !hasRunning)) return;
+    if (!before || !manager?.listDescendants || (cell.recovering.size === 0 && !hasRunning)) {
+      return;
+    }
     // Decouple shared reconcile job from Caller A's signal and bound liveness with a timeout.
     const job = (async function reconcileRunningAttempts() {
       const descendants = await manager.listDescendants!(
@@ -402,7 +414,9 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
       for (const attemptId of Object.keys(before.attempts)) {
         const current = cell.record;
         const attempt = current?.attempts[attemptId];
-        if (!current || !attempt || !inFlight(attempt)) continue;
+        if (!current || !attempt || !inFlight(attempt)) {
+          continue;
+        }
         const child = descendants.find(
           (row) =>
             row.kind === "child"
@@ -439,7 +453,9 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
     cell.reconciling = job;
     job
       .finally(() => {
-        if (cell.reconciling === job) delete cell.reconciling;
+        if (cell.reconciling === job) {
+          delete cell.reconciling;
+        }
       })
       .catch(() => {
         /* callers await job directly */

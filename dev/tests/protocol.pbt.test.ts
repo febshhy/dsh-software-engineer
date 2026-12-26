@@ -22,18 +22,26 @@ test("PBT P-10: generated valid Trace trees round-trip through renderTrace/parse
   const STATES = ["Draft", "Ready", "Submitting", "Paid", "Done", "Failed"] as const;
   const FLAGS: readonly TraceFlag[] = ["fact", "duplicate", "unchanged", "noFx"];
 
-  const genFlags = (): TraceFlag[] => {
+  function genFlags(): TraceFlag[] {
     const out: TraceFlag[] = [];
-    for (const f of FLAGS) if (next() % 5 === 0) out.push(f);
+    for (const f of FLAGS) {
+      if (next() % 5 === 0) {
+        out.push(f);
+      }
+    }
     return out.sort();
-  };
+  }
 
   function genStep(isRoot: boolean): TraceStep {
     const addr = `${pick(SUBSYSTEMS)}.${pick(NODES)}`;
     if (isRoot) {
       const k = next() % 3;
-      if (k === 0) return { kind: "State", node: addr, state: pick(STATES) };
-      if (k === 1) return { kind: "In", node: addr, input: `Cmd${next() % 50}` };
+      if (k === 0) {
+        return { kind: "State", node: addr, state: pick(STATES) };
+      }
+      if (k === 1) {
+        return { kind: "In", node: addr, input: `Cmd${next() % 50}` };
+      }
       return { kind: "Query", node: addr, query: `Get${next() % 50}` };
     }
     switch (next() % 9) {
@@ -65,7 +73,9 @@ test("PBT P-10: generated valid Trace trees round-trip through renderTrace/parse
   function genNode(depth: number): TraceNode {
     const childCount = depth >= 4 ? 0 : next() % 3;
     const children: TraceNode[] = [];
-    for (let i = 0; i < childCount; i++) children.push(genNode(depth + 1));
+    for (let i = 0; i < childCount; i++) {
+      children.push(genNode(depth + 1));
+    }
     return { step: genStep(depth === 0), flags: genFlags(), children };
   }
 

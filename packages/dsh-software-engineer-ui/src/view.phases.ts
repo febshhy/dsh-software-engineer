@@ -82,7 +82,9 @@ export function renderContextPhase(
     if (cs.domainObjects.length > 0) {
       const extracted = extractContextDiagrams(cs.domainObjects);
       const healthHtml = renderProtocolHealthPill(extracted.diagnostics, ctx);
-      if (healthHtml) primaryParts.push(healthHtml);
+      if (healthHtml) {
+        primaryParts.push(healthHtml);
+      }
       visualParts.push(
         renderContextMachines(cs.domainObjects, ctx.message, snap.precomputedLayouts),
       );
@@ -122,7 +124,9 @@ export function renderExecutePhase(
     );
   }
   const deltaHtml = renderRevisionDeltaCard(snap, ctx.message);
-  if (deltaHtml) primaryParts.push(deltaHtml);
+  if (deltaHtml) {
+    primaryParts.push(deltaHtml);
+  }
   if (snap.protocols?.length) {
     const allDiags = snap.protocols.flatMap((p) =>
       lintParsedProtocol(parseMessageProtocol(p.text), {
@@ -130,10 +134,14 @@ export function renderExecutePhase(
       }),
     );
     const healthHtml = renderProtocolHealthPill(allDiags, ctx);
-    if (healthHtml) primaryParts.push(healthHtml);
+    if (healthHtml) {
+      primaryParts.push(healthHtml);
+    }
   }
   const handoffCard = renderHandoffSummaryCard(snap, ctx);
-  if (handoffCard) primaryParts.push(handoffCard);
+  if (handoffCard) {
+    primaryParts.push(handoffCard);
+  }
   if (snap.bands.length > 0) {
     primaryParts.push(
       renderPipelineGraph(snap, vm.selection, ctx.message, ctx.prefix, (a) =>
@@ -143,7 +151,9 @@ export function renderExecutePhase(
   }
 
   const protoHtml = renderOrderedProtocols(snap, vm, ctx);
-  if (protoHtml) visualParts.push(protoHtml);
+  if (protoHtml) {
+    visualParts.push(protoHtml);
+  }
   const traceHtml = renderTraceabilityDiagram(
     snap,
     ctx.message,
@@ -151,7 +161,9 @@ export function renderExecutePhase(
     true,
     snap.precomputedLayouts?.[traceabilityLayoutKey()],
   );
-  if (traceHtml) visualParts.push(traceHtml);
+  if (traceHtml) {
+    visualParts.push(traceHtml);
+  }
   if (snap.architecture) {
     const archHtml = renderArchitectureDiagram(
       snap.architecture,
@@ -162,27 +174,39 @@ export function renderExecutePhase(
       snap.artifacts,
       snap.precomputedLayouts?.[architectureLayoutKey()],
     );
-    if (archHtml) visualParts.push(archHtml);
+    if (archHtml) {
+      visualParts.push(archHtml);
+    }
   }
 
   const insightsHtml = renderWaveInsightsSection(snap, ctx.message, ctx.prefix);
-  if (insightsHtml) secondaryParts.push(insightsHtml);
+  if (insightsHtml) {
+    secondaryParts.push(insightsHtml);
+  }
   const telemetryHtml = renderTimelineAndTelemetry(
     snap.timeline,
     snap.gateMetrics,
     ctx.message,
     ctx.prefix,
   );
-  if (telemetryHtml) secondaryParts.push(telemetryHtml);
+  if (telemetryHtml) {
+    secondaryParts.push(telemetryHtml);
+  }
   if (snap.invariants && snap.invariants.length > 0) {
     secondaryParts.push(renderInvariantsMatrix(snap.invariants, ctx));
   }
-  if (snap.adrs && snap.adrs.length > 0) secondaryParts.push(renderAdrDigest(snap.adrs, ctx));
+  if (snap.adrs && snap.adrs.length > 0) {
+    secondaryParts.push(renderAdrDigest(snap.adrs, ctx));
+  }
   if (snap.handoffUnits.length > 0 || snap.activeScopes.length > 0) {
     const scopeHtml = renderWriteScopeMap(snap, ctx);
-    if (scopeHtml) secondaryParts.push(scopeHtml);
+    if (scopeHtml) {
+      secondaryParts.push(scopeHtml);
+    }
   }
-  if (snap.attempts.length > 0) secondaryParts.push(renderWorkersSection(snap.attempts, ctx));
+  if (snap.attempts.length > 0) {
+    secondaryParts.push(renderWorkersSection(snap.attempts, ctx));
+  }
 
   if (!primaryParts.length && !visualParts.length && !secondaryParts.length) {
     const emptyKey = snap.stateTag === "Pipeline" ? "preparing" : "phaseEmptyExecute";
@@ -217,7 +241,9 @@ export function renderImplPhase(
   const secondaryParts: string[] = [];
 
   const handoffCard = renderHandoffSummaryCard(snap, ctx);
-  if (handoffCard) primaryParts.push(handoffCard);
+  if (handoffCard) {
+    primaryParts.push(handoffCard);
+  }
 
   if (snap.handoffFile) {
     const current = snap.handoffUnitIndex !== undefined ? snap.handoffUnitIndex + 1 : undefined;
@@ -324,7 +350,9 @@ export function renderImplPhase(
 
   if (vm.selection.tag !== "Unit" || vm.selection.unitId === snap.unitId) {
     const gatesHtml = renderGateMatrix(snap, ctx);
-    if (gatesHtml) primaryParts.push(gatesHtml);
+    if (gatesHtml) {
+      primaryParts.push(gatesHtml);
+    }
   } else {
     primaryParts.push(
       `<p class="alertDetail">${ctx.label("otherUnit", { unit: snap.unitId ?? ctx.message("activeUnit") })}</p>`,
@@ -332,10 +360,14 @@ export function renderImplPhase(
   }
 
   const coverageHtml = renderImplCoverageCard(snap, ctx);
-  if (coverageHtml) primaryParts.push(coverageHtml);
+  if (coverageHtml) {
+    primaryParts.push(coverageHtml);
+  }
 
   const protoHtml = renderOrderedProtocols(snap, vm, ctx);
-  if (protoHtml) visualParts.push(protoHtml);
+  if (protoHtml) {
+    visualParts.push(protoHtml);
+  }
 
   const traceHtml = renderTraceabilityDiagram(
     snap,
@@ -344,7 +376,9 @@ export function renderImplPhase(
     true,
     snap.precomputedLayouts?.[traceabilityLayoutKey()],
   );
-  if (traceHtml) secondaryParts.push(traceHtml);
+  if (traceHtml) {
+    secondaryParts.push(traceHtml);
+  }
   if (snap.architecture) {
     const archHtml = renderArchitectureDiagram(
       snap.architecture,
@@ -355,26 +389,38 @@ export function renderImplPhase(
       snap.artifacts,
       snap.precomputedLayouts?.[architectureLayoutKey()],
     );
-    if (archHtml) secondaryParts.push(archHtml);
+    if (archHtml) {
+      secondaryParts.push(archHtml);
+    }
   }
   const insightsHtml = renderWaveInsightsSection(snap, ctx.message, ctx.prefix);
-  if (insightsHtml) secondaryParts.push(insightsHtml);
+  if (insightsHtml) {
+    secondaryParts.push(insightsHtml);
+  }
   const telemetryHtml = renderTimelineAndTelemetry(
     snap.timeline,
     snap.gateMetrics,
     ctx.message,
     ctx.prefix,
   );
-  if (telemetryHtml) secondaryParts.push(telemetryHtml);
+  if (telemetryHtml) {
+    secondaryParts.push(telemetryHtml);
+  }
   if (snap.handoffUnits.length > 0 || snap.activeScopes.length > 0) {
     const scopeHtml = renderWriteScopeMap(snap, ctx);
-    if (scopeHtml) secondaryParts.push(scopeHtml);
+    if (scopeHtml) {
+      secondaryParts.push(scopeHtml);
+    }
   }
   if (snap.invariants && snap.invariants.length > 0) {
     secondaryParts.push(renderInvariantsMatrix(snap.invariants, ctx));
   }
-  if (snap.adrs && snap.adrs.length > 0) secondaryParts.push(renderAdrDigest(snap.adrs, ctx));
-  if (snap.attempts.length > 0) secondaryParts.push(renderWorkersSection(snap.attempts, ctx));
+  if (snap.adrs && snap.adrs.length > 0) {
+    secondaryParts.push(renderAdrDigest(snap.adrs, ctx));
+  }
+  if (snap.attempts.length > 0) {
+    secondaryParts.push(renderWorkersSection(snap.attempts, ctx));
+  }
 
   if (!primaryParts.length && !visualParts.length && !secondaryParts.length) {
     return {
@@ -455,7 +501,9 @@ export function renderFilesPhase(
   const sections: string[] = [];
   for (const key of order) {
     const items = buckets.get(key);
-    if (!items || items.length === 0) continue;
+    if (!items || items.length === 0) {
+      continue;
+    }
     const heading =
       key === "other" ? ctx.label("waveGroupOther") : ctx.label(WAVE_GROUP_KEYS[key]!);
     const buttons = items

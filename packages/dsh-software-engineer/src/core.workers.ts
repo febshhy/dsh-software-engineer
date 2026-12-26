@@ -27,8 +27,12 @@ export function isAttemptInFlight(attempt: { readonly status: string }): boolean
 }
 
 export function isWorkerRoleAllowed(state: PluginState, role: WorkerRole): boolean {
-  if (state.tag === "Pipeline") return role.startsWith(`W${state.wave}.`);
-  if (state.tag === "Impl") return role.startsWith("Ui.") || VALID_GATES.has(role);
+  if (state.tag === "Pipeline") {
+    return role.startsWith(`W${state.wave}.`);
+  }
+  if (state.tag === "Impl") {
+    return role.startsWith("Ui.") || VALID_GATES.has(role);
+  }
   return state.tag === "Migration" && VALID_GATES.has(role);
 }
 

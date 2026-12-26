@@ -52,27 +52,39 @@ function nonNegInt(v: unknown): number | null {
 }
 
 function boundedStr(v: unknown, max = 256): string | null {
-  if (typeof v !== "string") return null;
+  if (typeof v !== "string") {
+    return null;
+  }
   const trimmed = v.trim();
-  if (!trimmed) return null;
+  if (!trimmed) {
+    return null;
+  }
   return trimmed.length > max ? `${trimmed.slice(0, max - 3)}...` : trimmed;
 }
 
 function parseImprovementItem(item: unknown): UiDiagramImprovement | null {
-  if (!isRecord(item)) return null;
+  if (!isRecord(item)) {
+    return null;
+  }
   const code = boundedStr(item.code, 64);
   const scope = boundedStr(item.scope, 128);
   const target = boundedStr(item.target, 128);
-  if (!code || !scope || !target) return null;
+  if (!code || !scope || !target) {
+    return null;
+  }
   const issue = boundedStr(item.issue, 320);
   const action = boundedStr(item.action, 320);
   const severity = item.severity === "error" || item.severity === "warn" ? item.severity : null;
-  if (!issue || !action || !severity) return null;
+  if (!issue || !action || !severity) {
+    return null;
+  }
   return { code, severity, scope, target, issue, action };
 }
 
 function parseCoverageRecord(raw: unknown): UiDiagramCoverage | undefined {
-  if (!isRecord(raw)) return undefined;
+  if (!isRecord(raw)) {
+    return undefined;
+  }
   const matchedTransitions = nonNegInt(raw.matchedTransitions);
   const totalTransitions = nonNegInt(raw.totalTransitions);
   const visitedStates = nonNegInt(raw.visitedStates);
@@ -81,14 +93,20 @@ function parseCoverageRecord(raw: unknown): UiDiagramCoverage | undefined {
   }
   const totalStates = nonNegInt(raw.totalStates);
   const uncoveredCount = nonNegInt(raw.uncoveredCount);
-  if (totalStates === null || uncoveredCount === null) return undefined;
+  if (totalStates === null || uncoveredCount === null) {
+    return undefined;
+  }
   return { matchedTransitions, totalTransitions, visitedStates, totalStates, uncoveredCount };
 }
 
 /** Parse an untrusted Workflow UI diagram evaluation payload at the Cordis IPC boundary. */
 export function parseUiDiagramEvaluation(raw: unknown): Result<UiDiagramEvaluation, string> {
-  if (!isRecord(raw)) return err("UI diagram evaluation must be an object.");
-  if (raw.schemaVersion !== 1) return err("Unsupported UI diagram evaluation schemaVersion.");
+  if (!isRecord(raw)) {
+    return err("UI diagram evaluation must be an object.");
+  }
+  if (raw.schemaVersion !== 1) {
+    return err("Unsupported UI diagram evaluation schemaVersion.");
+  }
   const evaluatedAtSequence = nonNegInt(raw.evaluatedAtSequence);
   const errorCount = nonNegInt(raw.errorCount);
   const warningCount = nonNegInt(raw.warningCount);
@@ -112,12 +130,16 @@ export function parseUiDiagramEvaluation(raw: unknown): Result<UiDiagramEvaluati
   const diagnostics: UiDiagramDiagnostic[] = [];
   if (Array.isArray(raw.diagnostics)) {
     for (const item of raw.diagnostics.slice(0, 64)) {
-      if (!isRecord(item)) continue;
+      if (!isRecord(item)) {
+        continue;
+      }
       const code = boundedStr(item.code, 64);
       const node = boundedStr(item.node, 128);
       const message = boundedStr(item.message, 320);
       const severity = item.severity === "error" || item.severity === "warn" ? item.severity : null;
-      if (!code || !node || !message || !severity) continue;
+      if (!code || !node || !message || !severity) {
+        continue;
+      }
       const scope = boundedStr(item.scope, 128);
       const fromNode = boundedStr(item.fromNode, 128);
       const state = boundedStr(item.state, 128);
@@ -137,7 +159,9 @@ export function parseUiDiagramEvaluation(raw: unknown): Result<UiDiagramEvaluati
   if (Array.isArray(raw.improvements)) {
     for (const item of raw.improvements.slice(0, 32)) {
       const parsed = parseImprovementItem(item);
-      if (parsed) improvements.push(parsed);
+      if (parsed) {
+        improvements.push(parsed);
+      }
     }
   }
 
@@ -170,10 +194,16 @@ export function diagramReportFingerprint(report: UiDiagramEvaluation): string {
 
 /** Pure self-evaluation & self-improvement notice formatter for the root agent when warnings or errors exist. */
 export function formatDiagramSelfImprovementNotice(report: UiDiagramEvaluation): string | null {
-  if (!report.hasWarnings && !report.hasErrors) return null;
+  if (!report.hasWarnings && !report.hasErrors) {
+    return null;
+  }
   const counts: string[] = [];
-  if (report.errorCount > 0) counts.push(`${report.errorCount} error(s)`);
-  if (report.warningCount > 0) counts.push(`${report.warningCount} warning(s)`);
+  if (report.errorCount > 0) {
+    counts.push(`${report.errorCount} error(s)`);
+  }
+  if (report.warningCount > 0) {
+    counts.push(`${report.warningCount} warning(s)`);
+  }
   const top = report.improvements
     .slice(0, 6)
     .map(

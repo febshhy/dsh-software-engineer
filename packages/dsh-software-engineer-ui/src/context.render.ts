@@ -46,7 +46,9 @@ function getOrCreateScope(scopes: Map<string, MutableScope>, name: string): Muta
 }
 
 function addUniqueState(list: string[], value: string): void {
-  if (!list.includes(value)) list.push(value);
+  if (!list.includes(value)) {
+    list.push(value);
+  }
 }
 
 function mergeMachines(
@@ -55,14 +57,24 @@ function mergeMachines(
 ): void {
   for (const m of machines) {
     const target = getOrCreateScope(scopes, m.name);
-    if (m.initialState && !target.initialState) target.initialState = m.initialState;
-    for (const state of m.states) addUniqueState(target.states, state);
+    if (m.initialState && !target.initialState) {
+      target.initialState = m.initialState;
+    }
+    for (const state of m.states) {
+      addUniqueState(target.states, state);
+    }
     for (const detail of m.stateDetails) {
       const existing = target.stateDetails.find((d) => d.name === detail.name);
       if (existing) {
-        if (detail.params && !existing.params) existing.params = detail.params;
-        for (const v of detail.views) addUniqueState(existing.views, v);
-        for (const s of detail.subs) addUniqueState(existing.subs, s);
+        if (detail.params && !existing.params) {
+          existing.params = detail.params;
+        }
+        for (const v of detail.views) {
+          addUniqueState(existing.views, v);
+        }
+        for (const s of detail.subs) {
+          addUniqueState(existing.subs, s);
+        }
       } else {
         target.stateDetails.push({
           name: detail.name,
@@ -92,7 +104,9 @@ function mergeMachines(
         target.queries.push(q);
       }
     }
-    for (const e of m.errors) addUniqueState(target.errors, e);
+    for (const e of m.errors) {
+      addUniqueState(target.errors, e);
+    }
   }
 }
 
@@ -100,7 +114,9 @@ function collectCleanTraceNotes(raw: string): string[] {
   const out: string[] = [];
   for (const rawLine of raw.split(/\r?\n/)) {
     const trimmed = rawLine.trim().replace(/^→\s*/, "");
-    if (!trimmed || /^\[[\w.-]+\.[\w.-]+\]$/.test(trimmed)) continue;
+    if (!trimmed || /^\[[\w.-]+\.[\w.-]+\]$/.test(trimmed)) {
+      continue;
+    }
     out.push(trimmed);
   }
   return out;
@@ -137,7 +153,9 @@ export function extractContextDiagrams(
     effects: readonly ProtocolEffectLink[],
     labelSuffix: string,
   ): void {
-    if (effects.length > 0) cfsmEntries.push({ key, effects, labelSuffix });
+    if (effects.length > 0) {
+      cfsmEntries.push({ key, effects, labelSuffix });
+    }
   }
 
   const contextDiagCodes = new Set([
@@ -156,9 +174,13 @@ export function extractContextDiagrams(
 
   function collectDiags(labelPrefix: string, diags: readonly ProtocolDiagnostic[]): void {
     for (const d of diags) {
-      if (!contextDiagCodes.has(d.code)) continue;
+      if (!contextDiagCodes.has(d.code)) {
+        continue;
+      }
       const key = `${labelPrefix}|${d.code}|${d.node}|${d.message}`;
-      if (seenDiag.has(key)) continue;
+      if (seenDiag.has(key)) {
+        continue;
+      }
       seenDiag.add(key);
       diagnostics.push({ ...d, scope: labelPrefix });
     }
@@ -178,9 +200,13 @@ export function extractContextDiagrams(
       }
       parsedBlocks.push(parsed);
       mergeMachines(scopes, parsed.machines);
-      for (const noteLine of collectCleanTraceNotes(block)) labels.add(noteLine);
+      for (const noteLine of collectCleanTraceNotes(block)) {
+        labels.add(noteLine);
+      }
     }
-    if (labels.size > 0 || scope.states.length > 0) notes.set(scopeName, labels);
+    if (labels.size > 0 || scope.states.length > 0) {
+      notes.set(scopeName, labels);
+    }
   }
   if (parsedBlocks.length > 0) {
     const merged = mergeParsedProtocols(parsedBlocks);
@@ -207,7 +233,9 @@ export function renderContextMachines(
   layoutScope?: string,
 ): string {
   const extracted = extractContextDiagrams(domainObjects);
-  if (extracted.overflow) return `<p class="graphHint">${escapeHtml(msg("protocolFallback"))}</p>`;
+  if (extracted.overflow) {
+    return `<p class="graphHint">${escapeHtml(msg("protocolFallback"))}</p>`;
+  }
   const cfsmGraphs: string[] = [];
   for (const entry of extracted.cfsmEntries) {
     const domDeps = renderDomainDependencyGraphSvg(
@@ -219,7 +247,9 @@ export function renderContextMachines(
       layoutScope,
       extracted.diagnostics,
     );
-    if (domDeps) cfsmGraphs.push(domDeps);
+    if (domDeps) {
+      cfsmGraphs.push(domDeps);
+    }
     const graph = renderCausalEffectGraphSvg(
       entry.key,
       entry.effects,
@@ -227,7 +257,9 @@ export function renderContextMachines(
       precomputedLayouts?.[contextCfsmLayoutKey(entry.key, layoutScope)],
       extracted.diagnostics,
     );
-    if (graph) cfsmGraphs.push(graph);
+    if (graph) {
+      cfsmGraphs.push(graph);
+    }
     const perDomain = renderPerDomainGraphsSvg(
       entry.key,
       entry.effects,
@@ -237,20 +269,26 @@ export function renderContextMachines(
       layoutScope,
       extracted.diagnostics,
     );
-    if (perDomain) cfsmGraphs.push(perDomain);
+    if (perDomain) {
+      cfsmGraphs.push(perDomain);
+    }
     const seq = renderSequenceDiagramSvg(
       `ctx-${entry.key}`,
       entry.effects,
       `${msg("sequenceDiagram")} · ${entry.labelSuffix}`,
       extracted.scopes,
     );
-    if (seq) cfsmGraphs.push(seq);
+    if (seq) {
+      cfsmGraphs.push(seq);
+    }
   }
   const domains = new Map<string, string[]>();
   const heading = msg("contextExamples");
   for (const scope of extracted.scopes) {
     const scopeNotes = extracted.notes.get(scope.name);
-    if (!scopeNotes?.size && !scope.states.length) continue;
+    if (!scopeNotes?.size && !scope.states.length) {
+      continue;
+    }
     const split = scope.name.indexOf(".");
     const domain = split > 0 ? scope.name.slice(0, split) : "Domain";
     const object = split > 0 ? scope.name.slice(split + 1) : scope.name;
@@ -288,7 +326,9 @@ export function renderContextMachines(
     domains.set(domain, cards);
   }
   const diagsHtml = renderDiagnosticsHtml(extracted.diagnostics);
-  if (!domains.size && !diagsHtml) return "";
+  if (!domains.size && !diagsHtml) {
+    return "";
+  }
   const groups = [...domains].map(
     ([name, cards]) =>
       `<section class="protocolMachines"><div class="domainGroupHeader ${domainToneClass(name)}"><strong class="sectionTitle">${escapeHtml(name)}</strong></div>${cards.join("")}</section>`,

@@ -102,7 +102,9 @@ export function workspaceOf(
   gitPort: GitPort = DEFAULT_GIT_PORT,
 ): string {
   const wd = ctx.get("workingDirectory");
-  if (!wd) return gitPort.realpath(process.cwd());
+  if (!wd) {
+    return gitPort.realpath(process.cwd());
+  }
   const dir = agent.session ? wd.get(agent.session) : wd.defaultDirectory;
   return gitPort.realpath(dir);
 }
@@ -111,8 +113,12 @@ export function isDelegated(ctx: CordisContext, agent: AgentLike): boolean {
   const manager = ctx.get("subagents");
   try {
     const root = manager?.rootOf?.(agent);
-    if (root !== undefined) return root !== agent;
-    if (manager?.namesOf(agent).parent !== undefined) return true;
+    if (root !== undefined) {
+      return root !== agent;
+    }
+    if (manager?.namesOf(agent).parent !== undefined) {
+      return true;
+    }
   } catch {
     // Lifecycle providers can temporarily be unavailable during assembly.
   }
@@ -133,7 +139,9 @@ export function transition(state: PluginState, input: PluginInput, ctx?: StepCon
 
 export function checkedInput(raw: unknown): PluginInput {
   const parsed = parsePluginInput(raw);
-  if (!parsed.ok) throw new WorkflowParseError(parsed.error);
+  if (!parsed.ok) {
+    throw new WorkflowParseError(parsed.error);
+  }
   return parsed.value;
 }
 
@@ -144,7 +152,9 @@ export function inFlight(attempt: WorkerAttempt): boolean {
 export function sanitizeResumedRun(record: PersistedRun): PersistedRun {
   const attempts = Object.fromEntries(
     Object.entries(record.attempts).map(([id, a]) => {
-      if (!inFlight(a)) return [id, a];
+      if (!inFlight(a)) {
+        return [id, a];
+      }
       const { activationId: _act, ...rest } = a as WorkerAttempt & { activationId?: string };
       return [id, { ...rest, status: "cancelled" as const, outcome: "session-handoff" }];
     }),
@@ -169,19 +179,29 @@ export function evictIdleRuns(
   maxWorkspacesPerRoot = 16,
 ): void {
   for (const cells of runs.values()) {
-    if (cells.size <= maxWorkspacesPerRoot) continue;
+    if (cells.size <= maxWorkspacesPerRoot) {
+      continue;
+    }
     for (const [workspace, cell] of cells) {
-      if (isIdleCell(cell)) {
-        cells.delete(workspace);
-        if (cells.size <= maxWorkspacesPerRoot) break;
+      if (!isIdleCell(cell)) {
+        continue;
+      }
+      cells.delete(workspace);
+      if (cells.size <= maxWorkspacesPerRoot) {
+        break;
       }
     }
   }
-  if (runs.size < max) return;
+  if (runs.size < max) {
+    return;
+  }
   for (const [id, cells] of runs) {
-    if ([...cells.values()].every(isIdleCell)) {
-      runs.delete(id);
-      if (runs.size < max) break;
+    if (![...cells.values()].every(isIdleCell)) {
+      continue;
+    }
+    runs.delete(id);
+    if (runs.size < max) {
+      break;
     }
   }
 }
@@ -208,7 +228,9 @@ export function readHandoffSlice(
   }
   if (value.unitId !== undefined) {
     const unit = plan.units.find((u) => u.id === value.unitId);
-    if (!unit) deny("Unknown implementation unit in handoff.");
+    if (!unit) {
+      deny("Unknown implementation unit in handoff.");
+    }
     return { fileName, unit };
   }
   const { sequence, summary } = plan.metadata;
@@ -243,7 +265,9 @@ export function inspectHandoff(
   plan: ReturnType<ReturnType<typeof createHandoffReader>>["plan"];
   digest: string;
 } {
-  if (!STRICT_KEBAB_SLOT_PATTERN.test(slot)) deny("Invalid workflow slot.");
+  if (!STRICT_KEBAB_SLOT_PATTERN.test(slot)) {
+    deny("Invalid workflow slot.");
+  }
   if (
     typeof candidate !== "string"
     || !HANDOFF_FILE_PATTERN.test(candidate)
@@ -251,14 +275,20 @@ export function inspectHandoff(
   ) {
     deny("A numbered handoff such as .01.impl is required.");
   }
-  if (!cell.readPlan) cell.readPlan = createHandoffReader();
+  if (!cell.readPlan) {
+    cell.readPlan = createHandoffReader();
+  }
   const readPlan = cell.readPlan;
   return { ...readPlan(cell.workspace, slot, candidate), fileName: candidate };
 }
 
 export function workerScope(input: unknown): WriteScope {
-  if (!isRecord(input)) deny("Invalid writeScope.");
-  if (input.tag === "ReadOnly" && input.prefixes === undefined) return { tag: "ReadOnly" };
+  if (!isRecord(input)) {
+    deny("Invalid writeScope.");
+  }
+  if (input.tag === "ReadOnly" && input.prefixes === undefined) {
+    return { tag: "ReadOnly" };
+  }
   if (
     input.tag !== "Prefixes"
     || !Array.isArray(input.prefixes)
@@ -278,13 +308,17 @@ export function workerScope(input: unknown): WriteScope {
     }
     return prefix;
   });
-  if (new Set(prefixes).size !== prefixes.length) deny("Duplicate write-scope prefix.");
+  if (new Set(prefixes).size !== prefixes.length) {
+    deny("Duplicate write-scope prefix.");
+  }
   return { tag: "Prefixes", prefixes };
 }
 
 export function phaseKey(record: PersistedRun): string {
   const state = record.state;
-  if (state.tag === "Pipeline") return `pipeline:${record.pipelineRevision ?? 0}:W${state.wave}`;
+  if (state.tag === "Pipeline") {
+    return `pipeline:${record.pipelineRevision ?? 0}:W${state.wave}`;
+  }
   if (state.tag === "Impl" && record.handoff) {
     return `impl:${record.handoff.fileName}:${record.handoff.unitIndex}`;
   }
@@ -309,7 +343,9 @@ export function implementationReady(record: PersistedRun, tests: boolean): boole
   ) {
     return false;
   }
-  if (!tests) return true;
+  if (!tests) {
+    return true;
+  }
   const test = phase.filter((a) => a.role === "Ui.tests").at(-1);
   return (
     Boolean(test)
@@ -327,9 +363,13 @@ export function validateRecordedArtifact(
   outputFile: string | undefined,
   expectedVerdict: string | undefined,
 ): string | undefined {
-  if (!outputFile) return;
+  if (!outputFile) {
+    return;
+  }
   const rel = canonicalizeWorkspacePath(outputFile, workspace);
-  if (!rel) deny(`Invalid OUTPUT_FILE path '${outputFile}'.`);
+  if (!rel) {
+    deny(`Invalid OUTPUT_FILE path '${outputFile}'.`);
+  }
   const oracle = createNodePathOracle(workspace);
   if (oracle.hasSymlinkSegment(rel) || oracle.resolvePhysical(rel) === null) {
     throw new WorkflowInfraError(
@@ -344,7 +384,9 @@ export function validateRecordedArtifact(
   try {
     stat = fs.lstatSync(full);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return;
+    }
     throw new WorkflowInfraError(
       infraError("IO_FAILED", `Cannot stat artifact '${outputFile}': ${errorText(error)}`, error),
     );
@@ -364,19 +406,25 @@ export function validateRecordedArtifact(
     );
   }
   const check = validateRoleArtifact(role, bytes.toString("utf8"), expectedVerdict);
-  if (!check.ok) deny(check.error);
+  if (!check.ok) {
+    deny(check.error);
+  }
   return createHash("sha256").update(bytes).digest("hex");
 }
 
 export function artifactCurrent(workspace: string, attempt: WorkerAttempt | undefined): boolean {
-  if (attempt?.status !== "settled" || !attempt.artifactDigest) return false;
+  if (attempt?.status !== "settled" || !attempt.artifactDigest) {
+    return false;
+  }
   try {
     return (
       validateRecordedArtifact(workspace, attempt.role, attempt.outputFile, attempt.contentVerdict)
       === attempt.artifactDigest
     );
   } catch (error) {
-    if (isExpectedWorkflowError(error)) return false;
+    if (isExpectedWorkflowError(error)) {
+      return false;
+    }
     throw error;
   }
 }
@@ -394,7 +442,9 @@ export function currentArtifactIds(
 
 export function verifyReusedArtifacts(workspace: string, record: PersistedRun): void {
   const reused = Object.values(record.pipelinePlan ?? {}).flatMap((b) => b.reusedNodeIds ?? []);
-  if (!reused.length) return;
+  if (!reused.length) {
+    return;
+  }
   const latest = new Map<string, WorkerAttempt>(
     Object.values(record.attempts).map((a) => [a.nodeId, a] as const),
   );
@@ -411,9 +461,13 @@ export function validateUnitScope(
   role: WorkerRole,
   scope: WriteScope,
 ): WriteScope {
-  if (!record.handoff || !record.ownedSlot) deny("Missing validated implementation handoff.");
+  if (!record.handoff || !record.ownedSlot) {
+    deny("Missing validated implementation handoff.");
+  }
   const { plan, digest } = inspectHandoff(cell, record.ownedSlot, record.handoff.fileName);
-  if (record.handoff.digest !== digest) deny("The accepted handoff changed during execution.");
+  if (record.handoff.digest !== digest) {
+    deny("The accepted handoff changed during execution.");
+  }
   const unit = plan.units[record.handoff.unitIndex]!;
   const authorized = authorizeUnitWriteScope({
     stateTag: record.state.tag,
@@ -423,7 +477,9 @@ export function validateUnitScope(
     codeWritePaths: unit.roleInputs.code.writePaths,
     testWritePaths: unit.roleInputs.tests.writePaths,
   });
-  if (!authorized.ok) throw new WorkflowDomainError(authorized.error);
+  if (!authorized.ok) {
+    throw new WorkflowDomainError(authorized.error);
+  }
   return authorized.value;
 }
 
@@ -437,14 +493,20 @@ function resumeAttempts(
   const latest = new Map<string, string>();
   const recent = new Set<string>();
   for (const [id, attempt] of workers) {
-    if (attempt.phaseKey !== phase || inFlight(attempt)) continue;
+    if (attempt.phaseKey !== phase || inFlight(attempt)) {
+      continue;
+    }
     if (record?.state.tag === "Pipeline" && nodes.has(attempt.nodeId)) {
       latest.set(attempt.nodeId, id);
     }
     recent.add(id);
-    if (recent.size > 16) recent.delete(recent.values().next().value!);
+    if (recent.size > 16) {
+      recent.delete(recent.values().next().value!);
+    }
   }
-  for (const id of latest.values()) recent.add(id);
+  for (const id of latest.values()) {
+    recent.add(id);
+  }
   return workers.filter(([id, attempt]) => inFlight(attempt) || recent.has(id));
 }
 
@@ -537,7 +599,9 @@ export function buildUiSnapshot(
   const failureSummary = summarizeFailures(state, record?.attempts ?? {}, currentPhase);
   const bands = BAND_ORDER.flatMap((band) => {
     const entry = record?.pipelinePlan?.[band];
-    if (!entry) return [];
+    if (!entry) {
+      return [];
+    }
     return [
       {
         band,
@@ -552,7 +616,9 @@ export function buildUiSnapshot(
   function formatWriteScope(
     ws: { tag: "ReadOnly" } | { tag: "Prefixes"; prefixes: readonly string[] } | undefined,
   ): string | undefined {
-    if (!ws) return undefined;
+    if (!ws) {
+      return undefined;
+    }
     return ws.tag === "ReadOnly" ? "read-only" : ws.prefixes.join(", ");
   }
 
@@ -649,14 +715,18 @@ export function buildUiSnapshot(
 }
 
 export function reloadFaultedCell(cell: RunCell): void {
-  if (!cell.fault) return;
+  if (!cell.fault) {
+    return;
+  }
   try {
     const loaded = loadRunJournal(cell.journal);
     cell.record = loaded.record;
     cell.sequence = loaded.sequence;
     cell.recovering.clear();
     for (const [id, attempt] of Object.entries(cell.record?.attempts ?? {})) {
-      if (inFlight(attempt)) cell.recovering.add(id);
+      if (inFlight(attempt)) {
+        cell.recovering.add(id);
+      }
     }
     delete cell.fault;
   } catch (error) {
@@ -670,7 +740,9 @@ export function buildReadGraphView(
   value: Record<string, unknown>,
   snapshot: Record<string, unknown>,
 ): Record<string, unknown> {
-  if (cell.fault) deny(cell.fault);
+  if (cell.fault) {
+    deny(cell.fault);
+  }
   const limit = value.limit ?? 12;
   if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > 30) {
     deny("Graph limit must be 1–30.");
@@ -693,8 +765,12 @@ export function getOrLoadRunCell(
   workspace: string,
 ): RunCell {
   const existingPaths = runs.get(rootId);
-  if (existingPaths?.has(workspace)) return existingPaths.get(workspace)!;
-  if (!existingPaths) evictIdleRuns(runs);
+  if (existingPaths?.has(workspace)) {
+    return existingPaths.get(workspace)!;
+  }
+  if (!existingPaths) {
+    evictIdleRuns(runs);
+  }
   const paths = existingPaths ?? new Map<string, RunCell>();
   runs.set(rootId, paths);
   const journal = openRunJournal(workspace, rootId);
@@ -711,7 +787,9 @@ export function getOrLoadRunCell(
     cell.record = loaded.record;
     cell.sequence = loaded.sequence;
     for (const [id, attempt] of Object.entries(cell.record?.attempts ?? {})) {
-      if (inFlight(attempt)) cell.recovering.add(id);
+      if (inFlight(attempt)) {
+        cell.recovering.add(id);
+      }
     }
   } catch (error) {
     cell.fault = `Cannot load workflow journal: ${errorText(error)}`;

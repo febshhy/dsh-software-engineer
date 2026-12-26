@@ -32,7 +32,9 @@ function asStringArray(v: unknown): readonly string[] {
 function isSafeDir(rootReal: string, fullPath: string): boolean {
   try {
     const stat = fs.lstatSync(fullPath);
-    if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+    if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      return false;
+    }
     const real = fs.realpathSync(fullPath);
     return real === rootReal || real.startsWith(`${rootReal}${path.sep}`);
   } catch {
@@ -48,9 +50,13 @@ function statSafeRegularFile(
   | { readonly safe: false } {
   try {
     const stat = fs.lstatSync(fullPath);
-    if (!stat.isFile() || stat.isSymbolicLink()) return { safe: false };
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      return { safe: false };
+    }
     const real = fs.realpathSync(fullPath);
-    if (real !== rootReal && !real.startsWith(`${rootReal}${path.sep}`)) return { safe: false };
+    if (real !== rootReal && !real.startsWith(`${rootReal}${path.sep}`)) {
+      return { safe: false };
+    }
     return { safe: true, mtimeMs: Math.floor(stat.mtimeMs), size: stat.size };
   } catch {
     return { safe: false };
@@ -59,11 +65,17 @@ function statSafeRegularFile(
 
 export function parseVerifiedJournalFrame(raw: string): Record<string, unknown> | null {
   const nl = raw.indexOf("\n");
-  if (nl <= 0) return null;
+  if (nl <= 0) {
+    return null;
+  }
   const header = raw.slice(0, nl).split(" ");
-  if (header.length !== 2 || header[0] !== "v1") return null;
+  if (header.length !== 2 || header[0] !== "v1") {
+    return null;
+  }
   const data = raw.slice(nl + 1);
-  if (createHash("sha256").update(data, "utf8").digest("hex") !== header[1]) return null;
+  if (createHash("sha256").update(data, "utf8").digest("hex") !== header[1]) {
+    return null;
+  }
   try {
     const frame = JSON.parse(data) as unknown;
     return isRecord(frame) ? frame : null;
@@ -75,7 +87,9 @@ export function parseVerifiedJournalFrame(raw: string): Record<string, unknown> 
 async function isSafeDirAsync(rootReal: string, fullPath: string): Promise<boolean> {
   try {
     const stat = await fsp.lstat(fullPath);
-    if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+    if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      return false;
+    }
     const real = await fsp.realpath(fullPath);
     return real === rootReal || real.startsWith(`${rootReal}${path.sep}`);
   } catch {
@@ -92,9 +106,13 @@ async function statSafeRegularFileAsync(
 > {
   try {
     const stat = await fsp.lstat(fullPath);
-    if (!stat.isFile() || stat.isSymbolicLink()) return { safe: false };
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      return { safe: false };
+    }
     const real = await fsp.realpath(fullPath);
-    if (real !== rootReal && !real.startsWith(`${rootReal}${path.sep}`)) return { safe: false };
+    if (real !== rootReal && !real.startsWith(`${rootReal}${path.sep}`)) {
+      return { safe: false };
+    }
     return { safe: true, mtimeMs: Math.floor(stat.mtimeMs), size: stat.size };
   } catch {
     return { safe: false };
@@ -107,11 +125,21 @@ interface VerifiedJournalFrame {
 }
 
 function classifyTimelineKind(tag: string): UiTimelineEvent["kind"] {
-  if (tag === "RewindToWave") return "rewind";
-  if (tag.includes("Gate")) return "gate";
-  if (tag.includes("SignOff")) return "signoff";
-  if (tag.includes("Commit")) return "commit";
-  if (tag.includes("Wave") || tag.includes("Band")) return "wave";
+  if (tag === "RewindToWave") {
+    return "rewind";
+  }
+  if (tag.includes("Gate")) {
+    return "gate";
+  }
+  if (tag.includes("SignOff")) {
+    return "signoff";
+  }
+  if (tag.includes("Commit")) {
+    return "commit";
+  }
+  if (tag.includes("Wave") || tag.includes("Band")) {
+    return "wave";
+  }
   return "attempt";
 }
 
@@ -119,18 +147,26 @@ function projectJournalFrameToSnapshot(
   frame: Record<string, unknown>,
   priorFrames: readonly VerifiedJournalFrame[],
 ): WorkflowUiSnapshot | null {
-  if (typeof frame.sequence !== "number" || !isRecord(frame.record)) return null;
+  if (typeof frame.sequence !== "number" || !isRecord(frame.record)) {
+    return null;
+  }
   const rec = frame.record;
   const st = isRecord(rec.state) ? rec.state : null;
-  if (!st || typeof st.tag !== "string") return null;
+  if (!st || typeof st.tag !== "string") {
+    return null;
+  }
   const currentRunId = typeof rec.runId === "string" ? rec.runId : null;
   let lastSignOffRewindAtMs: number | undefined;
   const timeline: UiTimelineEvent[] = [];
   const rawTimeline: { readonly ev: UiTimelineEvent; readonly mtimeMs: number }[] = [];
   if (currentRunId !== null) {
     for (const prior of priorFrames) {
-      if (!isRecord(prior.frame.record)) continue;
-      if (prior.frame.record.runId !== currentRunId) break;
+      if (!isRecord(prior.frame.record)) {
+        continue;
+      }
+      if (prior.frame.record.runId !== currentRunId) {
+        break;
+      }
       const ev = isRecord(prior.frame.event) ? prior.frame.event : undefined;
       const evTag = typeof ev?.tag === "string" ? ev.tag : undefined;
       if (evTag === "RewindToWave" && lastSignOffRewindAtMs === undefined) {
@@ -164,7 +200,9 @@ function projectJournalFrameToSnapshot(
   const plan = isRecord(rec.pipelinePlan) ? rec.pipelinePlan : undefined;
   const bands = BAND_WAVE_ORDER.flatMap(([band, wave]) => {
     const entry = plan && isRecord(plan[band]) ? plan[band] : null;
-    if (!entry) return [];
+    if (!entry) {
+      return [];
+    }
     const nodes = Array.isArray(entry.nodes)
       ? entry.nodes
           .filter(isRecord)
@@ -184,13 +222,17 @@ function projectJournalFrameToSnapshot(
   const scopesMap = isRecord(st.workerScopes) ? st.workerScopes : {};
 
   function formatJournalWriteScope(ws: Record<string, unknown> | undefined): string | undefined {
-    if (!ws) return undefined;
+    if (!ws) {
+      return undefined;
+    }
     return ws.tag === "ReadOnly" ? "read-only" : asStringArray(ws.prefixes).join(", ");
   }
 
   const attemptsObj = isRecord(rec.attempts) ? rec.attempts : {};
   const attempts = Object.entries(attemptsObj).flatMap(function mapAttemptEntry([attemptId, v]) {
-    if (!isRecord(v) || typeof v.nodeId !== "string" || typeof v.role !== "string") return [];
+    if (!isRecord(v) || typeof v.nodeId !== "string" || typeof v.role !== "string") {
+      return [];
+    }
     const binding = isRecord(v.binding) ? v.binding : undefined;
     const settled = v.status === "settled";
     const active = v.status === "running" || v.status === "reserved";
@@ -334,12 +376,16 @@ export function hydrateSnapshotFromJournalReadOnly(
       .update(JSON.stringify([rootReal, sessionId]))
       .digest("hex");
     const journalDir = path.join(rootReal, ".wave", ".dsh-workflows", scope);
-    if (!isSafeDir(rootReal, journalDir)) return null;
+    if (!isSafeDir(rootReal, journalDir)) {
+      return null;
+    }
 
     function readVerifiedFrame(fileName: string): VerifiedJournalFrame | null {
       const full = path.join(journalDir, fileName);
       const info = statSafeRegularFile(rootReal, full);
-      if (!info.safe || info.size > MAX_JOURNAL_FRAME_BYTES) return null;
+      if (!info.safe || info.size > MAX_JOURNAL_FRAME_BYTES) {
+        return null;
+      }
       const frame = parseVerifiedJournalFrame(fs.readFileSync(full, "utf8"));
       return frame ? { frame, mtimeMs: info.mtimeMs } : null;
     }
@@ -354,16 +400,22 @@ export function hydrateSnapshotFromJournalReadOnly(
       const floor = Math.max(0, startIdx - 31);
       for (let j = startIdx - 1; j >= floor; j -= 1) {
         const prior = readVerifiedFrame(frames[j]!);
-        if (!prior) continue;
+        if (!prior) {
+          continue;
+        }
         collected.push(prior);
-        if (isRecord(prior.frame.record) && prior.frame.record.runId !== runId) break;
+        if (isRecord(prior.frame.record) && prior.frame.record.runId !== runId) {
+          break;
+        }
       }
       return collected;
     }
 
     for (let i = frames.length - 1; i >= 0; i -= 1) {
       const verified = readVerifiedFrame(frames[i]!);
-      if (!verified) continue;
+      if (!verified) {
+        continue;
+      }
       const currentRunId =
         isRecord(verified.frame.record) && typeof verified.frame.record.runId === "string"
           ? verified.frame.record.runId
@@ -373,7 +425,9 @@ export function hydrateSnapshotFromJournalReadOnly(
         ...(currentRunId !== null ? collectPriorFrames(i, currentRunId) : []),
       ];
       const snapshot = projectJournalFrameToSnapshot(verified.frame, priorFrames);
-      if (snapshot) return snapshot;
+      if (snapshot) {
+        return snapshot;
+      }
     }
     return null;
   } catch {
@@ -392,12 +446,16 @@ export async function hydrateSnapshotFromJournalReadOnlyAsync(
       .update(JSON.stringify([rootReal, sessionId]))
       .digest("hex");
     const journalDir = path.join(rootReal, ".wave", ".dsh-workflows", scope);
-    if (!(await isSafeDirAsync(rootReal, journalDir))) return null;
+    if (!(await isSafeDirAsync(rootReal, journalDir))) {
+      return null;
+    }
 
     async function readVerifiedFrameAsync(fileName: string): Promise<VerifiedJournalFrame | null> {
       const full = path.join(journalDir, fileName);
       const info = await statSafeRegularFileAsync(rootReal, full);
-      if (!info.safe || info.size > MAX_JOURNAL_FRAME_BYTES) return null;
+      if (!info.safe || info.size > MAX_JOURNAL_FRAME_BYTES) {
+        return null;
+      }
       const frame = parseVerifiedJournalFrame(await fsp.readFile(full, "utf8"));
       return frame ? { frame, mtimeMs: info.mtimeMs } : null;
     }
@@ -412,16 +470,22 @@ export async function hydrateSnapshotFromJournalReadOnlyAsync(
       const floor = Math.max(0, startIdx - 31);
       for (let j = startIdx - 1; j >= floor; j -= 1) {
         const prior = await readVerifiedFrameAsync(names[j]!);
-        if (!prior) continue;
+        if (!prior) {
+          continue;
+        }
         collected.push(prior);
-        if (isRecord(prior.frame.record) && prior.frame.record.runId !== runId) break;
+        if (isRecord(prior.frame.record) && prior.frame.record.runId !== runId) {
+          break;
+        }
       }
       return collected;
     }
 
     for (let i = names.length - 1; i >= 0; i -= 1) {
       const verified = await readVerifiedFrameAsync(names[i]!);
-      if (!verified) continue;
+      if (!verified) {
+        continue;
+      }
       const currentRunId =
         isRecord(verified.frame.record) && typeof verified.frame.record.runId === "string"
           ? verified.frame.record.runId
@@ -431,7 +495,9 @@ export async function hydrateSnapshotFromJournalReadOnlyAsync(
         ...(currentRunId !== null ? await collectPriorFramesAsync(i, currentRunId) : []),
       ];
       const snapshot = projectJournalFrameToSnapshot(verified.frame, priorFrames);
-      if (snapshot) return snapshot;
+      if (snapshot) {
+        return snapshot;
+      }
     }
     return null;
   } catch {

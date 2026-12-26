@@ -48,7 +48,9 @@ function referencesReservedShellPath(
   if ([normalizedWorkdir, realWorkdir].some((dir) => dir !== null && isReservedWorkflowPath(dir))) {
     return true;
   }
-  if (/(?:^|[^\w.-])\.wave\/+\.dsh-workflows(?:$|[^\w.-])/.test(text)) return true;
+  if (/(?:^|[^\w.-])\.wave\/+\.dsh-workflows(?:$|[^\w.-])/.test(text)) {
+    return true;
+  }
   if (
     /(?:^|[^\w.-])\.wave(?:\/[^\s|;&<>/]+)*\/\.(?:state\.graph|plugin-state\.json)(?:$|[^\w.-])/.test(
       text,
@@ -71,12 +73,16 @@ function referencesReservedShellPath(
     /(?:^|[^\w.-])(?:rm|mv|cp|unlink|rmdir|truncate|tee|ln|chmod|chown)\b|(?:^|[\s\d&])>{1,2}(?!=)/.test(
       text,
     );
-  if (!mutates) return false;
+  if (!mutates) {
+    return false;
+  }
   if (/(?:^|[^\w.-])\.wave\/?(?=$|[\s|;&<>])|(?:^|[^\w.-])\.wave\/[^\s|;&<>]*[?*\[{]/.test(text)) {
     return true;
   }
   return text.split(/[ \t\r\n|;&<>]+/).some((operand) => {
-    if (!operand || operand.startsWith("-")) return false;
+    if (!operand || operand.startsWith("-")) {
+      return false;
+    }
     const candidate =
       operand.startsWith("/") || !normalizedWorkdir ? operand : `${normalizedWorkdir}/${operand}`;
     const target = canonicalizeWorkspacePath(candidate, oracle.workspaceRoot);
@@ -125,8 +131,12 @@ export function exactShellPath(raw: string, oracle: PathOraclePort): string | nu
     return null;
   }
   const target = canonicalizeWorkspacePath(local, oracle.workspaceRoot);
-  if (!target || isReservedWorkflowPath(target) || underPath(target, ".git")) return null;
-  if (oracle.hasSymlinkSegment(target)) return null;
+  if (!target || isReservedWorkflowPath(target) || underPath(target, ".git")) {
+    return null;
+  }
+  if (oracle.hasSymlinkSegment(target)) {
+    return null;
+  }
   return target;
 }
 
@@ -155,22 +165,36 @@ function allowMigrationCommand(
   if (program === "cp" || program === "mv") {
     const noTargetDirectory = args[0] === "-T";
     const operands = withoutOptionSeparator(noTargetDirectory ? args.slice(1) : args);
-    if (operands.length !== 2) return false;
+    if (operands.length !== 2) {
+      return false;
+    }
     const source = exactShellPath(operands[0]!, oracle);
     const destination = exactShellPath(operands[1]!, oracle);
-    if (!source || !destination || source === destination) return false;
-    if (underPath(source, ".wave") || underPath(destination, ".wave")) return false;
-    if (!migrationAllows(state, destination, "write")) return false;
-    if (program === "mv" && !migrationAllows(state, source, "delete")) return false;
+    if (!source || !destination || source === destination) {
+      return false;
+    }
+    if (underPath(source, ".wave") || underPath(destination, ".wave")) {
+      return false;
+    }
+    if (!migrationAllows(state, destination, "write")) {
+      return false;
+    }
+    if (program === "mv" && !migrationAllows(state, source, "delete")) {
+      return false;
+    }
     if (oracle.workspaceRoot) {
       const stat = oracle.statTarget(destination);
-      if (stat === "error") return false;
+      if (stat === "error") {
+        return false;
+      }
       if (stat !== "missing") {
         const unsafeOverwrite =
           (!noTargetDirectory && stat.isDirectory)
           || (!stat.isDirectory && stat.nlink > 1)
           || /^adr\/ADR-.*\.md$/.test(destination);
-        if (unsafeOverwrite) return false;
+        if (unsafeOverwrite) {
+          return false;
+        }
       }
     }
     return true;
@@ -251,13 +275,19 @@ const MUTATING_GIT_SUBCOMMANDS = new Set([
 ]);
 
 function hasMutatingGitSubcommand(scrubbed: string, words: readonly string[] | null): boolean {
-  if (words?.[0] === "git" && readOnlyCoordinatorCommand(words)) return false;
+  if (words?.[0] === "git" && readOnlyCoordinatorCommand(words)) {
+    return false;
+  }
   for (const seg of scrubbed.split(/[\n;|&]+/)) {
     const tokens = seg.trim().split(/\s+/);
     const gitIdx = tokens.findIndex((t) => t === "git" || t.endsWith("/git"));
-    if (gitIdx < 0) continue;
+    if (gitIdx < 0) {
+      continue;
+    }
     for (let i = gitIdx + 1; i < tokens.length; i++) {
-      if (MUTATING_GIT_SUBCOMMANDS.has(tokens[i]!)) return true;
+      if (MUTATING_GIT_SUBCOMMANDS.has(tokens[i]!)) {
+        return true;
+      }
     }
   }
   return false;
@@ -313,7 +343,9 @@ function evaluateIdleContextExec(
 }
 
 function migrationProbe(words: readonly string[]): boolean {
-  if (readOnlyCoordinatorCommand(words)) return true;
+  if (readOnlyCoordinatorCommand(words)) {
+    return true;
+  }
   const [program, verb, third] = words;
   const handler =
     program && Object.hasOwn(MIGRATION_PROBE_HANDLERS, program)
@@ -355,13 +387,17 @@ const WRAPPER_UNWRAPPERS: Readonly<Record<string, (words: readonly string[]) => 
           return null;
         }
       }
-      if (i >= words.length || !/^\d+(?:\.\d+)?(?:ms|s|m|h)?$/.test(words[i]!)) return null;
+      if (i >= words.length || !/^\d+(?:\.\d+)?(?:ms|s|m|h)?$/.test(words[i]!)) {
+        return null;
+      }
       const rest = words.slice(i + 1);
       return rest.length > 0 ? rest : null;
     },
     "/usr/bin/time": (words) => {
       let i = 1;
-      while (i < words.length && (words[i] === "-v" || words[i] === "-p")) i++;
+      while (i < words.length && (words[i] === "-v" || words[i] === "-p")) {
+        i++;
+      }
       const rest = words.slice(i);
       return rest.length > 0 ? rest : null;
     },
@@ -372,9 +408,13 @@ function unwrapVerificationWrapper(probe: readonly string[]): string[] | null {
   for (let depth = 0; depth < 2 && words.length > 0; depth++) {
     const bin = words[0]!;
     const unwrap = Object.hasOwn(WRAPPER_UNWRAPPERS, bin) ? WRAPPER_UNWRAPPERS[bin] : undefined;
-    if (!unwrap) break;
+    if (!unwrap) {
+      break;
+    }
     const next = unwrap(words);
-    if (!next) return null;
+    if (!next) {
+      return null;
+    }
     words = next;
   }
   return words.length > 0 ? words : null;
@@ -396,13 +436,19 @@ function isSleepPollingCommand(cmd: string): boolean {
   for (const tok of tokens) {
     switch (stage) {
       case 0:
-        if (tok === "while" || tok === "until") stage = 1;
+        if (tok === "while" || tok === "until") {
+          stage = 1;
+        }
         break;
       case 1:
-        if (tok === "do") stage = 2;
+        if (tok === "do") {
+          stage = 2;
+        }
         break;
       case 2:
-        if (tok === "sleep") return true;
+        if (tok === "sleep") {
+          return true;
+        }
         break;
     }
   }
@@ -461,7 +507,9 @@ export function evaluateExecCommand(
     const operands = withoutOptionSeparator(words!.slice(2));
     const exactTarget = operands.length === 1 ? exactShellPath(operands[0]!, oracle) : null;
     const requiredTarget = cleanupTarget(slot!, config?.preserveDesignCache);
-    if (exactTarget === requiredTarget) return { kind: "allow" };
+    if (exactTarget === requiredTarget) {
+      return { kind: "allow" };
+    }
     return { kind: "deny", reason: `Terminal cleanup must target only '${requiredTarget}'.` };
   }
   if (state.tag === "Impl") {
@@ -495,7 +543,9 @@ export function evaluateExecCommand(
         const prefixes = forbiddenPrefixes;
 
         function referencesForbidden(operand: string): boolean {
-          if (!operand || operand.startsWith("-")) return false;
+          if (!operand || operand.startsWith("-")) {
+            return false;
+          }
           const raw = cwd && !operand.startsWith("/") ? `${cwd}/${operand}` : operand;
           const target = canonicalizeWorkspacePath(raw, oracle.workspaceRoot);
           const real = target === null ? null : oracle.resolvePhysical(target);
@@ -526,8 +576,12 @@ export function evaluateExecCommand(
       reason:
         "Commit guard: only the active coordinator can stage or commit with a standalone approved Git command.",
     };
-    if (!coordinator || !atRoot || state.tag === "Pipeline") return commitGuardDeny;
-    if (!words || words[0] !== "git") return commitGuardDeny;
+    if (!coordinator || !atRoot || state.tag === "Pipeline") {
+      return commitGuardDeny;
+    }
+    if (!words || words[0] !== "git") {
+      return commitGuardDeny;
+    }
     const complete =
       state.tag === "Impl"
         ? state.unitOutcome.tag !== "Active"
@@ -572,7 +626,9 @@ export function evaluateExecCommand(
   }
 
   if (coordinator && atRoot && words) {
-    if (readOnlyCoordinatorCommand(words)) return { kind: "allow" };
+    if (readOnlyCoordinatorCommand(words)) {
+      return { kind: "allow" };
+    }
     if (
       state.tag === "Migration"
       && state.commitStatus === "Pending"
@@ -640,7 +696,9 @@ export function evaluateExecCommand(
     }
   }
   if (state.tag === "Pipeline") {
-    if (probe && atRoot && isSafeBinaryProbe(probe)) return { kind: "allow" };
+    if (probe && atRoot && isSafeBinaryProbe(probe)) {
+      return { kind: "allow" };
+    }
     if (worker.role === "W0.Ci" && probe && readOnlyCoordinatorCommand(probe)) {
       return { kind: "allow" };
     }
@@ -683,14 +741,22 @@ export function evaluateExecCommand(
       };
     }
     for (const [idx, arg] of effectiveProbe!.slice(1).entries()) {
-      if (idx === 0 && VERIFICATION_SUBCOMMANDS.has(arg)) continue;
-      if (/^\d+(?:ms|s|m|h)?$/.test(arg)) continue;
+      if (idx === 0 && VERIFICATION_SUBCOMMANDS.has(arg)) {
+        continue;
+      }
+      if (/^\d+(?:ms|s|m|h)?$/.test(arg)) {
+        continue;
+      }
       let pathCandidate = arg;
       if (arg.startsWith("-")) {
         const eq = arg.indexOf("=");
-        if (eq === -1) continue;
+        if (eq === -1) {
+          continue;
+        }
         const val = arg.slice(eq + 1);
-        if (!val || /^[A-Za-z0-9_-]+$/.test(val)) continue;
+        if (!val || /^[A-Za-z0-9_-]+$/.test(val)) {
+          continue;
+        }
         pathCandidate = val;
       }
       const target = canonicalizeWorkspacePath(pathCandidate, oracle.workspaceRoot);

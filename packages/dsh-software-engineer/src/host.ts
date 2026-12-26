@@ -1,14 +1,11 @@
-import path from "node:path";
-import { checkResumeStage, checkWorktreeStage, cleanupTarget } from "./core.config.js";
+import { checkResumeStage, checkWorktreeStage } from "./core.config.js";
 import {
   type BandName,
   checkWaveComplete,
   completeBandDecision,
   configureBandResult,
   parseClosingResult,
-  resolveImplUnitStep,
   retryRejectedResearchDecision,
-  rewindPipelineDecision,
 } from "./core.pipeline.js";
 import {
   assertNever,
@@ -23,7 +20,6 @@ import {
   WorkflowParseError,
   type WorktreeStage,
 } from "./core.types.js";
-import { evaluateSkipCleanUnitPreconditions } from "./core.workers.js";
 import {
   assertCleanWorktree,
   assertOnlyPipelineOutputs as assertOnlyPipelineOutputsWithGit,
@@ -43,15 +39,11 @@ import {
   buildUiSnapshot,
   type ChildEnd,
   type ChildStart,
-  checkedInput,
-  currentArtifactIds,
   deny,
   errorText,
   getOrLoadRunCell,
   IDLE,
-  implementationReady,
   inFlight,
-  inspectHandoff,
   isDelegated,
   isRecord,
   phaseKey,
@@ -66,6 +58,7 @@ import {
   workerScope,
   workspaceOf,
 } from "./host.runtime.js";
+import { prepareImplUnitTransition, prepareStandardTransition } from "./host.transitions.js";
 import type { AgentLike, CordisContext } from "./host.types.js";
 import { createHostWorkerOps } from "./host.workers.js";
 import {
@@ -80,7 +73,9 @@ import {
 } from "./store.journal.js";
 
 function must<T>(res: Result<T, ParseError>): T {
-  if (!res.ok) throw new WorkflowParseError(res.error);
+  if (!res.ok) {
+    throw new WorkflowParseError(res.error);
+  }
   return res.value;
 }
 
@@ -119,20 +114,28 @@ export function createWorkflowHost(
 
   function assertHostStageAllows(tag: string): void {
     const denied = checkWorktreeStage(worktreeStage, tag);
-    if (denied !== null) deny(denied.message);
+    if (denied !== null) {
+      deny(denied.message);
+    }
   }
 
   function resolveAccess(agent: AgentLike | undefined): RunAccess | undefined {
-    if (!agent) return undefined;
+    if (!agent) {
+      return undefined;
+    }
     let root: AgentLike;
     const manager = ctx.get("subagents");
     try {
       root = manager?.rootOf?.(agent) ?? agent;
     } catch {
-      if (isDelegated(ctx, agent)) return undefined;
+      if (isDelegated(ctx, agent)) {
+        return undefined;
+      }
       root = agent;
     }
-    if (root === agent && isDelegated(ctx, agent)) return undefined;
+    if (root === agent && isDelegated(ctx, agent)) {
+      return undefined;
+    }
     const workspace = workspaceOf(ctx, root, gitPort);
     const runCell = getOrLoadRunCell(runs, root.id, workspace);
     const record = runCell.record;
@@ -159,14 +162,20 @@ export function createWorkflowHost(
         : {}),
     };
     const record = access.cell.record;
-    if (!record || record.state.tag === "Idle") return undefined;
-    if (!selection.provider || !selection.model) return "An exact provider and model are required.";
+    if (!record || record.state.tag === "Idle") {
+      return undefined;
+    }
+    if (!selection.provider || !selection.model) {
+      return "An exact provider and model are required.";
+    }
     const entry = access.isRoot
       ? undefined
       : Object.entries(record.attempts).find(
           ([, a]) => a.sessionId === access.attempt?.sessionId && inFlight(a),
         );
-    if (!access.isRoot && !entry) return "No active worker reservation for route binding.";
+    if (!access.isRoot && !entry) {
+      return "No active worker reservation for route binding.";
+    }
     const prior = access.isRoot ? record.coordinatorRoute : entry![1].binding;
     if (prior) {
       return prior.provider === selection.provider
@@ -176,7 +185,9 @@ export function createWorkflowHost(
         : "The active workflow route is pinned; provider, model and reasoning effort cannot change.";
     }
     // Only GetRun is admitted during a fault; let it reload before the first route write.
-    if (access.isRoot && access.cell.fault) return undefined;
+    if (access.isRoot && access.cell.fault) {
+      return undefined;
+    }
     publish(
       access.cell,
       access.isRoot
@@ -213,13 +224,21 @@ export function createWorkflowHost(
   }
 
   function onStart(info: ChildStart): void {
-    if (!info.local) return;
+    if (!info.local) {
+      return;
+    }
     const child = ctx.get("agents")?.get(info.id);
-    if (!child) return;
+    if (!child) {
+      return;
+    }
     const runAccess = resolveAccess(child);
-    if (!runAccess || runAccess.root.id !== info.parentSessionId || runAccess.isRoot) return;
+    if (!runAccess || runAccess.root.id !== info.parentSessionId || runAccess.isRoot) {
+      return;
+    }
     const record = runAccess.cell.record;
-    if (!record || runAccess.cell.fault) return;
+    if (!record || runAccess.cell.fault) {
+      return;
+    }
     const manager = ctx.get("subagents");
     let name: string | undefined;
     try {
@@ -233,7 +252,9 @@ export function createWorkflowHost(
         && a.name === name
         && (a.sessionId === undefined || a.sessionId === info.id),
     );
-    if (!entry) return;
+    if (!entry) {
+      return;
+    }
     const [attemptId, attempt] = entry;
     runAccess.cell.recovering.delete(attemptId);
     lifecycle(
@@ -265,7 +286,9 @@ export function createWorkflowHost(
     const cells = runs.get(info.parentSessionId);
     for (const cell of cells?.values() ?? []) {
       const record = cell.record;
-      if (!record || cell.fault) continue;
+      if (!record || cell.fault) {
+        continue;
+      }
       const entry = Object.entries(record.attempts).find(
         ([, a]) =>
           a.status === "running"
@@ -322,12 +345,20 @@ export function createWorkflowHost(
     signal: AbortSignal,
   ): Promise<Record<string, unknown>> {
     const { cell, workspace } = access;
-    if (!access.isRoot) deny("Only the workflow's root coordinator can use workflow_transition.");
-    if (!isRecord(value) || typeof value.tag !== "string") deny("Missing workflow transition tag.");
+    if (!access.isRoot) {
+      deny("Only the workflow's root coordinator can use workflow_transition.");
+    }
+    if (!isRecord(value) || typeof value.tag !== "string") {
+      deny("Missing workflow transition tag.");
+    }
     const { tag } = value;
     const queryTrait = Object.hasOwn(queryTraits, tag) ? queryTraits[tag] : undefined;
-    if (queryTrait) return queryTrait(access, value, signal);
-    if (cell.fault) deny(cell.fault);
+    if (queryTrait) {
+      return queryTrait(access, value, signal);
+    }
+    if (cell.fault) {
+      deny(cell.fault);
+    }
     assertHostStageAllows(tag);
     const record = cell.record;
     const state = record?.state ?? IDLE;
@@ -337,7 +368,9 @@ export function createWorkflowHost(
         || tag === "StartImplUnit"
         || tag === "StartMigration"
         || tag === "ResumeRun");
-    if (starting && value.runId !== undefined) deny("A new run does not accept a stale runId.");
+    if (starting && value.runId !== undefined) {
+      deny("A new run does not accept a stale runId.");
+    }
     const preview = state.tag === "Idle" && tag === "ReadHandoff" && value.runId === undefined;
     const hasMatchingRun =
       record !== undefined && state.tag !== "Idle" && value.runId === record.runId;
@@ -355,12 +388,18 @@ export function createWorkflowHost(
           deny("ResumeRun requires an Idle session; reset or finish the active run first.");
         }
         const parsedSlot = parseSlotDir(textField(value.slotDir, "slotDir"));
-        if (!parsedSlot.ok) deny(parsedSlot.error.message);
+        if (!parsedSlot.ok) {
+          deny(parsedSlot.error.message);
+        }
         const slot = parsedSlot.value;
         const found = findLatestRunForSlot(workspace, slot);
-        if (!found) deny(`No active resumable run found for '${slot}'.`);
+        if (!found) {
+          deny(`No active resumable run found for '${slot}'.`);
+        }
         const stageDenied = checkResumeStage(worktreeStage, found.record.state.tag);
-        if (stageDenied) deny(stageDenied.message);
+        if (stageDenied) {
+          deny(stageDenied.message);
+        }
         expectIgnored(workspace, slot);
         publish(cell, sanitizeResumedRun(found.record), {
           tag: "ResumeRun",
@@ -389,7 +428,9 @@ export function createWorkflowHost(
           nodeId,
           rejectionAttemptId,
         );
-        if (!decision.ok) deny(decision.error.message);
+        if (!decision.ok) {
+          deny(decision.error.message);
+        }
         const invalidSet = new Set(decision.value.invalidatedAttemptIds);
         const attempts = Object.fromEntries(
           Object.entries(record.attempts).map(([id, a]) => [
@@ -422,7 +463,9 @@ export function createWorkflowHost(
           { ...value, nodes: planNodes },
           state.verificationTier,
         );
-        if (!configured.ok) deny(configured.error.message);
+        if (!configured.ok) {
+          deny(configured.error.message);
+        }
         const toPrepare = rawNodes.filter(
           (n): n is Record<string, unknown> => isRecord(n) && n.writeScope !== undefined,
         );
@@ -460,8 +503,12 @@ export function createWorkflowHost(
           phaseKey(record),
           record.pipelineRevision ?? 0,
         );
-        if (!completed.ok) deny(completed.error.message);
-        if (band === "REVIEW") verifyReusedArtifacts(workspace, record);
+        if (!completed.ok) {
+          deny(completed.error.message);
+        }
+        if (band === "REVIEW") {
+          verifyReusedArtifacts(workspace, record);
+        }
         publish(cell, { ...record, pipelinePlan: completed.value }, { tag, band });
         return view(cell, false);
       },
@@ -469,16 +516,22 @@ export function createWorkflowHost(
     const specialHandler = Object.hasOwn(specialTagHandlers, tag)
       ? specialTagHandlers[tag]
       : undefined;
-    if (specialHandler) return specialHandler();
+    if (specialHandler) {
+      return specialHandler();
+    }
     if (
       state.tag === "Pipeline"
       && ["AdvanceWave", "EnterWaitingSignOff", "StartImplUnit"].includes(tag)
     ) {
       const waveCheck = checkWaveComplete(record?.pipelinePlan, state.wave);
-      if (!waveCheck.ok) deny(waveCheck.error.message);
+      if (!waveCheck.ok) {
+        deny(waveCheck.error.message);
+      }
     }
     if (tag === "PrepareWorker" || tag === "PrepareRepair") {
-      if (!record) deny("No active run.");
+      if (!record) {
+        deny("No active run.");
+      }
       return prepare(cell, record, value);
     }
     if (
@@ -487,7 +540,9 @@ export function createWorkflowHost(
       || tag === "RecordGatePass"
       || tag === "RecordGateFail"
     ) {
-      if (!record) deny("No active run.");
+      if (!record) {
+        deny("No active run.");
+      }
       return recordResult(cell, record, value);
     }
     if (
@@ -529,157 +584,46 @@ export function createWorkflowHost(
     let input: PluginInput;
     let event: Record<string, unknown> = { tag };
     if (tag === "StartImplUnit") {
-      const slot = starting ? textField(value.slotDir, "slotDir") : next.ownedSlot;
-      if (!slot || (!starting && value.slotDir !== undefined && value.slotDir !== slot)) {
-        deny("Implementation must use the owned workflow slot.");
-      }
-      if (state.tag === "Pipeline" && state.wave !== 4) {
-        deny("Pipeline implementation may start only after W4.");
-      }
-      const { plan, fileName, digest } = inspectHandoff(cell, slot, value.fileName);
-      const previous = next.handoff;
-      const nextFile =
-        plan.metadata.sequence < 99
-        && gitPort.entryExists(
-          path.join(
-            workspace,
-            slot,
-            `.${String(plan.metadata.sequence + 1).padStart(2, "0")}.impl`,
-          ),
-        );
-      const step = resolveImplUnitStep({
-        previousHandoff: previous,
-        stateTag: state.tag,
-        currentContinuation: state.tag === "Impl" ? state.continuation : undefined,
-        fileName,
-        digest,
-        sequence: plan.metadata.sequence,
-        unitIds: plan.units.map((u) => u.id),
-        requestedUnitId: value.unitId,
-        hasNextFile: nextFile,
+      const prepared = prepareImplUnitTransition({
+        cell,
+        workspace,
+        state,
+        next,
+        value,
+        starting,
+        gitPort,
+        gitHead,
+        expectIgnored,
+        assertClean,
+        assertOnlyPipelineOutputs,
       });
-      if (!step.ok) deny(step.error.message);
-      const { unitIndex, continuation } = step.value;
-      const unit = plan.units[unitIndex]!;
-      const baselineHead = gitHead(workspace);
-      if (starting) expectIgnored(workspace, slot);
-      if (previous) {
-        assertClean(workspace);
-      } else {
-        assertOnlyPipelineOutputs(workspace);
-      }
-      input = checkedInput({
-        tag,
-        slotDir: slot,
-        unitId: unit.id,
-        requiredGates: unit.requiredGates,
-        continuation,
-        verificationTier:
-          state.tag === "Pipeline" || state.tag === "WaitingSignOff" || state.tag === "Impl"
-            ? state.verificationTier
-            : value.verificationTier,
-        codeWritePaths: unit.roleInputs.code.writePaths,
-        testWritePaths: unit.roleInputs.tests.writePaths,
-      });
-      const parsedSlot = parseSlotDir(slot);
-      next = {
-        ...next,
-        ownedSlot: parsedSlot.ok ? parsedSlot.value : deny(parsedSlot.error.message),
-        handoff: { fileName, digest, unitIndex, baselineHead },
-      };
-      event = { tag, fileName, unitId: unit.id, digest, requiredGates: unit.requiredGates };
+      input = prepared.input;
+      next = prepared.next;
+      event = prepared.event;
     } else {
-      input = checkedInput(value);
-      switch (input.tag) {
-        case "StartPipeline":
-          gitHead(workspace);
-          expectIgnored(workspace, input.slotDir);
-          assertClean(workspace);
-          next = { ...next, ownedSlot: input.slotDir };
-          event = { tag, slotDir: input.slotDir };
-          break;
-        case "StartMigration": {
-          const migrationBaselineHead = gitHead(workspace);
-          expectIgnored(workspace, input.slotDir);
-          assertClean(workspace);
-          next = { ...next, ownedSlot: input.slotDir, migrationBaselineHead };
-          event = { tag, slotDir: input.slotDir };
-          break;
-        }
-        case "SkipCleanUnit": {
-          if (!next.handoff || gitHead(workspace) !== next.handoff.baselineHead) {
-            deny("A no-op may not change HEAD.");
-          }
-          const cleanCheck = evaluateSkipCleanUnitPreconditions(
-            implementationReady(next, true),
-            next.attempts,
-            phaseKey(next),
-          );
-          if (!cleanCheck.ok) deny(cleanCheck.error);
-          assertClean(workspace);
-          event = { tag, unitId: input.unitId };
-          break;
-        }
-        case "RecordCommit": {
-          const baseline =
-            state.tag === "Migration" ? next.migrationBaselineHead : next.handoff?.baselineHead;
-          if (baseline === undefined) deny("No Git baseline is recorded for this commit.");
-          const commitSha = verifyCommit(workspace, baseline);
-          event = { tag, unitId: state.tag === "Impl" ? state.activeUnit : "migration", commitSha };
-          break;
-        }
-        case "AdvanceWave":
-          event = { tag, wave: input.wave };
-          break;
-        case "RewindPipeline": {
-          const revision = next.pipelineRevision ?? 0;
-          const decision = rewindPipelineDecision(
-            next.pipelinePlan ?? {},
-            input.wave,
-            input.affectedNodeIds,
-            next.attempts,
-            revision,
-            currentArtifactIds(workspace, next.attempts),
-          );
-          if (!decision.ok) deny(decision.error.message);
-          next = { ...next, pipelineRevision: revision + 1, pipelinePlan: decision.value };
-          event = { ...input };
-          break;
-        }
-        case "Reset":
-        case "Halt": {
-          const outcome = input.tag === "Reset" ? "workflow-reset" : "workflow-halted";
-          const attempts = Object.fromEntries(
-            Object.entries(next.attempts).map(([id, a]) => {
-              if (!inFlight(a)) return [id, a];
-              const { activationId: _act, ...rest } = a as WorkerAttempt & {
-                activationId?: string;
-              };
-              return [id, { ...rest, status: "cancelled" as const, outcome }];
-            }),
-          );
-          next = { ...next, attempts };
-          event = input.tag === "Halt" ? { tag, reason: input.reason } : { tag };
-          break;
-        }
-        case "CleanupCompleted": {
-          if (!next.ownedSlot) deny("No owned slot to clean up.");
-          const slotPath = path.join(workspace, next.ownedSlot);
-          if (preserveDesignCache && state.tag === "Impl" && !gitPort.entryExists(slotPath)) {
-            deny("Design cache preservation requires the original slot to remain.");
-          }
-          const target = cleanupTarget(next.ownedSlot, preserveDesignCache);
-          if (gitPort.entryExists(path.join(workspace, target))) {
-            deny(`Remove only '${target}' before recording cleanup.`);
-          }
-          break;
-        }
-      }
+      const prepared = prepareStandardTransition({
+        workspace,
+        state,
+        next,
+        value,
+        tag,
+        preserveDesignCache,
+        gitPort,
+        gitHead,
+        expectIgnored,
+        assertClean,
+        verifyCommit,
+      });
+      input = prepared.input;
+      next = prepared.next;
+      event = prepared.event;
     }
     const stepped = transition(state, input, { worktreeStage: worktreeStage });
     next = { ...next, state: stepped.state };
     for (const fx of stepped.effects) {
-      if (fx.tag === "ClaimSlot") expectIgnored(workspace, fx.slotDir);
+      if (fx.tag === "ClaimSlot") {
+        expectIgnored(workspace, fx.slotDir);
+      }
     }
     publish(cell, next, event);
     dispatchPostEffects(cell, stepped.effects);
@@ -725,7 +669,9 @@ export function createWorkflowHost(
       }
     }
     cell.record = record;
-    if (record.state.tag === "Idle") delete cell.readPlan;
+    if (record.state.tag === "Idle") {
+      delete cell.readPlan;
+    }
     if (ctx.emit) {
       try {
         ctx.emit("workflow/snapshot-updated", {

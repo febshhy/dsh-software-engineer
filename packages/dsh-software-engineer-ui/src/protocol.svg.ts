@@ -55,7 +55,9 @@ function renderDirectedGraphSvg(
   stateDetails?: readonly ProtocolState[],
   options?: DirectedGraphOptions,
 ): string {
-  if (!labels.length || !precomputed || precomputed.nodes.length !== labels.length) return "";
+  if (!labels.length || !precomputed || precomputed.nodes.length !== labels.length) {
+    return "";
+  }
   const stateDetailByName = stateDetails
     ? new Map(stateDetails.map((s) => [s.name, s]))
     : undefined;
@@ -84,10 +86,14 @@ function renderDirectedGraphSvg(
   for (const t of transitions) {
     const from = indices.get(t.from);
     const to = indices.get(t.to);
-    if (from === undefined || to === undefined) continue;
+    if (from === undefined || to === undefined) {
+      continue;
+    }
     const { trigger, line1, line2 } = formatTransitionLabels(t);
     const key = JSON.stringify([from, to, trigger]);
-    if (seen.has(key)) continue;
+    if (seen.has(key)) {
+      continue;
+    }
     seen.add(key);
     if (from !== to) {
       inDegree[to]! += 1;
@@ -109,7 +115,9 @@ function renderDirectedGraphSvg(
 
   const elkRoutes = new Map<string, PrecomputedEdgeRoute[]>();
   for (const r of precomputed.edges) {
-    if (r.points.length < 2) continue;
+    if (r.points.length < 2) {
+      continue;
+    }
     const k = `${r.from}:${r.to}`;
     (elkRoutes.get(k) ?? elkRoutes.set(k, []).get(k)!).push(r);
   }
@@ -176,7 +184,9 @@ function renderDirectedGraphSvg(
 
     const elkRoute = elkRoutes.get(`${edge.from}:${edge.to}`)?.shift();
     const elkPts = elkRoute?.points;
-    if (!elkPts || elkPts.length < 2) continue;
+    if (!elkPts || elkPts.length < 2) {
+      continue;
+    }
     const last = elkPts[elkPts.length - 1]!;
     let bestMid = { x: (elkPts[0]!.x + last.x) / 2, y: (elkPts[0]!.y + last.y) / 2 };
     let bestLen = -1;
@@ -247,7 +257,9 @@ function renderDirectedGraphSvg(
     h: nd.h,
   }));
   const labelGrid = createSpatialGridIndex();
-  for (const nb of nodeBoxes) labelGrid.insert(nb, 6, 20);
+  for (const nb of nodeBoxes) {
+    labelGrid.insert(nb, 6, 20);
+  }
 
   const clusterMarkup = clusters
     .map((c) => {
@@ -292,7 +304,9 @@ function renderDirectedGraphSvg(
     const isErrEdge = Boolean(error);
     const isFactEdge = triggerKind === "fact" || Boolean(flags?.includes("fact"));
     const isDupEdge = triggerKind === "duplicate" || Boolean(flags?.includes("duplicate"));
-    if (status === "mismatch") hasDiagHighlight = true;
+    if (status === "mismatch") {
+      hasDiagHighlight = true;
+    }
     const edgeStatusClasses: Record<string, string> = {
       observed: " protocolEdgeObserved",
       expected: " protocolEdgeExpected",
@@ -301,19 +315,31 @@ function renderDirectedGraphSvg(
     const statusCls = (status && edgeStatusClasses[status]) || "";
 
     function resolveEdgeKindClass(): string {
-      if (isErrEdge) return " protocolEdgeError";
-      if (isDupEdge) return " protocolEdgeDup";
-      if (isFactEdge) return " protocolEdgeFact";
+      if (isErrEdge) {
+        return " protocolEdgeError";
+      }
+      if (isDupEdge) {
+        return " protocolEdgeDup";
+      }
+      if (isFactEdge) {
+        return " protocolEdgeFact";
+      }
       return "";
     }
 
     const kindCls = resolveEdgeKindClass();
     let loopOrBackEdge = "";
-    if (loop) loopOrBackEdge = " protocolEdgeSelf";
-    else if (isBack) loopOrBackEdge = " protocolEdgeBack";
+    if (loop) {
+      loopOrBackEdge = " protocolEdgeSelf";
+    } else if (isBack) {
+      loopOrBackEdge = " protocolEdgeBack";
+    }
     let loopOrBackHead = "";
-    if (loop) loopOrBackHead = " protocolEdgeHeadSelf";
-    else if (isBack) loopOrBackHead = " protocolEdgeHeadBack";
+    if (loop) {
+      loopOrBackHead = " protocolEdgeHeadSelf";
+    } else if (isBack) {
+      loopOrBackHead = " protocolEdgeHeadBack";
+    }
     const edgeMod = `${loopOrBackEdge}${kindCls}${statusCls}`;
     const headMod = `${loopOrBackHead}${isErrEdge ? " protocolEdgeHeadError" : ""}${statusCls}`;
     const pathKind =
@@ -353,11 +379,19 @@ function renderDirectedGraphSvg(
   if (mode === "state") {
     function selectInitialNodes(): typeof nodes {
       const explicit = initialState ? nodes.find((nd) => nd.label === initialState) : undefined;
-      if (explicit) return [explicit];
-      if (edges.length === 0) return [];
+      if (explicit) {
+        return [explicit];
+      }
+      if (edges.length === 0) {
+        return [];
+      }
       const roots = nodes.filter((nd) => inDegree[nd.index] === 0);
-      if (roots.length === 1) return roots;
-      if (roots.length === 0 && nodes[0]) return [nodes[0]];
+      if (roots.length === 1) {
+        return roots;
+      }
+      if (roots.length === 0 && nodes[0]) {
+        return [nodes[0]];
+      }
       return [];
     }
 
@@ -381,10 +415,15 @@ function renderDirectedGraphSvg(
     const diags = nodeDiags.get(nd.label) ?? [];
     const hasErrDiag = diags.some((d) => d.severity === "error");
     const hasWarnDiag = diags.length > 0;
-    if (hasWarnDiag) hasDiagHighlight = true;
+    if (hasWarnDiag) {
+      hasDiagHighlight = true;
+    }
     let diagCls = "";
-    if (hasErrDiag) diagCls = " protocolNodeError";
-    else if (hasWarnDiag) diagCls = " protocolNodeWarn";
+    if (hasErrDiag) {
+      diagCls = " protocolNodeError";
+    } else if (hasWarnDiag) {
+      diagCls = " protocolNodeWarn";
+    }
     const diagAttr = hasWarnDiag
       ? ` data-node-diagnostics="${escapeHtml(diags.map((d) => d.message).join(" | "))}"`
       : "";
@@ -421,8 +460,11 @@ function renderDirectedGraphSvg(
     const stateHasErr = stateDiags.some((d) => d.severity === "error");
     const stateHasWarn = stateDiags.length > 0;
     let stateDiagCls = "";
-    if (stateHasErr) stateDiagCls = " protocolNodeError";
-    else if (stateHasWarn) stateDiagCls = " protocolNodeWarn";
+    if (stateHasErr) {
+      stateDiagCls = " protocolNodeError";
+    } else if (stateHasWarn) {
+      stateDiagCls = " protocolNodeWarn";
+    }
     const stateDiagAttr = stateHasWarn
       ? ` data-node-diagnostics="${escapeHtml(stateDiags.map((d) => d.message).join(" | "))}"`
       : "";
@@ -447,9 +489,15 @@ function renderDirectedGraphSvg(
     const headerText =
       spec?.headerText ?? (detail?.params ? `${nd.label}(${detail.params})` : nd.label);
     const titleLines = [headerText];
-    for (const v of detail?.views ?? []) titleLines.push(`entry / View: ${v}`);
-    for (const s of detail?.subs ?? []) titleLines.push(`do / Sub: ${s}`);
-    for (const d of stateDiags) titleLines.push(`[${d.severity}] ${d.message}`);
+    for (const v of detail?.views ?? []) {
+      titleLines.push(`entry / View: ${v}`);
+    }
+    for (const s of detail?.subs ?? []) {
+      titleLines.push(`do / Sub: ${s}`);
+    }
+    for (const d of stateDiags) {
+      titleLines.push(`[${d.severity}] ${d.message}`);
+    }
     if (hasCompartments && spec) {
       const divY = round1(top + 26);
       const compLines = spec.compartmentLines
@@ -468,7 +516,9 @@ function renderDirectedGraphSvg(
   const meta = ["ELK", extraMeta ?? ""].filter(Boolean).join(" · ");
   const legend: DiagramLegendItem[] = [];
   if (mode === "state") {
-    if (startSet.size > 0) legend.push({ kind: "start", label: "Start" });
+    if (startSet.size > 0) {
+      legend.push({ kind: "start", label: "Start" });
+    }
     if (
       nodes.some(
         (nd) =>
@@ -496,9 +546,15 @@ function renderDirectedGraphSvg(
     if (edges.some((e) => e.triggerKind === "fact" || e.flags?.includes("fact"))) {
       legend.push({ kind: "fact", label: "Fact" });
     }
-    if (edges.some((e) => Boolean(e.error))) legend.push({ kind: "error", label: "Err" });
-    if (edges.some((e) => e.from === e.to)) legend.push({ kind: "self", label: "Self / Dup" });
-    if (edges.some((e) => e.isBack)) legend.push({ kind: "back", label: "Back" });
+    if (edges.some((e) => Boolean(e.error))) {
+      legend.push({ kind: "error", label: "Err" });
+    }
+    if (edges.some((e) => e.from === e.to)) {
+      legend.push({ kind: "self", label: "Self / Dup" });
+    }
+    if (edges.some((e) => e.isBack)) {
+      legend.push({ kind: "back", label: "Back" });
+    }
     if (edges.some((e) => e.status === "observed")) {
       legend.push({ kind: "observed", label: "Observed" });
     }
@@ -508,7 +564,9 @@ function renderDirectedGraphSvg(
   } else if (nodes.some((nd) => Boolean(options?.portNodes?.has(nd.label)))) {
     legend.push({ kind: "request", label: "Fx / Message" }, { kind: "port", label: "Port" });
   }
-  if (hasDiagHighlight) legend.push({ kind: "warning", label: "Warning" });
+  if (hasDiagHighlight) {
+    legend.push({ kind: "warning", label: "Warning" });
+  }
   const hasErrPaths = edges.some(
     (e) => Boolean(e.error) || e.from === e.to || e.isBack || e.status === "mismatch",
   );

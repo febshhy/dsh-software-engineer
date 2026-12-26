@@ -40,8 +40,11 @@ function splitSections(source: string): PromptSections {
   for (const marker of source.matchAll(/^(?:## (.*)| {0,3}(`{3,}|~{3,})(.*))$/gm)) {
     const [, heading, run, info] = marker;
     if (run) {
-      if (!fence) fence = run;
-      else if (run.startsWith(fence) && !info?.trim()) fence = undefined;
+      if (!fence) {
+        fence = run;
+      } else if (run.startsWith(fence) && !info?.trim()) {
+        fence = undefined;
+      }
     } else if (!fence && heading !== undefined) {
       headings.push({ heading: heading.trim(), start: marker.index });
     }
@@ -78,11 +81,15 @@ const CONTRACT_SECTION_HANDLERS: Readonly<
   >
 > = {
   inputs: (acc, line, field) => {
-    if (field.key !== "ROLE" && !/^\s/.test(line)) acc.inputs.push(line);
+    if (field.key !== "ROLE" && !/^\s/.test(line)) {
+      acc.inputs.push(line);
+    }
   },
   task: () => {},
   outputs: (acc, _line, field) => {
-    if (field.key !== "TASK_INPUTS") acc.outputs.push(field.key);
+    if (field.key !== "TASK_INPUTS") {
+      acc.outputs.push(field.key);
+    }
   },
 };
 
@@ -91,7 +98,9 @@ function dispatchContract(role: string, lines: readonly string[]): string {
   let observe: string | undefined;
   let section: ContractSection = "inputs";
   for (const line of lines) {
-    if (line.startsWith("EMIT OBSERVE:")) observe ??= line;
+    if (line.startsWith("EMIT OBSERVE:")) {
+      observe ??= line;
+    }
     if (/^TASK\b/.test(line)) {
       section = "task";
       continue;
@@ -101,7 +110,9 @@ function dispatchContract(role: string, lines: readonly string[]): string {
       continue;
     }
     const field = readContractField(line);
-    if (field) CONTRACT_SECTION_HANDLERS[section](acc, line, field);
+    if (field) {
+      CONTRACT_SECTION_HANDLERS[section](acc, line, field);
+    }
   }
   return [
     "```text",
@@ -193,7 +204,9 @@ export function parseCanonicalPromptData(
             parseError(`Mismatched canonical prompt marker: ${section}`, "INVALID_PROMPT"),
           );
         }
-        if (marker[2]) coordinatorLines.push(dispatchContract(marker[2], sections.get(section)!));
+        if (marker[2]) {
+          coordinatorLines.push(dispatchContract(marker[2], sections.get(section)!));
+        }
       }
       continue;
     }
@@ -208,7 +221,9 @@ export function parseCanonicalPromptData(
       continue;
     }
     sections.get(current)!.push(line);
-    if (current === "COORDINATOR") coordinatorLines.push(line);
+    if (current === "COORDINATOR") {
+      coordinatorLines.push(line);
+    }
   }
 
   if (stack.length !== 0) {

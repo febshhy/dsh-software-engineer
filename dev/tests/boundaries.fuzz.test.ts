@@ -16,7 +16,9 @@ import { baseImplState } from "./dsl.workflow.js";
 
 function readBaseSeed(): number {
   const raw = process.env.DSH_FUZZ_SEED;
-  if (raw && /^\d+$/.test(raw)) return Number(raw) >>> 0 || 0x5eed_0000;
+  if (raw && /^\d+$/.test(raw)) {
+    return Number(raw) >>> 0 || 0x5eed_0000;
+  }
   return 0x5eed_0000;
 }
 
@@ -57,7 +59,9 @@ function _shrinkSequence<T>(
       }
     }
     if (!shrunk) {
-      if (chunkSize === 1) break;
+      if (chunkSize === 1) {
+        break;
+      }
       chunkSize = Math.floor(chunkSize / 2);
     }
   }
@@ -107,7 +111,9 @@ test("Fuzz F1: Adversarial path canonicalization never crashes, never escapes wo
     const count = 1 + Math.floor(rng() * 6);
     let raw = rng() < 0.2 ? "/" : "";
     for (let j = 0; j < count; j++) {
-      if (j > 0) raw += pick(rng, seps);
+      if (j > 0) {
+        raw += pick(rng, seps);
+      }
       raw += pick(rng, segments);
     }
 
@@ -260,7 +266,9 @@ test("Fuzz F3: Untrusted handoff bytes and closing RESULT blocks never crash, ne
     } else {
       const len = 1 + Math.floor(rng() * 18);
       let s = "";
-      for (let j = 0; j < len; j++) s += pick(rng, jsonTokens);
+      for (let j = 0; j < len; j++) {
+        s += pick(rng, jsonTokens);
+      }
       buf = Buffer.from(s, "utf8");
     }
     const res = parseHandoffBytes(buf, 1);

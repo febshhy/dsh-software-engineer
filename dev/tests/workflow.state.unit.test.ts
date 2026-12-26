@@ -42,7 +42,9 @@ test("Unit WF-4: Pure band completion, selective retry, handoff unit resolution,
     ],
   });
   assert.equal(plan0.ok, true);
-  if (!plan0.ok) return;
+  if (!plan0.ok) {
+    return;
+  }
 
   // Completing Ci requires settled PASS done/evolved attempts for all 3 nodes in currentPhaseKey
   const ciBad = completeBandDecision(
@@ -98,7 +100,9 @@ test("Unit WF-4: Pure band completion, selective retry, handoff unit resolution,
     0,
   );
   assert.equal(ciGood.ok, true);
-  if (!ciGood.ok) return;
+  if (!ciGood.ok) {
+    return;
+  }
 
   const plan1 = configureBandResult(ciGood.value, 0, {
     band: "RCi",
@@ -109,7 +113,9 @@ test("Unit WF-4: Pure band completion, selective retry, handoff unit resolution,
     ],
   });
   assert.equal(plan1.ok, true);
-  if (!plan1.ok) return;
+  if (!plan1.ok) {
+    return;
+  }
 
   // RCi rejects FAIL contentVerdict
   const rciFail = completeBandDecision(
@@ -376,7 +382,9 @@ test("Unit WF-5: core.config cleanupTarget, checkResumeStage matrix, and authori
     scope: { tag: "Prefixes", prefixes: ["tests/core.conformance.test.ts"] },
   });
   assert.equal(locked.ok, false);
-  if (!locked.ok) assert.match(locked.error.message, /TRACE_MISMATCH/);
+  if (!locked.ok) {
+    assert.match(locked.error.message, /TRACE_MISMATCH/);
+  }
   assert.equal(
     authorizeUnitWriteScope({
       ...baseScopeParams,

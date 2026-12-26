@@ -107,7 +107,9 @@ test("Unit P-4: diff reports the first divergent step with its path", () => {
   );
   const extraResult = diffTrace(expected, extra);
   assert.equal(extraResult.ok, false);
-  if (!extraResult.ok) assert.equal(extraResult.error.expected, null);
+  if (!extraResult.ok) {
+    assert.equal(extraResult.error.expected, null);
+  }
   assert.ok(diffTrace(expected, parsed(CHECKOUT_TESTS, "tests")).ok);
 });
 
@@ -144,7 +146,9 @@ test("Unit P-6: malformed traces are rejected with a line number", () => {
   for (const [text, line] of cases) {
     const result = parseTrace(text);
     assert.equal(result.ok, false, text);
-    if (!result.ok) assert.equal(result.error.line, line, text);
+    if (!result.ok) {
+      assert.equal(result.error.line, line, text);
+    }
   }
   const live = parseTrace("[A.B] In: X -> paymentPort.live", "tests");
   assert.equal(live.ok, false);
@@ -361,13 +365,17 @@ test("Unit P-13: host mechanically enforces message-protocol on .context and .md
   const badIndentDesign = `# App\n## §Domain Model\n## §Message Protocol\n\`\`\`text\n[Orders.Order] State: Draft\n  → In: Submit\n    → Draft -> Paid\n   → Fx: Misaligned\n\`\`\`\n## §Error Topology\n`;
   const badIndentRes = validateRoleArtifact("W2.APP_DESIGN", badIndentDesign);
   assert.equal(badIndentRes.ok, false);
-  if (!badIndentRes.ok) assert.match(badIndentRes.error, /inconsistent indentation level/);
+  if (!badIndentRes.ok) {
+    assert.match(badIndentRes.error, /inconsistent indentation level/);
+  }
 
   const mermaidDesign =
     "# Surface\n## Job\n## Surfaces\n## Flow Graph\n```mermaid\ngraph TD\n  A --> B\n```\n";
   const mermaidRes = validateRoleArtifact("W2.Si", mermaidDesign);
   assert.equal(mermaidRes.ok, false);
-  if (!mermaidRes.ok) assert.match(mermaidRes.error, /forbidden 'mermaid' fence/);
+  if (!mermaidRes.ok) {
+    assert.match(mermaidRes.error, /forbidden 'mermaid' fence/);
+  }
 
   // Missing required structural markers fail for W2.APP_DESIGN and W2.Si
   const stubApp = validateRoleArtifact("W2.APP_DESIGN", "# App\nStub only.\n");
@@ -378,7 +386,9 @@ test("Unit P-13: host mechanically enforces message-protocol on .context and .md
 
   const stubSurface = validateRoleArtifact("W2.Si", "# Surface\nStub only.\n");
   assert.equal(stubSurface.ok, false);
-  if (!stubSurface.ok) assert.match(stubSurface.error, /missing required section heading '## Job'/);
+  if (!stubSurface.ok) {
+    assert.match(stubSurface.error, /missing required section heading '## Job'/);
+  }
 });
 
 test("union state declarations, union source transitions, self-loop S shorthand, and BOM/formatted .context headings", () => {

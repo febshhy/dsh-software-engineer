@@ -316,7 +316,9 @@ export const NODE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const HANDOFF_FILE_PATTERN = /^\.\d{2}\.impl$/;
 
 export function asNonEmptyString(value: unknown): string | null {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string") {
+    return null;
+  }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
 }
@@ -333,7 +335,9 @@ export function canonicalizeWorkspacePathPure(raw: string): string | null {
   }
   const stack: string[] = [];
   for (const seg of unified.split("/")) {
-    if (seg === "" || seg === ".") continue;
+    if (seg === "" || seg === ".") {
+      continue;
+    }
     if (seg === "..") {
       if (stack.length > 0 && stack[stack.length - 1] !== "..") {
         stack.pop();
@@ -358,9 +362,13 @@ export function canonicalizeWorkspacePathPure(raw: string): string | null {
 
 export function normalizeSlotDir(raw: unknown): SlotDir | null {
   const str = asNonEmptyString(raw);
-  if (str === null) return null;
+  if (str === null) {
+    return null;
+  }
   const normalized = canonicalizeWorkspacePathPure(str);
-  if (normalized === null) return null;
+  if (normalized === null) {
+    return null;
+  }
   const parts = normalized.split("/");
   if (parts.length !== 2 || parts[0] !== ".wave") {
     return null;

@@ -12,6 +12,7 @@ import {
   restoreDiagramSnapshot,
 } from "./browser.diagrams.js";
 import { bindDiagramPanAndWheelZoom } from "./browser.diagrams.pan.js";
+import { captureFiles, type FilesFilterState, filterFiles } from "./browser.files.js";
 import { createBrowserRpc } from "./browser.rpc.js";
 import { type ClientUiConfig, createUiShell, type UiShell } from "./client.js";
 import { VIEW_MESSAGES } from "./messages.js";
@@ -34,12 +35,6 @@ interface ReactLike {
 
 declare const React: ReactLike;
 declare const PANEL_CSS: string;
-
-interface FilesFilterState {
-  value: string;
-  selection: readonly [number | null, number | null, "forward" | "backward" | "none" | null] | null;
-  expanded: Map<string, boolean>;
-}
 
 interface TabScrollPosition {
   top: number;
@@ -87,52 +82,6 @@ function datasetKey(el: HTMLElement): string {
     .join("&");
 }
 
-// Files is local to this session. Only capture user folds outside search;
-// opening matching groups temporarily must not change their saved state.
-function captureFiles(panel: HTMLElement, files: FilesFilterState, input: HTMLInputElement): void {
-  if (!files.value.trim()) {
-    for (const group of panel.querySelectorAll<HTMLDetailsElement>("details[data-wave-group]")) {
-      const key = group.dataset.waveGroup;
-      if (key !== undefined) files.expanded.set(key, group.open);
-    }
-  }
-  files.value = input.value;
-  files.selection = [input.selectionStart, input.selectionEnd, input.selectionDirection];
-}
-
-function filterFiles(panel: HTMLElement, files: FilesFilterState): void {
-  const query = files.value.trim().toLowerCase();
-  let matches = 0;
-  let total = 0;
-  const visibleByGroup = new Map<HTMLDetailsElement, number>();
-  for (const row of panel.querySelectorAll<HTMLElement>(".artifactButton")) {
-    total++;
-    const pathText = (row.dataset.path ?? "").toLowerCase();
-    const labelText = (row.querySelector(".artifactLabel")?.textContent ?? "").toLowerCase();
-    const hidden = Boolean(query) && !pathText.includes(query) && !labelText.includes(query);
-    row.hidden = hidden;
-    if (!hidden) {
-      matches++;
-      const group = row.closest<HTMLDetailsElement>("[data-wave-group]");
-      if (group) visibleByGroup.set(group, (visibleByGroup.get(group) ?? 0) + 1);
-    }
-  }
-  for (const group of panel.querySelectorAll<HTMLDetailsElement>("[data-wave-group]")) {
-    const visibleInGroup = visibleByGroup.get(group) ?? 0;
-    group.hidden = visibleInGroup === 0;
-    const key = group.dataset.waveGroup;
-    group.open = Boolean(query) || (key !== undefined ? (files.expanded.get(key) ?? true) : true);
-    const groupCount = group.querySelector<HTMLElement>("[data-wave-group-count]");
-    if (groupCount) groupCount.textContent = `(${visibleInGroup})`;
-  }
-  const countEl = panel.querySelector<HTMLElement>("[data-file-filter-count]");
-  if (countEl) countEl.textContent = query ? `${matches}/${total}` : `${total}`;
-  const clearBtn = panel.querySelector<HTMLButtonElement>("[data-file-filter-clear]");
-  if (clearBtn) clearBtn.hidden = !query;
-  const empty = panel.querySelector<HTMLElement>("[data-no-matches]");
-  if (empty) empty.hidden = matches !== 0;
-}
-
 export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void {
   const h = React.createElement;
   const en = {
@@ -176,7 +125,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
     const [feedback, setFeedback] = React.useState<FeedbackState | null>(null);
 
     function noticeToFeedback(notice: UiViewModel["notice"]): FeedbackState | null {
-      if (!notice || notice.tag === "None" || notice.tag === "CopyPending") return null;
+      if (!notice || notice.tag === "None" || notice.tag === "CopyPending") {
+        return null;
+      }
       const keys = {
         Copied: "copied",
         CopyFailed: "copyFailed",
@@ -212,7 +163,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
             },
             copyText: (text: string) => navigator.clipboard.writeText(text),
             focusTarget: (target) => {
-              if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+              if (focusFrame !== undefined) {
+                cancelAnimationFrame(focusFrame);
+              }
               focusFrame = requestAnimationFrame(() => {
                 if (alive && root.current?.getClientRects().length) {
                   root.current
@@ -249,7 +202,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         } | null = null;
 
         function commitHtml(nextHtml: string, nextPhase: UiViewModel["viewPhase"]): void {
-          if (nextHtml === lastHtmlRef.current) return;
+          if (nextHtml === lastHtmlRef.current) {
+            return;
+          }
           lastHtmlRef.current = nextHtml;
           const container = root.current;
           const visibleTab = container?.querySelector<HTMLElement>(
@@ -274,7 +229,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
           }
           const active = document.activeElement;
           const input = container?.querySelector<HTMLInputElement>("input[data-file-filter]");
-          if (input && container) captureFiles(container, files.current, input);
+          if (input && container) {
+            captureFiles(container, files.current, input);
+          }
           const isContained =
             container && active instanceof HTMLElement && container.contains(active);
           if (isContained) {
@@ -296,7 +253,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
             if (skeletonShownAt === 0 && loadingTimer === undefined) {
               loadingTimer = setTimeout(() => {
                 loadingTimer = undefined;
-                if (!alive) return;
+                if (!alive) {
+                  return;
+                }
                 skeletonShownAt = performance.now();
                 commitHtml(nextHtml, vm.viewPhase);
               }, 160);
@@ -340,9 +299,13 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         document.addEventListener("visibilitychange", syncVisibility);
         return () => {
           alive = false;
-          if (loadingTimer !== undefined) clearTimeout(loadingTimer);
+          if (loadingTimer !== undefined) {
+            clearTimeout(loadingTimer);
+          }
           document.removeEventListener("visibilitychange", syncVisibility);
-          if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+          if (focusFrame !== undefined) {
+            cancelAnimationFrame(focusFrame);
+          }
           offLocale();
           off();
           c.dispose();
@@ -353,17 +316,23 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
     );
     React.useEffect(
       function mountSessionController() {
-        if (!controller || !root.current || typeof ResizeObserver === "undefined") return;
+        if (!controller || !root.current || typeof ResizeObserver === "undefined") {
+          return;
+        }
         const observer = new ResizeObserver((entries) => {
           const width = entries[0]?.contentRect?.width;
           if (typeof width === "number" && width > 0) {
             controller.dispatch({ tag: "PaneResized", width });
           }
-          if (root.current) reframeFittedDiagrams(root.current);
+          if (root.current) {
+            reframeFittedDiagrams(root.current);
+          }
         });
         observer.observe(root.current);
         const onWindowResize = (): void => {
-          if (root.current) reframeFittedDiagrams(root.current);
+          if (root.current) {
+            reframeFittedDiagrams(root.current);
+          }
         };
         window.addEventListener("resize", onWindowResize);
         return () => {
@@ -419,7 +388,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
             "details:not([data-wave-group]) > summary[data-focus-key]",
           )) {
             const open = position.expanded.get(datasetKey(summary));
-            if (open !== undefined) summary.parentElement!.toggleAttribute("open", open);
+            if (open !== undefined) {
+              summary.parentElement!.toggleAttribute("open", open);
+            }
           }
         }
         const input = container?.querySelector<HTMLInputElement>("input[data-file-filter]");
@@ -465,12 +436,20 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         restoreFocus();
         focusIdentity.current = null;
         const body = container?.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])");
-        if (body) body.scrollTop = position?.top ?? 0;
-        if (position && container) restoreDiagramSnapshot(container, position.diagrams);
-        if (container) autoFitInlineDiagrams(container);
+        if (body) {
+          body.scrollTop = position?.top ?? 0;
+        }
+        if (position && container) {
+          restoreDiagramSnapshot(container, position.diagrams);
+        }
+        if (container) {
+          autoFitInlineDiagrams(container);
+        }
         return () => {
           lifetime.abort();
-          if (dialog?.open) dialog.close();
+          if (dialog?.open) {
+            dialog.close();
+          }
         };
       },
       [html, controller],
@@ -478,7 +457,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
     React.useLayoutEffect(
       function syncDialogAndScrollState() {
         const status = root.current?.querySelector<HTMLElement>("[data-copy-feedback]");
-        if (status) status.textContent = feedback?.text ?? "";
+        if (status) {
+          status.textContent = feedback?.text ?? "";
+        }
       },
       [feedback, html],
     );
@@ -499,7 +480,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       clientX?: number;
       clientY?: number;
     }): void {
-      if (!(event.target instanceof Element)) return;
+      if (!(event.target instanceof Element)) {
+        return;
+      }
       if (event.target instanceof HTMLDialogElement && event.target.open) {
         const rect = event.target.getBoundingClientRect();
         const isBackdropClick =
@@ -509,7 +492,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
             || event.clientX > rect.right
             || event.clientY < rect.top
             || event.clientY > rect.bottom);
-        if (isBackdropClick) controller?.handleAction("close-guide");
+        if (isBackdropClick) {
+          controller?.handleAction("close-guide");
+        }
         return;
       }
       const clearFilterBtn = event.target.closest<HTMLElement>("[data-file-filter-clear]");
@@ -530,12 +515,20 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         });
         return;
       }
-      if (handleSvgGraphInteraction(event.target)) return;
+      if (handleSvgGraphInteraction(event.target)) {
+        return;
+      }
       const target = event.target.closest<HTMLElement>("[data-action]");
-      if (!target || !root.current?.contains(target) || target.tagName === "SELECT") return;
-      if ("disabled" in target && (target as HTMLButtonElement).disabled) return;
+      if (!target || !root.current?.contains(target) || target.tagName === "SELECT") {
+        return;
+      }
+      if ("disabled" in target && (target as HTMLButtonElement).disabled) {
+        return;
+      }
       const action = target.dataset.action;
-      if (action) controller?.handleAction(action, target.dataset);
+      if (action) {
+        controller?.handleAction(action, target.dataset);
+      }
     }
 
     function keyDown(event: {
@@ -547,7 +540,9 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
       key: string;
       preventDefault: () => void;
     }): void {
-      if (!controller || !(event.target instanceof Element) || event.isComposing) return;
+      if (!controller || !(event.target instanceof Element) || event.isComposing) {
+        return;
+      }
       if (
         event.target instanceof HTMLInputElement
         && event.target.matches("input[data-file-filter]")
@@ -568,8 +563,12 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         }
         return;
       }
-      if (event.target.closest("input,textarea,select")) return;
-      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+      if (event.target.closest("input,textarea,select")) {
+        return;
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) {
+        return;
+      }
       if (event.target.closest('[role="tablist"]') && event.key.length === 1 && root.current) {
         const tabs = [...root.current.querySelectorAll<HTMLElement>('[role="tab"]')];
         const currentTab = event.target.closest<HTMLElement>('[role="tab"]');
@@ -633,9 +632,14 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         if (idx >= 0 && items.length > 1) {
           event.preventDefault();
           let next = (idx + (event.key === "ArrowRight" ? 1 : items.length - 1)) % items.length;
-          if (event.key === "Home") next = 0;
-          else if (event.key === "End") next = items.length - 1;
-          for (const item of items) item.tabIndex = -1;
+          if (event.key === "Home") {
+            next = 0;
+          } else if (event.key === "End") {
+            next = items.length - 1;
+          }
+          for (const item of items) {
+            item.tabIndex = -1;
+          }
           const targetItem = items[next];
           if (targetItem) {
             targetItem.tabIndex = 0;
@@ -644,8 +648,12 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
           return;
         }
       }
-      if (root.current?.querySelector(".diagramFrameExpanded")) return;
-      if (event.target.closest("[data-diagram-frame]")) return;
+      if (root.current?.querySelector(".diagramFrameExpanded")) {
+        return;
+      }
+      if (event.target.closest("[data-diagram-frame]")) {
+        return;
+      }
       const isGlobalShortcut =
         event.key === "Escape"
         || event.key === "?"
@@ -654,8 +662,12 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
         || event.key === "3"
         || event.key === "f"
         || event.key === "F";
-      if (!isGlobalShortcut && !event.target.closest('[role="tablist"]')) return;
-      if (controller.handleKeyDown(event.key)) event.preventDefault();
+      if (!isGlobalShortcut && !event.target.closest('[role="tablist"]')) {
+        return;
+      }
+      if (controller.handleKeyDown(event.key)) {
+        event.preventDefault();
+      }
     }
 
     React.useEffect(function setupDiagramPanAndWheelZoom() {
@@ -678,11 +690,19 @@ export function applyBrowser(ctx: BrowserContext, config?: ClientUiConfig): void
     }, []);
 
     function onDoubleClick(event: { target: EventTarget | null }): void {
-      if (!(event.target instanceof Element) || !root.current) return;
-      if (event.target.closest("button, a, input, select, [role='tab']")) return;
-      if (!event.target.closest(".stickyHeader")) return;
+      if (!(event.target instanceof Element) || !root.current) {
+        return;
+      }
+      if (event.target.closest("button, a, input, select, [role='tab']")) {
+        return;
+      }
+      if (!event.target.closest(".stickyHeader")) {
+        return;
+      }
       const body = root.current.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])");
-      if (!body) return;
+      if (!body) {
+        return;
+      }
       const reduced =
         root.current.querySelector(".root")?.getAttribute("data-reduced-motion") === "true";
       body.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });

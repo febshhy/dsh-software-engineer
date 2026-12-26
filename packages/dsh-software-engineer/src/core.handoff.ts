@@ -1,4 +1,10 @@
 import { parseDocumentJson } from "./core.documents.js";
+import {
+  createPathPrefixTrie,
+  findPathTrieOverlap,
+  insertPathTrie,
+  validateWaveGroups,
+} from "./core.handoff.groups.js";
 import { parseTrace, TRACE_FLOW_ID_PATTERN } from "./core.trace.js";
 import {
   ALL_GATES,
@@ -129,7 +135,9 @@ function parseStrictJson(source: Uint8Array): Result<unknown, ParseError> {
     return handoffErr(invalid);
   }
   const decoded = parseDocumentJson(text);
-  if (!decoded.ok) return handoffErr(decoded.error === "invalid JSON" ? invalid : decoded.error);
+  if (!decoded.ok) {
+    return handoffErr(decoded.error === "invalid JSON" ? invalid : decoded.error);
+  }
   return ok(decoded.value);
 }
 
@@ -163,7 +171,9 @@ function decodeArray<T>(
   const out: T[] = [];
   for (let index = 0; index < value.length; index += 1) {
     const item = decode(value[index], `${field}[${index}]`, index);
-    if (!item.ok) return item;
+    if (!item.ok) {
+      return item;
+    }
     out.push(item.value);
   }
   return ok(out);
@@ -185,8 +195,12 @@ function decodeText(value: unknown, field: string): Result<string, ParseError> {
 
 function decodeUnitText(value: unknown, field: string): Result<string, ParseError> {
   const result = decodeText(value, field);
-  if (!result.ok) return result;
-  if (WAVE_REFERENCE.test(result.value)) return handoffErr(`${field} cannot refer to .wave`);
+  if (!result.ok) {
+    return result;
+  }
+  if (WAVE_REFERENCE.test(result.value)) {
+    return handoffErr(`${field} cannot refer to .wave`);
+  }
   return result;
 }
 
@@ -205,7 +219,9 @@ function decodeUniqueArray<T>(
   minimum = 0,
 ): Result<T[], ParseError> {
   const arr = decodeArray(value, field, decode, maximum, minimum);
-  if (!arr.ok) return arr;
+  if (!arr.ok) {
+    return arr;
+  }
   return assertUnique(arr.value, field);
 }
 
@@ -257,53 +273,6 @@ function decodeWritePathSyntax(value: unknown, field: string): Result<string, Pa
   return ok(value);
 }
 
-interface PathTrieNode {
-  readonly children: Map<string, PathTrieNode>;
-  owner?: { readonly id: string; readonly path: string };
-}
-
-function createPathPrefixTrie(): PathTrieNode {
-  return { children: new Map() };
-}
-
-function splitPathSegments(p: string): readonly string[] {
-  const trimmed = p.replace(/\/+$/, "");
-  return trimmed === "" ? [] : trimmed.split("/");
-}
-
-function findPathTrieOverlap(
-  root: PathTrieNode,
-  rawPath: string,
-): { readonly id: string; readonly path: string } | undefined {
-  let node: PathTrieNode | undefined = root;
-  if (node.owner) return node.owner;
-  for (const seg of splitPathSegments(rawPath)) {
-    node = node.children.get(seg);
-    if (!node) return undefined;
-    if (node.owner) return node.owner;
-  }
-  const stack: PathTrieNode[] = [node];
-  while (stack.length > 0) {
-    const cur = stack.pop()!;
-    if (cur.owner) return cur.owner;
-    for (const child of cur.children.values()) stack.push(child);
-  }
-  return undefined;
-}
-
-function insertPathTrie(root: PathTrieNode, rawPath: string, ownerId: string): void {
-  let node = root;
-  for (const seg of splitPathSegments(rawPath)) {
-    let child = node.children.get(seg);
-    if (!child) {
-      child = { children: new Map() };
-      node.children.set(seg, child);
-    }
-    node = child;
-  }
-  if (!node.owner) node.owner = { id: ownerId, path: rawPath };
-}
-
 function decodeProtocolTraces(
   value: unknown,
   field: string,
@@ -320,10 +289,14 @@ function decodeProtocolTraces(
       }
     }
     const reason = decodeUnitText(record.reason, `${field}.reason`);
-    if (!reason.ok) return reason;
+    if (!reason.ok) {
+      return reason;
+    }
     return ok({ tag: "None", reason: reason.value });
   }
-  if (record.tag !== "Traces") return handoffErr(`${field}.tag must be 'Traces' or 'None'`);
+  if (record.tag !== "Traces") {
+    return handoffErr(`${field}.tag must be 'Traces' or 'None'`);
+  }
   for (const key of Object.keys(record)) {
     if (key !== "tag" && key !== "flows") {
       return handoffErr(`${field} contains unknown field '${key}'`);
@@ -372,7 +345,9 @@ function decodeProtocolTraces(
   }
 
   const flows = decodeArray(record.flows, `${field}.flows`, decodeTraceFlow, MAX_TRACE_FLOWS, 1);
-  if (!flows.ok) return flows;
+  if (!flows.ok) {
+    return flows;
+  }
   return ok({ tag: "Traces", flows: flows.value });
 }
 
@@ -403,89 +378,127 @@ function decodeUnit(
   const unit = value as Record<string, unknown>;
   const allowedKeys = [...requiredKeys, "waveGroup"];
   for (const key of Object.keys(unit)) {
-    if (!allowedKeys.includes(key)) return handoffErr(`${field} contains unknown field '${key}'`);
+    if (!allowedKeys.includes(key)) {
+      return handoffErr(`${field} contains unknown field '${key}'`);
+    }
   }
   for (const key of requiredKeys) {
-    if (!Object.hasOwn(unit, key)) return handoffErr(`${field} is missing required field '${key}'`);
+    if (!Object.hasOwn(unit, key)) {
+      return handoffErr(`${field} is missing required field '${key}'`);
+    }
   }
   if (utf8ByteLength(JSON.stringify(unit)) > maxBytes) {
     return handoffErr(`${field} exceeds ${maxBytes} serialized bytes`);
   }
   const id = `U${index + 1}`;
-  if (unit.id !== id) return handoffErr(`${field}.id must be ${id}`);
+  if (unit.id !== id) {
+    return handoffErr(`${field}.id must be ${id}`);
+  }
   const dependsOn = decodeUniqueArray(unit.dependsOn, `${field}.dependsOn`, (dep, depField) => {
     if (typeof dep !== "string" || !earlier.has(dep)) {
       return handoffErr(`${depField} must name an earlier unit`);
     }
     return ok(dep);
   });
-  if (!dependsOn.ok) return dependsOn;
+  if (!dependsOn.ok) {
+    return dependsOn;
+  }
 
   const requiredGates = decodeUniqueArray(
     unit.requiredGates,
     `${field}.requiredGates`,
     (gate, gateField): Result<GateName, ParseError> => {
       const known = ALL_GATES.find((name) => name === gate);
-      if (!known) return handoffErr(`${gateField} must name a known gate`);
+      if (!known) {
+        return handoffErr(`${gateField} must name a known gate`);
+      }
       return ok(known);
     },
     ALL_GATES.length,
     1,
   );
-  if (!requiredGates.ok) return requiredGates;
+  if (!requiredGates.ok) {
+    return requiredGates;
+  }
 
   const inputField = `${field}.roleInputs`;
   const inputs = decodeRecord(unit.roleInputs, inputField, ["code", "tests", "gates"]);
-  if (!inputs.ok) return inputs;
+  if (!inputs.ok) {
+    return inputs;
+  }
   const code = decodeRecord(inputs.value.code, `${inputField}.code`, [
     "writePaths",
     "requirements",
   ]);
-  if (!code.ok) return code;
+  if (!code.ok) {
+    return code;
+  }
   const tests = decodeRecord(inputs.value.tests, `${inputField}.tests`, ["writePaths", "cases"]);
-  if (!tests.ok) return tests;
+  if (!tests.ok) {
+    return tests;
+  }
   const gates = decodeRecord(inputs.value.gates, `${inputField}.gates`, ALL_GATES);
-  if (!gates.ok) return gates;
+  if (!gates.ok) {
+    return gates;
+  }
 
   const codeWritePaths = decodeUniqueArray(
     code.value.writePaths,
     `${inputField}.code.writePaths`,
     decodeWritePathSyntax,
   );
-  if (!codeWritePaths.ok) return codeWritePaths;
+  if (!codeWritePaths.ok) {
+    return codeWritePaths;
+  }
   const codeRequirements = decodeArray(
     code.value.requirements,
     `${inputField}.code.requirements`,
     decodeUnitText,
   );
-  if (!codeRequirements.ok) return codeRequirements;
+  if (!codeRequirements.ok) {
+    return codeRequirements;
+  }
   const testWritePaths = decodeUniqueArray(
     tests.value.writePaths,
     `${inputField}.tests.writePaths`,
     decodeWritePathSyntax,
   );
-  if (!testWritePaths.ok) return testWritePaths;
+  if (!testWritePaths.ok) {
+    return testWritePaths;
+  }
   const testCases = decodeArray(tests.value.cases, `${inputField}.tests.cases`, decodeUnitText);
-  if (!testCases.ok) return testCases;
+  if (!testCases.ok) {
+    return testCases;
+  }
 
   const gateBeh = decodeArray(gates.value.GATE_BEH, `${inputField}.gates.GATE_BEH`, decodeUnitText);
-  if (!gateBeh.ok) return gateBeh;
+  if (!gateBeh.ok) {
+    return gateBeh;
+  }
   const gatePerf = decodeArray(
     gates.value.GATE_PERF,
     `${inputField}.gates.GATE_PERF`,
     decodeUnitText,
   );
-  if (!gatePerf.ok) return gatePerf;
+  if (!gatePerf.ok) {
+    return gatePerf;
+  }
   const gateRun = decodeArray(gates.value.GATE_RUN, `${inputField}.gates.GATE_RUN`, decodeUnitText);
-  if (!gateRun.ok) return gateRun;
+  if (!gateRun.ok) {
+    return gateRun;
+  }
   const gateSec = decodeArray(gates.value.GATE_SEC, `${inputField}.gates.GATE_SEC`, decodeUnitText);
-  if (!gateSec.ok) return gateSec;
+  if (!gateSec.ok) {
+    return gateSec;
+  }
   const gateDocs = decodeArray(
     gates.value.GATE_DOCS,
     `${inputField}.gates.GATE_DOCS`,
     decodeUnitText,
   );
-  if (!gateDocs.ok) return gateDocs;
+  if (!gateDocs.ok) {
+    return gateDocs;
+  }
 
   const roleInputs: HandoffRoleInputs = {
     code: { writePaths: codeWritePaths.value, requirements: codeRequirements.value },
@@ -513,28 +526,40 @@ function decodeUnit(
   earlier.add(id);
 
   const slug = decodeUnitText(unit.slug, `${field}.slug`);
-  if (!slug.ok) return slug;
+  if (!slug.ok) {
+    return slug;
+  }
   if (!UNIT_SLUG_PATTERN.test(slug.value) || slug.value.length > 64) {
     return handoffErr(`${field}.slug must be a 1-64 char kebab-case identifier`);
   }
   const frIds = decodeUniqueArray(unit.frIds, `${field}.frIds`, decodeUnitText);
-  if (!frIds.ok) return frIds;
+  if (!frIds.ok) {
+    return frIds;
+  }
   const invariantSlugs = decodeUniqueArray(
     unit.invariantSlugs,
     `${field}.invariantSlugs`,
     decodeUnitText,
   );
-  if (!invariantSlugs.ok) return invariantSlugs;
+  if (!invariantSlugs.ok) {
+    return invariantSlugs;
+  }
   const domainShapes = decodeUniqueArray(
     unit.domainShapes,
     `${field}.domainShapes`,
     decodeUnitText,
   );
-  if (!domainShapes.ok) return domainShapes;
+  if (!domainShapes.ok) {
+    return domainShapes;
+  }
   const errorTypes = decodeUniqueArray(unit.errorTypes, `${field}.errorTypes`, decodeUnitText);
-  if (!errorTypes.ok) return errorTypes;
+  if (!errorTypes.ok) {
+    return errorTypes;
+  }
   const portDeps = decodeUniqueArray(unit.portDeps, `${field}.portDeps`, decodeUnitText);
-  if (!portDeps.ok) return portDeps;
+  if (!portDeps.ok) {
+    return portDeps;
+  }
 
   let waveGroup: number | undefined;
   if (unit.waveGroup !== undefined) {
@@ -554,7 +579,9 @@ function decodeUnit(
     `${field}.protocolTraces`,
     flowIds,
   );
-  if (!protocolTraces.ok) return protocolTraces;
+  if (!protocolTraces.ok) {
+    return protocolTraces;
+  }
   if (
     protocolTraces.value.tag === "Traces"
     && !roleInputs.tests.writePaths.some(
@@ -582,46 +609,6 @@ function decodeUnit(
   });
 }
 
-function validateWaveGroups(units: readonly HandoffUnit[]): Result<void, ParseError> {
-  const byGroup = new Map<
-    number,
-    { readonly members: Set<string>; readonly deps: Set<string>; readonly trie: PathTrieNode }
-  >();
-  for (const unit of units) {
-    if (unit.waveGroup === undefined) continue;
-    let group = byGroup.get(unit.waveGroup);
-    if (!group) {
-      group = { members: new Set(), deps: new Set(), trie: createPathPrefixTrie() };
-      byGroup.set(unit.waveGroup, group);
-    }
-    for (const dep of unit.dependsOn) {
-      if (group.members.has(dep)) {
-        return handoffErr(
-          `waveGroup ${unit.waveGroup} cannot contain mutually dependent units (${dep}, ${unit.id})`,
-        );
-      }
-    }
-    if (group.deps.has(unit.id)) {
-      return handoffErr(
-        `waveGroup ${unit.waveGroup} cannot contain mutually dependent units (${unit.id})`,
-      );
-    }
-    const unitPaths = [...unit.roleInputs.code.writePaths, ...unit.roleInputs.tests.writePaths];
-    for (const a of unitPaths) {
-      const conflict = findPathTrieOverlap(group.trie, a);
-      if (conflict !== undefined) {
-        return handoffErr(
-          `waveGroup ${unit.waveGroup} units ${conflict.id} and ${unit.id} have overlapping writePaths ('${a}' vs '${conflict.path}')`,
-        );
-      }
-    }
-    for (const a of unitPaths) insertPathTrie(group.trie, a, unit.id);
-    group.members.add(unit.id);
-    for (const dep of unit.dependsOn) group.deps.add(dep);
-  }
-  return ok(undefined);
-}
-
 /** Pure zero-I/O JSON handoff decoder. */
 export function parseHandoffBytes(
   source: Uint8Array,
@@ -638,9 +625,13 @@ export function parseHandoffBytes(
     return handoffErr(`source exceeds ${MAX_FILE_BYTES} bytes`);
   }
   const raw = parseStrictJson(source);
-  if (!raw.ok) return raw;
+  if (!raw.ok) {
+    return raw;
+  }
   const parsed = decodeRecord(raw.value, "plan", ["metadata", "units"]);
-  if (!parsed.ok) return parsed;
+  if (!parsed.ok) {
+    return parsed;
+  }
   if (
     typeof parsed.value.metadata !== "object"
     || parsed.value.metadata === null
@@ -663,7 +654,9 @@ export function parseHandoffBytes(
     }
   }
   for (const key of requiredMetaKeys) {
-    if (!Object.hasOwn(meta, key)) return handoffErr(`metadata is missing required field '${key}'`);
+    if (!Object.hasOwn(meta, key)) {
+      return handoffErr(`metadata is missing required field '${key}'`);
+    }
   }
   if (meta.sequence !== expectedSequence) {
     return handoffErr("metadata.sequence must be the integer matching .NN.impl");
@@ -687,21 +680,31 @@ export function parseHandoffBytes(
         return ok(item as WorkflowStrategy);
       },
     );
-    if (!decodedStrategies.ok) return decodedStrategies;
+    if (!decodedStrategies.ok) {
+      return decodedStrategies;
+    }
     strategies = decodedStrategies.value;
   }
   const summary = decodeText(meta.summary, "metadata.summary");
-  if (!summary.ok) return summary;
+  if (!summary.ok) {
+    return summary;
+  }
   const frCoverage = decodeArray(meta.frCoverage, "metadata.frCoverage", decodeText);
-  if (!frCoverage.ok) return frCoverage;
+  if (!frCoverage.ok) {
+    return frCoverage;
+  }
   const verifiedInvariants = decodeArray(
     meta.verifiedInvariants,
     "metadata.verifiedInvariants",
     decodeText,
   );
-  if (!verifiedInvariants.ok) return verifiedInvariants;
+  if (!verifiedInvariants.ok) {
+    return verifiedInvariants;
+  }
   const deferredFrs = decodeArray(meta.deferredFrs, "metadata.deferredFrs", decodeText);
-  if (!deferredFrs.ok) return deferredFrs;
+  if (!deferredFrs.ok) {
+    return deferredFrs;
+  }
 
   const metadata: HandoffPlan["metadata"] = {
     sequence: expectedSequence,
@@ -723,74 +726,12 @@ export function parseHandoffBytes(
     MAX_UNITS,
     1,
   );
-  if (!units.ok) return units;
+  if (!units.ok) {
+    return units;
+  }
   const waveCheck = validateWaveGroups(units.value);
-  if (!waveCheck.ok) return waveCheck;
+  if (!waveCheck.ok) {
+    return waveCheck;
+  }
   return ok({ metadata, units: units.value });
-}
-
-/** Compact, unescaped plain-text projection of a validated handoff unit for low-token LLM reading. */
-export function formatHandoffUnitText(fileName: string, unit: HandoffUnit): string {
-  const lines: string[] = [];
-  const wg = unit.waveGroup !== undefined ? ` [waveGroup: ${unit.waveGroup}]` : "";
-  lines.push(`HANDOFF: ${fileName} | UNIT: ${unit.id} (${unit.slug})${wg}`);
-  lines.push(`DEPENDS_ON: ${unit.dependsOn.length > 0 ? unit.dependsOn.join(", ") : "none"}`);
-  lines.push(`REQUIRED_GATES: ${unit.requiredGates.join(", ")}`);
-  if (unit.frIds.length > 0) lines.push(`FR_IDS: ${unit.frIds.join(", ")}`);
-  if (unit.invariantSlugs.length > 0) lines.push(`INVARIANTS: ${unit.invariantSlugs.join(", ")}`);
-  if (unit.domainShapes.length > 0) lines.push(`DOMAIN_SHAPES: ${unit.domainShapes.join(", ")}`);
-  if (unit.errorTypes.length > 0) lines.push(`ERROR_TYPES: ${unit.errorTypes.join(", ")}`);
-  if (unit.portDeps.length > 0) lines.push(`PORT_DEPS: ${unit.portDeps.join(", ")}`);
-
-  lines.push("");
-  lines.push(`## Code (writePaths: ${unit.roleInputs.code.writePaths.join(", ") || "none"})`);
-  for (const req of unit.roleInputs.code.requirements) lines.push(`- ${req}`);
-
-  lines.push("");
-  lines.push(`## Tests (writePaths: ${unit.roleInputs.tests.writePaths.join(", ") || "none"})`);
-  for (const tc of unit.roleInputs.tests.cases) lines.push(`- ${tc}`);
-
-  const gateEntries = Object.entries(unit.roleInputs.gates).filter(
-    ([, checks]) => checks.length > 0,
-  );
-  if (gateEntries.length > 0) {
-    lines.push("");
-    lines.push("## Gates");
-    for (const [gate, checks] of gateEntries) lines.push(`- ${gate}: ${checks.join("; ")}`);
-  }
-
-  lines.push("");
-  if (unit.protocolTraces.tag === "None") {
-    lines.push(`## Protocol Traces: none (${unit.protocolTraces.reason})`);
-  } else {
-    lines.push("## Protocol Traces");
-    for (const flow of unit.protocolTraces.flows) {
-      lines.push(`### ${flow.id}`);
-      lines.push(flow.trace);
-    }
-  }
-  return lines.join("\n");
-}
-
-/** Compact plain-text projection of a paginated handoff index for low-token LLM reading. */
-export function formatHandoffIndexText(
-  fileName: string,
-  metadata: { readonly sequence: number; readonly summary: string },
-  totalUnits: number,
-  offset: number,
-  units: readonly HandoffIndexEntry[],
-): string {
-  const start = totalUnits === 0 ? 0 : offset + 1;
-  const end = Math.min(totalUnits, offset + units.length);
-  const lines: string[] = [
-    `HANDOFF INDEX: ${fileName} (seq ${metadata.sequence}, showing ${start}-${end} of ${totalUnits})`,
-    `SUMMARY: ${metadata.summary}`,
-  ];
-  for (const u of units) {
-    const slug = u.slug ? ` (${u.slug})` : "";
-    const wg = u.waveGroup !== undefined ? ` [wg:${u.waveGroup}]` : "";
-    const deps = u.dependsOn.length > 0 ? u.dependsOn.join(", ") : "none";
-    lines.push(`- ${u.id}${slug}${wg} | deps: ${deps} | gates: ${u.requiredGates.join(", ")}`);
-  }
-  return lines.join("\n");
 }

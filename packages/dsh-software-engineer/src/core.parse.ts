@@ -42,7 +42,9 @@ function parseWaveNumber(v: unknown): WaveNumber | null {
 }
 
 function parseVerificationTier(v: unknown): VerificationTier | null {
-  if (v === undefined) return "pbt_fuzz";
+  if (v === undefined) {
+    return "pbt_fuzz";
+  }
   if (typeof v === "string" && VALID_TIERS.has(v)) {
     return v as VerificationTier;
   }
@@ -65,8 +67,12 @@ function parseGateAttemptIdentity(raw: Record<string, unknown>): GateAttemptIden
   const attemptRes = parseAttemptId(raw.attemptId);
   const epochRes = parsePositiveEpoch(raw.epoch);
   const { gate } = raw;
-  if (!unitRes.ok || !attemptRes.ok || !epochRes.ok) return null;
-  if (typeof gate !== "string" || !VALID_GATES.has(gate)) return null;
+  if (!unitRes.ok || !attemptRes.ok || !epochRes.ok) {
+    return null;
+  }
+  if (typeof gate !== "string" || !VALID_GATES.has(gate)) {
+    return null;
+  }
   return {
     unitId: unitRes.value,
     gate: gate as GateName,
@@ -76,11 +82,15 @@ function parseGateAttemptIdentity(raw: Record<string, unknown>): GateAttemptIden
 }
 
 function parseGateArray(v: unknown): readonly GateName[] | null {
-  if (!Array.isArray(v) || v.length === 0) return null;
+  if (!Array.isArray(v) || v.length === 0) {
+    return null;
+  }
   const out: GateName[] = [];
   const seen = new Set<GateName>();
   for (const item of v) {
-    if (typeof item !== "string" || !VALID_GATES.has(item)) return null;
+    if (typeof item !== "string" || !VALID_GATES.has(item)) {
+      return null;
+    }
     const gate = item as GateName;
     if (!seen.has(gate)) {
       seen.add(gate);
@@ -92,14 +102,20 @@ function parseGateArray(v: unknown): readonly GateName[] | null {
 }
 
 function parsePrefixArray(v: unknown): readonly string[] | null {
-  if (!Array.isArray(v)) return null;
+  if (!Array.isArray(v)) {
+    return null;
+  }
   const out: string[] = [];
   const seen = new Set<string>();
   for (const item of v) {
     const s = asNonEmptyString(item);
-    if (s === null) return null;
+    if (s === null) {
+      return null;
+    }
     const norm = canonicalizeWorkspacePathPure(s);
-    if (norm === null) return null;
+    if (norm === null) {
+      return null;
+    }
     if (!seen.has(norm)) {
       seen.add(norm);
       out.push(norm);
@@ -110,11 +126,17 @@ function parsePrefixArray(v: unknown): readonly string[] | null {
 }
 
 function parseWriteScope(v: unknown): WriteScope | null {
-  if (!isRecord(v) || typeof v.tag !== "string") return null;
-  if (v.tag === "ReadOnly") return { tag: "ReadOnly" };
+  if (!isRecord(v) || typeof v.tag !== "string") {
+    return null;
+  }
+  if (v.tag === "ReadOnly") {
+    return { tag: "ReadOnly" };
+  }
   if (v.tag === "Prefixes") {
     const prefixes = parsePrefixArray(v.prefixes);
-    if (prefixes === null || prefixes.length === 0) return null;
+    if (prefixes === null || prefixes.length === 0) {
+      return null;
+    }
     return { tag: "Prefixes", prefixes };
   }
   return null;

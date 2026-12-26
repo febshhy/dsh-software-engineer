@@ -542,7 +542,9 @@ test("Core import policy ignores examples but checks every statement in order", 
   assert.ok(check(`// import "node:fs";\nconst example = 'require("fs")';`).ok);
   const bad = check(declarations);
   assert.equal(bad.ok, false);
-  if (!bad.ok) assert.equal(bad.error, "CORE_BOUNDARY_VIOLATION:core.ts:node:fs");
+  if (!bad.ok) {
+    assert.equal(bad.error, "CORE_BOUNDARY_VIOLATION:core.ts:node:fs");
+  }
   assert.deepEqual(
     [...importSpecifiers("js", declarations)],
     ["node:fs", "./pure", "./types", "./mixed", "./shell"],
@@ -562,19 +564,24 @@ test("Repeated checks use current bytes even with unchanged size and mtime", (t)
   assert.ok(check("ok").ok);
   const violation = check("os");
   assert.equal(violation.ok, false);
-  if (!violation.ok) assert.equal(violation.error, "CORE_BOUNDARY_VIOLATION:core.ts:os");
+  if (!violation.ok) {
+    assert.equal(violation.error, "CORE_BOUNDARY_VIOLATION:core.ts:os");
+  }
   assert.ok(check("ok").ok);
 });
 
 test("Identical bytes are checked against each language's own import policy", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "import-lang-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  for (const name of ["core.ts", "core.go"])
+  for (const name of ["core.ts", "core.go"]) {
     fs.writeFileSync(path.join(dir, name), 'import "io/fs";');
+  }
   assert.ok(verifyCoreImportBoundary(dir, ["core.ts"]).ok);
   const violation = verifyCoreImportBoundary(dir, ["core.go"]);
   assert.equal(violation.ok, false);
-  if (!violation.ok) assert.equal(violation.error, "CORE_BOUNDARY_VIOLATION:core.go:io/fs");
+  if (!violation.ok) {
+    assert.equal(violation.error, "CORE_BOUNDARY_VIOLATION:core.go:io/fs");
+  }
 });
 
 test("Tree-sitter agrees on TypeScript import declaration sources", (t) => {

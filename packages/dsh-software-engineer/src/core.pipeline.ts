@@ -93,12 +93,22 @@ export function bandRole(band: BandName): WorkerRole {
 }
 
 export function isPipelinePlan(value: unknown): value is PipelinePlan {
-  if (!isRecord(value)) return false;
-  return Object.entries(value).every(([name, band]) => {
-    if (!BAND_ORDER.includes(name as BandName) || !isRecord(band)) return false;
-    if (typeof band.completed !== "boolean") return false;
-    if (band.skipReason !== undefined && typeof band.skipReason !== "string") return false;
-    if (!Array.isArray(band.nodes) || band.nodes.length > 128) return false;
+  if (!isRecord(value)) {
+    return false;
+  }
+  return Object.entries(value).every(function isValidBandEntry([name, band]) {
+    if (!BAND_ORDER.includes(name as BandName) || !isRecord(band)) {
+      return false;
+    }
+    if (typeof band.completed !== "boolean") {
+      return false;
+    }
+    if (band.skipReason !== undefined && typeof band.skipReason !== "string") {
+      return false;
+    }
+    if (!Array.isArray(band.nodes) || band.nodes.length > 128) {
+      return false;
+    }
     if (band.reusedNodeIds !== undefined) {
       const ids = new Set(band.nodes.map((n) => (isRecord(n) ? n.nodeId : undefined)));
       const reusableWave = [0, 2].includes(BAND_WAVE[name as BandName]);
@@ -108,7 +118,9 @@ export function isPipelinePlan(value: unknown): value is PipelinePlan {
         && band.reusedNodeIds.length <= ids.size
         && new Set(band.reusedNodeIds).size === band.reusedNodeIds.length
         && band.reusedNodeIds.every((id) => isNodeId(id) && ids.has(id));
-      if (!validReused) return false;
+      if (!validReused) {
+        return false;
+      }
     }
     const expectedRole = bandRole(name as BandName);
     return band.nodes.every(
@@ -247,11 +259,17 @@ function successful(
 }
 
 function phaseMatches(attempt: AttemptEvidence, band: PipelineBand, phase: string): boolean {
-  if (attempt.phaseKey === phase) return true;
-  if (!band.reusedNodeIds?.includes(attempt.nodeId)) return false;
+  if (attempt.phaseKey === phase) {
+    return true;
+  }
+  if (!band.reusedNodeIds?.includes(attempt.nodeId)) {
+    return false;
+  }
   const previous = /^pipeline:(\d+):W([02])$/.exec(attempt.phaseKey ?? "");
   const current = /^pipeline:(\d+):W([02])$/.exec(phase);
-  if (!previous || !current) return false;
+  if (!previous || !current) {
+    return false;
+  }
   return previous[2] === current[2] && Number(previous[1]) < Number(current[1]);
 }
 
@@ -293,9 +311,13 @@ export function rewindPipelineDecision(
   const next: PipelinePlan = {};
   for (const band of BAND_ORDER) {
     const declared = plan[band];
-    if (declared && BAND_WAVE[band] < wave) next[band] = declared;
+    if (declared && BAND_WAVE[band] < wave) {
+      next[band] = declared;
+    }
   }
-  if (!affectedNodeIds) return ok(next);
+  if (!affectedNodeIds) {
+    return ok(next);
+  }
   const target = BAND_ORDER.filter((b) => BAND_WAVE[b] === wave);
   const nodes = new Set(target.flatMap((b) => plan[b]?.nodes.map((n) => n.nodeId) ?? []));
   if (!affectedNodeIds.length || affectedNodeIds.some((id) => !nodes.has(id))) {
@@ -322,17 +344,31 @@ export function rewindPipelineDecision(
   for (const band of target) {
     const declared = plan[band];
     // A research rejection may need RetryRejectedResearch before REFS can be declared.
-    if (!declared?.completed || (band === "REFS" && pending)) break;
+    if (!declared?.completed || (band === "REFS" && pending)) {
+      break;
+    }
     const reusedNodeIds: string[] = [];
 
     function canReuseNode(node: BandNode, bandDef: PipelineBand): boolean {
-      if (dirty.has(node.nodeId) || node.dependsOn.some((id) => dirty.has(id))) return false;
-      if (!explicitInputs(plan, band, node)) return false;
+      if (dirty.has(node.nodeId) || node.dependsOn.some((id) => dirty.has(id))) {
+        return false;
+      }
+      if (!explicitInputs(plan, band, node)) {
+        return false;
+      }
       const evidence = latest.get(node.nodeId);
-      if (!evidence || !phaseMatches(evidence.a, bandDef, phase)) return false;
-      if (!successful(evidence.a, node) || evidence.a.result !== "done") return false;
-      if (band === "RCi" && evidence.a.contentVerdict !== "PASS") return false;
-      if (band === "FVi" && evidence.a.contentVerdict !== "PROVED") return false;
+      if (!evidence || !phaseMatches(evidence.a, bandDef, phase)) {
+        return false;
+      }
+      if (!successful(evidence.a, node) || evidence.a.result !== "done") {
+        return false;
+      }
+      if (band === "RCi" && evidence.a.contentVerdict !== "PASS") {
+        return false;
+      }
+      if (band === "FVi" && evidence.a.contentVerdict !== "PROVED") {
+        return false;
+      }
       return currentArtifactAttemptIds.has(evidence.id);
     }
 
@@ -398,7 +434,9 @@ export function completeBandDecision(
   if (band === "REVIEW") {
     for (const source of ["FVi", "AFVi"] as const) {
       const proofs = plan[source];
-      if (!proofs?.completed) return err(bandContractError("Complete formal bands before REVIEW."));
+      if (!proofs?.completed) {
+        return err(bandContractError("Complete formal bands before REVIEW."));
+      }
       const phase = `pipeline:${pipelineRevision}:W${BAND_WAVE[source]}`;
       for (const node of proofs.nodes) {
         const latest = latestByNode.get(node.nodeId);
@@ -424,7 +462,9 @@ export function completeBandDecision(
       );
     }
     const error = contentError(band, latest);
-    if (error) return err(bandContractError(error));
+    if (error) {
+      return err(bandContractError(error));
+    }
   }
   return ok({ ...plan, [band]: { ...declared, completed: true } } as PipelinePlan);
 }

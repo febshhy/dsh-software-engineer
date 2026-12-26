@@ -53,10 +53,16 @@ function findScopeConflict(
   sessionId: SessionId,
   incoming: WriteScope,
 ): { conflictSessionId: SessionId; prefix: string } | null {
-  if (incoming.tag === "ReadOnly") return null;
+  if (incoming.tag === "ReadOnly") {
+    return null;
+  }
   for (const [otherId, entry] of Object.entries(existing)) {
-    if (otherId === sessionId) continue;
-    if (entry.writeScope.tag === "ReadOnly") continue;
+    if (otherId === sessionId) {
+      continue;
+    }
+    if (entry.writeScope.tag === "ReadOnly") {
+      continue;
+    }
     for (const pA of incoming.prefixes) {
       for (const pB of entry.writeScope.prefixes) {
         if (prefixesOverlap(pA, pB)) {
@@ -93,7 +99,9 @@ function unregisterScope(
   scopes: Readonly<Record<string, WorkerScopeEntry>>,
   sessionId: SessionId,
 ): { readonly scopes: Readonly<Record<string, WorkerScopeEntry>>; readonly changed: boolean } {
-  if (!Object.hasOwn(scopes, sessionId)) return { scopes, changed: false };
+  if (!Object.hasOwn(scopes, sessionId)) {
+    return { scopes, changed: false };
+  }
   const { [sessionId]: _removed, ...nextScopes } = scopes;
   return { scopes: nextScopes, changed: true };
 }
@@ -111,7 +119,9 @@ function readFailureStreak(
   consecutiveFailureCount: number | undefined,
   lastFailedGate?: GateName,
 ): FailureStreak {
-  if (lastErrorSig === null) return { tag: "None" };
+  if (lastErrorSig === null) {
+    return { tag: "None" };
+  }
   return {
     tag: "Active",
     errorSig: lastErrorSig,
@@ -163,7 +173,9 @@ function invalidTransition(
 }
 
 function activeSessionIds(state: PluginState): readonly SessionId[] {
-  if (state.tag !== "Pipeline" && state.tag !== "Impl" && state.tag !== "Migration") return [];
+  if (state.tag !== "Pipeline" && state.tag !== "Impl" && state.tag !== "Migration") {
+    return [];
+  }
   return Object.keys(state.workerScopes) as SessionId[];
 }
 
@@ -276,7 +288,9 @@ function applyGateInput(
   const effects: readonly PluginEffect[] = [
     { tag: "InvalidateGateWorkers", slotDir: state.slotDir, gateEpoch: nextEpoch },
   ];
-  if (!isImpl) return outcome({ ...state, ...reset }, effects);
+  if (!isImpl) {
+    return outcome({ ...state, ...reset }, effects);
+  }
   const prevStreak = readFailureStreak(
     state.lastErrorSig,
     state.consecutiveFailureCount,
@@ -302,10 +316,14 @@ export function stepPlugin(
   ctx?: StepContext,
 ): Result<StepOutcome, StateError> {
   const stageError = checkWorktreeStage(ctx?.worktreeStage, input.tag);
-  if (stageError !== null) return err(stageError);
+  if (stageError !== null) {
+    return err(stageError);
+  }
 
   if (input.tag === "Reset") {
-    if (state.tag === "Idle") return outcome(state, []);
+    if (state.tag === "Idle") {
+      return outcome(state, []);
+    }
     const active = activeSessionIds(state);
     const effects: PluginEffect[] = [];
     if (active.length > 0) {
@@ -344,7 +362,9 @@ export function stepPlugin(
         case "StartImplUnit":
           return outcome(openImplUnit(input), [{ tag: "ClaimSlot", slotDir: input.slotDir }]);
         case "StartMigration":
-          if (state.tag !== "Idle") return invalidTransition(state, input);
+          if (state.tag !== "Idle") {
+            return invalidTransition(state, input);
+          }
           return outcome(
             {
               tag: "Migration",

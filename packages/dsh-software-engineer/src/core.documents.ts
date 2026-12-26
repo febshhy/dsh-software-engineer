@@ -8,12 +8,16 @@ const JSON_BRACKET_HANDLERS: Readonly<
   Record<string, (frames: (Set<string> | null)[]) => string | null>
 > = {
   "{": (frames) => {
-    if (frames.length === MAX_JSON_DEPTH) return "JSON nesting is too deep";
+    if (frames.length === MAX_JSON_DEPTH) {
+      return "JSON nesting is too deep";
+    }
     frames.push(new Set<string>());
     return null;
   },
   "[": (frames) => {
-    if (frames.length === MAX_JSON_DEPTH) return "JSON nesting is too deep";
+    if (frames.length === MAX_JSON_DEPTH) {
+      return "JSON nesting is too deep";
+    }
     frames.push(null);
     return null;
   },
@@ -43,11 +47,15 @@ export function parseDocumentJson(text: string): Result<unknown, string> {
       : undefined;
     if (bracketHandler) {
       const failure = bracketHandler(frames);
-      if (failure !== null) return err(failure);
+      if (failure !== null) {
+        return err(failure);
+      }
     } else if (colon) {
       const keys = frames.at(-1)!;
       const key = JSON.parse(token.slice(0, -colon.length)) as string;
-      if (keys.has(key)) return err("JSON contains a duplicate object key");
+      if (keys.has(key)) {
+        return err("JSON contains a duplicate object key");
+      }
       keys.add(key);
     }
   }
@@ -90,12 +98,18 @@ export function parseResultBlock(text: string): ResultBlock | null {
   let observeBeforeVerdict = false;
   for (const line of body.split("\n")) {
     const field = readContractField(line);
-    if (!field || /\d/.test(field.key) || Object.hasOwn(fields, field.key)) return null;
-    if (field.key === "VERDICT") observeBeforeVerdict = Object.hasOwn(fields, "OBSERVE");
+    if (!field || /\d/.test(field.key) || Object.hasOwn(fields, field.key)) {
+      return null;
+    }
+    if (field.key === "VERDICT") {
+      observeBeforeVerdict = Object.hasOwn(fields, "OBSERVE");
+    }
     fields[field.key] = field.value;
   }
   const status = fields.STATUS;
-  if (status !== "done" && status !== "evolved" && status !== "failed") return null;
+  if (status !== "done" && status !== "evolved" && status !== "failed") {
+    return null;
+  }
   return { status, fields, observeBeforeVerdict };
 }
 
@@ -120,24 +134,32 @@ interface FenceState {
 
 function parseFenceOpen(line: string): FenceState | null {
   const m = /^([ \t]*)(`{3,}|~{3,})([^\n]*)$/.exec(line);
-  if (!m) return null;
+  if (!m) {
+    return null;
+  }
   const marker = m[2]!;
   const char = marker[0] as "`" | "~";
   const info = m[3] ?? "";
-  if (char === "`" && info.includes("`")) return null;
+  if (char === "`" && info.includes("`")) {
+    return null;
+  }
   const lang = info.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
   return { char, len: marker.length, indent: m[1] ?? "", lang };
 }
 
 function isFenceClose(line: string, fence: FenceState): boolean {
   const m = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
-  if (!m) return false;
+  if (!m) {
+    return false;
+  }
   const marker = m[1]!;
   return marker[0] === fence.char && marker.length >= fence.len;
 }
 
 function dedentFenceLines(lines: readonly string[], fenceIndent: string): string {
-  if (!fenceIndent) return lines.join("\n");
+  if (!fenceIndent) {
+    return lines.join("\n");
+  }
   return lines
     .map((line) => (line.startsWith(fenceIndent) ? line.slice(fenceIndent.length) : line))
     .join("\n");
@@ -149,7 +171,9 @@ function validateContextProtocolBlock(
   parsedTraces: Trace[],
 ): string | null {
   const preserved = stripBlankEdgeLines(rawBlock);
-  if (!preserved || /^none$/i.test(preserved)) return null;
+  if (!preserved || /^none$/i.test(preserved)) {
+    return null;
+  }
   const parsedTrace = parseTrace(preserved, "any");
   if (!parsedTrace.ok) {
     return `Invalid .context message-protocol in ${scopeLabel}.protocol (line ${parsedTrace.error.line}): ${parsedTrace.error.reason}`;
@@ -179,7 +203,9 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
   const parsedTraces: Trace[] = [];
 
   function finalizeObject(): string | null {
-    if (!currentObject) return null;
+    if (!currentObject) {
+      return null;
+    }
     if (!currentObject.hasContent) {
       return `Invalid .context format: Object '${currentObject.domain}.${currentObject.object}' must include a message-protocol block (or 'none').`;
     }
@@ -203,7 +229,9 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
           block,
           parsedTraces,
         );
-        if (errMsg) return errMsg;
+        if (errMsg) {
+          return errMsg;
+        }
       }
       fence = null;
       fenceLines = [];
@@ -223,10 +251,14 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
     const domainMatch = DOMAIN_SUBHEADING.exec(line);
     if (domainMatch) {
       const errMsg = finalizeObject();
-      if (errMsg) return errMsg;
+      if (errMsg) {
+        return errMsg;
+      }
       currentObject = null;
       const domainName = domainMatch[1]!.replace(/[*`]/g, "").trim();
-      if (!domainName) return "Invalid .context format: '### Domain:' must include a domain name.";
+      if (!domainName) {
+        return "Invalid .context format: '### Domain:' must include a domain name.";
+      }
       if (!PROTOCOL_IDENT.test(domainName)) {
         return `Invalid .context domain '${domainName}': use a PascalCase identifier (e.g. 'Orders') matching [DomainName.ObjectName] message-protocol addressing.`;
       }
@@ -237,7 +269,9 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
     const objectMatch = OBJECT_SUBHEADING.exec(line);
     if (objectMatch) {
       const errMsg = finalizeObject();
-      if (errMsg) return errMsg;
+      if (errMsg) {
+        return errMsg;
+      }
       if (!currentDomain) {
         return "Invalid .context format: '#### Object:' must appear under a '### Domain: <DomainName>' heading.";
       }
@@ -268,7 +302,9 @@ function validateDomainObjectsSection(lines: readonly string[]): string | null {
     return "Invalid .context format: unclosed code fence in '## Domains'.";
   }
   const finalErr = finalizeObject();
-  if (finalErr) return finalErr;
+  if (finalErr) {
+    return finalErr;
+  }
   if (parsedTraces.length > 0) {
     const semanticErrors = lintTraceSemantics(parsedTraces);
     if (semanticErrors.length > 0) {
@@ -290,9 +326,14 @@ export function validateContextTemplate(content: string): string | null {
 
   for (const line of lines) {
     if (fence) {
-      if (isFenceClose(line, fence)) fence = null;
-      if (section === "problem") problemLines.push(line);
-      else if (section === "domains") domainLines.push(line);
+      if (isFenceClose(line, fence)) {
+        fence = null;
+      }
+      if (section === "problem") {
+        problemLines.push(line);
+      } else if (section === "domains") {
+        domainLines.push(line);
+      }
       continue;
     }
     const opened = parseFenceOpen(line);
@@ -301,8 +342,11 @@ export function validateContextTemplate(content: string): string | null {
         return "Invalid .context format: forbidden 'mermaid' fence; use plain-text message-protocol (`text` fence).";
       }
       fence = opened;
-      if (section === "problem") problemLines.push(line);
-      else if (section === "domains") domainLines.push(line);
+      if (section === "problem") {
+        problemLines.push(line);
+      } else if (section === "domains") {
+        domainLines.push(line);
+      }
       continue;
     }
     if (/^##[ \t]+/.test(line)) {
@@ -315,15 +359,20 @@ export function validateContextTemplate(content: string): string | null {
         continue;
       }
       if (DOMAINS_HEADING.test(line)) {
-        if (seenDomains) return "Invalid .context format: duplicate '## Domains' section.";
+        if (seenDomains) {
+          return "Invalid .context format: duplicate '## Domains' section.";
+        }
         seenDomains = true;
         section = "domains";
         continue;
       }
       return `Invalid .context format: unexpected top-level section '${line.trim()}'. Use only '## Problem, Goals & Constraints' and '## Domains'.`;
     }
-    if (section === "problem") problemLines.push(line);
-    else if (section === "domains") domainLines.push(line);
+    if (section === "problem") {
+      problemLines.push(line);
+    } else if (section === "domains") {
+      domainLines.push(line);
+    }
   }
 
   if (!seenProblem || !seenDomains) {
@@ -345,7 +394,9 @@ export function validateContextFragment(fragment: string): string | null {
   let fence: FenceState | null = null;
   for (const line of fragment.replace(/^\uFEFF/, "").split(/\r?\n/)) {
     if (fence) {
-      if (isFenceClose(line, fence)) fence = null;
+      if (isFenceClose(line, fence)) {
+        fence = null;
+      }
       continue;
     }
     const opened = parseFenceOpen(line);

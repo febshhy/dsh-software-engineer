@@ -41,7 +41,9 @@ for (const a of args) {
 }
 
 function listJsFiles(dir: string, suffix = ".test.js"): string[] {
-  if (!fs.existsSync(dir)) return [];
+  if (!fs.existsSync(dir)) {
+    return [];
+  }
   return fs
     .readdirSync(dir)
     .filter((f) => f.endsWith(suffix))
@@ -86,8 +88,12 @@ if (runSmokeGateFirst) {
   const smokeRes = spawnSync(process.execPath, [selfPath, `--root=${root}`, "--suite=smoke"], {
     encoding: "utf8",
   });
-  if (smokeRes.stdout) process.stdout.write(smokeRes.stdout);
-  if (smokeRes.stderr) process.stderr.write(smokeRes.stderr);
+  if (smokeRes.stdout) {
+    process.stdout.write(smokeRes.stdout);
+  }
+  if (smokeRes.stderr) {
+    process.stderr.write(smokeRes.stderr);
+  }
   if (smokeRes.status !== 0) {
     console.error("Smoke gate failed — aborting deeper suites.");
     process.exit(smokeRes.status ?? 1);

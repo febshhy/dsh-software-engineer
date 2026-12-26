@@ -7,9 +7,7 @@ import {
   diagramReportFingerprint,
   formatDiagramSelfImprovementNotice,
 } from "./core.diagnostics.js";
-import { BAND_ORDER } from "./core.pipeline.js";
 import {
-  ALL_GATES,
   ALL_WORKER_ROLES,
   type CordisGuardAttemptView,
   type CordisGuardSnapshot,
@@ -17,8 +15,6 @@ import {
   type IdleTurnCommand,
   isExpectedWorkflowError,
   type PluginState,
-  STRATEGY_REGISTRY,
-  VARIANT_REGISTRY,
   WorkflowDomainError,
 } from "./core.types.js";
 import { classifyIdleTurnCommand, evaluateCordisToolGuard } from "./guards.cordis.js";
@@ -35,8 +31,12 @@ import { createNodePathOracle } from "./host.git.js";
 import { createWorkflowHost } from "./host.js";
 import { errorText, isDelegated, type RunAccess, workspaceOf } from "./host.runtime.js";
 import {
+  renderTransitionOutput,
+  WORKFLOW_TRANSITION_OUTPUT_SCHEMA,
+  WORKFLOW_TRANSITION_PARAMETERS,
+} from "./host.schema.js";
+import {
   type CordisContext,
-  type JsonSchemaNode,
   type ToolDefinitionLike,
   type ToolExecutionLike,
   type ToolGuardDenialLike,
@@ -44,144 +44,18 @@ import {
   type UserMessageLike,
 } from "./host.types.js";
 import { loadBundledSkills, loadCanonicalPrompt } from "./store.assets.js";
-import {
-  formatHandoffIndexText,
-  formatHandoffUnitText,
-  type HandoffIndexEntry,
-  type HandoffUnit,
-} from "./store.handoff.js";
 import type { WorkerAttempt } from "./store.journal.js";
 
 export const name = "dsh-software-engineer";
 export const inject = ["tools"] as const;
 const PROMPT_SECTION_ORDER = 20;
 const MAX_STOP_STEERS_PER_TURN = 2;
-const tags = [
-  "GetRun",
-  "ReadGraph",
-  "ReadHandoff",
-  "EvaluateDiagrams",
-  "StartPipeline",
-  "AdvanceWave",
-  "RewindPipeline",
-  "EnterWaitingSignOff",
-  "StartImplUnit",
-  "PrepareWorker",
-  "PrepareRepair",
-  "CancelWorker",
-  "RecordWorkerResult",
-  "RecordGatePass",
-  "RecordGateFail",
-  "SkipCleanUnit",
-  "RecordCommit",
-  "CleanupCompleted",
-  "StartMigration",
-  "ResumeRun",
-  "Halt",
-  "Reset",
-  "ConfigureBand",
-  "CompleteBand",
-  "RetryRejectedResearch",
-];
-
-function string(description: string): JsonSchemaNode {
-  return { type: "string", description };
-}
-
-const WORKFLOW_TRANSITION_PARAMETERS = {
-  type: "object",
-  properties: {
-    tag: { type: "string", enum: tags },
-    runId: string(
-      "Exact active run ID from GetRun. Omit for Idle starts and previews, GetRun and ReadGraph.",
-    ),
-    slotDir: string("Owned workspace-relative .wave/<slug> slot. Required when starting a run."),
-    fileName: string("Exact numbered implementation handoff, e.g. .01.impl."),
-    unitId: string("Unit ID from the validated handoff (migration for migration gates)."),
-    nodeId: string(
-      "Stable logical node ID. In implementation, prefix it with the current unit ID and a dot.",
-    ),
-    attemptId: string("Exact attempt returned by PrepareWorker or PrepareRepair."),
-    rejectionAttemptId: string(
-      "Recorded rejected RCi attempt authorizing the matching upstream research retry.",
-    ),
-    wave: { type: "integer", description: "Pipeline wave target for AdvanceWave/RewindPipeline." },
-    affectedNodeIds: {
-      type: "array",
-      items: { type: "string" },
-      minItems: 1,
-      maxItems: 128,
-      uniqueItems: true,
-      description:
-        "RewindPipeline only: changed nodes in the target wave for unchanged topology. Omit for a full rewind.",
-    },
-    band: { type: "string", enum: [...BAND_ORDER] },
-    nodes: {
-      type: "array",
-      items: {
-        type: "object",
-        required: ["nodeId", "role", "dependsOn"],
-        additionalProperties: false,
-        properties: {
-          nodeId: string("Stable node ID declared before its band starts."),
-          role: { type: "string", enum: [...ALL_WORKER_ROLES] },
-          dependsOn: { type: "array", items: { type: "string" } },
-          writeScope: {
-            type: "object",
-            required: ["tag"],
-            additionalProperties: false,
-            properties: {
-              tag: { type: "string", enum: ["ReadOnly", "Prefixes"] },
-              prefixes: { type: "array", items: { type: "string" } },
-            },
-          },
-        },
-      },
-    },
-    epoch: { type: "integer", description: "Exact current gate epoch from GetRun." },
-    gate: { type: "string", enum: [...ALL_GATES] },
-    role: { type: "string", enum: [...ALL_WORKER_ROLES] },
-    writeScope: {
-      type: "object",
-      required: ["tag"],
-      additionalProperties: false,
-      properties: {
-        tag: { type: "string", enum: ["ReadOnly", "Prefixes"] },
-        prefixes: { type: "array", items: { type: "string" } },
-      },
-    },
-    skipReason: string(
-      "Required evidence-based reason for an explicitly empty optional FVi, Si, HARNESS, or AFVi band.",
-    ),
-    status: { type: "string", enum: ["done", "evolved", "failed"] },
-    verificationTier: { type: "string", enum: ["pbt_fuzz", "targeted_fv", "fv_fuzz"] },
-    reason: string("Short explanation for rewind, cancellation, failed worker result, or halt."),
-    errorSig: string("Canonical, stable gate failure signature."),
-    limit: { type: "integer", description: "Maximum event or handoff index rows, 1–30." },
-    offset: { type: "integer", description: "Zero-based start position for a handoff index page." },
-    allowedTargets: { type: "array", items: { type: "string" } },
-    targetsToDelete: { type: "array", items: { type: "string" } },
-    variant: { type: "string", enum: [...VARIANT_REGISTRY] },
-    strategies: { type: "array", items: { type: "string", enum: [...STRATEGY_REGISTRY] } },
-  },
-  required: ["tag"],
-  additionalProperties: false,
-};
-
-const WORKFLOW_TRANSITION_OUTPUT_SCHEMA: JsonSchemaNode = {
-  type: "object",
-  properties: {
-    ok: { type: "boolean" },
-    summary: { type: "string" },
-    data: { type: "object", additionalProperties: true },
-  },
-  required: ["ok", "summary"],
-  additionalProperties: false,
-};
 
 function packageRoot(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
-  if (fs.existsSync(path.resolve(here, "../prompts"))) return path.resolve(here, "..");
+  if (fs.existsSync(path.resolve(here, "../prompts"))) {
+    return path.resolve(here, "..");
+  }
   return path.resolve(here, "../..");
 }
 
@@ -206,43 +80,6 @@ function fields(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
-}
-
-function renderTransitionOutput(args: unknown, value: unknown): [{ type: "text"; text: string }] {
-  if (fields(args).tag === "ReadHandoff") {
-    const res = fields(value);
-    const data = fields(res.data);
-    if (res.ok === true && typeof data.fileName === "string") {
-      if (data.unit !== undefined && typeof data.unit === "object" && data.unit !== null) {
-        return [
-          { type: "text", text: formatHandoffUnitText(data.fileName, data.unit as HandoffUnit) },
-        ];
-      }
-      if (
-        Array.isArray(data.units)
-        && typeof data.totalUnits === "number"
-        && typeof data.metadata === "object"
-        && data.metadata !== null
-      ) {
-        const meta = data.metadata as { sequence: number; summary: string };
-        const offset =
-          typeof fields(args).offset === "number" ? (fields(args).offset as number) : 0;
-        return [
-          {
-            type: "text",
-            text: formatHandoffIndexText(
-              data.fileName,
-              meta,
-              data.totalUnits,
-              offset,
-              data.units as readonly HandoffIndexEntry[],
-            ),
-          },
-        ];
-      }
-    }
-  }
-  return [{ type: "text", text: JSON.stringify(value) }];
 }
 
 export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
@@ -358,16 +195,22 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
   const lastDiagramNoticeFingerprint = new Map<string, string>();
 
   function pendingDiagramImprovementNotice(access: RunAccess | undefined): UserMessageLike | null {
-    if (!access?.isRoot) return null;
+    if (!access?.isRoot) {
+      return null;
+    }
     const report = host.refreshDiagramEvaluation(access);
     if (!report || (!report.hasWarnings && !report.hasErrors)) {
       lastDiagramNoticeFingerprint.delete(access.root.id);
       return null;
     }
     const fp = diagramReportFingerprint(report);
-    if (lastDiagramNoticeFingerprint.get(access.root.id) === fp) return null;
+    if (lastDiagramNoticeFingerprint.get(access.root.id) === fp) {
+      return null;
+    }
     const text = formatDiagramSelfImprovementNotice(report);
-    if (!text) return null;
+    if (!text) {
+      return null;
+    }
     lruSet(lastDiagramNoticeFingerprint, access.root.id, fp, 256);
     return notice("Workflow UI diagram warnings (self-evaluate & improve)", text);
   }
@@ -383,8 +226,12 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       order: PROMPT_SECTION_ORDER,
       interpolate: false,
       text: (assemble) => {
-        if (!assemble?.agent) return idlePrompt;
-        if (isDelegated(ctx, assemble.agent)) return "";
+        if (!assemble?.agent) {
+          return idlePrompt;
+        }
+        if (isDelegated(ctx, assemble.agent)) {
+          return "";
+        }
         const access = host.access(assemble.agent);
         if (access && host.fault(access)) {
           return 'Workflow journal unavailable. Retry workflow_transition({tag:"GetRun"}) once. If recovery fails, report the blocker and stop.';
@@ -400,7 +247,9 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       order: PROMPT_SECTION_ORDER,
       interpolate: false,
       text: (assemble) => {
-        if (!assemble?.agent || !isDelegated(ctx, assemble.agent)) return "";
+        if (!assemble?.agent || !isDelegated(ctx, assemble.agent)) {
+          return "";
+        }
         try {
           const access = host.access(assemble.agent);
           return active(access)
@@ -414,7 +263,9 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
     });
   });
   ctx.inject(["skills"], (skillCtx) => {
-    for (const skill of bundledSkills) skillCtx.skills?.register(skill);
+    for (const skill of bundledSkills) {
+      skillCtx.skills?.register(skill);
+    }
   });
 
   function attemptView(attempt: WorkerAttempt | undefined): CordisGuardAttemptView | undefined {
@@ -429,19 +280,25 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
   }
 
   function lruSet<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
-    if (map.has(key)) map.delete(key);
-    else if (map.size >= max) {
+    if (map.has(key)) {
+      map.delete(key);
+    } else if (map.size >= max) {
       const oldest = map.keys().next().value;
-      if (oldest !== undefined) map.delete(oldest);
+      if (oldest !== undefined) {
+        map.delete(oldest);
+      }
     }
     map.set(key, value);
   }
 
   function lruTouchSet<K>(set: Set<K>, key: K, max: number): void {
-    if (set.has(key)) set.delete(key);
-    else if (set.size >= max) {
+    if (set.has(key)) {
+      set.delete(key);
+    } else if (set.size >= max) {
       const oldest = set.values().next().value;
-      if (oldest !== undefined) set.delete(oldest);
+      if (oldest !== undefined) {
+        set.delete(oldest);
+      }
     }
     set.add(key);
   }
@@ -522,7 +379,9 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         createNodePathOracle(workspace),
         config,
       );
-      if (decision.kind === "deny") return rejection(decision.reason);
+      if (decision.kind === "deny") {
+        return rejection(decision.reason);
+      }
       if (isRunActive && check?.operation === "poll" && check.poll) {
         lruSet(timestamps, `${check.poll.toolName}:${check.poll.targetKey}`, now, 64);
         lruSet(pollTimes, agent.id, timestamps, 256);
@@ -554,7 +413,9 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
               const prev = idleTurnCommands.get(payload.agent.id);
               const alreadyInjected =
                 prev?.turn === payload.turn && prev.command === turnKind && prev.injected;
-              if (!alreadyInjected) directive = idleCommandDirective(turnKind, worktreeStage);
+              if (!alreadyInjected) {
+                directive = idleCommandDirective(turnKind, worktreeStage);
+              }
               lruSet(
                 idleTurnCommands,
                 payload.agent.id,
@@ -640,15 +501,25 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         const violation = active(access)
           ? (normalExecutionViolation(options) ?? host.bindRoute(access, options))
           : undefined;
-        if (violation) throw new WorkflowDomainError(`Workflow request rejected: ${violation}`);
+        if (violation) {
+          throw new WorkflowDomainError(`Workflow request rejected: ${violation}`);
+        }
         yield* next();
       }),
       ctx.on("agent/turn-stopping", function handleTurnStopping({ agent, turn }) {
-        if (idleTurnCommands.get(agent.id)?.turn === turn) idleTurnCommands.delete(agent.id);
-        if (activeTurnDirectives.get(agent.id) === turn) activeTurnDirectives.delete(agent.id);
+        if (idleTurnCommands.get(agent.id)?.turn === turn) {
+          idleTurnCommands.delete(agent.id);
+        }
+        if (activeTurnDirectives.get(agent.id) === turn) {
+          activeTurnDirectives.delete(agent.id);
+        }
         const access = host.access(agent);
-        if (!active(access) || !access.isRoot || !agent.steer) return;
-        if (host.fault(access) || host.isAwaiting(access)) return;
+        if (!active(access) || !access.isRoot || !agent.steer) {
+          return;
+        }
+        if (host.fault(access) || host.isAwaiting(access)) {
+          return;
+        }
         const state = access.state;
         const exists =
           state.tag === "Impl"
@@ -671,7 +542,9 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         const previous = stopSteers.get(agent.id);
         const count = previous?.turn === turn ? previous.count : 0;
         if (blockReason && count < MAX_STOP_STEERS_PER_TURN) {
-          if (justActivated) activatedPendingProgress.delete(agent.id);
+          if (justActivated) {
+            activatedPendingProgress.delete(agent.id);
+          }
           lruSet(stopSteers, agent.id, { turn, count: count + 1 }, 256);
           agent.steer(notice("Workflow has unfinished work", blockReason));
         }
@@ -740,14 +613,18 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
             data: toJsonValue(data),
           };
         } catch (error) {
-          if (isExpectedWorkflowError(error)) return { ok: false, summary: errorText(error) };
+          if (isExpectedWorkflowError(error)) {
+            return { ok: false, summary: errorText(error) };
+          }
           throw error;
         }
       },
     };
     disposers.push(ctx.tools.register(transitionTool));
     return () => {
-      for (const dispose of disposers.reverse()) dispose();
+      for (const dispose of disposers.reverse()) {
+        dispose();
+      }
       idleTurnCommands.clear();
       activeTurnDirectives.clear();
       activatedPendingProgress.clear();

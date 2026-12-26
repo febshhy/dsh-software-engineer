@@ -95,21 +95,31 @@ export function createUiShell(
   let dispatching = false;
   let dirty = false;
 
-  const getHtml = (): string => {
-    if (cachedHtml === null) cachedHtml = renderOperatorPanelHtml(cachedVm);
+  function getHtml(): string {
+    if (cachedHtml === null) {
+      cachedHtml = renderOperatorPanelHtml(cachedVm);
+    }
     return cachedHtml;
-  };
+  }
 
   function notify() {
-    for (const listener of viewListeners) listener(cachedVm);
-    if (listeners.size === 0) return;
+    for (const listener of viewListeners) {
+      listener(cachedVm);
+    }
+    if (listeners.size === 0) {
+      return;
+    }
     const html = getHtml();
-    for (const listener of listeners) listener(cachedVm, html);
+    for (const listener of listeners) {
+      listener(cachedVm, html);
+    }
   }
 
   function reconcileSubs(nextSubs: readonly UiSubscription[]) {
     const wanted = new Map<string, UiSubscription>();
-    for (const sub of nextSubs) wanted.set(`${sub.tag}\0${sub.sessionId}`, sub);
+    for (const sub of nextSubs) {
+      wanted.set(`${sub.tag}\0${sub.sessionId}`, sub);
+    }
     for (const [key, entry] of activeSubs) {
       if (!wanted.has(key)) {
         activeSubs.delete(key); // Invalidate before cleanup can deliver a final callback.
@@ -117,14 +127,18 @@ export function createUiShell(
       }
     }
     for (const [key, sub] of wanted) {
-      if (activeSubs.has(key) || !ports.rpc) continue;
+      if (activeSubs.has(key) || !ports.rpc) {
+        continue;
+      }
       const entry = { dispose: () => {} };
       const isCurrent = () => !disposed && activeSubs.get(key) === entry;
       activeSubs.set(key, entry); // subscribe may synchronously publish its first value.
       const dispose = ports.rpc.subscribe(
         sub.sessionId,
         (raw) => {
-          if (!isCurrent()) return;
+          if (!isCurrent()) {
+            return;
+          }
           const parsed = parseSnapshot(raw);
           if (parsed.ok) {
             dispatch({ tag: "StreamPush", snapshot: parsed.value });
@@ -133,7 +147,9 @@ export function createUiShell(
           }
         },
         (fatalReason) => {
-          if (!isCurrent()) return;
+          if (!isCurrent()) {
+            return;
+          }
           if (fatalReason) {
             dispatch({ tag: "StreamFailed", reason: fatalReason, errorKind: "auth" });
           } else {
@@ -143,7 +159,9 @@ export function createUiShell(
         state.remote.tag === "Loading",
       );
       entry.dispose = dispose;
-      if (!isCurrent()) dispose();
+      if (!isCurrent()) {
+        dispose();
+      }
     }
   }
 
@@ -173,7 +191,9 @@ export function createUiShell(
         const isCurrent = () => !disposed && activeFetch === request;
 
         function fail(error: unknown) {
-          if (!isCurrent()) return;
+          if (!isCurrent()) {
+            return;
+          }
           activeFetch = undefined;
           dispatch({
             tag: "SnapshotErr",
@@ -185,7 +205,9 @@ export function createUiShell(
 
         try {
           ports.rpc.fetchSnapshot(fx.sessionId, request.controller.signal).then((raw) => {
-            if (!isCurrent()) return;
+            if (!isCurrent()) {
+              return;
+            }
             activeFetch = undefined;
             const parsed = parseSnapshot(raw);
             if (parsed.ok) {
@@ -249,7 +271,9 @@ export function createUiShell(
       const next = queue.shift()!;
       const outcome = stepUi(state, next);
       const stateChanged = outcome.state !== state;
-      if (!stateChanged && outcome.effects.length === 0) continue;
+      if (!stateChanged && outcome.effects.length === 0) {
+        continue;
+      }
       if (stateChanged) {
         state = outcome.state;
         if (
@@ -265,14 +289,20 @@ export function createUiShell(
         dirty = true;
         reconcileSubs(subscriptionsOf(state));
       }
-      for (const fx of outcome.effects) runEffect(fx);
+      for (const fx of outcome.effects) {
+        runEffect(fx);
+      }
     }
   }
 
   function dispatch(input: UiInput): UiViewModel {
-    if (disposed) return cachedVm;
+    if (disposed) {
+      return cachedVm;
+    }
     queue.push(input);
-    if (dispatching) return cachedVm;
+    if (dispatching) {
+      return cachedVm;
+    }
     dispatching = true;
     try {
       drainQueue();
@@ -282,14 +312,18 @@ export function createUiShell(
       }
     } finally {
       dispatching = false;
-      if (disposed) queue.length = 0;
+      if (disposed) {
+        queue.length = 0;
+      }
     }
     return cachedVm;
   }
 
   function handleKeyDown(key: string): boolean {
     const mapped = mapKeyToInput(state, key);
-    if (!mapped) return false;
+    if (!mapped) {
+      return false;
+    }
     dispatch(mapped);
     return true;
   }
@@ -302,7 +336,9 @@ export function createUiShell(
       reqId: nextId("req"),
       noticeId: nextId("notice"),
     });
-    if (!mapped) return false;
+    if (!mapped) {
+      return false;
+    }
     dispatch(mapped);
     return true;
   }
@@ -311,12 +347,16 @@ export function createUiShell(
   try {
     reconcileSubs(subscriptionsOf(state));
     drainQueue();
-    for (const fx of initial.effects) runEffect(fx);
+    for (const fx of initial.effects) {
+      runEffect(fx);
+    }
     drainQueue();
     dirty = false;
   } finally {
     dispatching = false;
-    if (disposed) queue.length = 0;
+    if (disposed) {
+      queue.length = 0;
+    }
   }
 
   return {
@@ -339,15 +379,21 @@ export function createUiShell(
       };
     },
     dispose() {
-      if (disposed) return;
+      if (disposed) {
+        return;
+      }
       disposed = true;
       queue.length = 0;
       cancelFetch();
-      for (const cancel of activeTimers.values()) cancel();
+      for (const cancel of activeTimers.values()) {
+        cancel();
+      }
       activeTimers.clear();
       const subscriptions = [...activeSubs.values()];
       activeSubs.clear();
-      for (const entry of subscriptions) entry.dispose();
+      for (const entry of subscriptions) {
+        entry.dispose();
+      }
       listeners.clear();
       viewListeners.clear();
     },

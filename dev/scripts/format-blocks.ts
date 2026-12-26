@@ -16,10 +16,14 @@ const SCAN_DIRS = [
 
 function collectTsFiles(dir: string): string[] {
   const full = path.join(ROOT, dir);
-  if (!fs.existsSync(full)) return [];
+  if (!fs.existsSync(full)) {
+    return [];
+  }
   const out: string[] = [];
   for (const entry of fs.readdirSync(full, { withFileTypes: true })) {
-    if (entry.isDirectory() || !entry.name.endsWith(".ts")) continue;
+    if (entry.isDirectory() || !entry.name.endsWith(".ts")) {
+      continue;
+    }
     out.push(path.join(full, entry.name));
   }
   return out.sort();
@@ -62,8 +66,12 @@ function formatBlockSpacing(filePath: string): boolean {
       const cur = stmts[i]!;
       let needsBlank = false;
       if (isTopLevel) {
-        if (ts.isImportDeclaration(prev) && ts.isImportDeclaration(cur)) continue;
-        if (ts.isVariableStatement(prev) && ts.isVariableStatement(cur)) continue;
+        if (ts.isImportDeclaration(prev) && ts.isImportDeclaration(cur)) {
+          continue;
+        }
+        if (ts.isVariableStatement(prev) && ts.isVariableStatement(cur)) {
+          continue;
+        }
         if (
           (isTopLevelBlockDecl(prev) && lineSpan(sf, prev) >= 3)
           || (isTopLevelBlockDecl(cur) && lineSpan(sf, cur) >= 3)
@@ -73,7 +81,9 @@ function formatBlockSpacing(filePath: string): boolean {
       } else if (ts.isFunctionDeclaration(prev) || ts.isFunctionDeclaration(cur)) {
         needsBlank = true;
       }
-      if (!needsBlank) continue;
+      if (!needsBlank) {
+        continue;
+      }
       const prevEndLine = sf.getLineAndCharacterOfPosition(prev.getEnd()).line;
       const curStartLine = firstLineWithLeadingComments(sf, src, cur);
       if (curStartLine - prevEndLine < 2) {
@@ -85,12 +95,16 @@ function formatBlockSpacing(filePath: string): boolean {
   checkStatementList(sf.statements, true);
 
   function walk(node: ts.Node): void {
-    if (ts.isBlock(node)) checkStatementList(node.statements, false);
+    if (ts.isBlock(node)) {
+      checkStatementList(node.statements, false);
+    }
     ts.forEachChild(node, walk);
   }
 
   walk(sf);
-  if (insertBeforeLines.size === 0) return false;
+  if (insertBeforeLines.size === 0) {
+    return false;
+  }
 
   const lines = src.split("\n");
   const out: string[] = [];
@@ -101,13 +115,17 @@ function formatBlockSpacing(filePath: string): boolean {
     out.push(lines[i]!);
   }
   const next = out.join("\n");
-  if (next === src) return false;
+  if (next === src) {
+    return false;
+  }
   fs.writeFileSync(filePath, next, "utf8");
   return true;
 }
 
 let changed = 0;
 for (const file of SCAN_DIRS.flatMap(collectTsFiles)) {
-  if (formatBlockSpacing(file)) changed += 1;
+  if (formatBlockSpacing(file)) {
+    changed += 1;
+  }
 }
 console.log(`Block/scope formatter checked files (${changed} updated).`);

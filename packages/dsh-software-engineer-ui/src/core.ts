@@ -47,15 +47,25 @@ export function createInitialUiState(
 }
 
 function selectionsEqual(a: Selection, b: Selection): boolean {
-  if (a.tag !== b.tag) return false;
-  if (a.tag === "None") return true;
-  if (a.tag === "Band" && b.tag === "Band") return a.band === b.band;
+  if (a.tag !== b.tag) {
+    return false;
+  }
+  if (a.tag === "None") {
+    return true;
+  }
+  if (a.tag === "Band" && b.tag === "Band") {
+    return a.band === b.band;
+  }
   return a.tag === "Unit" && b.tag === "Unit" && a.unitId === b.unitId;
 }
 
 function dataEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (Object.is(a, b)) {
+    return true;
+  }
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") {
+    return false;
+  }
   if (Array.isArray(a) || Array.isArray(b)) {
     return (
       Array.isArray(a)
@@ -128,7 +138,9 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
         : { state: { ...state, viewPhase: "auto" }, effects: [] };
 
     case "SelectTarget": {
-      if (selectionsEqual(state.selection, input.selection)) return { state, effects: [] };
+      if (selectionsEqual(state.selection, input.selection)) {
+        return { state, effects: [] };
+      }
       return { state: { ...state, selection: input.selection }, effects: [] };
     }
 
@@ -192,14 +204,18 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
     }
 
     case "OpenGuide":
-      if (state.guideModal === "Open") return { state, effects: [] };
+      if (state.guideModal === "Open") {
+        return { state, effects: [] };
+      }
       return {
         state: { ...state, guideModal: "Open" },
         effects: [{ tag: "Focus", target: "guide-modal" }],
       };
 
     case "CloseGuide":
-      if (state.guideModal === "Closed") return { state, effects: [] };
+      if (state.guideModal === "Closed") {
+        return { state, effects: [] };
+      }
       return {
         state: { ...state, guideModal: "Closed" },
         effects: [{ tag: "Focus", target: "guide-trigger" }],
@@ -223,7 +239,9 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
       };
 
     case "SessionChanged":
-      if (state.sessionId === input.sessionId) return { state, effects: [] };
+      if (state.sessionId === input.sessionId) {
+        return { state, effects: [] };
+      }
       return {
         state: {
           ...state,
@@ -243,7 +261,9 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
       };
 
     case "PanelVisibilityChanged":
-      if (state.panelVisibility === input.visibility) return { state, effects: [] };
+      if (state.panelVisibility === input.visibility) {
+        return { state, effects: [] };
+      }
       return {
         state: {
           ...state,
@@ -267,14 +287,18 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
       };
 
     case "PaneResized":
-      if (state.paneWidth === input.width) return { state, effects: [] };
+      if (state.paneWidth === input.width) {
+        return { state, effects: [] };
+      }
       return {
         state: { ...state, paneWidth: Math.max(240, Math.floor(input.width)) },
         effects: [],
       };
 
     case "ReducedMotionChanged":
-      if (state.reducedMotion === input.reducedMotion) return { state, effects: [] };
+      if (state.reducedMotion === input.reducedMotion) {
+        return { state, effects: [] };
+      }
       return { state: { ...state, reducedMotion: input.reducedMotion }, effects: [] };
 
     case "SnapshotOk": {
@@ -320,7 +344,9 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
         state.stream.tag === "Live" && state.stream.runId === input.snapshot.runId
           ? Math.max(state.stream.lastSeq, sameRunReadySeq)
           : sameRunReadySeq;
-      if (input.snapshot.sequence < minSeq) return { state, effects: [] };
+      if (input.snapshot.sequence < minSeq) {
+        return { state, effects: [] };
+      }
       const remote = snapshotRemote(input.snapshot);
       const unchanged =
         remote.tag === "Empty"
@@ -372,8 +398,12 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
 }
 
 export function subscriptionsOf(state: UiState): readonly UiSubscription[] {
-  if (state.panelVisibility !== "Foreground") return [];
-  if (state.remote.tag === "Failed") return [];
+  if (state.panelVisibility !== "Foreground") {
+    return [];
+  }
+  if (state.remote.tag === "Failed") {
+    return [];
+  }
   return [{ tag: "WorkflowStream", sessionId: state.sessionId }];
 }
 
@@ -391,7 +421,9 @@ const LIVE_PHASE_BY_TAG: Readonly<
 };
 
 export function deriveLivePhase(snap: WorkflowUiSnapshot | null): WorkflowPhase {
-  if (!snap) return "context";
+  if (!snap) {
+    return "context";
+  }
   return LIVE_PHASE_BY_TAG[snap.stateTag](snap);
 }
 
@@ -429,7 +461,9 @@ const KEY_INPUT_HANDLERS: Readonly<Record<string, (state: UiState) => UiInput>> 
 };
 
 export function mapKeyToInput(state: UiState, key: string): UiInput | null {
-  if (state.guideModal === "Open") return key === "Escape" ? { tag: "CloseGuide" } : null;
+  if (state.guideModal === "Open") {
+    return key === "Escape" ? { tag: "CloseGuide" } : null;
+  }
   const handler = Object.hasOwn(KEY_INPUT_HANDLERS, key) ? KEY_INPUT_HANDLERS[key] : undefined;
   return handler ? handler(state) : null;
 }

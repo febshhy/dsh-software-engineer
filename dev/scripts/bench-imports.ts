@@ -20,14 +20,17 @@ function check(samples: number[], round: number) {
   const result = verifyCoreImportBoundary(dir, ["."]);
   const elapsed = performance.now() - start;
   assert.ok(result.ok, result.ok ? undefined : result.error);
-  if (round >= 5) samples.push(elapsed);
+  if (round >= 5) {
+    samples.push(elapsed);
+  }
 }
 
 try {
   for (let round = 0; round < 36; round++) {
     // Change every content fingerprint without changing the import graph.
-    for (const { name, text } of files)
+    for (const { name, text } of files) {
       fs.writeFileSync(path.join(dir, name), `${text}\n// round ${round}`);
+    }
     check(results.changed, round);
     check(results.unchanged, round);
     fs.appendFileSync(path.join(dir, "core.pipeline.ts"), "\n// edited");

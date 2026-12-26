@@ -529,7 +529,9 @@ test("Unit G7: guards.cordis idle turn classification and pre-activation boundar
 
 test("Unit G8: guards.routes exact boundaries (nesting depth, provider+model tuple, root canonicalization, Migration cleanup)", () => {
   let depth6: Record<string, unknown> = { ok: true };
-  for (let i = 0; i < 5; i++) depth6 = { metadata: depth6 };
+  for (let i = 0; i < 5; i++) {
+    depth6 = { metadata: depth6 };
+  }
   assert.equal(
     evaluateRequestPolicy({
       provider: "agy-acp",

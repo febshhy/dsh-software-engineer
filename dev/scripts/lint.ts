@@ -30,12 +30,18 @@ const violations: string[] = [];
 
 function collectTsFiles(dir: string): string[] {
   const full = path.join(ROOT, dir);
-  if (!fs.existsSync(full)) return [];
+  if (!fs.existsSync(full)) {
+    return [];
+  }
   const out: string[] = [];
   for (const entry of fs.readdirSync(full, { withFileTypes: true })) {
     const p = path.join(full, entry.name);
-    if (entry.isDirectory()) continue;
-    if (entry.name.endsWith(".ts")) out.push(p);
+    if (entry.isDirectory()) {
+      continue;
+    }
+    if (entry.name.endsWith(".ts")) {
+      out.push(p);
+    }
   }
   return out.sort();
 }
@@ -51,17 +57,25 @@ function reportNode(rel: string, sf: ts.SourceFile, pos: number, rule: string, m
 
 function unwrapParens(expr: ts.Expression): ts.Expression {
   let cur = expr;
-  while (ts.isParenthesizedExpression(cur)) cur = cur.expression;
+  while (ts.isParenthesizedExpression(cur)) {
+    cur = cur.expression;
+  }
   return cur;
 }
 
 function discriminantSubject(expr: ts.Expression, sf: ts.SourceFile): string | null {
   const cur = unwrapParens(expr);
-  if (!ts.isBinaryExpression(cur)) return null;
+  if (!ts.isBinaryExpression(cur)) {
+    return null;
+  }
   const op = cur.operatorToken.kind;
   if (op === ts.SyntaxKind.EqualsEqualsEqualsToken) {
-    if (ts.isStringLiteral(cur.right)) return cur.left.getText(sf);
-    if (ts.isStringLiteral(cur.left)) return cur.right.getText(sf);
+    if (ts.isStringLiteral(cur.right)) {
+      return cur.left.getText(sf);
+    }
+    if (ts.isStringLiteral(cur.left)) {
+      return cur.right.getText(sf);
+    }
     return null;
   }
   if (op === ts.SyntaxKind.BarBarToken) {
@@ -314,16 +328,22 @@ function checkCrudFacade(
   const readMethods: string[] = [];
   const writeMethods: string[] = [];
   for (const member of node.members) {
-    if (!member.name || !ts.isIdentifier(member.name)) continue;
+    if (!member.name || !ts.isIdentifier(member.name)) {
+      continue;
+    }
     const isMethod =
       ts.isMethodSignature(member)
       || ts.isMethodDeclaration(member)
       || (ts.isPropertySignature(member)
         && member.type !== undefined
         && ts.isFunctionTypeNode(member.type));
-    if (!isMethod) continue;
+    if (!isMethod) {
+      continue;
+    }
     const mName = member.name.text;
-    if (/^(?:get|find|list|fetch|load)(?:[A-Z]|$)/.test(mName)) readMethods.push(mName);
+    if (/^(?:get|find|list|fetch|load)(?:[A-Z]|$)/.test(mName)) {
+      readMethods.push(mName);
+    }
     if (/^(?:save|create|update|upsert|delete|remove|insert|put)(?:[A-Z]|$)/.test(mName)) {
       writeMethods.push(mName);
     }
@@ -388,7 +408,9 @@ for (const file of allFiles) {
       ) {
         spec = stmt.moduleSpecifier.text;
       }
-      if (!spec || !spec.startsWith(".")) continue;
+      if (!spec || !spec.startsWith(".")) {
+        continue;
+      }
       const target = path.resolve(path.dirname(file), spec.replace(/\.js$/, ".ts"));
       if (fs.existsSync(target)) {
         edges.push(path.relative(ROOT, target).replace(/\\/g, "/"));
@@ -410,7 +432,9 @@ for (const file of allFiles) {
     }
     const deadComment = /\/\/[^\n]*(?:\b(?:TODO|FIXME|HACK|NOTE)\b|---|──|====+)/g;
     for (const m of src.matchAll(deadComment)) {
-      if (rel.startsWith("dev/tests/") && /---(?:RESULT|END)---/.test(m[0])) continue;
+      if (rel.startsWith("dev/tests/") && /---(?:RESULT|END)---/.test(m[0])) {
+        continue;
+      }
       reportNode(
         rel,
         sf,
@@ -464,15 +488,21 @@ for (const file of allFiles) {
     }
 
     checkCommonNode(node, rel, src, sf);
-    if (prodCtx) checkProdNode(node, fnName, prodCtx);
-    if (uiCtx) checkUiNode(node, fnName, uiCtx);
+    if (prodCtx) {
+      checkProdNode(node, fnName, prodCtx);
+    }
+    if (uiCtx) {
+      checkUiNode(node, fnName, uiCtx);
+    }
 
     ts.forEachChild(node, (child) => visit(child, fnName));
   }
 
   visit(sf, "");
   checkStyleAndHappyPath(sf, rel, reportNode);
-  if (prodCtx) reportCollectionViolations(prodCtx);
+  if (prodCtx) {
+    reportCollectionViolations(prodCtx);
+  }
 }
 
 // Fast acyclic import graph check across packages/*/src/
@@ -497,7 +527,9 @@ for (const file of allFiles) {
   }
 
   for (const node of srcImportGraph.keys()) {
-    if (!visitState.has(node)) dfs(node);
+    if (!visitState.has(node)) {
+      dfs(node);
+    }
   }
 }
 
@@ -506,7 +538,9 @@ runRepoHygieneChecks(ROOT, report);
 
 if (violations.length > 0) {
   console.error(`Lint failed with ${violations.length} violation(s):`);
-  for (const v of violations) console.error(`  ${v}`);
+  for (const v of violations) {
+    console.error(`  ${v}`);
+  }
   process.exit(1);
 }
 

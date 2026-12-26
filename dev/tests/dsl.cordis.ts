@@ -29,7 +29,9 @@ export function withTempGitRepo<T>(prefix: string, run: (ws: string) => Promise<
 export function deepFreeze<T>(value: T): T {
   if (value !== null && typeof value === "object") {
     Object.freeze(value);
-    for (const v of Object.values(value as Record<string, unknown>)) deepFreeze(v);
+    for (const v of Object.values(value as Record<string, unknown>)) {
+      deepFreeze(v);
+    }
   }
   return value;
 }
@@ -174,13 +176,17 @@ export async function mountCordisHarness(opts: CordisHarnessOptions): Promise<Co
         guards.push(fn);
         return () => {
           const i = guards.indexOf(fn);
-          if (i >= 0) guards.splice(i, 1);
+          if (i >= 0) {
+            guards.splice(i, 1);
+          }
         };
       },
     });
   }
 
-  if (!opts.deferTools) provideTools();
+  if (!opts.deferTools) {
+    provideTools();
+  }
 
   ctx.provide("workingDirectory", {
     defaultDirectory: opts.ws,
@@ -227,7 +233,9 @@ export async function mountCordisHarness(opts: CordisHarnessOptions): Promise<Co
     });
   }
 
-  if (opts.withConnection) provideConnection();
+  if (opts.withConnection) {
+    provideConnection();
+  }
 
   const mainMod = opts.mainPlugin ?? defaultMainPlugin;
   const uiMod = opts.uiPlugin ?? defaultUiPlugin;
@@ -307,7 +315,9 @@ export async function mountCordisHarness(opts: CordisHarnessOptions): Promise<Co
     });
     for (const fn of guards) {
       const denied = fn(frozenExec);
-      if (denied) return denied;
+      if (denied) {
+        return denied;
+      }
     }
     return undefined;
   }
@@ -347,7 +357,9 @@ export async function mountCordisHarness(opts: CordisHarnessOptions): Promise<Co
         ) => AsyncIterable<unknown>;
       }
     ).waterfall("llm/stream", options, async function* () {
-      for (const c of chunks) yield c;
+      for (const c of chunks) {
+        yield c;
+      }
     });
   }
 
@@ -374,8 +386,12 @@ export async function mountCordisHarness(opts: CordisHarnessOptions): Promise<Co
       role: worker.role,
       writeScope: worker.writeScope,
     };
-    if (worker.unitId !== undefined) prepArgs.unitId = worker.unitId;
-    if (worker.epoch !== undefined) prepArgs.epoch = worker.epoch;
+    if (worker.unitId !== undefined) {
+      prepArgs.unitId = worker.unitId;
+    }
+    if (worker.epoch !== undefined) {
+      prepArgs.epoch = worker.epoch;
+    }
     const prep = await transitionOk(root, prepArgs);
     const attemptId = prep.data!.attemptId as string;
     const workerName = prep.data!.name as string;

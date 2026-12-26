@@ -33,14 +33,20 @@ export function summarizeAttemptTelemetry(
   for (const a of attempts) {
     const entry = byNode.get(a.nodeId) ?? { count: 0, routes: new Set<string>() };
     entry.count += 1;
-    if (a.model || a.effort) entry.routes.add(`${a.model ?? ""}:${a.effort ?? ""}`);
+    if (a.model || a.effort) {
+      entry.routes.add(`${a.model ?? ""}:${a.effort ?? ""}`);
+    }
     byNode.set(a.nodeId, entry);
   }
   let retries = 0;
   let escalated = false;
   for (const entry of byNode.values()) {
-    if (entry.count > 1) retries += entry.count - 1;
-    if (entry.routes.size > 1) escalated = true;
+    if (entry.count > 1) {
+      retries += entry.count - 1;
+    }
+    if (entry.routes.size > 1) {
+      escalated = true;
+    }
   }
   return { totalAttempts: attempts.length, retries, escalated };
 }
@@ -59,13 +65,21 @@ function resolveBandStatus(
   const activeCount = bandAttempts.filter(
     (a) => a.status === "running" || a.status === "reserved",
   ).length;
-  if (band.skipReason) return { status: "skipped", activeCount: 0, bandAttempts };
-  if (activeCount > 0) return { status: "running", activeCount, bandAttempts };
+  if (band.skipReason) {
+    return { status: "skipped", activeCount: 0, bandAttempts };
+  }
+  if (activeCount > 0) {
+    return { status: "running", activeCount, bandAttempts };
+  }
   const hasFail = bandAttempts.some(
     (a) => !a.invalidated && (a.verdict === "FAIL" || a.result === "failed"),
   );
-  if (!band.completed && hasFail) return { status: "failed", activeCount: 0, bandAttempts };
-  if (band.completed) return { status: "done", activeCount: 0, bandAttempts };
+  if (!band.completed && hasFail) {
+    return { status: "failed", activeCount: 0, bandAttempts };
+  }
+  if (band.completed) {
+    return { status: "done", activeCount: 0, bandAttempts };
+  }
   return { status: "pending", activeCount: 0, bandAttempts };
 }
 
@@ -108,7 +122,9 @@ export function renderPipelineGraph(
   prefix: string,
   renderWorkerRow: (attempt: UiAttemptView) => string,
 ): string {
-  if (snap.bands.length === 0) return "";
+  if (snap.bands.length === 0) {
+    return "";
+  }
   const waves = [...new Set(snap.bands.map((b) => b.wave))].sort((a, b) => a - b);
   const selectedBand = selection.tag === "Band" ? selection.band : null;
 
@@ -130,8 +146,12 @@ export function renderPipelineGraph(
             tel.retries > 0 ? ` · ${tel.retries + 1}×${tel.escalated ? "↑" : ""}` : "";
 
           function formatBandMeta(): string {
-            if (info.activeCount > 0) return `${info.activeCount}↻`;
-            if (band.skipReason) return msg("statusSkipped");
+            if (info.activeCount > 0) {
+              return `${info.activeCount}↻`;
+            }
+            if (band.skipReason) {
+              return msg("statusSkipped");
+            }
             return subtitle
               ? `${subtitle} · ${band.nodeIds.length}${retryTag}`
               : `${band.nodeIds.length}${retryTag}`;
@@ -231,7 +251,9 @@ function computeCriticalPath(units: readonly UiHandoffUnit[]): {
   const cycleNodes = new Set<string>();
 
   function longest(id: string): { readonly len: number; readonly prev?: string } {
-    if (memo.has(id)) return memo.get(id)!;
+    if (memo.has(id)) {
+      return memo.get(id)!;
+    }
     if (visiting.has(id)) {
       cycleNodes.add(id);
       return { len: 1 };
@@ -242,7 +264,9 @@ function computeCriticalPath(units: readonly UiHandoffUnit[]): {
     let bestPrev: string | undefined;
     if (u) {
       for (const dep of u.dependsOn) {
-        if (!byId.has(dep)) continue;
+        if (!byId.has(dep)) {
+          continue;
+        }
         const cand = longest(dep).len + 1;
         if (cand > bestLen) {
           bestLen = cand;
@@ -272,7 +296,9 @@ function computeCriticalPath(units: readonly UiHandoffUnit[]): {
     while (cur) {
       nodes.add(cur);
       const prev: string | undefined = memo.get(cur)?.prev;
-      if (prev) edges.add(`${prev}->${cur}`);
+      if (prev) {
+        edges.add(`${prev}->${cur}`);
+      }
       cur = prev;
     }
   }
@@ -285,7 +311,9 @@ export function renderUnitDependencyGraph(
   msg: MsgFn,
   prefix: string,
 ): { readonly html: string; readonly downstreamIds: readonly string[] } {
-  if (snap.handoffUnits.length === 0) return { html: "", downstreamIds: [] };
+  if (snap.handoffUnits.length === 0) {
+    return { html: "", downstreamIds: [] };
+  }
 
   const downstreamIds = selectedUnitId
     ? snap.handoffUnits.filter((u) => u.dependsOn.includes(selectedUnitId)).map((u) => u.id)
@@ -311,11 +339,15 @@ export function renderUnitDependencyGraph(
   for (const e of preUnit.edges) {
     const fromId = snap.handoffUnits[e.from]?.id;
     const toId = snap.handoffUnits[e.to]?.id;
-    if (fromId && toId && e.points.length >= 2) elkEdgeMap.set(`${fromId}->${toId}`, e.points);
+    if (fromId && toId && e.points.length >= 2) {
+      elkEdgeMap.set(`${fromId}->${toId}`, e.points);
+    }
   }
   const critical = computeCriticalPath(snap.handoffUnits);
   const posById = new Map<string, DagNodePos>();
-  for (const p of positions) posById.set(p.unit.id, p);
+  for (const p of positions) {
+    posById.set(p.unit.id, p);
+  }
   const selectedUnit = selectedUnitId
     ? snap.handoffUnits.find((u) => u.id === selectedUnitId)
     : undefined;
@@ -329,18 +361,28 @@ export function renderUnitDependencyGraph(
   for (const target of positions) {
     for (const depId of target.unit.dependsOn) {
       const source = posById.get(depId);
-      if (!source) continue;
+      if (!source) {
+        continue;
+      }
       const elkPts = elkEdgeMap.get(`${source.unit.id}->${target.unit.id}`);
-      if (!elkPts || elkPts.length < 2) continue;
+      if (!elkPts || elkPts.length < 2) {
+        continue;
+      }
       const isActiveEdge =
         selectedUnitId !== undefined
         && (target.unit.id === selectedUnitId || source.unit.id === selectedUnitId);
       const isCritical = critical.edges.has(`${source.unit.id}->${target.unit.id}`);
 
       function resolveDagEdgeClass(): string {
-        if (isActiveEdge) return "dagEdge dagEdgeActive";
-        if (selectedUnitId) return "dagEdge dagEdgeDim";
-        if (isCritical) return "dagEdge dagEdgeCritical";
+        if (isActiveEdge) {
+          return "dagEdge dagEdgeActive";
+        }
+        if (selectedUnitId) {
+          return "dagEdge dagEdgeDim";
+        }
+        if (isCritical) {
+          return "dagEdge dagEdgeCritical";
+        }
         return "dagEdge";
       }
 
@@ -385,9 +427,15 @@ export function renderUnitDependencyGraph(
     if (isActiveUnit && snap.requiredGates.length > 0) {
       return `${snap.passedGates.length}/${snap.requiredGates.length}`;
     }
-    if (status === "done") return msg("statusDone");
-    if (status === "skipped") return msg("statusSkipped");
-    if (u.requiredGates.length > 0) return msg("gateCount", { count: u.requiredGates.length });
+    if (status === "done") {
+      return msg("statusDone");
+    }
+    if (status === "skipped") {
+      return msg("statusSkipped");
+    }
+    if (u.requiredGates.length > 0) {
+      return msg("gateCount", { count: u.requiredGates.length });
+    }
     return u.waveGroup !== undefined ? `G${u.waveGroup}` : "";
   }
 

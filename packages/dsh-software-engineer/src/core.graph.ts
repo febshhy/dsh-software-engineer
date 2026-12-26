@@ -44,7 +44,9 @@ export function summarizeFailures(
 
   const failurePayloads: FailurePayloadEntry[] = [];
   for (const [attemptId, attempt] of Object.entries(attempts)) {
-    if (currentPhase !== undefined && attempt.phaseKey !== currentPhase) continue;
+    if (currentPhase !== undefined && attempt.phaseKey !== currentPhase) {
+      continue;
+    }
     if (attempt.status === "settled" && attempt.result === "failed" && attempt.errorSig) {
       failurePayloads.push({
         attemptId,
@@ -86,7 +88,9 @@ export function formatRunGraphFbp(input: FbpGraphInput): string {
       WaitingSignOff: () => [],
       Pipeline: (s) => {
         const out = [`WAVE: W${s.wave} | TIER: ${s.verificationTier}`];
-        if (s.lastRewind) out.push(`REWIND: -> W${s.lastRewind.wave} (${s.lastRewind.reason})`);
+        if (s.lastRewind) {
+          out.push(`REWIND: -> W${s.lastRewind.wave} (${s.lastRewind.reason})`);
+        }
         const bandEntries = Object.entries(pipelinePlan ?? {});
         if (bandEntries.length > 0) {
           const summary = bandEntries
