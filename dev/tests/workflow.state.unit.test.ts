@@ -596,6 +596,7 @@ test("Unit WF-7: core.state boundary guards (overlapping write scopes, invalid w
 function rewindFixture() {
   const plan: PipelinePlan = {};
   const attempts: Record<string, AttemptEvidence> = {};
+
   function band(
     name: keyof PipelinePlan,
     role: WorkerRole,
@@ -616,6 +617,7 @@ function rewindFixture() {
       };
     }
   }
+
   band("Ci", "W0.Ci", { C1: [], C2: [], C3: [] });
   band("RCi", "W0.RCi", { RC1: ["C1"], RC2: ["C2"], RC3: ["C3"] });
   band("REFS", "W0.REFS", { refs: ["RC1", "RC2", "RC3"] });

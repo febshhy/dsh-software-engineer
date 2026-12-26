@@ -299,12 +299,14 @@ function renderDirectedGraphSvg(
       mismatch: " protocolEdgeMismatch",
     };
     const statusCls = (status && edgeStatusClasses[status]) || "";
+
     function resolveEdgeKindClass(): string {
       if (isErrEdge) return " protocolEdgeError";
       if (isDupEdge) return " protocolEdgeDup";
       if (isFactEdge) return " protocolEdgeFact";
       return "";
     }
+
     const kindCls = resolveEdgeKindClass();
     let loopOrBackEdge = "";
     if (loop) loopOrBackEdge = " protocolEdgeSelf";
@@ -358,6 +360,7 @@ function renderDirectedGraphSvg(
       if (roots.length === 0 && nodes[0]) return [nodes[0]];
       return [];
     }
+
     const chosen = selectInitialNodes();
     for (const st of chosen) {
       startSet.add(st.index);

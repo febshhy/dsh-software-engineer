@@ -35,6 +35,7 @@ const moduleNames = [
 ];
 const moduleSet = new Set(moduleNames);
 const localImportRe = /^import[\s\S]*?from\s+["']\.\/([^"']+?)(?:\.js)?["'];/gm;
+
 function compactBundleJs(source: string): string {
   let out = "";
   let quote: string | null = null;

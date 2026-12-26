@@ -54,6 +54,7 @@
       "preset": "none",
       "correctness": {
         "noConstAssign": "error",
+        "noInnerDeclarations": "error",
         "noInvalidBuiltinInstantiation": "error",
         "noSelfAssign": "error",
         "noSwitchDeclarations": "error",
@@ -67,9 +68,11 @@
         "noYodaExpression": "error",
         "useCollapsedElseIf": "error",
         "useConst": "error",
-        "useImportType": "error"
+        "useImportType": "error",
+        "useSingleVarDeclarator": "error"
       },
       "complexity": {
+        "noUselessLoneBlockStatements": "error",
         "noUselessTernary": "error"
       },
       "suspicious": {
@@ -83,6 +86,7 @@
         "noFallthroughSwitchClause": "error",
         "noRedeclare": "error",
         "noSelfCompare": "error",
+        "noShadow": "error",
         "noShadowRestrictedNames": "error",
         "noVar": "error"
       },

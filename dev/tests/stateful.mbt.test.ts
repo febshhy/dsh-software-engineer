@@ -26,6 +26,7 @@ function readBaseSeed(): number {
   if (raw && /^\d+$/.test(raw)) return Number(raw) >>> 0 || 0x5eed_0000;
   return 0x5eed_0000;
 }
+
 const BASE_SEED = readBaseSeed();
 
 function makeRng(offset: number): () => number {
@@ -229,6 +230,7 @@ function stepRefPlugin(
     case "Impl": {
       const impl = m;
       const terminal = impl.outcome !== "Active";
+
       function canRegisterImplGate(
         unitId: string,
         epoch: number,
@@ -240,6 +242,7 @@ function stepRefPlugin(
         const gateTaken = Object.values(impl.attempts).some((a) => a.gate === gate);
         return !gateTaken && !Object.hasOwn(impl.attempts, attemptId);
       }
+
       function hasValidImplAttempt(
         unitId: string,
         epoch: number,
@@ -251,6 +254,7 @@ function stepRefPlugin(
         const att = impl.attempts[attemptId];
         return Boolean(att) && att!.gate === gate && att!.epoch === epoch;
       }
+
       switch (input.tag) {
         case "RegisterGateAttempt": {
           if (!canRegisterImplGate(input.unitId, input.epoch, input.gate, input.attemptId)) {
@@ -327,6 +331,7 @@ function stepRefPlugin(
       const mig = m;
       const migGates: readonly GateName[] = ["GATE_BEH", "GATE_SEC"];
       const terminal = mig.commitStatus === "Committed";
+
       function canRegisterMigGate(
         unitId: string,
         epoch: number,
@@ -338,6 +343,7 @@ function stepRefPlugin(
         const gateTaken = Object.values(mig.attempts).some((a) => a.gate === gate);
         return !gateTaken && !Object.hasOwn(mig.attempts, attemptId);
       }
+
       function hasValidMigAttempt(
         unitId: string,
         epoch: number,
@@ -349,6 +355,7 @@ function stepRefPlugin(
         const att = mig.attempts[attemptId];
         return Boolean(att) && att!.gate === gate && att!.epoch === epoch;
       }
+
       switch (input.tag) {
         case "RegisterGateAttempt": {
           if (!canRegisterMigGate(input.unitId, input.epoch, input.gate, input.attemptId)) {

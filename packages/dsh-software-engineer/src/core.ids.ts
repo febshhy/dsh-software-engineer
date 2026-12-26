@@ -335,8 +335,9 @@ export function canonicalizeWorkspacePathPure(raw: string): string | null {
   for (const seg of unified.split("/")) {
     if (seg === "" || seg === ".") continue;
     if (seg === "..") {
-      if (stack.length > 0 && stack[stack.length - 1] !== "..") stack.pop();
-      else {
+      if (stack.length > 0 && stack[stack.length - 1] !== "..") {
+        stack.pop();
+      } else {
         stack.push("..");
       }
     } else {

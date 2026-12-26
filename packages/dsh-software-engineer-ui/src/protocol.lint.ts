@@ -103,6 +103,7 @@ export function lintParsedProtocol(
   options?: { readonly isTestTrace?: boolean },
 ): readonly ProtocolDiagnostic[] {
   const diags: ProtocolDiagnostic[] = [];
+
   function pushDiag(
     code: ProtocolDiagnosticCode,
     severity: "warn" | "error",
@@ -321,6 +322,7 @@ export function lintParsedProtocol(
     else if (node.node) nextVia = false;
     for (const ch of node.children) checkDirectCrossNode(ch, machine, nextVia);
   }
+
   for (const root of parsed.ast.roots) checkDirectCrossNode(root, undefined, false);
 
   return diags;
@@ -455,8 +457,9 @@ export function summarizeDiagnosticsHealth(
   let errors = 0;
   let warnings = 0;
   for (const d of diags) {
-    if (d.severity === "error") errors += 1;
-    else {
+    if (d.severity === "error") {
+      errors += 1;
+    } else {
       warnings += 1;
     }
   }

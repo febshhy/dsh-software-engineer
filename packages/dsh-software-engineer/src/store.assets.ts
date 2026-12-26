@@ -41,6 +41,7 @@ export function parseCanonicalPrompt(
   const parsed = parseCanonicalPromptData(text, routeTable);
   if (!parsed.ok) return parsed;
   const { idle, stagePrompts, workers } = parsed.value;
+
   function coordinatorForStage(stage: WorktreeStage, preserveDesignCache = false): string {
     if (!Object.hasOwn(stagePrompts, stage)) {
       throw new WorkflowParseError(parseError(`Unknown worktree stage: ${stage}`));
@@ -52,6 +53,7 @@ export function parseCanonicalPrompt(
         : "preserveDesignCache=false: remove only '.wave/<active-slot>'.",
     );
   }
+
   return ok(
     Object.freeze({
       coordinator: coordinatorForStage("all"),

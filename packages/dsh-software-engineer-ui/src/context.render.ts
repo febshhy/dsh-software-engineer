@@ -131,6 +131,7 @@ export function extractContextDiagrams(
   const diagnostics: ProtocolDiagnostic[] = [];
   const seenDiag = new Set<string>();
   let budget = 2_048;
+
   function pushCfsm(
     key: string,
     effects: readonly ProtocolEffectLink[],
@@ -138,6 +139,7 @@ export function extractContextDiagrams(
   ): void {
     if (effects.length > 0) cfsmEntries.push({ key, effects, labelSuffix });
   }
+
   const contextDiagCodes = new Set([
     "indentation-error",
     "idempotency-violation",
@@ -151,6 +153,7 @@ export function extractContextDiagrams(
     "error-atomicity-violation",
     "direct-cross-node-call",
   ]);
+
   function collectDiags(labelPrefix: string, diags: readonly ProtocolDiagnostic[]): void {
     for (const d of diags) {
       if (!contextDiagCodes.has(d.code)) continue;
@@ -160,6 +163,7 @@ export function extractContextDiagrams(
       diagnostics.push({ ...d, scope: labelPrefix });
     }
   }
+
   let unifiedDomainEffects: readonly ProtocolEffectLink[] = [];
   const parsedBlocks: ParsedProtocol[] = [];
   for (const obj of domainObjects) {

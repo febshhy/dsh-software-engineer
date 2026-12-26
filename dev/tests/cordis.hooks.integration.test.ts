@@ -358,6 +358,7 @@ test("GetRun covers a wide band and blocks duplicate successful or unrecorded di
         dependsOn: [],
       }));
       assert.ok((await h.transition(agent, { tag: "ConfigureBand", runId, band: "Ci", nodes })).ok);
+
       function prepare(nodeId: string) {
         return h.transition(agent, {
           tag: "PrepareWorker",
@@ -367,6 +368,7 @@ test("GetRun covers a wide band and blocks duplicate successful or unrecorded di
           writeScope: { tag: "Prefixes", prefixes: [`.wave/wide/scratchs/${nodeId}.md`] },
         });
       }
+
       const pending = [];
       for (const node of nodes) {
         const prep = await prepare(node.nodeId);
@@ -429,6 +431,7 @@ test("Gate admission cancellation preserves sibling passes and permits same-epoc
       });
       assert.ok(start.ok, start.summary);
       const runId = start.data!.runId;
+
       function prepare(role: string) {
         return h.transition(agent, {
           tag: "PrepareWorker",
@@ -440,6 +443,7 @@ test("Gate admission cancellation preserves sibling passes and permits same-epoc
           writeScope: { tag: "ReadOnly" },
         });
       }
+
       const beh = await prepare("GATE_BEH");
       const sec = await prepare("GATE_SEC");
       assert.ok(beh.ok, beh.summary);

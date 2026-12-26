@@ -88,6 +88,7 @@ function createPackedConsumerEnv(): PackedConsumerEnv {
 }
 
 let sharedEnv: PackedConsumerEnv | null = null;
+
 function getPackedEnv(): PackedConsumerEnv {
   if (!sharedEnv) sharedEnv = createPackedConsumerEnv();
   return sharedEnv;
@@ -560,8 +561,8 @@ test("Smoke S4: shipped browser client bundles mount 3-phase UI and render ELK d
           vm.runInNewContext(bundleSrc, {
             window: {
               __ModuleLoader__: {
-                load(mod: LoadedClientModule) {
-                  loaderState.mod = mod;
+                load(loadedMod: LoadedClientModule) {
+                  loaderState.mod = loadedMod;
                 },
               },
               addEventListener() {},

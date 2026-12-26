@@ -149,12 +149,14 @@ export function renderWorkerRow(a: UiAttemptView, ctx: PhaseRenderContext): stri
   const isFail = a.verdict ? a.verdict === "FAIL" : a.result === "failed";
   const glyph = workerRowGlyph(a.status, isPass, isFail);
   const statusLabel = a.verdict ?? a.result ?? a.status;
+
   function resolveWorkerStatusClass(): string {
     if (isPass) return "badge badgeSuccess";
     if (a.status === "running") return "badge badgeActive";
     if (isFail) return "badge badgeDanger";
     return "badge";
   }
+
   const statusCls = resolveWorkerStatusClass();
   const routeText =
     a.provider && a.model ? `${a.provider}/${a.model}${a.effort ? ` · ${a.effort}` : ""}` : "";
@@ -455,6 +457,7 @@ export function renderOrderedProtocols(
 export function renderProblemNotesHtml(text: string): string {
   const parts: string[] = [];
   let bullets: string[] = [];
+
   function flushBullets(): void {
     if (!bullets.length) return;
     parts.push(
@@ -462,6 +465,7 @@ export function renderProblemNotesHtml(text: string): string {
     );
     bullets = [];
   }
+
   for (const raw of text.split(/\r?\n/)) {
     const trimmed = raw.trim();
     if (!trimmed) {

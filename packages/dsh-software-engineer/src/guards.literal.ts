@@ -26,9 +26,11 @@ export function parseLiteralCommand(source: string): Result<LiteralCommand, Lite
     }
     if (program !== undefined && source[pos] === "2" && source[pos + 1] === ">") {
       const suffix = source.slice(pos, end);
-      if (suffix === "2>&1") stderr = "stdout";
-      else if (suffix === "2>/dev/null") stderr = "discard";
-      else {
+      if (suffix === "2>&1") {
+        stderr = "stdout";
+      } else if (suffix === "2>/dev/null") {
+        stderr = "discard";
+      } else {
         return err("unsupported");
       }
       break;
@@ -48,8 +50,9 @@ export function parseLiteralCommand(source: string): Result<LiteralCommand, Lite
     }
     // A quoted or bare word must stand alone; never accept a partially parsed prefix.
     if (pos < end && !isBlank(source[pos]!)) return err("unsupported");
-    if (program === undefined) program = word;
-    else {
+    if (program === undefined) {
+      program = word;
+    } else {
       args.push(word);
     }
   }

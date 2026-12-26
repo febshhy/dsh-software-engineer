@@ -154,6 +154,7 @@ export function evaluateSnapshotDiagrams(snapshot: WorkflowUiSnapshot): DiagramE
   }
 
   const improvements: DiagramImprovementSuggestion[] = [];
+
   function pushOverflow(scope: string, target: string, issue: string): void {
     if (improvements.length >= MAX_REPORT_IMPROVEMENTS) return;
     improvements.push({

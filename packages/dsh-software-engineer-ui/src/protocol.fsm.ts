@@ -245,6 +245,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
         }
       }
     }
+
     inspect(fxNode.children);
     return {
       ...(port ? { port } : {}),
@@ -261,6 +262,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
     let portMode: "live" | "fake" | undefined;
     let annotations: readonly string[] | undefined;
     let returns: string | undefined;
+
     function inspect(nodes: readonly ProtocolAstNode[]): void {
       for (const ch of nodes) {
         if (ch.node) continue;
@@ -274,6 +276,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
         }
       }
     }
+
     inspect(queryNode.children);
     return {
       query: queryNode.body,
@@ -509,6 +512,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
             walk(other, curDepth + 1, machine, trigger, triggerFlags, activeBox);
           }
         }
+
         emitChain(node, d, scopeBox);
         return;
       }

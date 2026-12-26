@@ -145,8 +145,9 @@ export async function computeElkGraphLayout(
   const outNonSelfCount = new Array<number>(labels.length).fill(0);
   for (const e of edges) {
     if (e.from < 0 || e.from >= labels.length || e.to < 0 || e.to >= labels.length) continue;
-    if (e.from === e.to) selfLoopCount[e.from]! += 1;
-    else {
+    if (e.from === e.to) {
+      selfLoopCount[e.from]! += 1;
+    } else {
       outNonSelfCount[e.from]! += 1;
     }
   }
@@ -330,6 +331,7 @@ export async function computeElkGraphLayout(
         }
       }
     }
+
     collect(res, 0, 0);
     if (positionedNodes.some((n) => !n)) return null;
 

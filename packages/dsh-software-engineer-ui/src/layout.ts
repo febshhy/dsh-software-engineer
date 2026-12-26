@@ -281,6 +281,7 @@ export interface SpatialGridIndex {
 
 export function createSpatialGridIndex(cellSize = SPATIAL_CELL_SIZE): SpatialGridIndex {
   const cells = new Map<string, SpatialBoxEntry[]>();
+
   function cellRange(box: RectBox, pad: number): readonly [number, number, number, number] {
     return [
       Math.floor((box.x - pad) / cellSize),
@@ -289,6 +290,7 @@ export function createSpatialGridIndex(cellSize = SPATIAL_CELL_SIZE): SpatialGri
       Math.floor((box.y + box.h + pad) / cellSize),
     ];
   }
+
   return {
     insert(box, pad, weight) {
       const entry: SpatialBoxEntry = { box, pad, weight };
@@ -297,8 +299,9 @@ export function createSpatialGridIndex(cellSize = SPATIAL_CELL_SIZE): SpatialGri
         for (let gy = y0; gy <= y1; gy++) {
           const key = `${gx},${gy}`;
           const list = cells.get(key);
-          if (list) list.push(entry);
-          else {
+          if (list) {
+            list.push(entry);
+          } else {
             cells.set(key, [entry]);
           }
         }

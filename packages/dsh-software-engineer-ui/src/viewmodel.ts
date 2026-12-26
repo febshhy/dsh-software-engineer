@@ -62,10 +62,12 @@ function buildPhases(
 ): readonly PhaseStepView[] {
   const order: readonly WorkflowPhase[] = ["context", "execute", "impl"];
   const activeIdx = order.indexOf(livePhase);
+
   function statusOf(idx: number): "done" | "active" | "pending" {
     if (idx < activeIdx) return "done";
     return idx === activeIdx ? "active" : "pending";
   }
+
   const implFailed = Boolean(
     snap
       && (snap.stateTag === "Impl" || snap.stateTag === "Migration")

@@ -21,6 +21,7 @@ export function contextDomainObjects(raw: unknown): readonly ContextDomainObject
   if (!Array.isArray(raw) || raw.length > 64) return [];
   const items: ContextDomainObject[] = [];
   let budget = 98_304;
+
   function takeStrings(value: unknown): string[] | null {
     if (!Array.isArray(value) || value.length > 64) return null;
     const out: string[] = [];
@@ -34,6 +35,7 @@ export function contextDomainObjects(raw: unknown): readonly ContextDomainObject
     }
     return out;
   }
+
   for (const entry of raw) {
     if (
       !isContextRecord(entry)

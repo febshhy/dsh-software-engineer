@@ -324,6 +324,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
         'Do NOT edit files, delete files, run builds, or spawn subagents before activation. Activate the workflow first via `workflow_transition(tag:"StartMigration", slotDir:..., allowedTargets:..., targetsToDelete:...)`, then continue immediately as the active Migration Coordinator (never stop to wait for Coordinator instructions).',
       ),
   };
+
   function idleCommandDirective(command: IdleTurnCommand, stage: string): UserMessageLike | null {
     return idleCommandDirectives[command](stage);
   }
@@ -472,8 +473,8 @@ export function apply(ctx: CordisContext, rawConfig: unknown = {}): void {
       const normalized = normalizeToolExecution(
         exec,
         (raw) => fs.existsSync(path.resolve(workspace, raw)),
-        (_agent, tool, target) => {
-          const previous = timestamps.get(`${tool}:${target}`);
+        (_agent, tool, pollTarget) => {
+          const previous = timestamps.get(`${tool}:${pollTarget}`);
           return previous === undefined ? undefined : Math.max(0, now - previous);
         },
         access?.attempt?.name ?? agent.id,

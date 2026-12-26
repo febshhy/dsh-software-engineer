@@ -122,7 +122,7 @@ export function createWorkflowHost(
     if (denied !== null) deny(denied.message);
   }
 
-  function access(agent: AgentLike | undefined): RunAccess | undefined {
+  function resolveAccess(agent: AgentLike | undefined): RunAccess | undefined {
     if (!agent) return undefined;
     let root: AgentLike;
     const manager = ctx.get("subagents");
@@ -216,7 +216,7 @@ export function createWorkflowHost(
     if (!info.local) return;
     const child = ctx.get("agents")?.get(info.id);
     if (!child) return;
-    const runAccess = access(child);
+    const runAccess = resolveAccess(child);
     if (!runAccess || runAccess.root.id !== info.parentSessionId || runAccess.isRoot) return;
     const record = runAccess.cell.record;
     if (!record || runAccess.cell.fault) return;
@@ -769,7 +769,7 @@ export function createWorkflowHost(
   }
 
   return {
-    access,
+    access: resolveAccess,
     bindRoute,
     fault,
     isAwaiting,

@@ -255,6 +255,7 @@ type DiagramToolbarAction =
   | "toggle-labels"
   | "cycle-filter"
   | "next-warning";
+
 type DiagramToolbarCtx = {
   readonly container: HTMLElement;
   readonly frame: HTMLElement;
@@ -272,8 +273,9 @@ const diagramToolbarTraits: Readonly<
   "zoom-in": ({ current, wrap, applyZoom }) => applyZoom(current * 1.2, false, { wrap }),
   "zoom-out": ({ current, wrap, applyZoom }) => applyZoom(current / 1.2, false, { wrap }),
   "zoom-reset": ({ frame, svg, wrap, current, applyZoom }) => {
-    if (Math.abs(current - 1) < 0.04) toggleFitZoom(frame, svg, wrap);
-    else {
+    if (Math.abs(current - 1) < 0.04) {
+      toggleFitZoom(frame, svg, wrap);
+    } else {
       applyZoom(1, false, { wrap });
     }
   },
@@ -337,9 +339,11 @@ export function handleDiagramToolbarAction(
   if (!frame || !wrap || !svg) return false;
   const targetFrame = frame;
   const targetSvg = svg;
+
   function applyZoom(z: number, fitted = false, anchor?: ZoomAnchor) {
     applyDiagramZoom(targetFrame, targetSvg, z, fitted, anchor);
   }
+
   trait({
     container,
     frame,
@@ -384,12 +388,14 @@ export function handleSvgGraphInteraction(target: Element): boolean {
   svg.classList.add("graphHasFocus");
   svg.dataset.focusedTarget = key;
   const activeNodes = new Set<string>();
+
   function markEdge(e: Element): void {
     e.classList.add("graphFocused");
     if (e.tagName.toLowerCase() === "path" && e.parentElement) {
       e.parentElement.classList.add("graphFocused");
     }
   }
+
   if (node && node.dataset.graphNode !== undefined) {
     const id = node.dataset.graphNode;
     activeNodes.add(id);

@@ -466,12 +466,14 @@ export function evaluateExecCommand(
   }
   if (state.tag === "Impl") {
     const cwd = canonicalizeWorkspacePath(call.targetPath || ".", oracle.workspaceRoot);
+
     function resolvesIntoWave(operand: string): boolean {
       const raw = cwd && !operand.startsWith("/") ? `${cwd}/${operand}` : operand;
       const target = canonicalizeWorkspacePath(raw, oracle.workspaceRoot);
       const real = target === null ? null : oracle.resolvePhysical(target);
       return real !== null && underPath(real, ".wave");
     }
+
     const realCwd = cwd === null ? null : oracle.resolvePhysical(cwd);
     const cwdInWave = realCwd !== null && underPath(realCwd, ".wave");
     const touchesWave =
@@ -491,6 +493,7 @@ export function evaluateExecCommand(
         worker.role === "Ui.tests" ? state.codeWritePaths : state.testWritePaths;
       if (forbiddenPrefixes && forbiddenPrefixes.length > 0) {
         const prefixes = forbiddenPrefixes;
+
         function referencesForbidden(operand: string): boolean {
           if (!operand || operand.startsWith("-")) return false;
           const raw = cwd && !operand.startsWith("/") ? `${cwd}/${operand}` : operand;
@@ -502,6 +505,7 @@ export function evaluateExecCommand(
               || (real !== null && (underPath(real, prefix) || prefix.startsWith(`${real}/`))),
           );
         }
+
         if ((words ?? scrubbed.split(/[ \t\r\n|;&<>]+/)).some(referencesForbidden)) {
           return {
             kind: "deny",

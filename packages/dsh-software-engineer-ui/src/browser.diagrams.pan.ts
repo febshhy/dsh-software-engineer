@@ -268,6 +268,7 @@ export function bindDiagramPanAndWheelZoom(
     panState.wrap.classList.remove("isPanning");
     panState = null;
   }
+
   window.addEventListener("pointerup", endPan, { signal: lifetime.signal });
   window.addEventListener("pointercancel", endPan, { signal: lifetime.signal });
   window.addEventListener("blur", endPan, { signal: lifetime.signal });

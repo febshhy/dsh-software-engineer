@@ -27,6 +27,7 @@ export function renderOperatorPanelHtml(
   idPrefix = "se",
 ): string {
   const prefix = escapeHtml(idPrefix);
+
   function message(key: MsgKey, values: Readonly<Record<string, string | number>> = {}): string {
     const fallback = VIEW_MESSAGES.en[key];
     const template = translate?.(key, fallback) || fallback;
@@ -34,6 +35,7 @@ export function renderOperatorPanelHtml(
       Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : token,
     );
   }
+
   const label = (key: MsgKey, values?: Readonly<Record<string, string | number>>): string =>
     escapeHtml(message(key, values));
   const ctx: PhaseRenderContext = { prefix, message, label };
@@ -55,6 +57,7 @@ export function renderOperatorPanelHtml(
           if (p.status === "active") return "●";
           return "○";
         }
+
         const glyph = phaseGlyph();
         const selected = vm.viewPhase === p.id;
         const isLive = vm.livePhase === p.id;

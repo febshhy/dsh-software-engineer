@@ -14,6 +14,7 @@ const files = fs
 assert.ok(files.length > 0);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bench-imports-"));
 const results = { changed: [] as number[], unchanged: [] as number[], oneEdit: [] as number[] };
+
 function check(samples: number[], round: number) {
   const start = performance.now();
   const result = verifyCoreImportBoundary(dir, ["."]);
@@ -21,6 +22,7 @@ function check(samples: number[], round: number) {
   assert.ok(result.ok, result.ok ? undefined : result.error);
   if (round >= 5) samples.push(elapsed);
 }
+
 try {
   for (let round = 0; round < 36; round++) {
     // Change every content fingerprint without changing the import graph.

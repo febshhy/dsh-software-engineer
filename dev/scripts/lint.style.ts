@@ -7,6 +7,7 @@ const MAX_CONDITION_BOOLEAN_OPS = 3;
 
 function countConditionBooleanOps(expr: ts.Expression): number {
   let count = 0;
+
   function walk(n: ts.Node): void {
     if (ts.isFunctionLike(n)) return;
     if (
@@ -18,6 +19,7 @@ function countConditionBooleanOps(expr: ts.Expression): number {
     }
     ts.forEachChild(n, walk);
   }
+
   walk(expr);
   return count;
 }
@@ -109,15 +111,79 @@ function isMultilineOrNextLineBody(
   return bodyLine !== headerLine;
 }
 
+function isTopLevelBlockDecl(stmt: ts.Statement): boolean {
+  return (
+    ts.isFunctionDeclaration(stmt)
+    || ts.isInterfaceDeclaration(stmt)
+    || ts.isTypeAliasDeclaration(stmt)
+    || ts.isClassDeclaration(stmt)
+  );
+}
+
+function firstLineWithLeadingComments(sf: ts.SourceFile, node: ts.Node): number {
+  const src = sf.text;
+  const ranges = ts.getLeadingCommentRanges(src, node.getFullStart());
+  if (ranges && ranges.length > 0) {
+    return sf.getLineAndCharacterOfPosition(ranges[0]!.pos).line;
+  }
+  return sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
+}
+
+function checkBlockSpacing(
+  stmts: ts.NodeArray<ts.Statement>,
+  isTopLevel: boolean,
+  rel: string,
+  sf: ts.SourceFile,
+  reportNode: ReportNodeFn,
+): void {
+  for (let i = 1; i < stmts.length; i++) {
+    const prev = stmts[i - 1]!;
+    const cur = stmts[i]!;
+    let needsBlank = false;
+    if (isTopLevel) {
+      if (ts.isImportDeclaration(prev) && ts.isImportDeclaration(cur)) continue;
+      if (ts.isVariableStatement(prev) && ts.isVariableStatement(cur)) continue;
+      if (
+        (isTopLevelBlockDecl(prev) && nodeLineSpan(sf, prev) >= 3)
+        || (isTopLevelBlockDecl(cur) && nodeLineSpan(sf, cur) >= 3)
+      ) {
+        needsBlank = true;
+      }
+    } else if (ts.isFunctionDeclaration(prev) || ts.isFunctionDeclaration(cur)) {
+      needsBlank = true;
+    }
+    if (!needsBlank) continue;
+    const prevEndLine = sf.getLineAndCharacterOfPosition(prev.getEnd()).line;
+    const curStartLine = firstLineWithLeadingComments(sf, cur);
+    if (curStartLine - prevEndLine < 2) {
+      reportNode(
+        rel,
+        sf,
+        cur.getStart(sf),
+        "blank-line-around-blocks",
+        isTopLevel
+          ? "Separate adjacent multi-line top-level declarations with a blank line (run `pnpm run format`)."
+          : "Separate nested `function` scope declarations from adjacent statements with a blank line (run `pnpm run format`).",
+      );
+    }
+  }
+}
+
 export function checkStyleAndHappyPath(
   sf: ts.SourceFile,
   rel: string,
   reportNode: ReportNodeFn,
 ): void {
+  checkBlockSpacing(sf.statements, true, rel, sf, reportNode);
+
   function visit(node: ts.Node, depth: number): void {
     let nextDepth = depth;
     const isElseIf =
       ts.isIfStatement(node) && ts.isIfStatement(node.parent) && node.parent.elseStatement === node;
+
+    if (ts.isBlock(node)) {
+      checkBlockSpacing(node.statements, false, rel, sf, reportNode);
+    }
 
     if (isFunctionBoundary(node)) {
       nextDepth = 0;
@@ -187,6 +253,20 @@ function checkHappyPathControlFlow(
         node.getStart(sf),
         "no-negated-if-else",
         "Negated `if (!cond) ... else ...` puts the negative case first; swap branches so the positive condition comes first.",
+      );
+    }
+
+    if (
+      node.elseStatement
+      && !ts.isIfStatement(node.elseStatement)
+      && ts.isBlock(node.thenStatement) !== ts.isBlock(node.elseStatement)
+    ) {
+      reportNode(
+        rel,
+        sf,
+        node.elseStatement.getStart(sf),
+        "consistent-if-else-braces",
+        "Asymmetric `if / else` braces; when either branch uses `{ ... }`, both branches must use `{ ... }`.",
       );
     }
 

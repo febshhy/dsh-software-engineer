@@ -324,6 +324,7 @@ export function rewindPipelineDecision(
     // A research rejection may need RetryRejectedResearch before REFS can be declared.
     if (!declared?.completed || (band === "REFS" && pending)) break;
     const reusedNodeIds: string[] = [];
+
     function canReuseNode(node: BandNode, bandDef: PipelineBand): boolean {
       if (dirty.has(node.nodeId) || node.dependsOn.some((id) => dirty.has(id))) return false;
       if (!explicitInputs(plan, band, node)) return false;
@@ -334,6 +335,7 @@ export function rewindPipelineDecision(
       if (band === "FVi" && evidence.a.contentVerdict !== "PROVED") return false;
       return currentArtifactAttemptIds.has(evidence.id);
     }
+
     for (const node of declared.nodes) {
       if (canReuseNode(node, declared)) {
         reusedNodeIds.push(node.nodeId);

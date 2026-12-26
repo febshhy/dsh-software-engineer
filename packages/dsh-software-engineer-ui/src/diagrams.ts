@@ -206,6 +206,7 @@ export function buildTraceabilityGraphSpec(input: TraceInput): DiagramGraphSpec 
 
   const edges: { readonly from: number; readonly to: number }[] = [];
   const edgeSeen = new Set<string>();
+
   function link(a: string, b: string) {
     const from = nodeIdx.get(a);
     const to = nodeIdx.get(b);
@@ -279,6 +280,7 @@ export function renderTraceabilityDiagram(
   const existingArtifacts = (input.artifacts ?? [])
     .filter((a) => a.exists)
     .map((a) => ({ path: a.path, pathLow: a.path.toLowerCase(), labelLow: a.label.toLowerCase() }));
+
   function findArtifactFor(needle: string): string | undefined {
     const low = needle.toLowerCase();
     return existingArtifacts.find((a) => a.pathLow.includes(low) || a.labelLow.includes(low))?.path;
@@ -416,6 +418,7 @@ export function buildArchitectureGraphSpec(
 
   const edges: { readonly from: number; readonly to: number }[] = [];
   const seen = new Set<string>();
+
   function link(fromId: string, toId: string): void {
     const from = idxById.get(fromId);
     const to = idxById.get(toId);
@@ -425,6 +428,7 @@ export function buildArchitectureGraphSpec(
     seen.add(k);
     edges.push({ from, to });
   }
+
   for (const m of modules) {
     for (const p of m.ports) link(`m:${m.name}`, `p:${p}`);
   }
@@ -553,12 +557,14 @@ export function renderTimelineAndTelemetry(
       gate: "timelineNodeGate",
       commit: "timelineNodeCommit",
     };
+
     function formatTimelineDuration(ms: number | undefined): string {
       if (ms === undefined || ms <= 0) return "";
       if (ms >= 60_000) return `${Math.floor(ms / 60_000)}m${Math.round((ms % 60_000) / 1000)}s`;
       if (ms >= 1_000) return `${Math.round(ms / 100) / 10}s`;
       return `${ms}ms`;
     }
+
     const nodes = items
       .map((ev, i) => {
         const cx = round1(padX + i * stepW + stepW / 2);

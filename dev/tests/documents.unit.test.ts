@@ -555,6 +555,7 @@ test("Gate observations reject ambiguous metrics and require evidence before the
       "GATE_DOCS",
     ).verdict;
   }
+
   const evidence =
     'OBSERVE: {"exitStatuses":[0],"diagnostics":[],"DOCS_DIFF_STAT":"1 file","FILE_SIZES":{"README.md":10},"LEAKAGE_HITS":0}';
   assert.equal(gate(`${evidence}\nVERDICT: PASS`), "PASS");

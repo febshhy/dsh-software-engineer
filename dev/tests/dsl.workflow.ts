@@ -145,6 +145,7 @@ export function workflowActor(
       },
     };
   }
+
   return make(initial);
 }
 

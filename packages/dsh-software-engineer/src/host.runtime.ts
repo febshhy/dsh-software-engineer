@@ -548,12 +548,14 @@ export function buildUiSnapshot(
       },
     ];
   });
+
   function formatWriteScope(
     ws: { tag: "ReadOnly" } | { tag: "Prefixes"; prefixes: readonly string[] } | undefined,
   ): string | undefined {
     if (!ws) return undefined;
     return ws.tag === "ReadOnly" ? "read-only" : ws.prefixes.join(", ");
   }
+
   const scopesMap = scopeState(state) ? state.workerScopes : {};
   const attempts = Object.entries(record?.attempts ?? {}).map(([attemptId, a]) => {
     const ws = inFlight(a) ? scopesMap[a.name]?.writeScope : undefined;

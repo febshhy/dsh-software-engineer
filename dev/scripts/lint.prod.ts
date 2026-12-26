@@ -32,6 +32,7 @@ const IO_CALLEE_NAMES = new Set(["loadRunJournal", "appendRunJournal", "readRunJ
 
 function containsAstNode(root: ts.Node, predicate: (node: ts.Node) => boolean): boolean {
   let found = false;
+
   function walk(node: ts.Node): void {
     if (found) return;
     if (predicate(node)) {
@@ -40,6 +41,7 @@ function containsAstNode(root: ts.Node, predicate: (node: ts.Node) => boolean): 
     }
     ts.forEachChild(node, walk);
   }
+
   walk(root);
   return found;
 }

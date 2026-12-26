@@ -94,9 +94,9 @@ function tokens(source: string, language: Language): string[] {
         continue;
       }
       quote.lastIndex = i;
-      const literal = quote.exec(source);
-      if (literal) {
-        out.push(literal[0]);
+      const quoted = quote.exec(source);
+      if (quoted) {
+        out.push(quoted[0]);
         i = quote.lastIndex;
         continue;
       }

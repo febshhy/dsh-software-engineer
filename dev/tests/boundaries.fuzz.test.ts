@@ -19,6 +19,7 @@ function readBaseSeed(): number {
   if (raw && /^\d+$/.test(raw)) return Number(raw) >>> 0 || 0x5eed_0000;
   return 0x5eed_0000;
 }
+
 const BASE_SEED = readBaseSeed();
 
 function makeRng(offset: number): () => number {
