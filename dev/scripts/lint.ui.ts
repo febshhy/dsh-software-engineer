@@ -34,6 +34,7 @@ export const UI_PURE_MODULES = new Set([
   "extract.ts",
   "protocol.fsm.ts",
   "protocol.lint.ts",
+  "protocol.evaluate.ts",
   "protocol.syntax.ts",
   "context.ts",
   "messages.ts",

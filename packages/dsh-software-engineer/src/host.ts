@@ -35,6 +35,8 @@ import {
   type IdPort,
   verifyUnitCommit,
 } from "./host.git.js";
+import type { UiDiagramEvaluation } from "./core.diagnostics.js";
+import { createUiDiagnosticsBridge } from "./host.diagnostics.js";
 import {
   buildReadGraphView,
   buildRunView,
@@ -45,7 +47,7 @@ import {
   currentArtifactIds,
   deny,
   errorText,
-  evictIdleRuns,
+  getOrLoadRunCell,
   IDLE,
   implementationReady,
   inFlight,
@@ -71,7 +73,6 @@ import {
   findLatestRunForSlot,
   listResumableSlots,
   loadRunJournal,
-  openRunJournal,
   type PersistedRun,
   type RouteBinding,
   recordSlotJournalLink,
@@ -92,6 +93,8 @@ export interface WorkflowHost {
   ownsSlot(access: RunAccess | undefined, target: string): boolean;
   onStart(info: ChildStart): void;
   onEnd(info: ChildEnd): void;
+  onUiDiagnostics(payload: unknown): void;
+  refreshDiagramEvaluation(access: RunAccess): UiDiagramEvaluation | undefined;
   execute(access: RunAccess, value: unknown, signal: AbortSignal): Promise<Record<string, unknown>>;
 }
 
@@ -103,6 +106,7 @@ export function createWorkflowHost(
   idPort: IdPort = DEFAULT_ID_PORT,
 ): WorkflowHost {
   const runs = new Map<string, Map<string, RunCell>>();
+  const uiDiagnostics = createUiDiagnosticsBridge(ctx);
 
   const gitHead = (workspace: string): string | null => gitHeadWithPort(gitPort, workspace);
   const assertClean = (workspace: string): void => assertCleanWorktree(gitPort, workspace);
@@ -130,7 +134,7 @@ export function createWorkflowHost(
     }
     if (root === agent && isDelegated(ctx, agent)) return undefined;
     const workspace = workspaceOf(ctx, root, gitPort);
-    const runCell = getOrLoadCell(root.id, workspace);
+    const runCell = getOrLoadRunCell(runs, root.id, workspace);
     const record = runCell.record;
     const attempt =
       root === agent || record === undefined
@@ -294,16 +298,22 @@ export function createWorkflowHost(
       reloadFaultedCell(cell);
       await reconcile(access, signal);
       const snapshot = view(cell);
+      const diagramHealth = uiDiagnostics.summary(access.root.id, access.workspace);
       if (!cell.record || cell.record.state.tag === "Idle") {
         const resumableSlots = listResumableSlots(access.workspace).filter(
           (slot) => checkResumeStage(worktreeStage, slot.stateTag) === null,
         );
-        if (resumableSlots.length > 0) return { ...snapshot, resumableSlots };
+        return {
+          ...snapshot,
+          ...(resumableSlots.length > 0 ? { resumableSlots } : {}),
+          ...(diagramHealth ? { diagramHealth } : {}),
+        };
       }
-      return snapshot;
+      return diagramHealth ? { ...snapshot, diagramHealth } : snapshot;
     },
     ReadGraph: async (access, value) =>
       buildReadGraphView(access.cell, value, view(access.cell, false)),
+    EvaluateDiagrams: async (access) => uiDiagnostics.evaluate(access.root.id, access.workspace),
   };
 
   async function execute(
@@ -676,34 +686,6 @@ export function createWorkflowHost(
     return view(cell, false);
   }
 
-  function getOrLoadCell(rootId: string, workspace: string): RunCell {
-    const existingPaths = runs.get(rootId);
-    if (existingPaths?.has(workspace)) return existingPaths.get(workspace)!;
-    if (!existingPaths) evictIdleRuns(runs);
-    const paths = existingPaths ?? new Map<string, RunCell>();
-    runs.set(rootId, paths);
-    const journal = openRunJournal(workspace, rootId);
-    const cell: RunCell = {
-      rootId,
-      journal,
-      workspace,
-      sequence: undefined,
-      record: undefined,
-      recovering: new Set(),
-    };
-    try {
-      const loaded = loadRunJournal(journal);
-      cell.record = loaded.record;
-      cell.sequence = loaded.sequence;
-      for (const [id, attempt] of Object.entries(cell.record?.attempts ?? {}))
-        if (inFlight(attempt)) cell.recovering.add(id);
-    } catch (error) {
-      cell.fault = `Cannot load workflow journal: ${errorText(error)}`;
-    }
-    paths.set(workspace, cell);
-    return cell;
-  }
-
   const { prepare, recordResult, settle, reconcile } = createHostWorkerOps({
     ctx,
     worktreeStage,
@@ -748,6 +730,7 @@ export function createWorkflowHost(
       try {
         ctx.emit("workflow/snapshot-updated", {
           sessionId: cell.rootId,
+          workspace: cell.workspace,
           snapshot: buildUiSnapshot(cell, worktreeStage, cell.sequence ?? 0),
         });
       } catch {
@@ -785,5 +768,17 @@ export function createWorkflowHost(
     return buildRunView(cell, worktreeStage, includeAttempts);
   }
 
-  return { access, bindRoute, fault, isAwaiting, activeAttempt, ownsSlot, onStart, onEnd, execute };
+  return {
+    access,
+    bindRoute,
+    fault,
+    isAwaiting,
+    activeAttempt,
+    ownsSlot,
+    onStart,
+    onEnd,
+    onUiDiagnostics: uiDiagnostics.onUiDiagnostics,
+    refreshDiagramEvaluation: (a) => uiDiagnostics.refresh(a.root.id, a.workspace),
+    execute,
+  };
 }

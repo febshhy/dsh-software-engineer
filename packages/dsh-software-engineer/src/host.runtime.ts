@@ -32,6 +32,7 @@ import type { AgentLike, CordisContext } from "./host.types.js";
 import { createHandoffReader } from "./store.handoff.js";
 import {
   loadRunJournal,
+  openRunJournal,
   readRunJournalEvents,
   type PersistedRun,
   type RunJournalAddress,
@@ -682,4 +683,37 @@ export function buildReadGraphView(
     ...(rec ? { currentPhase: phaseKey(rec) } : {}),
   });
   return { ...snapshot, fbpGraph, events: readRunJournalEvents(cell.journal, limit) };
+}
+
+export function getOrLoadRunCell(
+  runs: Map<string, Map<string, RunCell>>,
+  rootId: string,
+  workspace: string,
+): RunCell {
+  const existingPaths = runs.get(rootId);
+  if (existingPaths?.has(workspace)) return existingPaths.get(workspace)!;
+  if (!existingPaths) evictIdleRuns(runs);
+  const paths = existingPaths ?? new Map<string, RunCell>();
+  runs.set(rootId, paths);
+  const journal = openRunJournal(workspace, rootId);
+  const cell: RunCell = {
+    rootId,
+    journal,
+    workspace,
+    sequence: undefined,
+    record: undefined,
+    recovering: new Set(),
+  };
+  try {
+    const loaded = loadRunJournal(journal);
+    cell.record = loaded.record;
+    cell.sequence = loaded.sequence;
+    for (const [id, attempt] of Object.entries(cell.record?.attempts ?? {})) {
+      if (inFlight(attempt)) cell.recovering.add(id);
+    }
+  } catch (error) {
+    cell.fault = `Cannot load workflow journal: ${errorText(error)}`;
+  }
+  paths.set(workspace, cell);
+  return cell;
 }

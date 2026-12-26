@@ -13,6 +13,7 @@ import {
   renderTraceabilityDiagram,
   renderWaveInsightsSection,
 } from "./diagrams.js";
+import { architectureLayoutKey, traceabilityLayoutKey } from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 import { parseMessageProtocol, renderProtocolVisualizer } from "./protocol.js";
 import {
@@ -409,6 +410,7 @@ export function renderWaveTasksSection(
         ctx.message,
         `${ctx.prefix}-task-${escapeHtml(task.slug)}`,
         false,
+        precomputedLayouts?.[traceabilityLayoutKey(taskScope)],
       );
       const taskArchHtml = task.architecture
         ? renderArchitectureDiagram(
@@ -418,6 +420,7 @@ export function renderWaveTasksSection(
             `${ctx.prefix}-task-${escapeHtml(task.slug)}`,
             false,
             taskArtifacts,
+            precomputedLayouts?.[architectureLayoutKey(taskScope)],
           )
         : "";
       return `<article class="taskCard"><div class="taskCardTop"><span class="taskSlug">${escapeHtml(task.slug)}</span><span class="${stageCls}">${escapeHtml(task.stage)}</span></div>${task.problem ? `<p class="alertDetail">${escapeHtml(task.problem)}</p>` : ""}<div class="taskCardMeta"><code class="artifactPath">${escapeHtml(task.slotDir)}</code><span class="sectionMeta">${counts}</span></div>${taskHealthHtml}${contextDiagramsHtml}${taskTraceHtml}${taskArchHtml}${hasVerifiedProtocols ? renderProtocolVisualizer(task.protocols!, ctx.message, `${ctx.prefix}-task-${escapeHtml(task.slug)}`, task.observedTraces, precomputedLayouts, taskScope) : ""}${taskInsightsHtml}${actionsHtml}</article>`;

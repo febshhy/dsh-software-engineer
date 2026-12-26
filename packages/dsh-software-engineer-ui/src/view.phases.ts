@@ -12,6 +12,7 @@ import {
   renderUnitDependencyGraph,
   summarizeAttemptTelemetry,
 } from "./graph.js";
+import { architectureLayoutKey, traceabilityLayoutKey } from "./layout.js";
 import { escapeHtml } from "./messages.js";
 import { lintParsedProtocol, parseMessageProtocol } from "./protocol.js";
 import {
@@ -142,7 +143,13 @@ export function renderExecutePhase(
 
   const protoHtml = renderOrderedProtocols(snap, vm, ctx);
   if (protoHtml) visualParts.push(protoHtml);
-  const traceHtml = renderTraceabilityDiagram(snap, ctx.message, ctx.prefix);
+  const traceHtml = renderTraceabilityDiagram(
+    snap,
+    ctx.message,
+    ctx.prefix,
+    true,
+    snap.precomputedLayouts?.[traceabilityLayoutKey()],
+  );
   if (traceHtml) visualParts.push(traceHtml);
   if (snap.architecture) {
     const archHtml = renderArchitectureDiagram(
@@ -152,6 +159,7 @@ export function renderExecutePhase(
       ctx.prefix,
       true,
       snap.artifacts,
+      snap.precomputedLayouts?.[architectureLayoutKey()],
     );
     if (archHtml) visualParts.push(archHtml);
   }
@@ -328,7 +336,13 @@ export function renderImplPhase(
   const protoHtml = renderOrderedProtocols(snap, vm, ctx);
   if (protoHtml) visualParts.push(protoHtml);
 
-  const traceHtml = renderTraceabilityDiagram(snap, ctx.message, ctx.prefix);
+  const traceHtml = renderTraceabilityDiagram(
+    snap,
+    ctx.message,
+    ctx.prefix,
+    true,
+    snap.precomputedLayouts?.[traceabilityLayoutKey()],
+  );
   if (traceHtml) secondaryParts.push(traceHtml);
   if (snap.architecture) {
     const archHtml = renderArchitectureDiagram(
@@ -338,6 +352,7 @@ export function renderImplPhase(
       ctx.prefix,
       true,
       snap.artifacts,
+      snap.precomputedLayouts?.[architectureLayoutKey()],
     );
     if (archHtml) secondaryParts.push(archHtml);
   }

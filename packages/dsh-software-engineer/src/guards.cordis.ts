@@ -21,7 +21,12 @@ function asStringField(args: Readonly<Record<string, unknown>>, key: string): st
   return typeof v === "string" && v.length > 0 ? v : null;
 }
 
-const IDLE_READ_ONLY_TRANSITION_TAGS = new Set<string>(["GetRun", "ReadGraph", "ReadHandoff"]);
+const IDLE_READ_ONLY_TRANSITION_TAGS = new Set<string>([
+  "GetRun",
+  "ReadGraph",
+  "ReadHandoff",
+  "EvaluateDiagrams",
+]);
 const IDLE_DELEGATION_TOOLS = new Set<string>([
   "subagent",
   "subagent_fork",

@@ -88,6 +88,14 @@ export function perDomainLayoutKey(parentKey: string, domain: string, scope?: st
   return scope ? `perdom:${scope}:${parentKey}:${domain}` : `perdom:${parentKey}:${domain}`;
 }
 
+export function traceabilityLayoutKey(scope?: string): string {
+  return scope ? `traceability:${scope}` : "traceability";
+}
+
+export function architectureLayoutKey(scope?: string): string {
+  return scope ? `architecture:${scope}` : "architecture";
+}
+
 export function diagramLabel(value: string, columns = 28): string {
   let width = 0;
   let prefix = "";

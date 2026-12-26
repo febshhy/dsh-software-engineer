@@ -376,7 +376,8 @@ test("CONTEXT and fresh EXECUTE sessions share a structured, domain-first handof
     assert.match(idle, /never copy-paste or dump raw prompt text verbatim/i);
     assert.match(idle, /report its path, tell the user how to run `EXECUTE <slug>`/);
     assert.match(idle, /CONTEXT never starts a workflow/);
-    assert.match(idle, /Never call workflow_transition, start EXECUTE or IMPL, spawn subagents/);
+    assert.match(idle, /EvaluateDiagrams/);
+    assert.match(idle, /Never start EXECUTE or IMPL, spawn subagents/);
   }
   assert.doesNotMatch(canonical.idleForStage("impl"), /CONTEXT <slug>/);
   for (const stage of ["trigger", "all"] as const) {

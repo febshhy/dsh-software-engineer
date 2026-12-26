@@ -19,6 +19,7 @@ import {
   indexWorkspaceTasksReadOnly,
   type SlotIndexResult,
 } from "./indexer.js";
+import { type DiagramEvaluationReport, evaluateSnapshotDiagrams } from "./protocol.evaluate.js";
 import { idleSnapshot, registerUiRemote, type UiRemoteContext } from "./remote.js";
 
 export {
@@ -27,11 +28,20 @@ export {
   indexWorkspaceTasksReadOnly,
   type SlotIndexResult,
 } from "./indexer.js";
+export {
+  type DiagramCoverageSummary,
+  type DiagramEvaluationReport,
+  type DiagramHealthStatus,
+  type DiagramImprovementCode,
+  type DiagramImprovementSuggestion,
+  evaluateSnapshotDiagrams,
+} from "./protocol.evaluate.js";
 
 export interface HostCordisContext {
   get?(key: string): unknown;
   inject?(dependencies: string[], callback: (ctx: UiRemoteContext) => void): unknown;
   on(event: string, listener: (...args: unknown[]) => unknown): () => void;
+  emit?(event: string, ...args: unknown[]): void;
   effect(fn: () => (() => void) | void): () => void;
   provide?(name: string, service: unknown): void;
 }
@@ -40,6 +50,11 @@ export interface WorkflowUiObserver {
   readonly readOnly: true;
   getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null;
   getLatestSnapshotAsync(sessionId: string, workspace?: string): Promise<WorkflowUiSnapshot | null>;
+  evaluateDiagrams(sessionId: string, workspace?: string): DiagramEvaluationReport | null;
+  evaluateDiagramsAsync(
+    sessionId: string,
+    workspace?: string,
+  ): Promise<DiagramEvaluationReport | null>;
   subscribe(sessionId: string, listener: (snapshot: WorkflowUiSnapshot) => void): () => void;
 }
 
@@ -91,11 +106,22 @@ export function apply(ctx: HostCordisContext): void {
       JSON.stringify({
         p: input.protocols ?? [],
         cd: input.contextDomainObjects ?? [],
-        u: (input.handoffUnits ?? []).map((u) => [u.id, u.dependsOn]),
+        ov: input.overview ?? null,
+        ar: input.architecture ?? null,
+        iv: input.invariants ?? [],
+        pg: input.passedGates ?? [],
+        u: (input.handoffUnits ?? []).map((u) => [
+          u.id,
+          u.dependsOn,
+          u.frIds ?? [],
+          u.invariantSlugs ?? [],
+        ]),
         t: (input.tasks ?? []).map((t) => ({
           slug: t.slug,
           protocols: t.protocols ?? [],
           domainObjects: t.domainObjects ?? [],
+          overview: t.overview ?? null,
+          architecture: t.architecture ?? null,
         })),
       }),
     );
@@ -106,8 +132,12 @@ export function apply(ctx: HostCordisContext): void {
     return Boolean(
       input.protocols?.length
         || input.contextDomainObjects?.length
+        || input.architecture
+        || input.overview
         || input.handoffUnits?.length
-        || input.tasks?.some((t) => t.protocols?.length || t.domainObjects?.length),
+        || input.tasks?.some(
+          (t) => t.protocols?.length || t.domainObjects?.length || t.architecture || t.overview,
+        ),
     );
   }
 
@@ -269,6 +299,11 @@ export function apply(ctx: HostCordisContext): void {
         ? withMetrics.protocols
         : (indexed?.protocols ?? []);
     const mergedContext = withMetrics.contextSummary ?? indexed?.contextSummary;
+    const mergedOverview = withMetrics.overview ?? indexed?.overview;
+    const mergedArch = withMetrics.architecture ?? indexed?.architecture;
+    const mergedInvariants = withMetrics.invariants?.length
+      ? withMetrics.invariants
+      : (indexed?.invariants ?? []);
     const mergedUnits =
       withMetrics.handoffUnits.length > 0
         ? withMetrics.handoffUnits
@@ -278,7 +313,12 @@ export function apply(ctx: HostCordisContext): void {
       ...(mergedContext?.domainObjects?.length
         ? { contextDomainObjects: mergedContext.domainObjects }
         : {}),
+      ...(mergedContext ? { contextSummary: mergedContext } : {}),
+      ...(mergedOverview ? { overview: mergedOverview } : {}),
+      ...(mergedArch ? { architecture: mergedArch } : {}),
+      ...(mergedInvariants.length > 0 ? { invariants: mergedInvariants } : {}),
       ...(mergedUnits.length > 0 ? { handoffUnits: mergedUnits } : {}),
+      ...(withMetrics.passedGates.length > 0 ? { passedGates: withMetrics.passedGates } : {}),
       ...(tasks && tasks.length > 0 ? { tasks } : {}),
     };
     const elkKey = elkKeyFor(workspace, withMetrics.slotDir, elkInput);
@@ -332,6 +372,26 @@ export function apply(ctx: HostCordisContext): void {
       elkKey,
       elkInput,
     };
+  }
+
+  function emitUiDiagnostics(
+    sessionId: string,
+    workspace: string | undefined,
+    snapshot: WorkflowUiSnapshot,
+  ): DiagramEvaluationReport {
+    const report = evaluateSnapshotDiagrams(snapshot);
+    if (ctx.emit) {
+      try {
+        ctx.emit("workflow/ui-diagnostics", {
+          sessionId,
+          ...(workspace ? { workspace } : {}),
+          report,
+        });
+      } catch {
+        // Diagnostics notifications must never disrupt UI observation.
+      }
+    }
+    return report;
   }
 
   const observer: WorkflowUiObserver = {
@@ -389,6 +449,31 @@ export function apply(ctx: HostCordisContext): void {
       if (!layouts || Object.keys(layouts).length === 0) return built.snapshot;
       return { ...built.snapshot, precomputedLayouts: layouts };
     },
+    evaluateDiagrams(sessionId: string, workspace?: string): DiagramEvaluationReport | null {
+      if (workspace) {
+        workspaceTasksCache.delete(workspace);
+        for (const key of indexCache.keys()) {
+          if (key.startsWith(`${workspace}\0`)) indexCache.delete(key);
+        }
+      }
+      const snap = buildSnapshot(sessionId, workspace).snapshot;
+      if (!snap) return null;
+      return emitUiDiagnostics(sessionId, workspace, snap);
+    },
+    async evaluateDiagramsAsync(
+      sessionId: string,
+      workspace?: string,
+    ): Promise<DiagramEvaluationReport | null> {
+      if (workspace) {
+        workspaceTasksCache.delete(workspace);
+        for (const key of indexCache.keys()) {
+          if (key.startsWith(`${workspace}\0`)) indexCache.delete(key);
+        }
+      }
+      const snap = await observer.getLatestSnapshotAsync(sessionId, workspace);
+      if (!snap) return null;
+      return emitUiDiagnostics(sessionId, workspace, snap);
+    },
     subscribe(sessionId: string, listener: (snapshot: WorkflowUiSnapshot) => void): () => void {
       const bucket = listenersBySession.get(sessionId) ?? new Set();
       bucket.add(listener);
@@ -409,8 +494,10 @@ export function apply(ctx: HostCordisContext): void {
       "workflow/snapshot-updated",
       function handleSnapshotUpdated(payload: unknown) {
         if (payload === null || typeof payload !== "object") return;
-        const record = payload as { sessionId?: unknown; snapshot?: unknown };
+        const record = payload as { sessionId?: unknown; workspace?: unknown; snapshot?: unknown };
         if (typeof record.sessionId !== "string" || !record.sessionId) return;
+        const workspace =
+          typeof record.workspace === "string" && record.workspace ? record.workspace : undefined;
         const parsed = parseSnapshot(record.snapshot);
         if (!parsed.ok) return;
         const prev = latestBySession.get(record.sessionId);
@@ -451,11 +538,33 @@ export function apply(ctx: HostCordisContext): void {
             : parsed.value;
         setLru(latestBySession, record.sessionId, nextSnap);
         for (const fn of listenersBySession.get(record.sessionId) ?? []) fn(nextSnap);
+        const enriched = workspace
+          ? (buildSnapshot(record.sessionId, workspace).snapshot ?? nextSnap)
+          : nextSnap;
+        emitUiDiagnostics(record.sessionId, workspace, enriched);
+      },
+    );
+    const offEvalReq = ctx.on(
+      "workflow/evaluate-request",
+      function handleEvaluateRequest(payload: unknown) {
+        if (payload === null || typeof payload !== "object") return;
+        const rec = payload as { sessionId?: unknown; workspace?: unknown };
+        if (typeof rec.sessionId !== "string" || !rec.sessionId) return;
+        const workspace =
+          typeof rec.workspace === "string" && rec.workspace ? rec.workspace : undefined;
+        if (workspace) {
+          workspaceTasksCache.delete(workspace);
+          for (const key of indexCache.keys()) {
+            if (key.startsWith(`${workspace}\0`)) indexCache.delete(key);
+          }
+        }
+        observer.evaluateDiagrams(rec.sessionId, workspace);
       },
     );
     return () => {
       alive = false;
       off();
+      offEvalReq();
       latestBySession.clear();
       lastRewindAtBySession.clear();
       listenersBySession.clear();

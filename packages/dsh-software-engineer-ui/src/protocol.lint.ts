@@ -1,11 +1,13 @@
 // Pure EFSM + CFSM static protocol linter and behavioral coverage analyzer (Zero DOM, Zero I/O, Zero Async).
 
+import { classifyStateRole } from "./layout.js";
 import type { ParsedProtocol, ProtocolMachine } from "./protocol.fsm.js";
 import type { ProtocolAstNode } from "./protocol.syntax.js";
 
 export type ProtocolDiagnosticCode =
   | "indentation-error"
   | "unreachable-state"
+  | "dead-end-state"
   | "livelock-trap"
   | "non-deterministic-transition"
   | "unspecified-reception"
@@ -155,6 +157,17 @@ export function lintParsedProtocol(
           `State '${s}' is unreachable from initial state '${start}'`,
           { state: s },
         );
+      }
+      const outNonSelf = (adj.get(s) ?? []).filter((nxt) => nxt !== s).length;
+      const role = classifyStateRole(s, {
+        isStart: s === start,
+        hasEdges: m.transitions.length > 0,
+        outNonSelf,
+      });
+      if (role === "dead-end") {
+        pushDiag("dead-end-state", "warn", m.name, "Dead-end state: no outgoing transitions", {
+          state: s,
+        });
       }
     }
     const sccs = tarjanScc([...reachable], adj);

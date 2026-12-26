@@ -443,3 +443,167 @@ test("CONTEXT turns inject a turn-scoped directive and block agy_tool writes, ex
     }
   });
 });
+
+test("Bidirectional Core <-> Workflow UI communication surfaces diagram warnings and supports self-evaluation & self-improvement", async () => {
+  await withTempGitRepo("se-cordis-diag-comm-", async (ws) => {
+    const h = await mountCordisHarness({ ws, withUi: true });
+    try {
+      const root = h.registerRoot("root-diag");
+      const slotDir = path.join(ws, ".wave", "self-eval");
+      fs.mkdirSync(slotDir, { recursive: true });
+
+      // 1. Write a .context with a dead-end state warning ('PendingReview' has no outgoing transition)
+      const contextWithWarning = [
+        "# Context: self-eval",
+        "",
+        "## Problem, Goals & Constraints",
+        "- Track order submissions cleanly.",
+        "",
+        "## Domains",
+        "### Domain: Orders",
+        "#### Object: Order",
+        "```text",
+        "[Orders.Order] State: Draft",
+        "  → In: Submit",
+        "    → Draft -> PendingReview",
+        "```",
+      ].join("\n");
+      fs.writeFileSync(path.join(slotDir, ".context"), contextWithWarning, "utf8");
+
+      // Core calls EvaluateDiagrams -> queries Workflow UI -> receives warnings + actionable self-improvement suggestions
+      const eval1 = await h.transitionOk(root.agent, { tag: "EvaluateDiagrams" });
+      assert.equal(eval1.data?.available, true);
+      assert.equal(eval1.data?.status, "warnings");
+      assert.equal(eval1.data?.hasWarnings, true);
+      assert.ok(Number(eval1.data?.warningCount) >= 1);
+      assert.match(String(eval1.data?.selfImprovementNotice ?? ""), /dead-end-state/);
+      assert.match(String(eval1.data?.selfImprovementNotice ?? ""), /PendingReview/);
+
+      // GetRun also exposes diagramHealth from Workflow UI
+      const run1 = await h.transitionOk(root.agent, { tag: "GetRun" });
+      const health1 = run1.data?.diagramHealth as Record<string, unknown> | undefined;
+      assert.ok(health1, "GetRun should include diagramHealth from Workflow UI");
+      assert.equal(health1?.hasWarnings, true);
+      assert.equal(health1?.status, "warnings");
+
+      // Next agent/pre-step automatically injects a non-blocking self-evaluation & self-improvement notice
+      const sel = { provider: "anthropic", model: "claude-opus-4-6", reasoningEffort: "high" };
+      const step1 = await h.dispatchPreStep({
+        agent: root.agent,
+        messages: [
+          {
+            id: "diag-u1",
+            role: "user",
+            content: [{ type: "text", text: "Continue refining the context." }],
+            source: { kind: "user" },
+          },
+        ],
+        turn: 1,
+        step: 1,
+        signal: h.sig,
+        modelSelection: sel,
+      });
+      const diagNotices1 =
+        step1.messages?.filter((m) => m.source?.kind === "dsh-software-engineer-guard") ?? [];
+      assert.equal(diagNotices1.length, 1);
+      assert.match(
+        typeof diagNotices1[0]?.content[0]?.text === "string"
+          ? diagNotices1[0].content[0].text
+          : "",
+        /Workflow UI diagram self-evaluation detected/,
+      );
+
+      // Repeated pre-step with unchanged warning fingerprint does not spam duplicate notices
+      const step1Dup = await h.dispatchPreStep({
+        agent: root.agent,
+        messages: [
+          {
+            id: "diag-u2",
+            role: "user",
+            content: [{ type: "text", text: "Check again." }],
+            source: { kind: "user" },
+          },
+        ],
+        turn: 1,
+        step: 2,
+        signal: h.sig,
+        modelSelection: sel,
+      });
+      const diagNoticesDup =
+        step1Dup.messages?.filter((m) => m.source?.kind === "dsh-software-engineer-guard") ?? [];
+      assert.equal(diagNoticesDup.length, 0);
+
+      // 2. Agent self-improves .context by adding an outgoing transition to terminal state 'Completed'
+      const improvedContext = [
+        "# Context: self-eval",
+        "",
+        "## Problem, Goals & Constraints",
+        "- Track order submissions cleanly.",
+        "",
+        "## Domains",
+        "### Domain: Orders",
+        "#### Object: Order",
+        "```text",
+        "[Orders.Order] State: Draft",
+        "  → In: Submit",
+        "    → Draft -> PendingReview",
+        "  → In: Approve",
+        "    → PendingReview -> Completed",
+        "```",
+      ].join("\n");
+      fs.writeFileSync(path.join(slotDir, ".context"), improvedContext, "utf8");
+
+      const eval2 = await h.transitionOk(root.agent, { tag: "EvaluateDiagrams" });
+      assert.equal(eval2.data?.available, true);
+      assert.equal(eval2.data?.status, "healthy");
+      assert.equal(eval2.data?.hasWarnings, false);
+      assert.equal(eval2.data?.hasErrors, false);
+      assert.equal(eval2.data?.warningCount, 0);
+      assert.equal(eval2.data?.selfImprovementNotice, undefined);
+
+      // 3. Even WITHOUT calling EvaluateDiagrams, introducing a new warning is auto-detected on the next pre-step (no stale cache)
+      const regressedContext = [
+        "# Context: self-eval",
+        "",
+        "## Problem, Goals & Constraints",
+        "- Track order submissions cleanly.",
+        "",
+        "## Domains",
+        "### Domain: Orders",
+        "#### Object: Order",
+        "```text",
+        "[Orders.Order] State: Draft",
+        "  → In: Submit",
+        "    → Draft -> WaitingManualCheck",
+        "```",
+      ].join("\n");
+      fs.writeFileSync(path.join(slotDir, ".context"), regressedContext, "utf8");
+      const stepAfterRegression = await h.dispatchPreStep({
+        agent: root.agent,
+        messages: [
+          {
+            id: "diag-u3",
+            role: "user",
+            content: [{ type: "text", text: "Check next step." }],
+            source: { kind: "user" },
+          },
+        ],
+        turn: 2,
+        step: 1,
+        signal: h.sig,
+        modelSelection: sel,
+      });
+      const autoNotices =
+        stepAfterRegression.messages?.filter(
+          (m) => m.source?.kind === "dsh-software-engineer-guard",
+        ) ?? [];
+      assert.equal(autoNotices.length, 1);
+      assert.match(
+        typeof autoNotices[0]?.content[0]?.text === "string" ? autoNotices[0].content[0].text : "",
+        /WaitingManualCheck/,
+      );
+    } finally {
+      await h.dispose();
+    }
+  });
+});
