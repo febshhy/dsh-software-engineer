@@ -1,5 +1,11 @@
-// Host-side snapshot ELK layout precomputation orchestrator.
+// Host-side asynchronous ELK layered orthogonal layout engine & snapshot precomputation (0 transitive deps via `elkjs`).
 
+import ELKImport, {
+  type ElkExtendedEdge,
+  type ELK as ElkInstance,
+  type ElkNode,
+  type ElkPoint,
+} from "elkjs";
 import type { ContextDomainObject } from "./context.js";
 import { extractContextDiagrams } from "./context.render.js";
 import type {
@@ -15,18 +21,13 @@ import {
   buildArchitectureGraphSpec,
   buildTraceabilityGraphSpec,
   type DiagramGraphSpec,
+  type TraceInput,
 } from "./diagrams.js";
-import type { PrecomputedGraphLayout } from "./extract.js";
-import {
-  computeElkGraphLayout,
-  createElkLayoutCache,
-  type ElkClusterSpec,
-  type ElkEdgeSpec,
-  type ElkLayoutCache,
-} from "./indexer.elk.engine.js";
+import type { PrecomputedEdgeRoute, PrecomputedGraphLayout } from "./extract.js";
 import {
   architectureLayoutKey,
   cfsmLayoutKey,
+  classifyStateRole,
   computeStateNodeSpec,
   contextCfsmLayoutKey,
   contextMachineLayoutKey,
@@ -34,9 +35,12 @@ import {
   formatTransitionLabels,
   machineLayoutKey,
   mergedCfsmLayoutKey,
+  type NodeSizeSpec,
   perDomainLayoutKey,
   protocolBlockKey,
   protocolTextLimit,
+  round1,
+  textWidth,
   traceabilityLayoutKey,
 } from "./layout.js";
 import {
@@ -48,21 +52,357 @@ import {
   parseMessageProtocol,
 } from "./protocol.js";
 import {
+  type BundledEffectEdge,
   bundleEffectEdges,
   collectPortNodes,
   extractDomainDependencies,
   extractPerDomainModels,
 } from "./protocol.views.js";
 
-export {
-  computeElkGraphLayout,
-  createElkLayoutCache,
-  type ElkClusterSpec,
-  type ElkEdgeSpec,
-  type ElkLayoutCache,
-};
-
+type ElkCtor = new () => ElkInstance;
+const ElkConstructor = (
+  typeof ELKImport === "function"
+    ? ELKImport
+    : (ELKImport as unknown as { default: ElkCtor }).default
+) as ElkCtor;
+const elk: ElkInstance = new ElkConstructor();
+const MAX_ELK_NODES = 128;
+const MAX_ELK_EDGES = 384;
+const MAX_ELK_CACHE_ENTRIES = 128;
 const MAX_PRECOMPUTED_LAYOUTS = 256;
+
+export type ElkLayoutCache = Map<string, PrecomputedGraphLayout>;
+
+export function createElkLayoutCache(): ElkLayoutCache {
+  return new Map<string, PrecomputedGraphLayout>();
+}
+
+export interface ElkEdgeSpec {
+  readonly from: number;
+  readonly to: number;
+  readonly label?: string;
+  readonly label2?: string;
+}
+
+export interface ElkClusterSpec {
+  readonly name: string;
+  readonly nodeIndices: readonly number[];
+}
+
+/** Run ELK layered orthogonal layout (with compound clusters) using a bounded LRU cache. */
+export async function computeElkGraphLayout(
+  labels: readonly string[],
+  edges: readonly ElkEdgeSpec[],
+  mode: "state" | "relation",
+  cache?: ElkLayoutCache,
+  nodeSizes?: readonly NodeSizeSpec[],
+  initialIndex?: number,
+  explicitClusters?: readonly ElkClusterSpec[],
+  portNodes?: ReadonlySet<string>,
+): Promise<PrecomputedGraphLayout | null> {
+  if (labels.length === 0 || labels.length > MAX_ELK_NODES || edges.length > MAX_ELK_EDGES) {
+    return null;
+  }
+  const sizes = nodeSizes
+    ? nodeSizes.map((s) => `${Math.round(s.w)}x${Math.round(s.h)}`).join(",")
+    : "";
+  const clusterSig = explicitClusters
+    ? explicitClusters.map((c) => `${c.name}:${c.nodeIndices.join(",")}`).join(";")
+    : "";
+  const portSig = portNodes && portNodes.size > 0 ? [...portNodes].sort().join(",") : "";
+  const edgeSig = edges
+    .map((e) => `${e.from}>${e.to}:${e.label ?? ""}/${e.label2 ?? ""}`)
+    .join(",");
+  const cacheKey = `${mode}|${labels.join("\0")}|${sizes}|${edgeSig}|init=${initialIndex ?? ""}|cl=${clusterSig}|pt=${portSig}`;
+  const cached = cache?.get(cacheKey);
+  if (cached && cache) {
+    cache.delete(cacheKey);
+    cache.set(cacheKey, cached);
+    return cached;
+  }
+
+  const defaultH = mode === "relation" ? 48 : 38;
+  const dims = labels.map((label, i) => {
+    if (nodeSizes?.[i]) {
+      return nodeSizes[i]!;
+    }
+    const dot = mode === "relation" ? label.indexOf(".") : -1;
+    if (dot > 0 && dot < label.length - 1) {
+      return {
+        w: Math.max(
+          132,
+          Math.max(textWidth(label.slice(0, dot), 20), textWidth(label.slice(dot + 1), 24)) + 10,
+        ),
+        h: defaultH,
+      };
+    }
+    return { w: Math.max(116, textWidth(label, 24)), h: defaultH };
+  });
+
+  const nonSelfEdges = edges.filter(
+    (e) =>
+      e.from !== e.to && e.from >= 0 && e.from < labels.length && e.to >= 0 && e.to < labels.length,
+  );
+  const selfLoopCount = new Array<number>(labels.length).fill(0);
+  const outNonSelfCount = new Array<number>(labels.length).fill(0);
+  for (const e of edges) {
+    if (e.from < 0 || e.from >= labels.length || e.to < 0 || e.to >= labels.length) {
+      continue;
+    }
+    if (e.from === e.to) {
+      selfLoopCount[e.from]! += 1;
+    } else {
+      outNonSelfCount[e.from]! += 1;
+    }
+  }
+
+  const clusterMap = new Map<string, number[]>();
+  if (explicitClusters && explicitClusters.length > 0) {
+    for (const cl of explicitClusters) {
+      if (cl.nodeIndices.length > 0) {
+        clusterMap.set(cl.name, [...cl.nodeIndices]);
+      }
+    }
+  } else if (mode === "relation") {
+    labels.forEach((lbl, i) => {
+      if (portNodes?.has(lbl)) {
+        return;
+      }
+      const dot = lbl.indexOf(".");
+      if (dot > 0 && dot < lbl.length - 1) {
+        const dom = lbl.slice(0, dot);
+        (clusterMap.get(dom) ?? clusterMap.set(dom, []).get(dom)!).push(i);
+      }
+    });
+  }
+
+  function buildNode(i: number): ElkNode {
+    const opts: Record<string, string> = {};
+    const loops = selfLoopCount[i] ?? 0;
+    if (loops > 0) {
+      opts["elk.margins"] = `[top=${Math.min(140, 44 + loops * 24)},left=8,bottom=0,right=8]`;
+    }
+    if (mode === "state") {
+      const role = classifyStateRole(labels[i]!, {
+        isStart: initialIndex === i,
+        hasEdges: nonSelfEdges.length > 0,
+        outNonSelf: outNonSelfCount[i] ?? 0,
+      });
+      if (initialIndex === i) {
+        opts["elk.layered.layering.layerConstraint"] = "FIRST";
+      } else if (
+        role === "terminal"
+        || (role === "error" && nonSelfEdges.length > 0 && (outNonSelfCount[i] ?? 0) === 0)
+      ) {
+        opts["elk.layered.layering.layerConstraint"] = "LAST";
+      }
+    }
+    return {
+      id: `n${i}`,
+      width: dims[i]!.w,
+      height: dims[i]!.h,
+      ...(Object.keys(opts).length > 0 ? { layoutOptions: opts } : {}),
+    };
+  }
+
+  const children: ElkNode[] = [];
+  const clustered = new Set<number>();
+  const minClusterSize = explicitClusters && explicitClusters.length > 0 ? 1 : 2;
+  for (const [dom, idxs] of clusterMap) {
+    if (idxs.length < minClusterSize) {
+      continue;
+    }
+    for (const i of idxs) {
+      clustered.add(i);
+    }
+    children.push({
+      id: `c:${dom}`,
+      layoutOptions: {
+        "elk.padding": "[top=34,left=18,bottom=18,right=18]",
+        "elk.spacing.nodeNode": "28",
+        "elk.layered.spacing.nodeNodeBetweenLayers": "72",
+      },
+      children: idxs.map(buildNode),
+    });
+  }
+  labels.forEach((_, i) => {
+    if (!clustered.has(i)) {
+      children.push(buildNode(i));
+    }
+  });
+
+  const elkEdges: ElkExtendedEdge[] = nonSelfEdges.map((e, i) => {
+    const labelW = e.label
+      ? Math.max(
+          48,
+          Math.min(220, Math.max(textWidth(e.label, 26), e.label2 ? textWidth(e.label2, 26) : 0)),
+        )
+      : 0;
+    let labelH = 0;
+    if (e.label) {
+      labelH = e.label2 ? 34 : 22;
+    }
+    return {
+      id: `e${i}`,
+      sources: [`n${e.from}`],
+      targets: [`n${e.to}`],
+      ...(e.label
+        ? {
+            labels: [
+              {
+                text: e.label2 ? `${e.label} ${e.label2}` : e.label,
+                width: labelW,
+                height: labelH,
+                layoutOptions: { "elk.edgeLabels.placement": "CENTER" },
+              },
+            ],
+          }
+        : {}),
+    };
+  });
+
+  const graph: ElkNode = {
+    id: "root",
+    layoutOptions: {
+      "elk.algorithm": "layered",
+      "elk.direction": "RIGHT",
+      "elk.aspectRatio": mode === "relation" ? "1.5" : "1.8",
+      "elk.edgeRouting": "ORTHOGONAL",
+      "elk.hierarchyHandling": "INCLUDE_CHILDREN",
+      "elk.layered.thoroughness": "10",
+      "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
+      "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
+      "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
+      "elk.layered.edgeLabels.sideSelection": "SMART_UP",
+      "elk.layered.edgeLabels.centerLabelPlacementStrategy": "SPACE_EFFICIENT_LAYER",
+      "elk.spacing.nodeNode": mode === "relation" ? "36" : "34",
+      "elk.spacing.edgeEdge": "18",
+      "elk.spacing.edgeLabel": "10",
+      "elk.layered.spacing.nodeNodeBetweenLayers": mode === "relation" ? "96" : "88",
+      "elk.layered.spacing.edgeNodeBetweenLayers": "28",
+      "elk.layered.spacing.edgeEdgeBetweenLayers": "18",
+      "elk.padding": "[top=22,left=28,bottom=22,right=28]",
+    },
+    children,
+    edges: elkEdges,
+  };
+
+  try {
+    const res = await elk.layout(graph);
+    const positionedNodes = new Array<{
+      readonly label: string;
+      readonly x: number;
+      readonly y: number;
+      readonly w: number;
+      readonly h: number;
+    }>(labels.length);
+    const clusters: {
+      readonly name: string;
+      readonly x: number;
+      readonly y: number;
+      readonly w: number;
+      readonly h: number;
+    }[] = [];
+    const collectedEdges = new Map<
+      string,
+      { readonly edge: ElkExtendedEdge; readonly ox: number; readonly oy: number }
+    >();
+
+    function collect(parent: ElkNode, ox: number, oy: number): void {
+      for (const re of parent.edges ?? []) {
+        if (re.id && !collectedEdges.has(re.id)) {
+          collectedEdges.set(re.id, { edge: re, ox, oy });
+        }
+      }
+      for (const ch of parent.children ?? []) {
+        const x = ox + (ch.x ?? 0);
+        const y = oy + (ch.y ?? 0);
+        const w = ch.width ?? 116;
+        const h = ch.height ?? defaultH;
+        if (ch.id.startsWith("c:")) {
+          clusters.push({
+            name: ch.id.slice(2),
+            x: round1(x),
+            y: round1(y),
+            w: round1(w),
+            h: round1(h),
+          });
+          collect(ch, x, y);
+        } else if (ch.id.startsWith("n")) {
+          const idx = Number(ch.id.slice(1));
+          if (Number.isInteger(idx) && idx >= 0 && idx < labels.length) {
+            positionedNodes[idx] = {
+              label: labels[idx]!,
+              x: round1(x + w / 2),
+              y: round1(y + h / 2),
+              w: round1(w),
+              h: round1(h),
+            };
+          }
+        }
+      }
+    }
+
+    collect(res, 0, 0);
+    if (positionedNodes.some((n) => !n)) {
+      return null;
+    }
+
+    const edgeRoutes: PrecomputedEdgeRoute[] = [];
+    for (let i = 0; i < nonSelfEdges.length; i++) {
+      const spec = nonSelfEdges[i]!;
+      const hit = collectedEdges.get(`e${i}`);
+      const sec = hit?.edge.sections?.[0];
+      if (!hit || !sec) {
+        continue;
+      }
+      const { ox, oy } = hit;
+      const pts = [
+        { x: round1(sec.startPoint.x + ox), y: round1(sec.startPoint.y + oy) },
+        ...(sec.bendPoints ?? []).map((p: ElkPoint) => ({
+          x: round1(p.x + ox),
+          y: round1(p.y + oy),
+        })),
+        { x: round1(sec.endPoint.x + ox), y: round1(sec.endPoint.y + oy) },
+      ];
+      const lbl = hit.edge.labels?.[0];
+      const labelPos =
+        lbl && typeof lbl.x === "number" && typeof lbl.y === "number"
+          ? {
+              x: round1(lbl.x + ox + (lbl.width ?? 0) / 2),
+              y: round1(lbl.y + oy + (lbl.height ?? 0) / 2),
+            }
+          : undefined;
+      edgeRoutes.push({
+        from: spec.from,
+        to: spec.to,
+        points: pts,
+        ...(labelPos ? { labelPos } : {}),
+      });
+    }
+
+    const layout: PrecomputedGraphLayout = {
+      engine: "elk",
+      width: Math.ceil(res.width ?? 320),
+      height: Math.ceil(res.height ?? 120),
+      nodes: positionedNodes,
+      edges: edgeRoutes,
+      ...(clusters.length > 0 ? { clusters } : {}),
+    };
+    if (cache) {
+      if (cache.size >= MAX_ELK_CACHE_ENTRIES) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) {
+          cache.delete(oldest);
+        }
+      }
+      cache.set(cacheKey, layout);
+    }
+    return layout;
+  } catch {
+    return null;
+  }
+}
 
 async function computeMachineElkLayout(
   m: ProtocolMachine,
@@ -99,8 +439,7 @@ async function computeMachineElkLayout(
   }
   const detailByName = new Map(m.stateDetails.map((d) => [d.name, d]));
   const nodeSizes = m.states.map((s) => computeStateNodeSpec(s, detailByName.get(s)));
-  const explicitInit = m.initialState ? idxMap.get(m.initialState) : undefined;
-  let initialIndex: number | undefined = explicitInit;
+  let initialIndex = m.initialState ? idxMap.get(m.initialState) : undefined;
   if (initialIndex === undefined && edges.length > 0) {
     const roots = m.states.map((_, i) => i).filter((i) => inDegree[i] === 0);
     if (roots.length === 1) {
@@ -112,32 +451,41 @@ async function computeMachineElkLayout(
   return computeElkGraphLayout(m.states, edges, "state", cache, nodeSizes, initialIndex);
 }
 
-async function computeEffectsElkLayout(
-  effects: readonly ProtocolEffectLink[],
+async function computeBundledRelationLayout(
+  labels: readonly string[],
+  bundled: readonly BundledEffectEdge[],
+  portNodes: ReadonlySet<string>,
   cache?: ElkLayoutCache,
 ): Promise<PrecomputedGraphLayout | null> {
-  const bundled = bundleEffectEdges(effects, formatEffectTargetHint);
   if (bundled.length === 0) {
     return null;
   }
-  const objLabels = [...new Set(bundled.flatMap((l) => [l.from, l.to]))];
-  const objIdx = new Map(objLabels.map((l, i) => [l, i]));
+  const idx = new Map(labels.map((l, i) => [l, i]));
   const edges: ElkEdgeSpec[] = bundled.map((e) => ({
-    from: objIdx.get(e.from)!,
-    to: objIdx.get(e.to)!,
+    from: idx.get(e.from)!,
+    to: idx.get(e.to)!,
     label: e.label,
     ...(e.label2 ? { label2: `/ ${e.label2}` } : {}),
   }));
   return computeElkGraphLayout(
-    objLabels,
+    labels,
     edges,
     "relation",
     cache,
     undefined,
     undefined,
     undefined,
-    collectPortNodes(effects),
+    portNodes,
   );
+}
+
+async function computeEffectsElkLayout(
+  effects: readonly ProtocolEffectLink[],
+  cache?: ElkLayoutCache,
+): Promise<PrecomputedGraphLayout | null> {
+  const bundled = bundleEffectEdges(effects, formatEffectTargetHint);
+  const labels = [...new Set(bundled.flatMap((l) => [l.from, l.to]))];
+  return computeBundledRelationLayout(labels, bundled, collectPortNodes(effects), cache);
 }
 
 async function computeDomainDepsElkLayout(
@@ -145,40 +493,21 @@ async function computeDomainDepsElkLayout(
   cache?: ElkLayoutCache,
 ): Promise<PrecomputedGraphLayout | null> {
   const model = extractDomainDependencies(effects);
-  if (!model) {
-    return null;
-  }
-  const idx = new Map(model.labels.map((l, i) => [l, i]));
-  const edges: ElkEdgeSpec[] = model.edges.map((e) => ({
-    from: idx.get(e.from)!,
-    to: idx.get(e.to)!,
-    label: e.label,
-    ...(e.label2 ? { label2: `/ ${e.label2}` } : {}),
-  }));
-  return computeElkGraphLayout(
-    model.labels,
-    edges,
-    "relation",
-    cache,
-    undefined,
-    undefined,
-    undefined,
-    model.portNodes,
-  );
+  return model
+    ? computeBundledRelationLayout(model.labels, model.edges, model.portNodes, cache)
+    : null;
 }
 
 async function computeDiagramSpecElkLayout(
   spec: DiagramGraphSpec,
   cache?: ElkLayoutCache,
 ): Promise<PrecomputedGraphLayout | null> {
-  const labels = spec.nodes.map((n) => n.label);
-  const sizes = spec.nodes.map((n) => ({ w: n.w, h: n.h }));
   return computeElkGraphLayout(
-    labels,
+    spec.nodes.map((n) => n.label),
     spec.edges,
     "relation",
     cache,
-    sizes,
+    spec.nodes.map((n) => ({ w: n.w, h: n.h })),
     undefined,
     spec.clusters,
   );
@@ -204,6 +533,62 @@ export async function precomputeSnapshotLayouts(
   const layouts: Record<string, PrecomputedGraphLayout> = {};
   let budget = MAX_PRECOMPUTED_LAYOUTS;
 
+  async function store(
+    key: string,
+    compute: () => Promise<PrecomputedGraphLayout | null>,
+  ): Promise<void> {
+    if (budget <= 0 || layouts[key]) {
+      return;
+    }
+    const layout = await compute();
+    if (layout) {
+      layouts[key] = layout;
+      budget -= 1;
+    }
+  }
+
+  async function addEffectViews(
+    parentKey: string,
+    cfsmKey: string,
+    effects: readonly ProtocolEffectLink[],
+    scope?: string,
+  ): Promise<void> {
+    if (effects.length === 0 || budget <= 0) {
+      return;
+    }
+    await store(cfsmKey, () => computeEffectsElkLayout(effects, cache));
+    await store(domainDepsLayoutKey(parentKey, scope), () =>
+      computeDomainDepsElkLayout(effects, cache),
+    );
+    for (const pm of extractPerDomainModels(effects)) {
+      if (budget <= 0) {
+        break;
+      }
+      await store(perDomainLayoutKey(parentKey, pm.domain, scope), () =>
+        computeEffectsElkLayout(pm.effects, cache),
+      );
+    }
+  }
+
+  async function addOverviewGraphs(
+    traceInput: TraceInput,
+    architecture: UiArchitectureDigest | undefined,
+    units: readonly UiHandoffUnit[],
+    scope?: string,
+  ): Promise<void> {
+    const traceSpec = budget > 0 ? buildTraceabilityGraphSpec(traceInput) : null;
+    if (traceSpec) {
+      await store(traceabilityLayoutKey(scope), () =>
+        computeDiagramSpecElkLayout(traceSpec, cache),
+      );
+    }
+    const archSpec =
+      architecture && budget > 0 ? buildArchitectureGraphSpec(architecture, units) : null;
+    if (archSpec) {
+      await store(architectureLayoutKey(scope), () => computeDiagramSpecElkLayout(archSpec, cache));
+    }
+  }
+
   async function addProtocols(
     protocols: readonly UiProtocolBlock[],
     scope?: string,
@@ -221,23 +606,15 @@ export async function precomputeSnapshotLayouts(
         validParsed.push(parsed);
       }
     }
-    const mergedKey = mergedCfsmLayoutKey(scope);
-    if (validParsed.length > 1 && budget > 0 && !layouts[mergedKey]) {
+    if (validParsed.length > 1 && budget > 0) {
       const merged = mergeParsedProtocols(validParsed);
       if (merged.effects.length > 0) {
-        const mergedLayout = await computeEffectsElkLayout(merged.effects, cache);
-        if (mergedLayout) {
-          layouts[mergedKey] = mergedLayout;
-          budget -= 1;
-        }
-        const domKey = domainDepsLayoutKey("merged", scope);
-        if (budget > 0 && !layouts[domKey]) {
-          const domLayout = await computeDomainDepsElkLayout(merged.effects, cache);
-          if (domLayout) {
-            layouts[domKey] = domLayout;
-            budget -= 1;
-          }
-        }
+        await store(mergedCfsmLayoutKey(scope), () =>
+          computeEffectsElkLayout(merged.effects, cache),
+        );
+        await store(domainDepsLayoutKey("merged", scope), () =>
+          computeDomainDepsElkLayout(merged.effects, cache),
+        );
       }
     }
     for (const { block, parsed } of parsedEntries) {
@@ -245,51 +622,14 @@ export async function precomputeSnapshotLayouts(
         break;
       }
       const blockKey = protocolBlockKey(block.sourcePath, block.label);
-      if (parsed.effects.length > 0 && budget > 0) {
-        const cfsmKey = cfsmLayoutKey(blockKey, scope);
-        if (!layouts[cfsmKey]) {
-          const cfsmLayout = await computeEffectsElkLayout(parsed.effects, cache);
-          if (cfsmLayout) {
-            layouts[cfsmKey] = cfsmLayout;
-            budget -= 1;
-          }
-        }
-        const domKey = domainDepsLayoutKey(blockKey, scope);
-        if (budget > 0 && !layouts[domKey]) {
-          const domLayout = await computeDomainDepsElkLayout(parsed.effects, cache);
-          if (domLayout) {
-            layouts[domKey] = domLayout;
-            budget -= 1;
-          }
-        }
-        for (const pm of extractPerDomainModels(parsed.effects)) {
-          if (budget <= 0) {
-            break;
-          }
-          const pKey = perDomainLayoutKey(blockKey, pm.domain, scope);
-          if (layouts[pKey]) {
-            continue;
-          }
-          const pLayout = await computeEffectsElkLayout(pm.effects, cache);
-          if (pLayout) {
-            layouts[pKey] = pLayout;
-            budget -= 1;
-          }
-        }
-      }
+      await addEffectViews(blockKey, cfsmLayoutKey(blockKey, scope), parsed.effects, scope);
       for (const m of parsed.machines) {
         if (budget <= 0 || m.states.length === 0) {
           continue;
         }
-        const mKey = machineLayoutKey(blockKey, m.name, scope);
-        if (layouts[mKey]) {
-          continue;
-        }
-        const layout = await computeMachineElkLayout(m, cache);
-        if (layout) {
-          layouts[mKey] = layout;
-          budget -= 1;
-        }
+        await store(machineLayoutKey(blockKey, m.name, scope), () =>
+          computeMachineElkLayout(m, cache),
+        );
       }
     }
   }
@@ -309,50 +649,15 @@ export async function precomputeSnapshotLayouts(
       if (budget <= 0) {
         break;
       }
-      const domKey = domainDepsLayoutKey(entry.key, scope);
-      if (!layouts[domKey]) {
-        const domLayout = await computeDomainDepsElkLayout(entry.effects, cache);
-        if (domLayout) {
-          layouts[domKey] = domLayout;
-          budget -= 1;
-        }
-      }
-      const cfsmKey = contextCfsmLayoutKey(entry.key, scope);
-      if (budget > 0 && !layouts[cfsmKey]) {
-        const layout = await computeEffectsElkLayout(entry.effects, cache);
-        if (layout) {
-          layouts[cfsmKey] = layout;
-          budget -= 1;
-        }
-      }
-      for (const pm of extractPerDomainModels(entry.effects)) {
-        if (budget <= 0) {
-          break;
-        }
-        const pKey = perDomainLayoutKey(entry.key, pm.domain, scope);
-        if (layouts[pKey]) {
-          continue;
-        }
-        const pLayout = await computeEffectsElkLayout(pm.effects, cache);
-        if (pLayout) {
-          layouts[pKey] = pLayout;
-          budget -= 1;
-        }
-      }
+      await addEffectViews(entry.key, contextCfsmLayoutKey(entry.key, scope), entry.effects, scope);
     }
     for (const machine of extracted.scopes) {
       if (budget <= 0 || machine.states.length === 0) {
         continue;
       }
-      const ctxKey = contextMachineLayoutKey(machine.name, scope);
-      if (layouts[ctxKey]) {
-        continue;
-      }
-      const layout = await computeMachineElkLayout(machine, cache);
-      if (layout) {
-        layouts[ctxKey] = layout;
-        budget -= 1;
-      }
+      await store(contextMachineLayoutKey(machine.name, scope), () =>
+        computeMachineElkLayout(machine, cache),
+      );
     }
   }
 
@@ -372,12 +677,15 @@ export async function precomputeSnapshotLayouts(
         }
       }
     }
-    const unitSizes = unitIds.map(() => ({ w: 112, h: 44 }));
-    const unitLayout = await computeElkGraphLayout(unitIds, unitEdges, "state", cache, unitSizes);
-    if (unitLayout) {
-      layouts["unit-dag"] = unitLayout;
-      budget -= 1;
-    }
+    await store("unit-dag", () =>
+      computeElkGraphLayout(
+        unitIds,
+        unitEdges,
+        "state",
+        cache,
+        unitIds.map(() => ({ w: 112, h: 44 })),
+      ),
+    );
   }
   if (input.protocols?.length) {
     await addProtocols(input.protocols);
@@ -385,33 +693,18 @@ export async function precomputeSnapshotLayouts(
   if (input.contextDomainObjects?.length) {
     await addContext(input.contextDomainObjects);
   }
-  if (budget > 0) {
-    const traceSpec = buildTraceabilityGraphSpec({
+  await addOverviewGraphs(
+    {
       ...(input.contextSummary ? { contextSummary: input.contextSummary } : {}),
       ...(input.overview ? { overview: input.overview } : {}),
       ...(input.architecture ? { architecture: input.architecture } : {}),
       ...(input.invariants ? { invariants: input.invariants } : {}),
       ...(input.handoffUnits ? { handoffUnits: input.handoffUnits } : {}),
       ...(input.passedGates ? { passedGates: input.passedGates } : {}),
-    });
-    if (traceSpec) {
-      const traceLayout = await computeDiagramSpecElkLayout(traceSpec, cache);
-      if (traceLayout) {
-        layouts[traceabilityLayoutKey()] = traceLayout;
-        budget -= 1;
-      }
-    }
-  }
-  if (input.architecture && budget > 0) {
-    const archSpec = buildArchitectureGraphSpec(input.architecture, input.handoffUnits ?? []);
-    if (archSpec) {
-      const archLayout = await computeDiagramSpecElkLayout(archSpec, cache);
-      if (archLayout) {
-        layouts[architectureLayoutKey()] = archLayout;
-        budget -= 1;
-      }
-    }
-  }
+    },
+    input.architecture,
+    input.handoffUnits ?? [],
+  );
   for (const task of input.tasks ?? []) {
     if (budget <= 0) {
       break;
@@ -423,26 +716,7 @@ export async function precomputeSnapshotLayouts(
     if (task.domainObjects?.length) {
       await addContext(task.domainObjects, taskScope);
     }
-    if (budget > 0) {
-      const taskTraceSpec = buildTraceabilityGraphSpec(task);
-      if (taskTraceSpec) {
-        const taskTraceLayout = await computeDiagramSpecElkLayout(taskTraceSpec, cache);
-        if (taskTraceLayout) {
-          layouts[traceabilityLayoutKey(taskScope)] = taskTraceLayout;
-          budget -= 1;
-        }
-      }
-    }
-    if (task.architecture && budget > 0) {
-      const taskArchSpec = buildArchitectureGraphSpec(task.architecture, []);
-      if (taskArchSpec) {
-        const taskArchLayout = await computeDiagramSpecElkLayout(taskArchSpec, cache);
-        if (taskArchLayout) {
-          layouts[architectureLayoutKey(taskScope)] = taskArchLayout;
-          budget -= 1;
-        }
-      }
-    }
+    await addOverviewGraphs(task, task.architecture, [], taskScope);
   }
   return layouts;
 }

@@ -417,23 +417,18 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
         detTable.set(detKey, to);
       }
 
-      function checkDupChildFx(ch: TraceNode): void {
-        for (const gch of ch.children) {
-          if (gch.step.kind !== "Fx") {
-            continue;
-          }
-          errors.push({
-            code: "idempotency-violation",
-            node: scope ?? "protocol",
-            message: `Duplicate input '${stepInput}' emits side effect '${gch.step.intent}'`,
-          });
-        }
+      function pushDupFx(intent: string): void {
+        errors.push({
+          code: "idempotency-violation",
+          node: scope ?? "protocol",
+          message: `Duplicate input '${stepInput}' emits side effect '${intent}'`,
+        });
       }
 
       const errChild = node.children.find((ch) => ch.step.kind === "Err");
       for (const ch of node.children) {
         checkInTransition(ch);
-        if (errChild && errChild.step.kind === "Err" && ch.step.kind === "Fx") {
+        if (errChild?.step.kind === "Err" && ch.step.kind === "Fx") {
           errors.push({
             code: "error-atomicity-violation",
             node: scope ?? "protocol",
@@ -447,22 +442,22 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
             message: `External Fact '${step.input}' cannot be rejected with Err: ${ch.step.reason}`,
           });
         }
-        if (isDup && ch.step.kind === "Transition" && ch.step.from !== ch.step.to) {
-          errors.push({
-            code: "idempotency-violation",
-            node: scope ?? "protocol",
-            message: `Duplicate input '${step.input}' mutates state ${ch.step.from} -> ${ch.step.to}`,
-          });
+        if (!isDup) {
+          continue;
         }
-        if (isDup && ch.step.kind === "Fx") {
-          errors.push({
-            code: "idempotency-violation",
-            node: scope ?? "protocol",
-            message: `Duplicate input '${step.input}' emits side effect '${ch.step.intent}'`,
-          });
-        }
-        if (isDup && ch.step.kind === "Transition") {
-          checkDupChildFx(ch);
+        if (ch.step.kind === "Fx") {
+          pushDupFx(ch.step.intent);
+        } else if (ch.step.kind === "Transition") {
+          if (ch.step.from !== ch.step.to) {
+            errors.push({
+              code: "idempotency-violation",
+              node: scope ?? "protocol",
+              message: `Duplicate input '${step.input}' mutates state ${ch.step.from} -> ${ch.step.to}`,
+            });
+          }
+          for (const gch of ch.children.filter((n) => n.step.kind === "Fx")) {
+            pushDupFx((gch.step as Extract<TraceStep, { kind: "Fx" }>).intent);
+          }
         }
       }
     }

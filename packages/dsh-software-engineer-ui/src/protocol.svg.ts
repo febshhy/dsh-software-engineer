@@ -317,30 +317,18 @@ function renderDirectedGraphSvg(
     };
     const statusCls = (status && edgeStatusClasses[status]) || "";
 
-    function resolveEdgeKindClass(): string {
-      if (isErrEdge) {
-        return " protocolEdgeError";
-      }
-      if (isDupEdge) {
-        return " protocolEdgeDup";
-      }
-      if (isFactEdge) {
-        return " protocolEdgeFact";
-      }
-      return "";
-    }
-
-    const kindCls = resolveEdgeKindClass();
+    const kindCls =
+      (isErrEdge && " protocolEdgeError")
+      || (isDupEdge && " protocolEdgeDup")
+      || (isFactEdge && " protocolEdgeFact")
+      || "";
     let loopOrBackEdge = "";
-    if (loop) {
-      loopOrBackEdge = " protocolEdgeSelf";
-    } else if (isBack) {
-      loopOrBackEdge = " protocolEdgeBack";
-    }
     let loopOrBackHead = "";
     if (loop) {
+      loopOrBackEdge = " protocolEdgeSelf";
       loopOrBackHead = " protocolEdgeHeadSelf";
     } else if (isBack) {
+      loopOrBackEdge = " protocolEdgeBack";
       loopOrBackHead = " protocolEdgeHeadBack";
     }
     const edgeMod = `${loopOrBackEdge}${kindCls}${statusCls}`;
@@ -452,21 +440,6 @@ function renderDirectedGraphSvg(
       hasEdges: edges.length > 0,
       outNonSelf: outNonSelf[nd.index] ?? 0,
     });
-    const stateDiags = diags;
-    const stateHasErr = stateDiags.some((d) => d.severity === "error");
-    const stateHasWarn = stateDiags.length > 0;
-    let stateDiagCls = "";
-    if (stateHasErr) {
-      stateDiagCls = " protocolNodeError";
-    } else if (stateHasWarn) {
-      stateDiagCls = " protocolNodeWarn";
-    }
-    const stateDiagAttr = stateHasWarn
-      ? ` data-node-diagnostics="${escapeHtml(stateDiags.map((d) => d.message).join(" | "))}"`
-      : "";
-    const stateDiagBadge = stateHasWarn
-      ? `<circle class="${stateHasErr ? "protocolDiagDotErr" : "protocolDiagDotWarn"}" cx="${round1(left + nd.w - 6)}" cy="${round1(top + 6)}" r="4.5" />`
-      : "";
     const stateRoleClasses: Record<string, string> = {
       error: " protocolStateError",
       terminal: " protocolStateTerminal",
@@ -493,7 +466,7 @@ function renderDirectedGraphSvg(
     for (const s of detail?.subs ?? []) {
       titleLines.push(`do / Sub: ${s}`);
     }
-    for (const d of stateDiags) {
+    for (const d of diags) {
       titleLines.push(`[${d.severity}] ${d.message}`);
     }
     if (hasCompartments && spec) {
@@ -504,9 +477,9 @@ function renderDirectedGraphSvg(
             `<text class="protocolStateCompartment" x="${round1(left + 10)}" y="${round1(divY + 14 + idx * 15)}">${diagramLabel(line, 32)}</text>`,
         )
         .join("");
-      return `<g class="protocolSvgNode protocolStateBox${stateCls}${stateDiagCls}" data-graph-node="${nd.index}"${degAttrs} data-protocol-symbol="${escapeHtml(nd.label)}"${stateDiagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text class="protocolStateHeader" x="${cx}" y="${round1(top + 17)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text><line class="protocolStateDivider" x1="${round1(left + 1)}" y1="${divY}" x2="${round1(left + nd.w - 1)}" y2="${divY}" />${compLines}${stateDiagBadge}</g>`;
+      return `<g class="protocolSvgNode protocolStateBox${stateCls}${diagCls}" data-graph-node="${nd.index}"${degAttrs} data-protocol-symbol="${escapeHtml(nd.label)}"${diagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text class="protocolStateHeader" x="${cx}" y="${round1(top + 17)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text><line class="protocolStateDivider" x1="${round1(left + 1)}" y1="${divY}" x2="${round1(left + nd.w - 1)}" y2="${divY}" />${compLines}${diagBadge}</g>`;
     }
-    return `<g class="protocolSvgNode${stateCls}${stateDiagCls}" data-graph-node="${nd.index}"${degAttrs} data-protocol-symbol="${escapeHtml(nd.label)}"${stateDiagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text>${stateDiagBadge}</g>`;
+    return `<g class="protocolSvgNode${stateCls}${diagCls}" data-graph-node="${nd.index}"${degAttrs} data-protocol-symbol="${escapeHtml(nd.label)}"${diagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text>${diagBadge}</g>`;
   });
 
   const width = Math.ceil(viewMaxX - viewMinX);
@@ -514,50 +487,44 @@ function renderDirectedGraphSvg(
   const meta = ["ELK", extraMeta ?? ""].filter(Boolean).join(" · ");
   const legend: DiagramLegendItem[] = [];
   if (mode === "state") {
-    if (startSet.size > 0) {
-      legend.push({ kind: "start", label: "Start" });
-    }
-    if (
-      nodes.some(
-        (nd) =>
-          classifyStateRole(nd.label, {
-            isStart: startSet.has(nd.index),
-            hasEdges: edges.length > 0,
-            outNonSelf: outNonSelf[nd.index] ?? 0,
-          }) === "terminal",
-      )
-    ) {
-      legend.push({ kind: "terminal", label: "Terminal" });
-    }
-    if (
-      edges.some(
-        (e) =>
-          !e.error
-          && e.triggerKind !== "fact"
-          && e.triggerKind !== "duplicate"
-          && e.from !== e.to
-          && !e.isBack,
-      )
-    ) {
-      legend.push({ kind: "request", label: "Request" });
-    }
-    if (edges.some((e) => e.triggerKind === "fact" || e.flags?.includes("fact"))) {
-      legend.push({ kind: "fact", label: "Fact" });
-    }
-    if (edges.some((e) => Boolean(e.error))) {
-      legend.push({ kind: "error", label: "Err" });
-    }
-    if (edges.some((e) => e.from === e.to)) {
-      legend.push({ kind: "self", label: "Self / Dup" });
-    }
-    if (edges.some((e) => e.isBack)) {
-      legend.push({ kind: "back", label: "Back" });
-    }
-    if (edges.some((e) => e.status === "observed")) {
-      legend.push({ kind: "observed", label: "Observed" });
-    }
-    if (edges.some((e) => e.status === "expected")) {
-      legend.push({ kind: "expected", label: "Expected" });
+    const stateLegend: readonly (readonly [boolean, DiagramLegendItem])[] = [
+      [startSet.size > 0, { kind: "start", label: "Start" }],
+      [
+        nodes.some(
+          (nd) =>
+            classifyStateRole(nd.label, {
+              isStart: startSet.has(nd.index),
+              hasEdges: edges.length > 0,
+              outNonSelf: outNonSelf[nd.index] ?? 0,
+            }) === "terminal",
+        ),
+        { kind: "terminal", label: "Terminal" },
+      ],
+      [
+        edges.some(
+          (e) =>
+            !e.error
+            && e.triggerKind !== "fact"
+            && e.triggerKind !== "duplicate"
+            && e.from !== e.to
+            && !e.isBack,
+        ),
+        { kind: "request", label: "Request" },
+      ],
+      [
+        edges.some((e) => e.triggerKind === "fact" || e.flags?.includes("fact")),
+        { kind: "fact", label: "Fact" },
+      ],
+      [edges.some((e) => Boolean(e.error)), { kind: "error", label: "Err" }],
+      [edges.some((e) => e.from === e.to), { kind: "self", label: "Self / Dup" }],
+      [edges.some((e) => e.isBack), { kind: "back", label: "Back" }],
+      [edges.some((e) => e.status === "observed"), { kind: "observed", label: "Observed" }],
+      [edges.some((e) => e.status === "expected"), { kind: "expected", label: "Expected" }],
+    ];
+    for (const [show, item] of stateLegend) {
+      if (show) {
+        legend.push(item);
+      }
     }
   } else if (nodes.some((nd) => Boolean(options?.portNodes?.has(nd.label)))) {
     legend.push({ kind: "request", label: "Fx / Message" }, { kind: "port", label: "Port" });

@@ -182,9 +182,7 @@ function parseProtocolHead(text: string): {
       if (quote) {
         if (ch === "\\" && i + 1 < text.length) {
           i += 1;
-          continue;
-        }
-        if (ch === quote) {
+        } else if (ch === quote) {
           quote = null;
         }
         continue;
@@ -212,10 +210,7 @@ function parseProtocolHead(text: string): {
   while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) {
     pos += 1;
   }
-  if (text[pos] !== ":") {
-    return null;
-  }
-  return { kind, key, bodyOffset: pos + 1 };
+  return text[pos] === ":" ? { kind, key, bodyOffset: pos + 1 } : null;
 }
 
 /** Quote- and delimiter-aware splitter on a single-char separator at nesting depth 0. */

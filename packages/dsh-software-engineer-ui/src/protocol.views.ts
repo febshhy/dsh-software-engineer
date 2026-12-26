@@ -76,6 +76,39 @@ export function domainOfNode(label: string, portNodes?: ReadonlySet<string>): st
   return dot > 0 && dot < label.length - 1 ? label.slice(0, dot) : label;
 }
 
+function formatBundledEdge(
+  from: string,
+  to: string,
+  labels: readonly string[],
+  details: readonly string[],
+  hasWarning: boolean,
+  singleLabel2?: string,
+): BundledEffectEdge {
+  const warnProp = hasWarning ? { hasWarning: true } : {};
+  if (details.length === 1) {
+    return {
+      from,
+      to,
+      label: labels[0]!,
+      ...(singleLabel2 ? { label2: singleLabel2 } : {}),
+      details,
+      count: 1,
+      ...warnProp,
+    };
+  }
+  const preview = labels.slice(0, 2).join(", ");
+  const suffix = labels.length > 2 ? ` (+${labels.length - 2})` : "";
+  return {
+    from,
+    to,
+    label: `${details.length} msgs`,
+    label2: `${preview}${suffix}`,
+    details,
+    count: details.length,
+    ...warnProp,
+  };
+}
+
 /** Bundle parallel Fx edges sharing the same (from, to) pair to eliminate spaghetti in dense CFSMs. */
 export function bundleEffectEdges(
   effects: readonly ProtocolEffectLink[],
@@ -130,33 +163,9 @@ export function bundleEffectEdges(
     }
   }
 
-  const out: BundledEffectEdge[] = [];
-  for (const g of groups.values()) {
-    if (g.details.length === 1) {
-      out.push({
-        from: g.from,
-        to: g.to,
-        label: g.intents[0]!,
-        ...(g.hints[0] ? { label2: g.hints[0] } : {}),
-        details: g.details,
-        count: 1,
-        ...(g.hasWarning ? { hasWarning: true } : {}),
-      });
-      continue;
-    }
-    const preview = g.intents.slice(0, 2).join(", ");
-    const suffix = g.intents.length > 2 ? ` (+${g.intents.length - 2})` : "";
-    out.push({
-      from: g.from,
-      to: g.to,
-      label: `${g.details.length} msgs`,
-      label2: `${preview}${suffix}`,
-      details: g.details,
-      count: g.details.length,
-      ...(g.hasWarning ? { hasWarning: true } : {}),
-    });
-  }
-  return out;
+  return [...groups.values()].map((g) =>
+    formatBundledEdge(g.from, g.to, g.intents, g.details, g.hasWarning, g.hints[0]),
+  );
 }
 
 /** Extract a macro Cross-Domain Dependency Graph (Domain -> Domain / Port) when >= 2 domains interact. */
@@ -222,20 +231,9 @@ export function extractDomainDependencies(
   if (domainSet.size < 2 || groups.size === 0) {
     return null;
   }
-  const edges: BundledEffectEdge[] = [];
-  for (const g of groups.values()) {
-    const preview = g.labels.slice(0, 2).join(", ");
-    const suffix = g.labels.length > 2 ? ` (+${g.labels.length - 2})` : "";
-    edges.push({
-      from: g.from,
-      to: g.to,
-      label: g.details.length === 1 ? g.labels[0]! : `${g.details.length} msgs`,
-      ...(g.details.length > 1 ? { label2: `${preview}${suffix}` } : {}),
-      details: g.details,
-      count: g.details.length,
-      ...(g.hasWarning ? { hasWarning: true } : {}),
-    });
-  }
+  const edges = [...groups.values()].map((g) =>
+    formatBundledEdge(g.from, g.to, g.labels, g.details, g.hasWarning),
+  );
   const labels = [...new Set(edges.flatMap((e) => [e.from, e.to]))];
   return { labels, edges, portNodes };
 }
@@ -303,18 +301,11 @@ export type RelationGraphRenderer = (
   },
 ) => string;
 
-export function renderCausalEffectGraphView(
-  key: string,
-  effects: readonly ProtocolEffectLink[],
-  title: string,
-  renderRelation: RelationGraphRenderer,
-  precomputed?: PrecomputedGraphLayout,
-  diagnostics?: readonly ProtocolDiagnostic[],
-): string {
-  const bundled = bundleEffectEdges(effects, formatEffectTargetHint, diagnostics);
-  if (bundled.length === 0) {
-    return "";
-  }
+function toRelationGraphInputs(bundled: readonly BundledEffectEdge[]): {
+  readonly labels: readonly string[];
+  readonly transitions: readonly LayoutTransition[];
+  readonly bundledDetails: ReadonlyMap<string, readonly string[]>;
+} {
   const transitions: LayoutTransition[] = [];
   const bundledDetails = new Map<string, readonly string[]>();
   for (const e of bundled) {
@@ -328,14 +319,33 @@ export function renderCausalEffectGraphView(
     bundledDetails.set(`${e.from}\0${e.to}`, e.details);
   }
   const labels = [...new Set(bundled.flatMap((edge) => [edge.from, edge.to]))];
-  const portNodes = collectPortNodes(effects);
+  return { labels, transitions, bundledDetails };
+}
+
+export function renderCausalEffectGraphView(
+  key: string,
+  effects: readonly ProtocolEffectLink[],
+  title: string,
+  renderRelation: RelationGraphRenderer,
+  precomputed?: PrecomputedGraphLayout,
+  diagnostics?: readonly ProtocolDiagnostic[],
+): string {
+  const bundled = bundleEffectEdges(effects, formatEffectTargetHint, diagnostics);
+  if (bundled.length === 0) {
+    return "";
+  }
+  const { labels, transitions, bundledDetails } = toRelationGraphInputs(bundled);
   const svg = renderRelation(
     labels,
     transitions,
     title,
     `${labels.length} nodes · ${bundled.length} links (${effects.length} fx)`,
     precomputed,
-    { ...(diagnostics?.length ? { diagnostics } : {}), portNodes, bundledDetails },
+    {
+      ...(diagnostics?.length ? { diagnostics } : {}),
+      portNodes: collectPortNodes(effects),
+      bundledDetails,
+    },
   );
   if (!svg) {
     return "";
@@ -356,18 +366,7 @@ export function renderDomainDependencyGraphSvg(
   if (!model) {
     return "";
   }
-  const transitions: LayoutTransition[] = [];
-  const bundledDetails = new Map<string, readonly string[]>();
-  for (const e of model.edges) {
-    transitions.push({
-      from: e.from,
-      to: e.to,
-      trigger: e.label,
-      ...(e.label2 ? { output: e.label2 } : {}),
-      ...(e.hasWarning ? { status: "mismatch" } : {}),
-    });
-    bundledDetails.set(`${e.from}\0${e.to}`, e.details);
-  }
+  const { transitions, bundledDetails } = toRelationGraphInputs(model.edges);
   const svg = renderRelation(
     model.labels,
     transitions,
@@ -401,19 +400,7 @@ export function renderPerDomainGraphsSvg(
     if (bundled.length === 0) {
       continue;
     }
-    const labels = [...new Set(bundled.flatMap((e) => [e.from, e.to]))];
-    const transitions: LayoutTransition[] = [];
-    const bundledDetails = new Map<string, readonly string[]>();
-    for (const e of bundled) {
-      transitions.push({
-        from: e.from,
-        to: e.to,
-        trigger: e.label,
-        ...(e.label2 ? { output: e.label2 } : {}),
-        ...(e.hasWarning ? { status: "mismatch" } : {}),
-      });
-      bundledDetails.set(`${e.from}\0${e.to}`, e.details);
-    }
+    const { labels, transitions, bundledDetails } = toRelationGraphInputs(bundled);
     const title = `Domain focus · ${m.domain}`;
     const svg = renderRelation(
       labels,

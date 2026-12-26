@@ -10,11 +10,11 @@ import {
   type ProtocolDiagnostic,
   type ProtocolEffectLink,
   type ProtocolMachine,
-  type ProtocolTransition,
   parseMessageProtocol,
   renderCausalEffectGraphSvg,
   renderDiagnosticsHtml,
   renderDomainDependencyGraphSvg,
+  renderMachineChipsHtml,
   renderPerDomainGraphsSvg,
   renderRelationGraphSvg,
   renderSequenceDiagramSvg,
@@ -25,90 +25,6 @@ import {
 
 type MsgKey = keyof typeof VIEW_MESSAGES.en;
 type MsgFn = (key: MsgKey, values?: Readonly<Record<string, string | number>>) => string;
-
-interface MutableScope {
-  name: string;
-  initialState?: string;
-  states: string[];
-  stateDetails: { name: string; params?: string; views: string[]; subs: string[] }[];
-  transitions: ProtocolTransition[];
-  queries: ProtocolMachine["queries"][number][];
-  errors: string[];
-}
-
-function getOrCreateScope(scopes: Map<string, MutableScope>, name: string): MutableScope {
-  let scope = scopes.get(name);
-  if (!scope) {
-    scope = { name, states: [], stateDetails: [], transitions: [], queries: [], errors: [] };
-    scopes.set(name, scope);
-  }
-  return scope;
-}
-
-function addUniqueState(list: string[], value: string): void {
-  if (!list.includes(value)) {
-    list.push(value);
-  }
-}
-
-function mergeMachines(
-  scopes: Map<string, MutableScope>,
-  machines: readonly ProtocolMachine[],
-): void {
-  for (const m of machines) {
-    const target = getOrCreateScope(scopes, m.name);
-    if (m.initialState && !target.initialState) {
-      target.initialState = m.initialState;
-    }
-    for (const state of m.states) {
-      addUniqueState(target.states, state);
-    }
-    for (const detail of m.stateDetails) {
-      const existing = target.stateDetails.find((d) => d.name === detail.name);
-      if (existing) {
-        if (detail.params && !existing.params) {
-          existing.params = detail.params;
-        }
-        for (const v of detail.views) {
-          addUniqueState(existing.views, v);
-        }
-        for (const s of detail.subs) {
-          addUniqueState(existing.subs, s);
-        }
-      } else {
-        target.stateDetails.push({
-          name: detail.name,
-          ...(detail.params ? { params: detail.params } : {}),
-          views: [...detail.views],
-          subs: [...detail.subs],
-        });
-      }
-    }
-    for (const tr of m.transitions) {
-      if (
-        !target.transitions.some(
-          (t) =>
-            t.from === tr.from
-            && t.to === tr.to
-            && (t.trigger ?? "") === (tr.trigger ?? "")
-            && (t.error ?? "") === (tr.error ?? ""),
-        )
-      ) {
-        target.transitions.push(tr);
-      }
-    }
-    for (const q of m.queries) {
-      if (
-        !target.queries.some((eq) => eq.query === q.query && (eq.port ?? "") === (q.port ?? ""))
-      ) {
-        target.queries.push(q);
-      }
-    }
-    for (const e of m.errors) {
-      addUniqueState(target.errors, e);
-    }
-  }
-}
 
 function collectCleanTraceNotes(raw: string): string[] {
   const out: string[] = [];
@@ -141,22 +57,12 @@ export interface ExtractedContextDiagrams {
 export function extractContextDiagrams(
   domainObjects: readonly ContextDomainObject[] = [],
 ): ExtractedContextDiagrams {
-  const scopes = new Map<string, MutableScope>();
+  const declaredScopes: string[] = [];
   const notes = new Map<string, Set<string>>();
   const cfsmEntries: ContextCfsmEntry[] = [];
   const diagnostics: ProtocolDiagnostic[] = [];
   const seenDiag = new Set<string>();
   let budget = 2_048;
-
-  function pushCfsm(
-    key: string,
-    effects: readonly ProtocolEffectLink[],
-    labelSuffix: string,
-  ): void {
-    if (effects.length > 0) {
-      cfsmEntries.push({ key, effects, labelSuffix });
-    }
-  }
 
   const contextDiagCodes = new Set([
     "indentation-error",
@@ -172,25 +78,13 @@ export function extractContextDiagrams(
     "direct-cross-node-call",
   ]);
 
-  function collectDiags(labelPrefix: string, diags: readonly ProtocolDiagnostic[]): void {
-    for (const d of diags) {
-      if (!contextDiagCodes.has(d.code)) {
-        continue;
-      }
-      const key = `${labelPrefix}|${d.code}|${d.node}|${d.message}`;
-      if (seenDiag.has(key)) {
-        continue;
-      }
-      seenDiag.add(key);
-      diagnostics.push({ ...d, scope: labelPrefix });
-    }
-  }
-
   let unifiedDomainEffects: readonly ProtocolEffectLink[] = [];
   const parsedBlocks: ParsedProtocol[] = [];
   for (const obj of domainObjects) {
     const scopeName = `${obj.domain}.${obj.object}`;
-    const scope = getOrCreateScope(scopes, scopeName);
+    if (!declaredScopes.includes(scopeName)) {
+      declaredScopes.push(scopeName);
+    }
     const labels = notes.get(scopeName) ?? new Set<string>();
     for (const block of obj.protocols) {
       const parsed = parseMessageProtocol(block);
@@ -199,25 +93,51 @@ export function extractContextDiagrams(
         return { scopes: [], notes, effects: [], cfsmEntries: [], diagnostics: [], overflow: true };
       }
       parsedBlocks.push(parsed);
-      mergeMachines(scopes, parsed.machines);
       for (const noteLine of collectCleanTraceNotes(block)) {
         labels.add(noteLine);
       }
     }
-    if (labels.size > 0 || scope.states.length > 0) {
+    if (labels.size > 0) {
       notes.set(scopeName, labels);
     }
   }
-  if (parsedBlocks.length > 0) {
-    const merged = mergeParsedProtocols(parsedBlocks);
+  const merged = parsedBlocks.length > 0 ? mergeParsedProtocols(parsedBlocks) : undefined;
+  if (merged) {
     unifiedDomainEffects = merged.effects;
-    collectDiags("context", lintParsedProtocol(merged));
+    for (const d of lintParsedProtocol(merged)) {
+      if (!contextDiagCodes.has(d.code)) {
+        continue;
+      }
+      const key = `context|${d.code}|${d.node}|${d.message}`;
+      if (!seenDiag.has(key)) {
+        seenDiag.add(key);
+        diagnostics.push({ ...d, scope: "context" });
+      }
+    }
   }
   if (unifiedDomainEffects.length > 0) {
-    pushCfsm("context-domains", unifiedDomainEffects, "Domains");
+    cfsmEntries.push({
+      key: "context-domains",
+      effects: unifiedDomainEffects,
+      labelSuffix: "Domains",
+    });
+  }
+  const scopeByName = new Map<string, ProtocolMachine>();
+  for (const name of declaredScopes) {
+    scopeByName.set(name, {
+      name,
+      states: [],
+      stateDetails: [],
+      transitions: [],
+      queries: [],
+      errors: [],
+    });
+  }
+  for (const m of merged?.machines ?? []) {
+    scopeByName.set(m.name, m);
   }
   return {
-    scopes: [...scopes.values()],
+    scopes: [...scopeByName.values()],
     notes,
     effects: unifiedDomainEffects,
     cfsmEntries,
@@ -294,25 +214,7 @@ export function renderContextMachines(
     const object = split > 0 ? scope.name.slice(split + 1) : scope.name;
     const cards = domains.get(domain) ?? [];
     const traces = [...(scopeNotes ?? [])].map((note) => `<li>${escapeHtml(note)}</li>`).join("");
-    const mooreChips = scope.stateDetails.flatMap((s) => [
-      ...s.views.map(
-        (v) => `<span class="badge">${escapeHtml(s.name)} · View: ${escapeHtml(v)}</span>`,
-      ),
-      ...s.subs.map(
-        (sub) => `<span class="badge">${escapeHtml(s.name)} · Sub: ${escapeHtml(sub)}</span>`,
-      ),
-    ]);
-    const queryChips = scope.queries.map((q) => {
-      const via = q.port ? ` → ${q.port}` : "";
-      const ret = q.returns ? ` → ${q.returns}` : "";
-      return `<span class="badge">Query: ${escapeHtml(q.query)}${escapeHtml(via)}${escapeHtml(ret)}</span>`;
-    });
-    const errorChips = scope.errors.map(
-      (e) => `<span class="badge badgeDanger">Err: ${escapeHtml(e)}</span>`,
-    );
-    const allChips = [...mooreChips, ...queryChips, ...errorChips];
-    const chipsHtml =
-      allChips.length > 0 ? `<div class="protocolErrors">${allChips.join("")}</div>` : "";
+    const chipsHtml = renderMachineChipsHtml(scope);
     const svg = renderStateDiagramSvg(
       scope,
       `${heading} · ${scope.name}`,

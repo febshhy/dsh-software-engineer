@@ -354,53 +354,11 @@ export function computeProtocolCoverage(
   expected: ParsedProtocol,
   observed: ParsedProtocol,
 ): ProtocolCoverage {
-  const obsStates = new Set<string>();
-  const obsTxs = new Set<string>();
-  for (const m of observed.machines) {
-    for (const s of m.states) {
-      obsStates.add(`${m.name}|${s}`);
-    }
-    for (const tr of m.transitions) {
-      obsTxs.add(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`);
-    }
-  }
-  const obsFx = new Set(
-    observed.effects.map((fx) => `${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`),
+  const { uncovered: _uncovered, ...coverage } = computeUncoveredTransitions(
+    [expected],
+    [observed],
   );
-
-  let visitedStates = 0;
-  let totalStates = 0;
-  let matchedTransitions = 0;
-  let totalTransitions = 0;
-  for (const m of expected.machines) {
-    for (const s of m.states) {
-      totalStates += 1;
-      if (obsStates.has(`${m.name}|${s}`)) {
-        visitedStates += 1;
-      }
-    }
-    for (const tr of m.transitions) {
-      totalTransitions += 1;
-      if (obsTxs.has(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`)) {
-        matchedTransitions += 1;
-      }
-    }
-  }
-  let matchedEffects = 0;
-  const totalEffects = expected.effects.length;
-  for (const fx of expected.effects) {
-    if (obsFx.has(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`)) {
-      matchedEffects += 1;
-    }
-  }
-  return {
-    visitedStates,
-    totalStates,
-    matchedTransitions,
-    totalTransitions,
-    matchedEffects,
-    totalEffects,
-  };
+  return coverage;
 }
 
 export interface UncoveredTransition {

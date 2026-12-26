@@ -32,36 +32,11 @@ export interface RectBox {
 
 export type StateRole = "start" | "terminal" | "error" | "dead-end" | "normal";
 
-const TERMINAL_STEMS = [
-  "done",
-  "complet",
-  "clos",
-  "cancel",
-  "fail",
-  "reject",
-  "expir",
-  "archiv",
-  "delet",
-  "refund",
-  "paid",
-  "captur",
-  "settl",
-  "final",
-  "terminat",
-  "stop",
-  "abort",
-] as const;
-
-const ERROR_STEMS = [
-  "error",
-  "fail",
-  "reject",
-  "cancel",
-  "abort",
-  "timeout",
-  "invalid",
-  "denied",
-] as const;
+const TERMINAL_STEMS =
+  "done|complet|clos|cancel|fail|reject|expir|archiv|delet|refund|paid|captur|settl|final|terminat|stop|abort".split(
+    "|",
+  );
+const ERROR_STEMS = "error|fail|reject|cancel|abort|timeout|invalid|denied".split("|");
 
 function stateWords(label: string): readonly string[] {
   return label

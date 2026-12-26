@@ -308,6 +308,37 @@ export function buildTraceabilityGraphSpec(input: TraceInput): DiagramGraphSpec 
   return { nodes, edges, clusters };
 }
 
+function renderElkClustersAndEdges(
+  spec: DiagramGraphSpec,
+  precomputed: PrecomputedGraphLayout,
+): string {
+  const clusterToneByName = new Map(spec.clusters.map((c) => [c.name, c.tone]));
+  const clusterSvg = (precomputed.clusters ?? [])
+    .map((c) => {
+      const tone = clusterToneByName.get(c.name) ?? "protocolTone-0";
+      return `<g class="protocolCluster ${tone}"><rect x="${round1(c.x)}" y="${round1(c.y)}" width="${round1(c.w)}" height="${round1(c.h)}" rx="10" /><text class="protocolClusterLabel" x="${round1(c.x + 10)}" y="${round1(c.y + 15)}">${escapeHtml(c.name)}</text></g>`;
+    })
+    .join("");
+  const edgeSvg = precomputed.edges
+    .map((e) => {
+      if (e.points.length < 2) {
+        return "";
+      }
+      const a = spec.nodes[e.from];
+      const b = spec.nodes[e.to];
+      if (!a || !b) {
+        return "";
+      }
+      const d = roundedOrthogonalPath(e.points, 6);
+      const prev = e.points[e.points.length - 2]!;
+      const tip = e.points[e.points.length - 1]!;
+      const head = arrowHeadPoints(tip.x, tip.y, prev.x, prev.y, 6);
+      return `<g data-graph-edge data-edge-from="${e.from}" data-edge-to="${e.to}"><title>${escapeHtml(`${a.label} → ${b.label}`)}</title><path class="edgeHitTarget" d="${d}" fill="none" /><path class="protocolEdge" d="${d}" fill="none" /><polygon class="protocolEdgeHead" points="${head}" /></g>`;
+    })
+    .join("");
+  return `${clusterSvg}${edgeSvg}`;
+}
+
 export function renderTraceabilityDiagram(
   input: TraceInput,
   msg: MsgFn,
@@ -329,31 +360,7 @@ export function renderTraceabilityDiagram(
     return existingArtifacts.find((a) => a.pathLow.includes(low) || a.labelLow.includes(low))?.path;
   }
 
-  const clusterToneByName = new Map(spec.clusters.map((c) => [c.name, c.tone]));
-  const clusterSvg = (precomputed.clusters ?? [])
-    .map((c) => {
-      const tone = clusterToneByName.get(c.name) ?? "protocolTone-0";
-      return `<g class="protocolCluster ${tone}"><rect x="${round1(c.x)}" y="${round1(c.y)}" width="${round1(c.w)}" height="${round1(c.h)}" rx="10" /><text class="protocolClusterLabel" x="${round1(c.x + 10)}" y="${round1(c.y + 15)}">${escapeHtml(c.name)}</text></g>`;
-    })
-    .join("");
-
-  const edgeSvg = precomputed.edges
-    .map((e) => {
-      if (e.points.length < 2) {
-        return "";
-      }
-      const a = spec.nodes[e.from];
-      const b = spec.nodes[e.to];
-      if (!a || !b) {
-        return "";
-      }
-      const d = roundedOrthogonalPath(e.points, 6);
-      const prev = e.points[e.points.length - 2]!;
-      const tip = e.points[e.points.length - 1]!;
-      const head = arrowHeadPoints(tip.x, tip.y, prev.x, prev.y, 6);
-      return `<g data-graph-edge data-edge-from="${e.from}" data-edge-to="${e.to}"><title>${escapeHtml(`${a.label} → ${b.label}`)}</title><path class="edgeHitTarget" d="${d}" fill="none" /><path class="protocolEdge" d="${d}" fill="none" /><polygon class="protocolEdgeHead" points="${head}" /></g>`;
-    })
-    .join("");
+  const clustersAndEdgesSvg = renderElkClustersAndEdges(spec, precomputed);
 
   const nodeSvg = spec.nodes
     .map((item, idx) => {
@@ -391,7 +398,7 @@ export function renderTraceabilityDiagram(
     .join("");
 
   const title = msg("traceabilityGraph");
-  const svg = `<svg class="protocolSvg" data-interactive-graph data-layout-engine="elk" viewBox="0 0 ${precomputed.width} ${precomputed.height}" width="${precomputed.width}" height="${precomputed.height}" role="img" aria-label="${escapeHtml(title)}">${clusterSvg}${edgeSvg}${nodeSvg}</svg>`;
+  const svg = `<svg class="protocolSvg" data-interactive-graph data-layout-engine="elk" viewBox="0 0 ${precomputed.width} ${precomputed.height}" width="${precomputed.width}" height="${precomputed.height}" role="img" aria-label="${escapeHtml(title)}">${clustersAndEdgesSvg}${nodeSvg}</svg>`;
   return `<details class="graphCard graphSpanFull"${defaultOpen ? " open" : ""} aria-labelledby="${prefix}-traceability-title"><summary class="graphHeader protocolSummary" data-focus-key="traceability:${prefix}"><h3 id="${prefix}-traceability-title" class="graphTitle">${escapeHtml(title)}</h3><span class="sectionMeta">${spec.clusters.length} stages · ${spec.edges.length} links</span></summary><p class="graphHint">${escapeHtml(msg("traceabilityHint"))}</p>${wrapDiagramFrame(title, `traceability:${prefix}`, svg, `ELK · ${spec.nodes.length} nodes`)}</details>`;
 }
 
@@ -544,30 +551,7 @@ export function renderArchitectureDiagram(
 
   let diagramHtml = "";
   if (spec && precomputed && precomputed.nodes.length === spec.nodes.length) {
-    const clusterToneByName = new Map(spec.clusters.map((c) => [c.name, c.tone]));
-    const clusterSvg = (precomputed.clusters ?? [])
-      .map((c) => {
-        const tone = clusterToneByName.get(c.name) ?? "protocolTone-0";
-        return `<g class="protocolCluster ${tone}"><rect x="${round1(c.x)}" y="${round1(c.y)}" width="${round1(c.w)}" height="${round1(c.h)}" rx="10" /><text class="protocolClusterLabel" x="${round1(c.x + 10)}" y="${round1(c.y + 15)}">${escapeHtml(c.name)}</text></g>`;
-      })
-      .join("");
-    const edgeSvg = precomputed.edges
-      .map((e) => {
-        if (e.points.length < 2) {
-          return "";
-        }
-        const a = spec.nodes[e.from];
-        const b = spec.nodes[e.to];
-        if (!a || !b) {
-          return "";
-        }
-        const d = roundedOrthogonalPath(e.points, 6);
-        const prev = e.points[e.points.length - 2]!;
-        const tip = e.points[e.points.length - 1]!;
-        const head = arrowHeadPoints(tip.x, tip.y, prev.x, prev.y, 6);
-        return `<g data-graph-edge data-edge-from="${e.from}" data-edge-to="${e.to}"><title>${escapeHtml(`${a.label} → ${b.label}`)}</title><path class="edgeHitTarget" d="${d}" fill="none" /><path class="protocolEdge" d="${d}" fill="none" /><polygon class="protocolEdgeHead" points="${head}" /></g>`;
-      })
-      .join("");
+    const clustersAndEdgesSvg = renderElkClustersAndEdges(spec, precomputed);
     const nodeSvg = spec.nodes
       .map((it, idx) => {
         const nd = precomputed.nodes[idx]!;
@@ -585,7 +569,7 @@ export function renderArchitectureDiagram(
       .join("");
 
     const title = msg("architectureGraph");
-    const svg = `<svg class="protocolSvg" data-interactive-graph data-layout-engine="elk" viewBox="0 0 ${precomputed.width} ${precomputed.height}" width="${precomputed.width}" height="${precomputed.height}" role="img" aria-label="${escapeHtml(title)}">${clusterSvg}${edgeSvg}${nodeSvg}</svg>`;
+    const svg = `<svg class="protocolSvg" data-interactive-graph data-layout-engine="elk" viewBox="0 0 ${precomputed.width} ${precomputed.height}" width="${precomputed.width}" height="${precomputed.height}" role="img" aria-label="${escapeHtml(title)}">${clustersAndEdgesSvg}${nodeSvg}</svg>`;
     diagramHtml = wrapDiagramFrame(
       title,
       `arch:${prefix}`,
