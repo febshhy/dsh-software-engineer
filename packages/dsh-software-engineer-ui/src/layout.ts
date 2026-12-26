@@ -32,22 +32,90 @@ export interface RectBox {
 
 export type StateRole = "start" | "terminal" | "error" | "dead-end" | "normal";
 
-const TERMINAL_STATE_RE =
-  /(?:done|complet|clos|cancel|fail|reject|expir|archiv|delet|refund|paid|captur|settl|final|terminat|stop|abort)/i;
-const ERROR_STATE_RE = /(?:error|fail|reject|cancel|abort|timeout|invalid|denied)/i;
+const TERMINAL_STEMS =
+  "done|complet|clos|cancel|fail|reject|expir|archiv|delet|refund|paid|captur|settl|final|terminat|stop|abort".split(
+    "|",
+  );
+const ERROR_STEMS = "error|fail|reject|cancel|abort|timeout|invalid|denied".split("|");
+
+function stateWords(label: string): readonly string[] {
+  return label
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map((w) => w.toLowerCase());
+}
+
+function hasAnyStem(label: string, stems: readonly string[]): boolean {
+  const words = stateWords(label);
+  return words.some((word) => stems.some((stem) => word.startsWith(stem)));
+}
 
 /** Single source of truth for state classification shared by ELK layer constraints and SVG rendering. */
 export function classifyStateRole(
   label: string,
-  info: { readonly isStart: boolean; readonly hasEdges: boolean; readonly outNonSelf: number },
+  info: {
+    readonly isStart: boolean;
+    readonly hasEdges: boolean;
+    readonly outNonSelf: number;
+    readonly isTerminal?: boolean;
+  },
 ): StateRole {
-  if (ERROR_STATE_RE.test(label)) {
+  if (hasAnyStem(label, ERROR_STEMS)) {
     return "error";
   }
+  if (info.isTerminal) {
+    return "terminal";
+  }
   if (info.hasEdges && info.outNonSelf === 0) {
-    return TERMINAL_STATE_RE.test(label) ? "terminal" : "dead-end";
+    return hasAnyStem(label, TERMINAL_STEMS) ? "terminal" : "dead-end";
   }
   return info.isStart ? "start" : "normal";
+}
+
+export interface BoundsAccumulator {
+  readonly includePoint: (x: number, y: number, padX?: number, padY?: number) => void;
+  readonly includeBox: (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    padX?: number,
+    padY?: number,
+  ) => void;
+  readonly bounds: () => {
+    readonly minX: number;
+    readonly minY: number;
+    readonly maxX: number;
+    readonly maxY: number;
+  };
+}
+
+/** Monotonic bounding-box accumulator ensuring every painted SVG element fits strictly inside viewBox. */
+export function createBoundsAccumulator(): BoundsAccumulator {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  return {
+    includePoint(x, y, padX = 0, padY = padX) {
+      minX = Math.min(minX, x - padX);
+      maxX = Math.max(maxX, x + padX);
+      minY = Math.min(minY, y - padY);
+      maxY = Math.max(maxY, y + padY);
+    },
+    includeBox(x, y, w, h, padX = 0, padY = padX) {
+      minX = Math.min(minX, x - padX);
+      maxX = Math.max(maxX, x + w + padX);
+      minY = Math.min(minY, y - padY);
+      maxY = Math.max(maxY, y + h + padY);
+    },
+    bounds() {
+      return Number.isFinite(minX)
+        ? { minX, minY, maxX, maxY }
+        : { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+    },
+  };
 }
 
 export function round1(value: number): number {
@@ -59,15 +127,17 @@ export function protocolTextLimit(_sourcePath: string): number {
 }
 
 export function protocolBlockKey(sourcePath: string, label: string): string {
-  return escapeHtml(JSON.stringify([sourcePath, label]));
+  return JSON.stringify([sourcePath, label]);
 }
 
-export function machineLayoutKey(blockKey: string, machineName: string): string {
-  return `machine:${blockKey}:${machineName}`;
+export function machineLayoutKey(blockKey: string, machineName: string, scope?: string): string {
+  return scope
+    ? `machine:${scope}:${blockKey}:${machineName}`
+    : `machine:${blockKey}:${machineName}`;
 }
 
-export function cfsmLayoutKey(key: string): string {
-  return `cfsm:${key}`;
+export function cfsmLayoutKey(key: string, scope?: string): string {
+  return scope ? `cfsm:${scope}:${key}` : `cfsm:${key}`;
 }
 
 export function mergedCfsmLayoutKey(scope?: string): string {
@@ -423,6 +493,17 @@ export function placeEdgeLabel(
   return best;
 }
 
+export function measureEdgeLabelPill(
+  line1: string,
+  line2?: string,
+  columns = 26,
+): { readonly w: number; readonly h: number } {
+  const w1 = Math.min(columns, textColumns(line1)) * 7.6 + 20;
+  const w2 = line2 ? Math.min(columns, textColumns(line2)) * 7.0 + 20 : 0;
+  const w = Math.max(48, Math.min(236, Math.max(w1, w2)));
+  return { w, h: line2 ? 34 : 22 };
+}
+
 export function renderEdgeLabelPill(
   cx: number,
   cy: number,
@@ -430,14 +511,11 @@ export function renderEdgeLabelPill(
   line2?: string,
   columns = 26,
 ): string {
-  const w1 = Math.min(columns, textColumns(line1)) * 7.6 + 20;
-  const w2 = line2 ? Math.min(columns, textColumns(line2)) * 7.0 + 20 : 0;
-  const w = Math.max(48, Math.min(236, Math.max(w1, w2)));
+  const { w, h } = measureEdgeLabelPill(line1, line2, columns);
   if (line2) {
-    const h = 34;
     return `<g class="protocolEdgeLabelGroup"><rect class="protocolEdgeLabelBg" x="${round1(cx - w / 2)}" y="${round1(cy - h / 2)}" width="${round1(w)}" height="${h}" rx="9" /><text class="protocolEdgeLabel" x="${round1(cx)}" y="${round1(cy - 3.5)}" text-anchor="middle">${diagramLabel(line1, columns)}</text><text class="protocolEdgeLabelSub" x="${round1(cx)}" y="${round1(cy + 11.5)}" text-anchor="middle">${diagramLabel(line2, columns)}</text></g>`;
   }
-  return `<g class="protocolEdgeLabelGroup"><rect class="protocolEdgeLabelBg" x="${round1(cx - w / 2)}" y="${round1(cy - 11)}" width="${round1(w)}" height="22" rx="11" /><text class="protocolEdgeLabel" x="${round1(cx)}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(line1, columns)}</text></g>`;
+  return `<g class="protocolEdgeLabelGroup"><rect class="protocolEdgeLabelBg" x="${round1(cx - w / 2)}" y="${round1(cy - h / 2)}" width="${round1(w)}" height="${h}" rx="11" /><text class="protocolEdgeLabel" x="${round1(cx)}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(line1, columns)}</text></g>`;
 }
 
 export interface DiagramLegendItem {

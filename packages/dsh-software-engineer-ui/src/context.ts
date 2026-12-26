@@ -83,6 +83,7 @@ interface FenceState {
   readonly char: "`" | "~";
   readonly len: number;
   readonly indent: string;
+  readonly lang: string;
 }
 
 function parseFenceOpen(line: string): FenceState | null {
@@ -96,7 +97,8 @@ function parseFenceOpen(line: string): FenceState | null {
   if (char === "`" && info.includes("`")) {
     return null;
   }
-  return { char, len: marker.length, indent: m[1] ?? "" };
+  const lang = info.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  return { char, len: marker.length, indent: m[1] ?? "", lang };
 }
 
 function isFenceClose(line: string, fence: FenceState): boolean {
@@ -187,7 +189,12 @@ export function parseMarkdownContextParts(text: string): {
   for (const line of domainLines) {
     if (fence) {
       if (isFenceClose(line, fence)) {
-        const block = dedentFence(fenceLines, fence.indent);
+        const isProtocolLang =
+          fence.lang === ""
+          || fence.lang === "text"
+          || fence.lang === "txt"
+          || fence.lang === "protocol";
+        const block = isProtocolLang ? dedentFence(fenceLines, fence.indent) : "";
         if (currentObj && block && !MD_EMPTY_PLACEHOLDER.test(block)) {
           currentObj.protocols.push(block);
         }

@@ -1,7 +1,7 @@
 // Shared by the strict trace verifier and tolerant diagram preview. Both packages
 // compile this source locally so their published artifacts remain independent.
 export type ProtocolSyntaxMode = "strict" | "preview";
-export type ProtocolFlag = "fact" | "duplicate" | "unchanged" | "noFx";
+export type ProtocolFlag = "fact" | "duplicate" | "unchanged" | "noFx" | "final";
 
 export type ProtocolKind =
   "State" | "In" | "Query" | "View" | "Sub" | "Err" | "Fx" | "Port" | "Plain";
@@ -145,11 +145,73 @@ type ProtocolLine =
 
 const STRICT_ADDRESS = /^\[([A-Z][A-Za-z0-9]*\.[A-Z][A-Za-z0-9]*)\]\s+(.+)$/;
 const PREVIEW_ADDRESS = /^\[([\w.-]+\.[\w.-]+)\]\s*(.*)$/;
-const PROTOCOL_HEAD = /^(State|In|Query|View|Sub|Err|Fx)(?:\(([^()]*)\))?\s*:/;
+const PROTOCOL_KEYWORD = /^(State|In|Query|View|Sub|Err|Fx)\b/;
 const PROTOCOL_PORT = /^[a-z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$/;
 
 const OPEN_DELIM: Readonly<Record<string, string>> = { "(": ")", "[": "]", "{": "}" };
 const CLOSE_DELIM: ReadonlySet<string> = new Set([")", "]", "}"]);
+
+/** True when `'` at `index` is an intra-word apostrophe (e.g. `user's`, `can't`) rather than a string quote. */
+function isApostrophe(text: string, index: number): boolean {
+  if (index <= 0 || index + 1 >= text.length) {
+    return false;
+  }
+  return /[A-Za-z0-9]/.test(text[index - 1]!) && /[A-Za-z0-9]/.test(text[index + 1]!);
+}
+
+/** Parse a leading protocol head (`Kind:` or `Fx(key):` / `Err(Type):`) with balanced-paren key support. */
+function parseProtocolHead(text: string): {
+  readonly kind: ProtocolKind;
+  readonly key: string | null;
+  readonly bodyOffset: number;
+} | null {
+  const kw = PROTOCOL_KEYWORD.exec(text);
+  if (!kw) {
+    return null;
+  }
+  const kind = kw[1] as ProtocolKind;
+  let pos = kw[0].length;
+  let key: string | null = null;
+  if ((kind === "Fx" || kind === "Err" || kind === "State") && text[pos] === "(") {
+    let depth = 0;
+    let quote: string | null = null;
+    const keyStart = pos + 1;
+    let closeIdx = -1;
+    for (let i = pos; i < text.length; i++) {
+      const ch = text[i]!;
+      if (quote) {
+        if (ch === "\\" && i + 1 < text.length) {
+          i += 1;
+        } else if (ch === quote) {
+          quote = null;
+        }
+        continue;
+      }
+      if (ch === '"' || (ch === "'" && !isApostrophe(text, i))) {
+        quote = ch;
+        continue;
+      }
+      if (ch === "(") {
+        depth += 1;
+      } else if (ch === ")") {
+        depth -= 1;
+        if (depth === 0) {
+          closeIdx = i;
+          break;
+        }
+      }
+    }
+    if (closeIdx < 0) {
+      return null;
+    }
+    key = text.slice(keyStart, closeIdx).trim();
+    pos = closeIdx + 1;
+  }
+  while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) {
+    pos += 1;
+  }
+  return text[pos] === ":" ? { kind, key, bodyOffset: pos + 1 } : null;
+}
 
 /** Quote- and delimiter-aware splitter on a single-char separator at nesting depth 0. */
 function splitTopLevel(raw: string, sep: string): string[] {
@@ -170,7 +232,7 @@ function splitTopLevel(raw: string, sep: string): string[] {
       }
       continue;
     }
-    if (!end && (ch === '"' || ch === "'")) {
+    if (!end && (ch === '"' || (ch === "'" && !isApostrophe(raw, i)))) {
       quote = ch;
       continue;
     }
@@ -206,7 +268,7 @@ function findMatchingOpenParen(text: string): number {
       }
       continue;
     }
-    if (ch === '"' || ch === "'") {
+    if (ch === '"' || (ch === "'" && !isApostrophe(text, i))) {
       quote = ch;
       continue;
     }
@@ -229,6 +291,7 @@ const PROTOCOL_FLAG_TRAITS: Readonly<Record<string, ProtocolFlag>> = {
   "s unchanged": "unchanged",
   "fx = []": "noFx",
   "fx=[]": "noFx",
+  final: "final",
 };
 
 function protocolAnnotations(label: string): {
@@ -281,18 +344,17 @@ function protocolSegment(
   const node = address?.[1] ?? null;
   const raw = address ? address[2]!.trim() : segment;
   const { text, flags, annotations } = protocolAnnotations(raw);
-  const head = PROTOCOL_HEAD.exec(text);
+  const head = parseProtocolHead(text);
   const sp = span ? { span } : {};
-  if (head && (head[1] === "Fx" || head[2] === undefined)) {
-    const kind = head[1] as ProtocolKind;
+  if (head) {
     return {
-      kind,
+      kind: head.kind,
       node,
       raw,
       flags,
       annotations,
-      key: head[2]?.trim() ?? null,
-      body: text.slice(head[0].length).trim(),
+      key: head.key,
+      body: text.slice(head.bodyOffset).trim(),
       ...sp,
     };
   }
@@ -340,7 +402,7 @@ function scanProtocolChunks(
       }
       continue;
     }
-    if (!end && (ch === '"' || ch === "'")) {
+    if (!end && (ch === '"' || (ch === "'" && !isApostrophe(line, i)))) {
       quote = ch;
       continue;
     }
@@ -403,7 +465,10 @@ function scanProtocolChunks(
 /** Lex a single protocol line into positioned tokens, respecting quotes and nested delimiters. */
 export function lexProtocolSourceLine(line: string, lineNo = 1): readonly ProtocolLexToken[] {
   const tokens: ProtocolLexToken[] = [];
-  const indentLen = line.length - line.trimStart().length;
+  let indentLen = 0;
+  while (indentLen < line.length && (line[indentLen] === " " || line[indentLen] === "\t")) {
+    indentLen += 1;
+  }
   let pos = indentLen;
   if (indentLen > 0) {
     tokens.push({
@@ -412,7 +477,10 @@ export function lexProtocolSourceLine(line: string, lineNo = 1): readonly Protoc
       span: { line: lineNo, col: 1, endCol: indentLen + 1 },
     });
   }
-  if (line[pos] === "→") {
+  if (
+    line[pos] === "→"
+    && (pos + 1 === line.length || line[pos + 1] === " " || line[pos + 1] === "\t")
+  ) {
     tokens.push({
       kind: "causal",
       value: "→",
@@ -497,15 +565,17 @@ export function parseProtocolAst(text: string, mode: ProtocolSyntaxMode = "previ
       diagnostics.push({ line: lineNo, reason: "indented lines must start with '→ '" });
       continue;
     }
+    let popCount = 0;
     let lastPoppedIndent: number | undefined;
-    while (stack.length && stack.at(-1)!.indent >= indent) {
-      lastPoppedIndent = stack.pop()!.indent;
+    while (popCount < stack.length && stack[stack.length - 1 - popCount]!.indent >= indent) {
+      lastPoppedIndent = stack[stack.length - 1 - popCount]!.indent;
+      popCount += 1;
     }
     if (indent > 0 && lastPoppedIndent !== undefined && lastPoppedIndent !== indent) {
       diagnostics.push({ line: lineNo, reason: "inconsistent indentation level" });
       continue;
     }
-    if (isChild && stack.length === 0) {
+    if (isChild && stack.length - popCount === 0) {
       diagnostics.push({ line: lineNo, reason: "indented line has no parent" });
       continue;
     }
@@ -518,6 +588,9 @@ export function parseProtocolAst(text: string, mode: ProtocolSyntaxMode = "previ
     }
     if (parsed.segments.length === 0) {
       continue;
+    }
+    if (popCount > 0) {
+      stack.length -= popCount;
     }
     let tail: MutableAstNode | undefined = stack.at(-1)?.tail;
     for (const seg of parsed.segments) {
@@ -554,4 +627,20 @@ export function splitUnionStates(raw: string, accept: (name: string) => boolean)
   return splitTopLevel(raw, "|")
     .map((p) => p.trim())
     .filter(accept);
+}
+
+/**
+ * Normalize a protocol input/query name for reception matching:
+ * strips trailing flag/freeform annotations (`(Fact)`, `(duplicate)`, `(Fx = [])`)
+ * and any trailing balanced parameter list (`Click(Submit(id))` -> `Click`).
+ */
+export function normalizeProtocolInputName(label: string): string {
+  let text = protocolAnnotations(label.trim()).text.trim();
+  if (text.endsWith(")")) {
+    const open = findMatchingOpenParen(text);
+    if (open > 0) {
+      text = text.slice(0, open).trim();
+    }
+  }
+  return text;
 }

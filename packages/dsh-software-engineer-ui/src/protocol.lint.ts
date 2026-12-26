@@ -2,7 +2,7 @@
 
 import { classifyStateRole } from "./layout.js";
 import type { ParsedProtocol, ProtocolMachine } from "./protocol.fsm.js";
-import type { ProtocolAstNode } from "./protocol.syntax.js";
+import { normalizeProtocolInputName, type ProtocolAstNode } from "./protocol.syntax.js";
 
 export type ProtocolDiagnosticCode =
   | "indentation-error"
@@ -38,13 +38,7 @@ export interface ProtocolCoverage {
 }
 
 function normalizeInputLabel(label: string): string {
-  return label
-    .replace(
-      /\s+\((?:Fact|duplicate|S unchanged|Fx = \[\])(?:\s*,\s*(?:Fact|duplicate|S unchanged|Fx = \[\]))*\)\s*$/,
-      "",
-    )
-    .replace(/\([^()]*\)\s*$/, "")
-    .trim();
+  return normalizeProtocolInputName(label);
 }
 
 /**
@@ -159,6 +153,7 @@ export function lintParsedProtocol(
         }
       }
     }
+    const terminalSet = new Set(m.terminalStates ?? []);
     for (const s of m.states) {
       if (!reachable.has(s)) {
         pushDiag(
@@ -174,6 +169,7 @@ export function lintParsedProtocol(
         isStart: s === start,
         hasEdges: m.transitions.length > 0,
         outNonSelf,
+        isTerminal: terminalSet.has(s),
       });
       if (role === "dead-end") {
         pushDiag("dead-end-state", "warn", m.name, "Dead-end state: no outgoing transitions", {
@@ -182,7 +178,7 @@ export function lintParsedProtocol(
       }
     }
     const sccs = tarjanScc([...reachable], adj);
-    const hasTerminal = m.states.some((s) => (adj.get(s)?.length ?? 0) === 0);
+    const hasTerminal = [...reachable].some((s) => (adj.get(s) ?? []).every((nxt) => nxt === s));
     if (!hasTerminal) {
       return;
     }
@@ -259,11 +255,11 @@ export function lintParsedProtocol(
         }
       }
       if (!tr.error && tr.from !== "*" && tr.to !== "*" && tr.trigger) {
-        const normTrigger = normalizeInputLabel(tr.trigger);
-        const detKey = `${tr.from}\0${normTrigger}\0${tr.triggerKind ?? "request"}`;
+        const detTrigger = tr.trigger.trim();
+        const detKey = `${tr.from}\0${detTrigger}\0${tr.triggerKind ?? "request"}`;
         const entry = detTargets.get(detKey) ?? {
           from: tr.from,
-          trigger: normTrigger,
+          trigger: detTrigger,
           targets: new Set<string>(),
         };
         entry.targets.add(tr.to);
@@ -294,10 +290,16 @@ export function lintParsedProtocol(
     }
     if (fx.toNode && fx.toInput) {
       const target = machineByName.get(fx.toNode);
-      if (target && (target.transitions.length > 0 || target.queries.length > 0)) {
+      if (
+        target
+        && (target.transitions.length > 0
+          || target.queries.length > 0
+          || (target.handledInputs?.length ?? 0) > 0)
+      ) {
         const want = normalizeInputLabel(fx.toInput);
         const handled =
-          target.transitions.some((tr) => tr.trigger && normalizeInputLabel(tr.trigger) === want)
+          Boolean(target.handledInputs?.some((inp) => normalizeInputLabel(inp) === want))
+          || target.transitions.some((tr) => tr.trigger && normalizeInputLabel(tr.trigger) === want)
           || target.queries.some((q) => normalizeInputLabel(q.query) === want);
         if (!handled) {
           pushDiag(
@@ -354,53 +356,11 @@ export function computeProtocolCoverage(
   expected: ParsedProtocol,
   observed: ParsedProtocol,
 ): ProtocolCoverage {
-  const obsStates = new Set<string>();
-  const obsTxs = new Set<string>();
-  for (const m of observed.machines) {
-    for (const s of m.states) {
-      obsStates.add(`${m.name}|${s}`);
-    }
-    for (const tr of m.transitions) {
-      obsTxs.add(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`);
-    }
-  }
-  const obsFx = new Set(
-    observed.effects.map((fx) => `${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`),
+  const { uncovered: _uncovered, ...coverage } = computeUncoveredTransitions(
+    [expected],
+    [observed],
   );
-
-  let visitedStates = 0;
-  let totalStates = 0;
-  let matchedTransitions = 0;
-  let totalTransitions = 0;
-  for (const m of expected.machines) {
-    for (const s of m.states) {
-      totalStates += 1;
-      if (obsStates.has(`${m.name}|${s}`)) {
-        visitedStates += 1;
-      }
-    }
-    for (const tr of m.transitions) {
-      totalTransitions += 1;
-      if (obsTxs.has(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`)) {
-        matchedTransitions += 1;
-      }
-    }
-  }
-  let matchedEffects = 0;
-  const totalEffects = expected.effects.length;
-  for (const fx of expected.effects) {
-    if (obsFx.has(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`)) {
-      matchedEffects += 1;
-    }
-  }
-  return {
-    visitedStates,
-    totalStates,
-    matchedTransitions,
-    totalTransitions,
-    matchedEffects,
-    totalEffects,
-  };
+  return coverage;
 }
 
 export interface UncoveredTransition {

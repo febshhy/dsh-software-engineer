@@ -3,6 +3,7 @@ import {
   arrowHeadPoints,
   classifyStateRole,
   computeStateNodeSpec,
+  createBoundsAccumulator,
   createSpatialGridIndex,
   cubicPoint,
   type DiagramLegendItem,
@@ -10,13 +11,13 @@ import {
   domainToneClass,
   formatTransitionLabels,
   type LayoutTransition,
+  measureEdgeLabelPill,
   placeEdgeLabel,
   type RectBox,
   renderEdgeLabelPill,
   round1,
   roundedOrthogonalPath,
   type StateCompartmentLayout,
-  textWidth,
   wrapDiagramFrame,
 } from "./layout.js";
 import { escapeHtml } from "./messages.js";
@@ -42,6 +43,7 @@ interface DirectedGraphOptions {
   readonly externalNodes?: ReadonlySet<string>;
   readonly portNodes?: ReadonlySet<string>;
   readonly bundledDetails?: ReadonlyMap<string, readonly string[]>;
+  readonly terminalStates?: ReadonlySet<string>;
 }
 
 function renderDirectedGraphSvg(
@@ -90,7 +92,7 @@ function renderDirectedGraphSvg(
       continue;
     }
     const { trigger, line1, line2 } = formatTransitionLabels(t);
-    const key = JSON.stringify([from, to, trigger]);
+    const key = JSON.stringify([from, to, line1, line2 ?? ""]);
     if (seen.has(key)) {
       continue;
     }
@@ -122,12 +124,20 @@ function renderDirectedGraphSvg(
     (elkRoutes.get(k) ?? elkRoutes.set(k, []).get(k)!).push(r);
   }
 
-  let minY = Math.min(...nodes.map((nd) => nd.y - nd.h / 2), ...clusters.map((c) => c.y));
-  let maxY = Math.max(...nodes.map((nd) => nd.y + nd.h / 2), ...clusters.map((c) => c.y + c.h));
-  let minX =
-    Math.min(...nodes.map((nd) => nd.x - nd.w / 2), ...clusters.map((c) => c.x))
-    - (mode === "state" ? 30 : 0);
-  let maxX = Math.max(...nodes.map((nd) => nd.x + nd.w / 2), ...clusters.map((c) => c.x + c.w));
+  const preBounds = createBoundsAccumulator();
+  for (const nd of nodes) {
+    preBounds.includeBox(
+      nd.x - nd.w / 2,
+      nd.y - nd.h / 2,
+      nd.w,
+      nd.h,
+      mode === "state" ? 30 : 0,
+      8,
+    );
+  }
+  for (const c of clusters) {
+    preBounds.includeBox(c.x, c.y, c.w, c.h);
+  }
 
   type EdgeGeometry =
     | {
@@ -168,11 +178,10 @@ function renderDirectedGraphSvg(
       const cx2 = x2 + 14;
       const cy = yTop - loopH;
       const mid = cubicPoint(x1, yTop, cx1, cy, cx2, cy, x2, yTop - 1, 0.5);
-      minY = Math.min(minY, mid.y - 20, cy);
+      preBounds.includePoint(mid.x, Math.min(mid.y - 20, cy));
       if (edge.triggerLine1) {
-        const hw = Math.min(216, textWidth(edge.triggerLine1, 26)) / 2;
-        minX = Math.min(minX, mid.x - hw);
-        maxX = Math.max(maxX, mid.x + hw);
+        const hw = measureEdgeLabelPill(edge.triggerLine1, edge.triggerLine2).w / 2;
+        preBounds.includePoint(mid.x, mid.y, hw, 0);
       }
       edgeSpecs.push({
         edge,
@@ -200,29 +209,22 @@ function renderDirectedGraphSvg(
       }
     }
     for (const p of elkPts) {
-      minX = Math.min(minX, p.x - 10);
-      maxX = Math.max(maxX, p.x + 10);
-      minY = Math.min(minY, p.y - 14);
-      maxY = Math.max(maxY, p.y + 14);
+      preBounds.includePoint(p.x, p.y, 10, 14);
     }
     const candidates = elkRoute?.labelPos ? [elkRoute.labelPos, bestMid] : [bestMid];
     if (elkRoute?.labelPos) {
-      minX = Math.min(minX, elkRoute.labelPos.x - 40);
-      maxX = Math.max(maxX, elkRoute.labelPos.x + 40);
-      minY = Math.min(minY, elkRoute.labelPos.y - 18);
-      maxY = Math.max(maxY, elkRoute.labelPos.y + 18);
+      preBounds.includePoint(elkRoute.labelPos.x, elkRoute.labelPos.y, 40, 18);
     }
     edgeSpecs.push({ edge, geom: { kind: "poly", pts: elkPts }, candidates });
   }
 
+  const { minX, minY, maxX, maxY } = preBounds.bounds();
   const padX = 20;
   const padY = 20;
   const shiftX = padX - minX;
   const shiftY = padY - minY;
-  let viewMinX = 0;
-  let viewMinY = 0;
-  let viewMaxX = Math.ceil(maxX - minX + padX * 2);
-  let viewMaxY = Math.ceil(maxY - minY + padY * 2);
+  const viewBounds = createBoundsAccumulator();
+  viewBounds.includeBox(0, 0, Math.ceil(maxX - minX + padX * 2), Math.ceil(maxY - minY + padY * 2));
 
   function renderShiftedEdgeGeometry(geom: EdgeGeometry): {
     readonly d: string;
@@ -271,14 +273,17 @@ function renderDirectedGraphSvg(
 
   const nodeDiags = new Map<string, ProtocolDiagnostic[]>();
   for (const d of options?.diagnostics ?? []) {
+    if (mode === "state") {
+      if (d.state) {
+        (nodeDiags.get(d.state) ?? nodeDiags.set(d.state, []).get(d.state)!).push(d);
+      }
+      continue;
+    }
     (nodeDiags.get(d.node) ?? nodeDiags.set(d.node, []).get(d.node)!).push(d);
     const dot = d.node.indexOf(".");
     if (dot > 0) {
       const dom = d.node.slice(0, dot);
       (nodeDiags.get(dom) ?? nodeDiags.set(dom, []).get(dom)!).push(d);
-    }
-    if (d.state) {
-      (nodeDiags.get(d.state) ?? nodeDiags.set(d.state, []).get(d.state)!).push(d);
     }
   }
   let hasDiagHighlight = false;
@@ -314,30 +319,18 @@ function renderDirectedGraphSvg(
     };
     const statusCls = (status && edgeStatusClasses[status]) || "";
 
-    function resolveEdgeKindClass(): string {
-      if (isErrEdge) {
-        return " protocolEdgeError";
-      }
-      if (isDupEdge) {
-        return " protocolEdgeDup";
-      }
-      if (isFactEdge) {
-        return " protocolEdgeFact";
-      }
-      return "";
-    }
-
-    const kindCls = resolveEdgeKindClass();
+    const kindCls =
+      (isErrEdge && " protocolEdgeError")
+      || (isDupEdge && " protocolEdgeDup")
+      || (isFactEdge && " protocolEdgeFact")
+      || "";
     let loopOrBackEdge = "";
-    if (loop) {
-      loopOrBackEdge = " protocolEdgeSelf";
-    } else if (isBack) {
-      loopOrBackEdge = " protocolEdgeBack";
-    }
     let loopOrBackHead = "";
     if (loop) {
+      loopOrBackEdge = " protocolEdgeSelf";
       loopOrBackHead = " protocolEdgeHeadSelf";
     } else if (isBack) {
+      loopOrBackEdge = " protocolEdgeBack";
       loopOrBackHead = " protocolEdgeHeadBack";
     }
     const edgeMod = `${loopOrBackEdge}${kindCls}${statusCls}`;
@@ -355,19 +348,9 @@ function renderDirectedGraphSvg(
     );
     if (triggerLine1) {
       const shiftedCandidates = spec.candidates.map((c) => ({ x: c.x + shiftX, y: c.y + shiftY }));
-      const lw = Math.max(
-        40,
-        Math.min(
-          216,
-          Math.max(textWidth(triggerLine1, 26), triggerLine2 ? textWidth(triggerLine2, 26) : 0),
-        ),
-      );
-      const lh = triggerLine2 ? 30 : 18;
+      const { w: lw, h: lh } = measureEdgeLabelPill(triggerLine1, triggerLine2);
       const pos = placeEdgeLabel(shiftedCandidates, lw, lh, nodeBoxes, placedLabels, labelGrid);
-      viewMinX = Math.min(viewMinX, Math.floor(pos.x - lw / 2 - 12));
-      viewMaxX = Math.max(viewMaxX, Math.ceil(pos.x + lw / 2 + 12));
-      viewMinY = Math.min(viewMinY, Math.floor(pos.y - lh / 2 - 10));
-      viewMaxY = Math.max(viewMaxY, Math.ceil(pos.y + lh / 2 + 10));
+      viewBounds.includeBox(pos.x - lw / 2, pos.y - lh / 2, lw, lh, 12, 10);
       edgeLabels.push(
         `<g data-graph-edge-label data-edge-from="${from}" data-edge-to="${to}" data-edge-kind="${pathKind}">${renderEdgeLabelPill(pos.x, pos.y, triggerLine1, triggerLine2)}</g>`,
       );
@@ -401,6 +384,7 @@ function renderDirectedGraphSvg(
       const dotX = round1(st.x + shiftX - st.w / 2 - 22);
       const dotY = round1(st.y + shiftY);
       const targetX = round1(st.x + shiftX - st.w / 2 - 1);
+      viewBounds.includePoint(dotX, dotY, 8, 8);
       initMarkers.push(
         `<g class="protocolInitMarker" aria-hidden="true"><circle class="protocolInitDot" cx="${dotX}" cy="${dotY}" r="4.5" /><path class="protocolInitEdge" d="M ${round1(dotX + 4.5)} ${dotY} L ${targetX} ${dotY}" fill="none" /><polygon class="protocolInitHead" points="${arrowHeadPoints(targetX, dotY, dotX, dotY, 6)}" /></g>`,
       );
@@ -455,22 +439,8 @@ function renderDirectedGraphSvg(
       isStart: startSet.has(nd.index),
       hasEdges: edges.length > 0,
       outNonSelf: outNonSelf[nd.index] ?? 0,
+      isTerminal: Boolean(options?.terminalStates?.has(nd.label)),
     });
-    const stateDiags = diags;
-    const stateHasErr = stateDiags.some((d) => d.severity === "error");
-    const stateHasWarn = stateDiags.length > 0;
-    let stateDiagCls = "";
-    if (stateHasErr) {
-      stateDiagCls = " protocolNodeError";
-    } else if (stateHasWarn) {
-      stateDiagCls = " protocolNodeWarn";
-    }
-    const stateDiagAttr = stateHasWarn
-      ? ` data-node-diagnostics="${escapeHtml(stateDiags.map((d) => d.message).join(" | "))}"`
-      : "";
-    const stateDiagBadge = stateHasWarn
-      ? `<circle class="${stateHasErr ? "protocolDiagDotErr" : "protocolDiagDotWarn"}" cx="${round1(left + nd.w - 6)}" cy="${round1(top + 6)}" r="4.5" />`
-      : "";
     const stateRoleClasses: Record<string, string> = {
       error: " protocolStateError",
       terminal: " protocolStateTerminal",
@@ -480,10 +450,13 @@ function renderDirectedGraphSvg(
     const spec = stateSpecs?.[nd.index];
     const hasCompartments = Boolean(spec && spec.compartmentLines.length > 0);
     const rx = hasCompartments ? 10 : round1(nd.h / 2);
-    const outerRing =
+    const isTerminalNode =
       role === "terminal"
-        ? `<rect class="protocolStateFinal" x="${round1(left - 3.5)}" y="${round1(top - 3.5)}" width="${round1(nd.w + 7)}" height="${round1(nd.h + 7)}" rx="${round1(rx + 3.5)}" fill="none" />`
-        : "";
+      || (role === "error" && edges.length > 0 && (outNonSelf[nd.index] ?? 0) === 0);
+    const outerRing = isTerminalNode
+      ? `<rect class="protocolStateFinal" x="${round1(left - 3.5)}" y="${round1(top - 3.5)}" width="${round1(nd.w + 7)}" height="${round1(nd.h + 7)}" rx="${round1(rx + 3.5)}" fill="none" />`
+      : "";
+    viewBounds.includeBox(left, top, nd.w, nd.h, isTerminalNode ? 8 : 4);
     const detail = stateDetailByName?.get(nd.label);
     const degAttrs = ` data-in-deg="${inDegree[nd.index] ?? 0}" data-out-deg="${outNonSelf[nd.index] ?? 0}"`;
     const headerText =
@@ -495,7 +468,7 @@ function renderDirectedGraphSvg(
     for (const s of detail?.subs ?? []) {
       titleLines.push(`do / Sub: ${s}`);
     }
-    for (const d of stateDiags) {
+    for (const d of diags) {
       titleLines.push(`[${d.severity}] ${d.message}`);
     }
     if (hasCompartments && spec) {
@@ -506,60 +479,58 @@ function renderDirectedGraphSvg(
             `<text class="protocolStateCompartment" x="${round1(left + 10)}" y="${round1(divY + 14 + idx * 15)}">${diagramLabel(line, 32)}</text>`,
         )
         .join("");
-      return `<g class="protocolSvgNode protocolStateBox${stateCls}${stateDiagCls}" data-graph-node="${nd.index}"${degAttrs} data-protocol-symbol="${escapeHtml(nd.label)}"${stateDiagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text class="protocolStateHeader" x="${cx}" y="${round1(top + 17)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text><line class="protocolStateDivider" x1="${round1(left + 1)}" y1="${divY}" x2="${round1(left + nd.w - 1)}" y2="${divY}" />${compLines}${stateDiagBadge}</g>`;
+      return `<g class="protocolSvgNode protocolStateBox${stateCls}${diagCls}" data-graph-node="${nd.index}"${degAttrs} data-protocol-symbol="${escapeHtml(nd.label)}"${diagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text class="protocolStateHeader" x="${cx}" y="${round1(top + 17)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text><line class="protocolStateDivider" x1="${round1(left + 1)}" y1="${divY}" x2="${round1(left + nd.w - 1)}" y2="${divY}" />${compLines}${diagBadge}</g>`;
     }
-    return `<g class="protocolSvgNode${stateCls}${stateDiagCls}" data-graph-node="${nd.index}"${degAttrs} data-protocol-symbol="${escapeHtml(nd.label)}"${stateDiagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text>${stateDiagBadge}</g>`;
+    return `<g class="protocolSvgNode${stateCls}${diagCls}" data-graph-node="${nd.index}"${degAttrs} data-protocol-symbol="${escapeHtml(nd.label)}"${diagAttr} tabindex="0"><title>${escapeHtml(titleLines.join("\n"))}</title>${outerRing}<rect x="${left}" y="${top}" width="${round1(nd.w)}" height="${round1(nd.h)}" rx="${rx}" /><text x="${cx}" y="${round1(cy + 4)}" text-anchor="middle">${diagramLabel(headerText, 26)}</text>${diagBadge}</g>`;
   });
 
-  const width = Math.ceil(viewMaxX - viewMinX);
-  const height = Math.ceil(viewMaxY - viewMinY);
+  const vb = viewBounds.bounds();
+  const viewMinX = Math.floor(vb.minX);
+  const viewMinY = Math.floor(vb.minY);
+  const width = Math.ceil(vb.maxX - viewMinX);
+  const height = Math.ceil(vb.maxY - viewMinY);
   const meta = ["ELK", extraMeta ?? ""].filter(Boolean).join(" · ");
   const legend: DiagramLegendItem[] = [];
   if (mode === "state") {
-    if (startSet.size > 0) {
-      legend.push({ kind: "start", label: "Start" });
-    }
-    if (
-      nodes.some(
-        (nd) =>
-          classifyStateRole(nd.label, {
-            isStart: startSet.has(nd.index),
-            hasEdges: edges.length > 0,
-            outNonSelf: outNonSelf[nd.index] ?? 0,
-          }) === "terminal",
-      )
-    ) {
-      legend.push({ kind: "terminal", label: "Terminal" });
-    }
-    if (
-      edges.some(
-        (e) =>
-          !e.error
-          && e.triggerKind !== "fact"
-          && e.triggerKind !== "duplicate"
-          && e.from !== e.to
-          && !e.isBack,
-      )
-    ) {
-      legend.push({ kind: "request", label: "Request" });
-    }
-    if (edges.some((e) => e.triggerKind === "fact" || e.flags?.includes("fact"))) {
-      legend.push({ kind: "fact", label: "Fact" });
-    }
-    if (edges.some((e) => Boolean(e.error))) {
-      legend.push({ kind: "error", label: "Err" });
-    }
-    if (edges.some((e) => e.from === e.to)) {
-      legend.push({ kind: "self", label: "Self / Dup" });
-    }
-    if (edges.some((e) => e.isBack)) {
-      legend.push({ kind: "back", label: "Back" });
-    }
-    if (edges.some((e) => e.status === "observed")) {
-      legend.push({ kind: "observed", label: "Observed" });
-    }
-    if (edges.some((e) => e.status === "expected")) {
-      legend.push({ kind: "expected", label: "Expected" });
+    const stateLegend: readonly (readonly [boolean, DiagramLegendItem])[] = [
+      [startSet.size > 0, { kind: "start", label: "Start" }],
+      [
+        nodes.some(
+          (nd) =>
+            classifyStateRole(nd.label, {
+              isStart: startSet.has(nd.index),
+              hasEdges: edges.length > 0,
+              outNonSelf: outNonSelf[nd.index] ?? 0,
+              isTerminal: Boolean(options?.terminalStates?.has(nd.label)),
+            }) === "terminal",
+        ),
+        { kind: "terminal", label: "Terminal" },
+      ],
+      [
+        edges.some(
+          (e) =>
+            !e.error
+            && e.triggerKind !== "fact"
+            && e.triggerKind !== "duplicate"
+            && e.from !== e.to
+            && !e.isBack,
+        ),
+        { kind: "request", label: "Request" },
+      ],
+      [
+        edges.some((e) => e.triggerKind === "fact" || e.flags?.includes("fact")),
+        { kind: "fact", label: "Fact" },
+      ],
+      [edges.some((e) => Boolean(e.error)), { kind: "error", label: "Err" }],
+      [edges.some((e) => e.from === e.to), { kind: "self", label: "Self / Dup" }],
+      [edges.some((e) => e.isBack), { kind: "back", label: "Back" }],
+      [edges.some((e) => e.status === "observed"), { kind: "observed", label: "Observed" }],
+      [edges.some((e) => e.status === "expected"), { kind: "expected", label: "Expected" }],
+    ];
+    for (const [show, item] of stateLegend) {
+      if (show) {
+        legend.push(item);
+      }
     }
   } else if (nodes.some((nd) => Boolean(options?.portNodes?.has(nd.label)))) {
     legend.push({ kind: "request", label: "Fx / Message" }, { kind: "port", label: "Port" });
@@ -584,6 +555,10 @@ export function renderStateDiagramSvg(
   precomputed?: PrecomputedGraphLayout,
   diagnostics?: readonly ProtocolDiagnostic[],
 ): string {
+  const machineDiags = diagnostics?.filter((d) => d.node === machine.name);
+  const terminalStates = machine.terminalStates?.length
+    ? new Set(machine.terminalStates)
+    : undefined;
   return renderDirectedGraphSvg(
     machine.states,
     machine.transitions,
@@ -593,7 +568,12 @@ export function renderStateDiagramSvg(
     extraMeta,
     precomputed,
     machine.stateDetails,
-    diagnostics?.length ? { diagnostics } : undefined,
+    machineDiags?.length || terminalStates
+      ? {
+          ...(machineDiags?.length ? { diagnostics: machineDiags } : {}),
+          ...(terminalStates ? { terminalStates } : {}),
+        }
+      : undefined,
   );
 }
 
