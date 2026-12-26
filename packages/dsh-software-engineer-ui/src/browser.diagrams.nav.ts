@@ -59,7 +59,9 @@ export function calcAnchoredScroll(
 }
 
 export function stepCyclicIndex(prev: number, delta: number, total: number): number {
-  if (total <= 0) return -1;
+  if (total <= 0) {
+    return -1;
+  }
   return Number.isInteger(prev) && prev >= 0 ? (prev + delta + total) % total : 0;
 }
 
@@ -81,7 +83,9 @@ export function calcMinimapLayout(
   },
   client: { readonly width: number; readonly height: number },
 ): MinimapLayout | null {
-  if (scroll.width <= client.width + 16 && scroll.height <= client.height + 16) return null;
+  if (scroll.width <= client.width + 16 && scroll.height <= client.height + 16) {
+    return null;
+  }
   const mapW = 148;
   const mapH = Math.max(
     48,
@@ -119,11 +123,15 @@ export function captureDiagramSnapshot(container: HTMLElement): DiagramFrameSnap
   let expandedDiagramKey: string | null = null;
   for (const el of container.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
     const key = el.dataset.scrollKey;
-    if (key === undefined) continue;
+    if (key === undefined) {
+      continue;
+    }
     const frame = el.closest<HTMLElement>("[data-diagram-frame]");
     const z = frame ? Number(frame.dataset.zoom) : 1;
     const iz = frame ? Number(frame.dataset.inlineZoom) : Number.NaN;
-    if (frame?.classList.contains("diagramFrameExpanded")) expandedDiagramKey = key;
+    if (frame?.classList.contains("diagramFrameExpanded")) {
+      expandedDiagramKey = key;
+    }
     frames.set(key, {
       scrollLeft: el.scrollLeft,
       scrollTop: el.scrollTop,
@@ -167,7 +175,9 @@ export function applyDiagramFramePrefs(frame: HTMLElement, state: DiagramFrameSt
 
 export function syncMinimap(frame: HTMLElement, wrap: HTMLElement, svg: SVGSVGElement): void {
   const mapEl = frame.querySelector<HTMLElement>("[data-diagram-minimap]");
-  if (!mapEl) return;
+  if (!mapEl) {
+    return;
+  }
   const isExpanded = frame.classList.contains("diagramFrameExpanded");
   const layout = isExpanded
     ? calcMinimapLayout(
@@ -233,11 +243,15 @@ export function centerNodeInWrap(wrap: HTMLElement, nodeEl: Element): void {
 
 export function populateDomainFilterBar(frame: HTMLElement, svg: SVGSVGElement): void {
   const bar = frame.querySelector<HTMLElement>("[data-diagram-domain-bar]");
-  if (!bar) return;
+  if (!bar) {
+    return;
+  }
   const domains = new Set<string>();
   for (const n of svg.querySelectorAll<Element>("[data-graph-node][data-protocol-symbol]")) {
     const sym = (n as HTMLElement).dataset.protocolSymbol ?? "";
-    if (!sym || /^[a-z]/.test(sym)) continue;
+    if (!sym || /^[a-z]/.test(sym)) {
+      continue;
+    }
     const dot = sym.indexOf(".");
     domains.add(dot > 0 ? sym.slice(0, dot) : sym);
   }
@@ -260,7 +274,9 @@ export function populateDomainFilterBar(frame: HTMLElement, svg: SVGSVGElement):
   }
 
   bar.appendChild(makePill("All domains", "", true));
-  for (const dom of [...domains].sort()) bar.appendChild(makePill(dom, dom, false));
+  for (const dom of [...domains].sort()) {
+    bar.appendChild(makePill(dom, dom, false));
+  }
 }
 
 export function updateDiagramInspector(
@@ -270,7 +286,9 @@ export function updateDiagramInspector(
   container?: HTMLElement,
 ): void {
   const inspector = frame.querySelector<HTMLElement>("[data-diagram-inspector]");
-  if (!inspector) return;
+  if (!inspector) {
+    return;
+  }
   const node = target.closest<SVGGElement>("[data-graph-node]");
   const edge = target.closest<SVGElement>("[data-graph-edge]");
   if (!node && !edge) {
@@ -300,8 +318,12 @@ export function updateDiagramInspector(
       inCount = 0;
       outCount = 0;
       for (const e of svg.querySelectorAll<SVGElement>("[data-graph-edge]")) {
-        if (e.dataset.edgeTo === id) inCount += 1;
-        if (e.dataset.edgeFrom === id) outCount += 1;
+        if (e.dataset.edgeTo === id) {
+          inCount += 1;
+        }
+        if (e.dataset.edgeFrom === id) {
+          outCount += 1;
+        }
       }
     }
     const diags = node.dataset.nodeDiagnostics;
@@ -311,13 +333,19 @@ export function updateDiagramInspector(
       : `${inCount} incoming · ${outCount} outgoing`;
     copyText = `${sym}: ${bodyEl.textContent}`;
     inspector.dataset.severity = diags ? "warn" : "info";
-    if (node.dataset.navUnit) navUnitId = node.dataset.navUnit;
-    if (node.dataset.navArtifact) navArtifactPath = node.dataset.navArtifact;
+    if (node.dataset.navUnit) {
+      navUnitId = node.dataset.navUnit;
+    }
+    if (node.dataset.navArtifact) {
+      navArtifactPath = node.dataset.navArtifact;
+    }
     if (container && sym.includes(".")) {
       const targetCard = [...container.querySelectorAll<HTMLElement>("[data-machine-symbol]")].find(
         (el) => el.dataset.machineSymbol === sym && !el.contains(frame),
       );
-      if (targetCard) drillSymbol = sym;
+      if (targetCard) {
+        drillSymbol = sym;
+      }
     }
   } else if (edge) {
     const details =
@@ -399,7 +427,9 @@ export function jumpToWarning(
 ): void {
   const nodes = syncWarningStepper(frame, svg);
   const next = stepCyclicIndex(Number(frame.dataset.warnIndex), delta, nodes.length);
-  if (next < 0) return;
+  if (next < 0) {
+    return;
+  }
   frame.dataset.warnIndex = String(next);
   syncWarningStepper(frame, svg);
   const target = nodes[next]!;
@@ -420,7 +450,9 @@ export function runDiagramSearch(
   const matches: SVGGElement[] = [];
   for (const n of svg.querySelectorAll<SVGGElement>("[data-graph-node]")) {
     n.classList.remove("diagramSearchMatch");
-    if (!q) continue;
+    if (!q) {
+      continue;
+    }
     const text =
       `${n.dataset.protocolSymbol ?? ""} ${n.querySelector("title")?.textContent ?? ""}`.toLowerCase();
     if (text.includes(q)) {

@@ -34,7 +34,9 @@ function containsAstNode(root: ts.Node, predicate: (node: ts.Node) => boolean): 
   let found = false;
 
   function walk(node: ts.Node): void {
-    if (found) return;
+    if (found) {
+      return;
+    }
     if (predicate(node)) {
       found = true;
       return;
@@ -47,8 +49,12 @@ function containsAstNode(root: ts.Node, predicate: (node: ts.Node) => boolean): 
 }
 
 function isIoCallNode(node: ts.Node): boolean {
-  if (!ts.isCallExpression(node)) return false;
-  if (ts.isIdentifier(node.expression) && IO_CALLEE_NAMES.has(node.expression.text)) return true;
+  if (!ts.isCallExpression(node)) {
+    return false;
+  }
+  if (ts.isIdentifier(node.expression) && IO_CALLEE_NAMES.has(node.expression.text)) {
+    return true;
+  }
   if (
     ts.isPropertyAccessExpression(node.expression)
     && ts.isIdentifier(node.expression.expression)
@@ -104,7 +110,9 @@ function isCollectionNewExpr(expr: ts.Expression | undefined): boolean {
 export function collectModuleCollections(sf: ts.SourceFile): Map<string, number> {
   const out = new Map<string, number>();
   for (const stmt of sf.statements) {
-    if (!ts.isVariableStatement(stmt)) continue;
+    if (!ts.isVariableStatement(stmt)) {
+      continue;
+    }
     for (const decl of stmt.declarationList.declarations) {
       if (ts.isIdentifier(decl.name) && isCollectionNewExpr(decl.initializer)) {
         out.set(decl.name.text, decl.name.getStart(sf));
@@ -130,8 +138,12 @@ function isConsoleLogCall(node: ts.Node): boolean {
 }
 
 function isShellExecCall(node: ts.Node): boolean {
-  if (!ts.isCallExpression(node)) return false;
-  if (ts.isIdentifier(node.expression) && SHELL_EXEC_NAMES.has(node.expression.text)) return true;
+  if (!ts.isCallExpression(node)) {
+    return false;
+  }
+  if (ts.isIdentifier(node.expression) && SHELL_EXEC_NAMES.has(node.expression.text)) {
+    return true;
+  }
   return (
     ts.isPropertyAccessExpression(node.expression)
     && SHELL_EXEC_NAMES.has(node.expression.name.text)
@@ -286,7 +298,9 @@ function trackShellCollections(node: ts.Node, fnName: string, ctx: ProdFileConte
     && shellCollections.has(node.expression.text)
   ) {
     const prop = node.name.text;
-    if (prop === "set" || prop === "add") shellMutated.add(node.expression.text);
+    if (prop === "set" || prop === "add") {
+      shellMutated.add(node.expression.text);
+    }
     if (prop === "size" || prop === "delete" || prop === "clear") {
       shellBounded.add(node.expression.text);
     }
@@ -439,7 +453,9 @@ export function reportCollectionViolations(ctx: ProdFileContext): void {
     );
   }
   for (const name of ctx.shellMutated) {
-    if (ctx.shellBounded.has(name)) continue;
+    if (ctx.shellBounded.has(name)) {
+      continue;
+    }
     const pos = ctx.shellCollections.get(name)!;
     reportNode(
       rel,

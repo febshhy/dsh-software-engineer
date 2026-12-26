@@ -89,7 +89,9 @@ function collectProtocolBlockDiagnostics(
 ): void {
   const validParsed: ParsedProtocol[] = [];
   for (const block of protocols) {
-    if (block.text.length > protocolTextLimit(block.sourcePath)) continue;
+    if (block.text.length > protocolTextLimit(block.sourcePath)) {
+      continue;
+    }
     const parsed = parseMessageProtocol(block.text);
     if (parsed.machines.length > 0 && parsed.steps.length <= 2_048) {
       validParsed.push(parsed);
@@ -113,15 +115,23 @@ function evaluateProtocolCoverage(
   observedTraces: WorkflowUiSnapshot["observedTraces"],
   improvements: DiagramImprovementSuggestion[],
 ): DiagramCoverageSummary | undefined {
-  if (expectedProtocols.length === 0 || !observedTraces?.length) return undefined;
+  if (expectedProtocols.length === 0 || !observedTraces?.length) {
+    return undefined;
+  }
   const observed = observedTraces
     .map((t) => parseMessageProtocol(t.trace))
     .filter((p) => p.machines.length > 0);
-  if (observed.length === 0) return undefined;
+  if (observed.length === 0) {
+    return undefined;
+  }
   const report = computeUncoveredTransitions(expectedProtocols, observed);
-  if (report.totalTransitions === 0) return undefined;
+  if (report.totalTransitions === 0) {
+    return undefined;
+  }
   for (const u of report.uncovered) {
-    if (improvements.length >= MAX_REPORT_IMPROVEMENTS) break;
+    if (improvements.length >= MAX_REPORT_IMPROVEMENTS) {
+      break;
+    }
     improvements.push({
       code: "uncovered-transition",
       severity: "warn",
@@ -146,9 +156,13 @@ export function evaluateSnapshotDiagrams(snapshot: WorkflowUiSnapshot): DiagramE
   const seen = new Set<string>();
 
   function pushDiag(d: ProtocolDiagnostic): void {
-    if (diagnostics.length >= MAX_REPORT_DIAGNOSTICS) return;
+    if (diagnostics.length >= MAX_REPORT_DIAGNOSTICS) {
+      return;
+    }
     const key = `${d.scope ?? ""}|${d.code}|${d.node}|${d.state ?? ""}|${d.message}`;
-    if (seen.has(key)) return;
+    if (seen.has(key)) {
+      return;
+    }
     seen.add(key);
     diagnostics.push(d);
   }
@@ -156,7 +170,9 @@ export function evaluateSnapshotDiagrams(snapshot: WorkflowUiSnapshot): DiagramE
   const improvements: DiagramImprovementSuggestion[] = [];
 
   function pushOverflow(scope: string, target: string, issue: string): void {
-    if (improvements.length >= MAX_REPORT_IMPROVEMENTS) return;
+    if (improvements.length >= MAX_REPORT_IMPROVEMENTS) {
+      return;
+    }
     improvements.push({
       code: "diagram-overflow",
       severity: "warn",
@@ -177,7 +193,9 @@ export function evaluateSnapshotDiagrams(snapshot: WorkflowUiSnapshot): DiagramE
         "Context domain protocol exceeds step budget for diagram rendering.",
       );
     }
-    for (const d of extracted.diagnostics) pushDiag(d);
+    for (const d of extracted.diagnostics) {
+      pushDiag(d);
+    }
   }
 
   const expectedProtocols: ParsedProtocol[] = [];
@@ -221,7 +239,9 @@ export function evaluateSnapshotDiagrams(snapshot: WorkflowUiSnapshot): DiagramE
   }
 
   for (const d of diagnostics) {
-    if (improvements.length >= MAX_REPORT_IMPROVEMENTS) break;
+    if (improvements.length >= MAX_REPORT_IMPROVEMENTS) {
+      break;
+    }
     improvements.push({
       code: d.code,
       severity: d.severity,
@@ -244,8 +264,11 @@ export function evaluateSnapshotDiagrams(snapshot: WorkflowUiSnapshot): DiagramE
   const warningCount = health.warnings + uncoveredWarn + overflowWarn;
   const errorCount = health.errors;
   let status: DiagramHealthStatus = "healthy";
-  if (errorCount > 0) status = "errors";
-  else if (warningCount > 0) status = "warnings";
+  if (errorCount > 0) {
+    status = "errors";
+  } else if (warningCount > 0) {
+    status = "warnings";
+  }
 
   return {
     schemaVersion: 1,

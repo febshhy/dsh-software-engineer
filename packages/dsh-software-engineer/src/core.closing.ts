@@ -125,16 +125,30 @@ function isValidObservePayload(
   observe: unknown,
   requiredMetrics: readonly string[],
 ): observe is Record<string, unknown> {
-  if (!isRecord(observe)) return false;
-  if (observe.incomplete === true || observe.clipped === true) return false;
+  if (!isRecord(observe)) {
+    return false;
+  }
+  if (observe.incomplete === true || observe.clipped === true) {
+    return false;
+  }
   const exits = observe.exitStatuses;
-  if (!Array.isArray(exits) || exits.length === 0 || exits.length > 64) return false;
-  if (exits.some((code) => code !== 0)) return false;
-  if (requiredMetrics.some((key) => !Object.hasOwn(observe, key))) return false;
+  if (!Array.isArray(exits) || exits.length === 0 || exits.length > 64) {
+    return false;
+  }
+  if (exits.some((code) => code !== 0)) {
+    return false;
+  }
+  if (requiredMetrics.some((key) => !Object.hasOwn(observe, key))) {
+    return false;
+  }
   if (observe.diagnostics !== undefined) {
     const diag = observe.diagnostics;
-    if (!Array.isArray(diag) || diag.length > 20) return false;
-    if (diag.some((line) => typeof line !== "string" || line.includes("\n"))) return false;
+    if (!Array.isArray(diag) || diag.length > 20) {
+      return false;
+    }
+    if (diag.some((line) => typeof line !== "string" || line.includes("\n"))) {
+      return false;
+    }
   }
   return true;
 }
@@ -145,12 +159,16 @@ export function parseClosingResult(
   role: WorkerRole,
 ): ClosingResult {
   const failed: ClosingResult = { verdict: "FAIL" };
-  if (stopReason !== "completed") return failed;
+  if (stopReason !== "completed") {
+    return failed;
+  }
   const closing = (lastAssistantMessage ?? [])
     .flatMap((part) => (part.type === "text" && typeof part.text === "string" ? [part.text] : []))
     .join("\n");
   const block = parseResultBlock(closing);
-  if (!block) return failed;
+  if (!block) {
+    return failed;
+  }
   const { status, fields } = block;
   const contentVerdict = fields.VERDICT;
   const outputFile = fields.OUTPUT_FILE?.trim() || undefined;
@@ -163,7 +181,9 @@ export function parseClosingResult(
     ...(summary ? { summary } : {}),
     verdict: "FAIL",
   };
-  if (status === "failed") return parsed;
+  if (status === "failed") {
+    return parsed;
+  }
 
   if (Object.values(fields).some((val) => ARTIFACT_PLACEHOLDER_PATTERN.test(val))) {
     return parsed;
@@ -176,20 +196,28 @@ export function parseClosingResult(
   if (!VALID_GATES.has(role)) {
     if (role === "W1.DESIGN_CORE" && fields.INVARIANT_COUNT !== undefined) {
       const count = parseNonNegativeInt(fields.INVARIANT_COUNT);
-      if (count === null || count < 3 || count > 12) return parsed;
+      if (count === null || count < 3 || count > 12) {
+        return parsed;
+      }
     }
     if (role === "W2.APP_DESIGN") {
-      if (!isEmptyJsonArray(fields.FR_UNCOVERED)) return parsed;
+      if (!isEmptyJsonArray(fields.FR_UNCOVERED)) {
+        return parsed;
+      }
     }
     if (role === "W2.HARNESS" && fields.COMPILE_EXIT_STATUS?.trim() !== "0") {
       return parsed;
     }
     if (role === "W3.Pi" && contentVerdict === "PASS" && fields.BLOCKER_COUNT !== undefined) {
-      if (parseNonNegativeInt(fields.BLOCKER_COUNT) !== 0) return parsed;
+      if (parseNonNegativeInt(fields.BLOCKER_COUNT) !== 0) {
+        return parsed;
+      }
     }
     if (role === "W3.REVIEW" && contentVerdict === "PASS") {
       for (const key of ["COUNTEREXAMPLE_COUNT", "BLOCKER_COUNT", "GAP_COUNT"] as const) {
-        if (fields[key] !== undefined && parseNonNegativeInt(fields[key]) !== 0) return parsed;
+        if (fields[key] !== undefined && parseNonNegativeInt(fields[key]) !== 0) {
+          return parsed;
+        }
       }
     }
     if (role === "W4.IMPL_PROMPT") {
@@ -198,7 +226,9 @@ export function parseClosingResult(
       }
       if (fields.UNIT_COUNT !== undefined) {
         const units = parseNonNegativeInt(fields.UNIT_COUNT);
-        if (units === null || units < 1) return parsed;
+        if (units === null || units < 1) {
+          return parsed;
+        }
       }
     }
     const verdictOk =
@@ -220,7 +250,9 @@ export function parseClosingResult(
     return parsed;
   }
   const decoded = parseDocumentJson(fields.OBSERVE);
-  if (!decoded.ok) return parsed;
+  if (!decoded.ok) {
+    return parsed;
+  }
   const observe = decoded.value;
 
   const requiredMetrics = GATE_METRICS[role as GateName];
@@ -293,15 +325,21 @@ const ARTIFACT_PLACEHOLDER_PATTERN = /\b(?:TBD|SPEC_NEEDED)\b/i;
 const ARTIFACT_VERDICT_LINE = /^##\s+Verdict\s*:\s*([A-Z_]+)/m;
 
 function parseNonNegativeInt(raw: string | undefined): number | null {
-  if (raw === undefined) return null;
+  if (raw === undefined) {
+    return null;
+  }
   const trimmed = raw.trim();
-  if (!/^\d+$/.test(trimmed)) return null;
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
   const n = Number(trimmed);
   return Number.isSafeInteger(n) ? n : null;
 }
 
 function isEmptyJsonArray(raw: string | undefined): boolean {
-  if (raw === undefined) return false;
+  if (raw === undefined) {
+    return false;
+  }
   const parsed = parseDocumentJson(raw);
   return parsed.ok && Array.isArray(parsed.value) && parsed.value.length === 0;
 }
@@ -376,7 +414,9 @@ export function validateRoleArtifact(
   }
   if (PROTOCOL_DESIGN_ROLES.has(role)) {
     const protocolCheck = validateMarkdownProtocolBlocks(role, content);
-    if (!protocolCheck.ok) return protocolCheck;
+    if (!protocolCheck.ok) {
+      return protocolCheck;
+    }
   }
   if (expectedVerdict) {
     const match = ARTIFACT_VERDICT_LINE.exec(prose);

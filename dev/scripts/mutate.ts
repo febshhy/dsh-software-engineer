@@ -99,9 +99,13 @@ function listTargetFiles(): string[] {
   const out: string[] = [];
   for (const relDir of PKG_SRC_DIRS) {
     const absDir = path.join(distTestRoot, relDir);
-    if (!fs.existsSync(absDir)) continue;
+    if (!fs.existsSync(absDir)) {
+      continue;
+    }
     for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith(".js")) continue;
+      if (!entry.isFile() || !entry.name.endsWith(".js")) {
+        continue;
+      }
       const rel = `${relDir}/${entry.name}`;
       if (targets.length === 0 || targets.some((t) => rel.includes(t))) {
         out.push(rel);
@@ -140,7 +144,9 @@ function collectMutantsForFile(relPath: string, source: string, nextId: () => nu
     const start = node.getStart(sf);
     const end = node.getEnd();
     const original = source.slice(start, end);
-    if (original === replacement) return;
+    if (original === replacement) {
+      return;
+    }
     const { line } = sf.getLineAndCharacterOfPosition(start);
     all.push({ id: nextId(), relPath, line: line + 1, op, start, end, original, replacement });
   }
@@ -174,7 +180,9 @@ function collectMutantsForFile(relPath: string, source: string, nextId: () => nu
     }
     if (ts.isStringLiteral(node)) {
       const replacement = LITERAL_MUTATIONS[node.text];
-      if (replacement) add(node, "GUARD", replacement);
+      if (replacement) {
+        add(node, "GUARD", replacement);
+      }
       return;
     }
     if (ts.isIfStatement(node)) {
@@ -190,14 +198,18 @@ function collectMutantsForFile(relPath: string, source: string, nextId: () => nu
   }
 
   function visit(node: ts.Node): void {
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      return;
+    }
     mutateNode(node);
     ts.forEachChild(node, visit);
   }
 
   visit(sf);
 
-  if (all.length <= maxPerFile) return all;
+  if (all.length <= maxPerFile) {
+    return all;
+  }
   // Deterministic even stride sampling across the file so every region is covered
   const sampled: Mutant[] = [];
   const step = all.length / maxPerFile;
@@ -220,11 +232,15 @@ const NAMED_SUITES = new Set([
 ]);
 
 function resolveSuiteFiles(root: string): string[] {
-  if (explicitFiles && explicitFiles.length > 0) return explicitFiles;
+  if (explicitFiles && explicitFiles.length > 0) {
+    return explicitFiles;
+  }
   const testsDir = path.join(root, "dev", "tests");
 
   function list(suffix: string): string[] {
-    if (!fs.existsSync(testsDir)) return [];
+    if (!fs.existsSync(testsDir)) {
+      return [];
+    }
     return fs
       .readdirSync(testsDir)
       .filter((f) => f.endsWith(suffix))
@@ -257,19 +273,25 @@ function runSuiteInWorker(
     const child = spawn(process.execPath, ["--test", ...absFiles], { stdio: "ignore" });
     let settled = false;
     const timer = setTimeout(() => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       child.kill("SIGKILL");
       resolve("timeout");
     }, timeoutMs);
     child.on("close", (code) => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       clearTimeout(timer);
       resolve(code === 0 ? "survived" : "killed");
     });
     child.on("error", () => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       clearTimeout(timer);
       resolve("killed");
@@ -347,7 +369,9 @@ async function main(): Promise<void> {
       for (;;) {
         const idx = cursor;
         cursor += 1;
-        if (idx >= mutants.length) return;
+        if (idx >= mutants.length) {
+          return;
+        }
         const m = mutants[idx]!;
         const orig = originals.get(m.relPath)!;
         const mutated = orig.slice(0, m.start) + m.replacement + orig.slice(m.end);

@@ -80,7 +80,9 @@ function evaluateNonPathTool(
     case "poll":
       return call.poll ? evaluatePoll(call.poll, config) : { kind: "allow" };
     case "spawn": {
-      if (!isActive(state)) return { kind: "allow" };
+      if (!isActive(state)) {
+        return { kind: "allow" };
+      }
       if (!isCoordinator(state, call) || !call.spawn) {
         return {
           kind: "deny",
@@ -90,7 +92,9 @@ function evaluateNonPathTool(
       return evaluateSpawn(state, call.spawn, config);
     }
     case "message": {
-      if (!isActive(state)) return { kind: "allow" };
+      if (!isActive(state)) {
+        return { kind: "allow" };
+      }
       if (state.tag !== "Impl") {
         return {
           kind: "deny",
@@ -146,10 +150,14 @@ export function evaluatePreToolPure(
   config?: GuardConfig,
 ): GuardDecision {
   const reserved = evaluateReservedToolMutationPure(call, oracle);
-  if (reserved.kind === "deny") return reserved;
+  if (reserved.kind === "deny") {
+    return reserved;
+  }
 
   const nonPathDecision = evaluateNonPathTool(state, call, oracle, config);
-  if (nonPathDecision) return nonPathDecision;
+  if (nonPathDecision) {
+    return nonPathDecision;
+  }
 
   const target = canonicalizeWorkspacePath(call.targetPath, oracle.workspaceRoot);
   if (target === null) {
@@ -178,7 +186,9 @@ export function evaluatePreToolPure(
     }
     if (call.operation === "write" && call.content !== undefined) {
       const adrPolicy = evaluateNewAdrPolicy(call.content);
-      if (adrPolicy.kind === "deny") return adrPolicy;
+      if (adrPolicy.kind === "deny") {
+        return adrPolicy;
+      }
     }
   }
 
@@ -212,7 +222,9 @@ export function evaluatePreToolPure(
         const invalid = call.isPartialEdit
           ? validateContextFragment(call.content)
           : validateContextTemplate(call.content);
-        if (invalid) return { kind: "deny", reason: invalid };
+        if (invalid) {
+          return { kind: "deny", reason: invalid };
+        }
       }
       return { kind: "allow" };
     }
@@ -261,7 +273,9 @@ export function evaluatePreToolPure(
       const invalid = call.isPartialEdit
         ? validateContextFragment(call.content)
         : validateContextTemplate(call.content);
-      if (invalid) return { kind: "deny", reason: invalid };
+      if (invalid) {
+        return { kind: "deny", reason: invalid };
+      }
     }
     return { kind: "allow" };
   }
@@ -325,7 +339,9 @@ export function evaluatePreToolPure(
     }
   }
 
-  if (call.operation !== "write" && call.operation !== "delete") return { kind: "allow" };
+  if (call.operation !== "write" && call.operation !== "delete") {
+    return { kind: "allow" };
+  }
 
   if (state.tag === "Migration") {
     const canModifyMigrationTarget =
@@ -340,7 +356,9 @@ export function evaluatePreToolPure(
         reason: `Migration guard: '${target}' is not an authorized ${call.operation} target of this migration.`,
       };
     }
-    if (coordinator) return { kind: "allow" };
+    if (coordinator) {
+      return { kind: "allow" };
+    }
   }
 
   if (!worker || !isAllowedRole(state, worker.role)) {
@@ -362,7 +380,9 @@ export function evaluatePreToolPure(
       };
     }
     const conformanceDecision = evaluateConformanceWritePolicy(target, call.content);
-    if (conformanceDecision.kind === "deny") return conformanceDecision;
+    if (conformanceDecision.kind === "deny") {
+      return conformanceDecision;
+    }
   }
   if (!matchesScope(target, worker.writeScope)) {
     return {
@@ -395,9 +415,13 @@ export function evaluatePreStep(
       };
     }
     const route = matchRoleRoute(worker.role, req.provider, req.modelId);
-    if (!route) return denyRoleRoute(worker.role, req.provider, req.modelId);
+    if (!route) {
+      return denyRoleRoute(worker.role, req.provider, req.modelId);
+    }
     const effortDecision = evaluateEffortForRoute(state, worker.role, route, req.effort);
-    if (effortDecision.kind === "deny") return effortDecision;
+    if (effortDecision.kind === "deny") {
+      return effortDecision;
+    }
   }
 
   if (!req.humanOverride) {
@@ -675,7 +699,9 @@ export function normalizeToolExecution(
         asStringField(args, "file_path")
         ?? asStringField(args, "Path")
         ?? asStringField(args, "TargetFile");
-      if (!filePath) return null;
+      if (!filePath) {
+        return null;
+      }
       const content =
         asStringField(args, "content")
         ?? asStringField(args, "Content")
@@ -696,7 +722,9 @@ export function normalizeToolExecution(
         asStringField(args, "file_path")
         ?? asStringField(args, "Path")
         ?? asStringField(args, "TargetFile");
-      if (!filePath) return null;
+      if (!filePath) {
+        return null;
+      }
       const newStr =
         asStringField(args, "new_string")
         ?? asStringField(args, "Replacement")
@@ -713,7 +741,9 @@ export function normalizeToolExecution(
     }
     case "delete_file": {
       const filePath = asStringField(args, "file_path") ?? asStringField(args, "Path");
-      if (!filePath) return null;
+      if (!filePath) {
+        return null;
+      }
       return {
         sessionId,
         operation: "delete",

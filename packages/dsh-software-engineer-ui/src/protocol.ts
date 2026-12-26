@@ -84,10 +84,14 @@ function annotateObservedMachines(
   readonly matched: number;
   readonly total: number;
 } {
-  if (!observed) return { machines, matched: 0, total: 0 };
+  if (!observed) {
+    return { machines, matched: 0, total: 0 };
+  }
   const obsSet = new Set<string>();
   for (const m of observed.machines) {
-    for (const tr of m.transitions) obsSet.add(transitionSignature(m.name, tr));
+    for (const tr of m.transitions) {
+      obsSet.add(transitionSignature(m.name, tr));
+    }
   }
   let matched = 0;
   let total = 0;
@@ -96,7 +100,9 @@ function annotateObservedMachines(
     transitions: machine.transitions.map((tr) => {
       total += 1;
       const hit = obsSet.has(transitionSignature(machine.name, tr));
-      if (hit) matched += 1;
+      if (hit) {
+        matched += 1;
+      }
       return { ...tr, status: (hit ? "observed" : "expected") as "observed" | "expected" };
     }),
   }));
@@ -136,7 +142,9 @@ function renderMachineCard(
     precomputed,
     diagnostics,
   );
-  if (!svg && !footerHtml) return "";
+  if (!svg && !footerHtml) {
+    return "";
+  }
   return `<details open class="protocolMachine" data-machine-symbol="${escapeHtml(machine.name)}"><summary class="protocolMachineName" data-focus-key="machine:${key}:${escapeHtml(machine.name)}">${escapeHtml(machine.name)}</summary>${svg}${footerHtml}</details>`;
 }
 
@@ -150,19 +158,26 @@ function renderProtocolStep(step: ProtocolStep): string {
   const indentPx = Math.min(6, step.depth) * 14;
   const pills: string[] = [];
   if (step.kind === "port") {
-    if (/\.\blive\b/.test(step.label)) pills.push(`<span class="stagePill">LIVE</span>`);
-    else if (/\.\bfake\b/.test(step.label)) pills.push(`<span class="stagePill">FAKE</span>`);
+    if (/\.\blive\b/.test(step.label)) {
+      pills.push(`<span class="stagePill">LIVE</span>`);
+    } else if (/\.\bfake\b/.test(step.label)) {
+      pills.push(`<span class="stagePill">FAKE</span>`);
+    }
   }
   for (const f of step.flags ?? []) {
     const label = PROTOCOL_FLAG_PILLS[f];
-    if (label) pills.push(`<span class="stagePill">${label}</span>`);
+    if (label) {
+      pills.push(`<span class="stagePill">${label}</span>`);
+    }
   }
   const sym = step.subsystem ? ` data-protocol-symbol="${escapeHtml(step.subsystem)}"` : "";
   return `<li class="protocolStep protocolStep-${step.kind}"${sym} style="padding-left:${indentPx}px"><span class="protocolStepText">${escapeHtml(step.label)}</span>${pills.join("")}</li>`;
 }
 
 export function renderDiagnosticsHtml(diags: readonly ProtocolDiagnostic[]): string {
-  if (diags.length === 0) return "";
+  if (diags.length === 0) {
+    return "";
+  }
   return `<div class="protocolErrors">${diags
     .map((d) => {
       const loc = d.scope ? `${d.scope} · ${d.node}` : d.node;
@@ -179,11 +194,15 @@ export function renderProtocolVisualizer(
   precomputedLayouts?: Readonly<Record<string, PrecomputedGraphLayout>>,
   layoutScope?: string,
 ): string {
-  if (protocols.length === 0) return "";
+  if (protocols.length === 0) {
+    return "";
+  }
   const observedByFlow = new Map<string, ParsedProtocol>();
   for (const ot of observedTraces ?? []) {
     const parsedObs = parseMessageProtocol(ot.trace);
-    if (parsedObs.machines.length > 0) observedByFlow.set(ot.flowId, parsedObs);
+    if (parsedObs.machines.length > 0) {
+      observedByFlow.set(ot.flowId, parsedObs);
+    }
   }
   const parsedBlocks: {
     readonly block: UiProtocolBlock;

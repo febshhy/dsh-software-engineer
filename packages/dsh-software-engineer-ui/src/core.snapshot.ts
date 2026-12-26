@@ -69,8 +69,12 @@ function parseGates(raw: unknown): GateName[] {
 }
 
 export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> {
-  if (!isRecord(raw)) return err("Snapshot must be an object.");
-  if (raw.schemaVersion !== 1) return err("Unsupported snapshot schemaVersion.");
+  if (!isRecord(raw)) {
+    return err("Snapshot must be an object.");
+  }
+  if (raw.schemaVersion !== 1) {
+    return err("Unsupported snapshot schemaVersion.");
+  }
   if (typeof raw.sequence !== "number" || !Number.isSafeInteger(raw.sequence) || raw.sequence < 0) {
     return err("Snapshot sequence must be a non-negative integer.");
   }
@@ -245,7 +249,9 @@ export function parseSnapshot(raw: unknown): Result<WorkflowUiSnapshot, string> 
     : [];
 
   function parseProtocols(input: unknown): UiProtocolBlock[] | undefined {
-    if (!Array.isArray(input)) return undefined;
+    if (!Array.isArray(input)) {
+      return undefined;
+    }
     return input
       .filter(isRecord)
       .filter(

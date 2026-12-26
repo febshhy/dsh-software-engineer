@@ -106,15 +106,21 @@ function checkStreamDirectories(
       try {
         fs.mkdirSync(directory, { mode: 0o700 });
         const parent = addr.directories[i - 1];
-        if (parent) createdParents.push(parent);
+        if (parent) {
+          createdParents.push(parent);
+        }
       } catch (error) {
-        if (!isErrno(error, "EEXIST")) throw error;
+        if (!isErrno(error, "EEXIST")) {
+          throw error;
+        }
       }
     }
     try {
       verifyDirectory(directory);
     } catch (error) {
-      if (!create && directory !== addr.workspace && isErrno(error, "ENOENT")) return null;
+      if (!create && directory !== addr.workspace && isErrno(error, "ENOENT")) {
+        return null;
+      }
       throw error;
     }
   }
@@ -122,12 +128,16 @@ function checkStreamDirectories(
 }
 
 function compareAscii(a: string, b: string): number {
-  if (a < b) return -1;
+  if (a < b) {
+    return -1;
+  }
   return a > b ? 1 : 0;
 }
 
 function countStreamFrames(addr: RunJournalAddress): number {
-  if (checkStreamDirectories(addr, false) === null) return 0;
+  if (checkStreamDirectories(addr, false) === null) {
+    return 0;
+  }
   const entries = fs
     .readdirSync(addr.directory, { withFileTypes: true })
     .filter(({ name }) => !PENDING_NAME.test(name))
@@ -137,7 +147,9 @@ function countStreamFrames(addr: RunJournalAddress): number {
     if (entry.name !== frameName(i + 1)) {
       failInfra("JOURNAL_CORRUPT", "Run journal has an invalid filename or a missing frame");
     }
-    if (!entry.isFile()) failInfra("SYMLINK_ESCAPE", `Unsafe run journal frame ${i + 1}`);
+    if (!entry.isFile()) {
+      failInfra("SYMLINK_ESCAPE", `Unsafe run journal frame ${i + 1}`);
+    }
   }
   return entries.length;
 }
@@ -146,7 +158,9 @@ function readStreamFrame(addr: RunJournalAddress, sequence: number): unknown {
   checkStreamDirectories(addr, false);
   const filename = path.join(addr.directory, frameName(sequence));
   const expected = fs.lstatSync(filename);
-  if (!expected.isFile()) failInfra("SYMLINK_ESCAPE", `Unsafe run journal frame ${sequence}`);
+  if (!expected.isFile()) {
+    failInfra("SYMLINK_ESCAPE", `Unsafe run journal frame ${sequence}`);
+  }
   const fd = fs.openSync(filename, LOOKUP_FLAGS);
   let contents: string;
   try {
@@ -172,7 +186,9 @@ function readStreamFrame(addr: RunJournalAddress, sequence: number): unknown {
 
 function publishStreamFrame(addr: RunJournalAddress, sequence: number, data: string): void {
   const createdParents = checkStreamDirectories(addr, true) ?? [];
-  for (const parent of createdParents) syncDirectory(parent);
+  for (const parent of createdParents) {
+    syncDirectory(parent);
+  }
   const destination = path.join(addr.directory, frameName(sequence));
   const temporary = path.join(addr.directory, `.pending-${process.pid}-${randomUUID()}`);
   const fd = fs.openSync(temporary, "wx", 0o600);
@@ -266,10 +282,14 @@ function readSlotPointer(filePath: string): SlotPointer | undefined {
   try {
     expected = fs.lstatSync(filePath);
   } catch (error) {
-    if (isErrno(error, "ENOENT")) return undefined;
+    if (isErrno(error, "ENOENT")) {
+      return undefined;
+    }
     return undefined;
   }
-  if (!expected.isFile()) return undefined;
+  if (!expected.isFile()) {
+    return undefined;
+  }
   let fd: number;
   try {
     fd = fs.openSync(filePath, LOOKUP_FLAGS);
@@ -290,11 +310,17 @@ function readSlotPointer(filePath: string): SlotPointer | undefined {
   }
   try {
     const endOfHeader = raw.indexOf("\n");
-    if (endOfHeader !== 67) return undefined;
+    if (endOfHeader !== 67) {
+      return undefined;
+    }
     const body = raw.slice(endOfHeader + 1);
-    if (raw.slice(0, endOfHeader) !== `v1 ${hash(body)}`) return undefined;
+    if (raw.slice(0, endOfHeader) !== `v1 ${hash(body)}`) {
+      return undefined;
+    }
     const parsed: unknown = JSON.parse(body);
-    if (!isObject(parsed)) return undefined;
+    if (!isObject(parsed)) {
+      return undefined;
+    }
     const slotDir = isString(parsed.slotDir) ? normalizeSlotDir(parsed.slotDir) : undefined;
     if (
       !slotDir
@@ -304,7 +330,9 @@ function readSlotPointer(filePath: string): SlotPointer | undefined {
     ) {
       return undefined;
     }
-    if (typeof parsed.active !== "boolean") return undefined;
+    if (typeof parsed.active !== "boolean") {
+      return undefined;
+    }
     return { slotDir, scope: parsed.scope, runId: parsed.runId, active: parsed.active };
   } catch {
     return undefined;
@@ -323,7 +351,9 @@ export function recordSlotJournalLink(
       try {
         fs.mkdirSync(directory, { mode: 0o700 });
       } catch (error) {
-        if (!isErrno(error, "EEXIST")) throw error;
+        if (!isErrno(error, "EEXIST")) {
+          throw error;
+        }
       }
     }
     verifyDirectory(directory);
@@ -331,7 +361,9 @@ export function recordSlotJournalLink(
   const destination = slotPointerPath(addr.workspace, slotDir);
   if (record.state.tag === "Idle") {
     const existing = readSlotPointer(destination);
-    if (existing && existing.scope !== addr.scope && existing.active) return;
+    if (existing && existing.scope !== addr.scope && existing.active) {
+      return;
+    }
   }
   const temporary = path.join(journalsDir, `.pending-${process.pid}-${randomUUID()}`);
   const body = JSON.stringify({
@@ -368,7 +400,9 @@ export function findLatestRunForSlot(
   const workspace = fs.realpathSync.native(workspaceDir);
   const pointer = readSlotPointer(slotPointerPath(workspace, slotDir));
   if (pointer && pointer.slotDir === slotDir) {
-    if (!pointer.active) return undefined;
+    if (!pointer.active) {
+      return undefined;
+    }
     try {
       const loaded = loadRunJournal(openScopedRunJournal(workspace, pointer.scope));
       if (
@@ -392,7 +426,9 @@ export function findLatestRunForSlot(
   }
   let best: { record: PersistedRun; sourceScope: string; sequence: number } | undefined;
   for (const entry of entries) {
-    if (!entry.isDirectory() || !SCOPE_HEX.test(entry.name)) continue;
+    if (!entry.isDirectory() || !SCOPE_HEX.test(entry.name)) {
+      continue;
+    }
     try {
       const candidateAddr = openScopedRunJournal(workspace, entry.name);
       const loaded = loadRunJournal(candidateAddr);
@@ -432,13 +468,19 @@ export function listResumableSlots(workspaceDir: string): readonly ResumableSlot
   }
   const results: ResumableSlotSummary[] = [];
   for (const entry of entries) {
-    if (!entry.isFile() || !SLOT_POINTER_NAME.test(entry.name)) continue;
+    if (!entry.isFile() || !SLOT_POINTER_NAME.test(entry.name)) {
+      continue;
+    }
     const pointer = readSlotPointer(path.join(journalsDir, entry.name));
-    if (!pointer || !pointer.active) continue;
+    if (!pointer || !pointer.active) {
+      continue;
+    }
     try {
       const loaded = loadRunJournal(openScopedRunJournal(workspace, pointer.scope));
       const record = loaded.record;
-      if (!record || record.state.tag === "Idle" || record.ownedSlot !== pointer.slotDir) continue;
+      if (!record || record.state.tag === "Idle" || record.ownedSlot !== pointer.slotDir) {
+        continue;
+      }
       const state = record.state;
       results.push({
         slotDir: pointer.slotDir,
@@ -460,7 +502,9 @@ export function listResumableSlots(workspaceDir: string): readonly ResumableSlot
 /** Atomic load: returns the latest committed snapshot and its durable sequence token. */
 export function loadRunJournal(addr: RunJournalAddress): LoadedRunJournal {
   const count = countStreamFrames(addr);
-  if (count === 0) return { record: undefined, sequence: 0 };
+  if (count === 0) {
+    return { record: undefined, sequence: 0 };
+  }
   const { record } = readValidatedFrame(addr, count);
   return { record, sequence: count };
 }
@@ -475,7 +519,9 @@ export function readRunJournalEvents(
       parseError("Run journal event limit must be a nonnegative integer"),
     );
   }
-  if (limit === 0) return [];
+  if (limit === 0) {
+    return [];
+  }
   const count = countStreamFrames(addr);
   const events: RunJournalEvent[] = [];
   for (let sequence = Math.max(1, count - limit + 1); sequence <= count; sequence += 1) {

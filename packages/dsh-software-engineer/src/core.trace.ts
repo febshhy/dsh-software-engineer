@@ -70,7 +70,9 @@ function traceStep(
   mode: TraceMode,
 ): Result<TraceStep, TraceParseError> {
   const { kind, body, key, node } = segment;
-  if (!body) return failAt(line, `'${kind}:' requires a value`);
+  if (!body) {
+    return failAt(line, `'${kind}:' requires a value`);
+  }
   if (node && kind !== "State" && kind !== "In" && kind !== "Query") {
     return failAt(line, "an address must be followed by 'State:', 'In:' or 'Query:'");
   }
@@ -119,16 +121,22 @@ export function parseTrace(
     return failAt(0, `trace exceeds ${MAX_TRACE_BYTES} bytes`);
   }
   const lines = source.replace(/\r\n/g, "\n").split("\n");
-  if (lines.length > MAX_TRACE_LINES) return failAt(0, `trace exceeds ${MAX_TRACE_LINES} lines`);
+  if (lines.length > MAX_TRACE_LINES) {
+    return failAt(0, `trace exceeds ${MAX_TRACE_LINES} lines`);
+  }
   const roots: MutableNode[] = [];
   const stack: { indent: number; depth: number; node: MutableNode }[] = [];
   let indentStyle: ProtocolIndentStyle | null = null;
   for (let index = 0; index < lines.length; index++) {
     const raw = lines[index]!;
     const lineNo = index + 1;
-    if (!raw.trim()) continue;
+    if (!raw.trim()) {
+      continue;
+    }
     const measured = measureProtocolIndent(raw, indentStyle);
-    if (!measured.ok) return failAt(lineNo, measured.reason);
+    if (!measured.ok) {
+      return failAt(lineNo, measured.reason);
+    }
     indentStyle = measured.style;
     const indent = measured.indent;
     let content = raw.slice(measured.rawLen).trimEnd();
@@ -137,10 +145,16 @@ export function parseTrace(
     if (indent === 0 && hasCausalArrow) {
       return failAt(lineNo, "a '→' line must be indented under a parent");
     }
-    if (indent > 0 && !isChild) return failAt(lineNo, "indented lines must start with '→ '");
-    if (isChild) content = content.slice(ARROW.length).trim();
+    if (indent > 0 && !isChild) {
+      return failAt(lineNo, "indented lines must start with '→ '");
+    }
+    if (isChild) {
+      content = content.slice(ARROW.length).trim();
+    }
     const chain = parseProtocolLine(content, "strict");
-    if (!chain.ok) return failAt(lineNo, chain.reason);
+    if (!chain.ok) {
+      return failAt(lineNo, chain.reason);
+    }
     const { segments } = chain;
     if (!isChild && !segments[0]?.node) {
       return failAt(lineNo, "a root line must start with a [Subsystem.Node] address");
@@ -153,7 +167,9 @@ export function parseTrace(
       return failAt(lineNo, "inconsistent indentation level");
     }
     const parent = stack.at(-1);
-    if (isChild && !parent) return failAt(lineNo, "indented line has no parent");
+    if (isChild && !parent) {
+      return failAt(lineNo, "indented line has no parent");
+    }
     let depth = parent?.depth ?? 0;
     let tail = parent?.node;
     for (let i = 0; i < segments.length; i++) {
@@ -163,7 +179,9 @@ export function parseTrace(
       }
       const segment = segments[i]!;
       const parsed = traceStep(segment, lineNo, mode);
-      if (!parsed.ok) return parsed;
+      if (!parsed.ok) {
+        return parsed;
+      }
       let step = parsed.value;
       let flags = segment.flags;
       const next = segments[i + 1];
@@ -176,7 +194,9 @@ export function parseTrace(
       (tail?.children ?? roots).push(node);
       tail = node;
     }
-    if (tail) stack.push({ indent, depth, node: tail });
+    if (tail) {
+      stack.push({ indent, depth, node: tail });
+    }
   }
   return ok({ roots: roots.map(freeze) });
 }
@@ -235,11 +255,17 @@ export function renderStep(node: TraceNode): string {
 
 export function renderTrace(trace: Trace): string {
   const out: string[] = [];
-  const walk = (node: TraceNode, depth: number): void => {
+
+  function walk(node: TraceNode, depth: number): void {
     out.push(depth === 0 ? renderStep(node) : `${"  ".repeat(depth)}${ARROW}${renderStep(node)}`);
-    for (const child of node.children) walk(child, depth + 1);
-  };
-  for (const root of trace.roots) walk(root, 0);
+    for (const child of node.children) {
+      walk(child, depth + 1);
+    }
+  }
+
+  for (const root of trace.roots) {
+    walk(root, 0);
+  }
   return out.join("\n");
 }
 
@@ -257,9 +283,13 @@ export function diffTrace(expected: Trace, observed: Trace): Result<void, TraceM
       const o = obs[i];
       const eLine = e ? renderStep(e) : null;
       const oLine = o ? renderStep(o) : null;
-      if (eLine !== oLine) return { path, expected: eLine, observed: oLine };
+      if (eLine !== oLine) {
+        return { path, expected: eLine, observed: oLine };
+      }
       const nested = compare(e!.children, o!.children, path);
-      if (nested) return nested;
+      if (nested) {
+        return nested;
+      }
     }
     return null;
   }
@@ -335,7 +365,9 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
       }
       for (const member of union) {
         const name = normalizeStateName(member);
-        if (name) addState(scope, name);
+        if (name) {
+          addState(scope, name);
+        }
       }
     }
     if (stepNode && curScope && stepNode !== curScope && !viaBoundary) {
@@ -359,12 +391,18 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
       const rawInput = stepInput.trim();
 
       function checkInTransition(ch: TraceNode): void {
-        if (ch.step.kind !== "Transition" || !scope) return;
+        if (ch.step.kind !== "Transition" || !scope) {
+          return;
+        }
         const from = normalizeStateName(ch.step.from);
         const to = normalizeStateName(ch.step.to);
-        if (!from || !to) return;
+        if (!from || !to) {
+          return;
+        }
         addEdge(scope, from, to);
-        if (isDup) return;
+        if (isDup) {
+          return;
+        }
         const detKey = `${scope}\0${from}\0${rawInput}`;
         const prevTo = detTable.get(detKey);
         if (prevTo !== undefined && prevTo !== to) {
@@ -380,7 +418,9 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
 
       function checkDupChildFx(ch: TraceNode): void {
         for (const gch of ch.children) {
-          if (gch.step.kind !== "Fx") continue;
+          if (gch.step.kind !== "Fx") {
+            continue;
+          }
           errors.push({
             code: "idempotency-violation",
             node: scope ?? "protocol",
@@ -412,7 +452,9 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
             message: `Duplicate input '${step.input}' emits side effect '${ch.step.intent}'`,
           });
         }
-        if (isDup && ch.step.kind === "Transition") checkDupChildFx(ch);
+        if (isDup && ch.step.kind === "Transition") {
+          checkDupChildFx(ch);
+        }
       }
     }
     if (step.kind === "Query" && scope) {
@@ -444,11 +486,15 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
     } else if (step.kind !== "Port" && stepNode) {
       nextInFx = false;
     }
-    for (const ch of node.children) walk(ch, scope, nextVia, nextInFx);
+    for (const ch of node.children) {
+      walk(ch, scope, nextVia, nextInFx);
+    }
   }
 
   for (const trace of traces) {
-    for (const root of trace.roots) walk(root, null, false, false);
+    for (const root of trace.roots) {
+      walk(root, null, false, false);
+    }
   }
   for (const s of sends) {
     const targetHandlers = handlersByNode.get(s.toNode);
@@ -462,7 +508,9 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
   }
   for (const [scope, initials] of initialStates) {
     const known = allStates.get(scope);
-    if (!known || known.size <= initials.size) continue;
+    if (!known || known.size <= initials.size) {
+      continue;
+    }
     const adj = transitionsByNode.get(scope);
     const visited = new Set<string>(initials);
     const queue = [...initials];
@@ -500,9 +548,13 @@ function parseProtocolFenceBlock(
     ? blockLines.map((l) => (l.startsWith(fenceIndent) ? l.slice(fenceIndent.length) : l))
     : blockLines;
   const firstNonBlankIdx = dedented.findIndex((l) => l.trim().length > 0);
-  if (firstNonBlankIdx < 0) return ok(null);
+  if (firstNonBlankIdx < 0) {
+    return ok(null);
+  }
   const body = stripBlankEdgeLines(dedented.join("\n"));
-  if (!PROTOCOL_ADDRESS_RE.test(body) || !/(?:->|→)/.test(body)) return ok(null);
+  if (!PROTOCOL_ADDRESS_RE.test(body) || !/(?:->|→)/.test(body)) {
+    return ok(null);
+  }
   const parsed = parseTrace(body, "any");
   if (!parsed.ok) {
     const absLine = fenceOpenLine + 1 + firstNonBlankIdx + Math.max(0, parsed.error.line - 1);
@@ -535,11 +587,15 @@ export function validateMarkdownProtocolBlocks(
     const lineNo = i + 1;
     if (fenceChar === null) {
       const open = /^([ \t]*)(`{3,}|~{3,})([^\n]*)$/.exec(line);
-      if (!open) continue;
+      if (!open) {
+        continue;
+      }
       const marker = open[2]!;
       const char = marker[0] as "`" | "~";
       const info = open[3] ?? "";
-      if (char === "`" && info.includes("`")) continue;
+      if (char === "`" && info.includes("`")) {
+        continue;
+      }
       fenceChar = char;
       fenceLen = marker.length;
       fenceIndent = open[1] ?? "";
@@ -562,8 +618,12 @@ export function validateMarkdownProtocolBlocks(
       fenceLang === "" || fenceLang === "text" || fenceLang === "txt" || fenceLang === "protocol";
     if (isProtocolFence) {
       const parsedBlock = parseProtocolFenceBlock(role, blockLines, fenceIndent, fenceOpenLine);
-      if (!parsedBlock.ok) return parsedBlock;
-      if (parsedBlock.value) parsedTraces.push(parsedBlock.value);
+      if (!parsedBlock.ok) {
+        return parsedBlock;
+      }
+      if (parsedBlock.value) {
+        parsedTraces.push(parsedBlock.value);
+      }
     }
     fenceChar = null;
     fenceLen = 0;

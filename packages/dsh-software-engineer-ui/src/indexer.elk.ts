@@ -123,7 +123,9 @@ export async function computeElkGraphLayout(
   }
   const defaultH = mode === "relation" ? 48 : 38;
   const dims = labels.map((label, i) => {
-    if (nodeSizes?.[i]) return nodeSizes[i]!;
+    if (nodeSizes?.[i]) {
+      return nodeSizes[i]!;
+    }
     const dot = mode === "relation" ? label.indexOf(".") : -1;
     if (dot > 0 && dot < label.length - 1) {
       return {
@@ -144,7 +146,9 @@ export async function computeElkGraphLayout(
   const selfLoopCount = new Array<number>(labels.length).fill(0);
   const outNonSelfCount = new Array<number>(labels.length).fill(0);
   for (const e of edges) {
-    if (e.from < 0 || e.from >= labels.length || e.to < 0 || e.to >= labels.length) continue;
+    if (e.from < 0 || e.from >= labels.length || e.to < 0 || e.to >= labels.length) {
+      continue;
+    }
     if (e.from === e.to) {
       selfLoopCount[e.from]! += 1;
     } else {
@@ -156,7 +160,9 @@ export async function computeElkGraphLayout(
 
   if (explicitClusters && explicitClusters.length > 0) {
     for (const cl of explicitClusters) {
-      if (cl.nodeIndices.length > 0) clusterMap.set(cl.name, [...cl.nodeIndices]);
+      if (cl.nodeIndices.length > 0) {
+        clusterMap.set(cl.name, [...cl.nodeIndices]);
+      }
     }
   } else if (mode === "relation") {
     labels.forEach((lbl, i) => {
@@ -193,8 +199,12 @@ export async function computeElkGraphLayout(
   const clustered = new Set<number>();
   const minClusterSize = explicitClusters && explicitClusters.length > 0 ? 1 : 2;
   for (const [dom, idxs] of clusterMap) {
-    if (idxs.length < minClusterSize) continue;
-    for (const i of idxs) clustered.add(i);
+    if (idxs.length < minClusterSize) {
+      continue;
+    }
+    for (const i of idxs) {
+      clustered.add(i);
+    }
     children.push({
       id: `c:${dom}`,
       layoutOptions: {
@@ -214,7 +224,9 @@ export async function computeElkGraphLayout(
     });
   }
   labels.forEach((_, i) => {
-    if (clustered.has(i)) return;
+    if (clustered.has(i)) {
+      return;
+    }
     const nodeOpts = buildNodeOptions(i);
     children.push({
       id: `n${i}`,
@@ -232,7 +244,9 @@ export async function computeElkGraphLayout(
         )
       : 0;
     let labelH = 0;
-    if (e.label) labelH = e.label2 ? 34 : 22;
+    if (e.label) {
+      labelH = e.label2 ? 34 : 22;
+    }
     return {
       id: `e${i}`,
       sources: [`n${e.from}`],
@@ -301,7 +315,9 @@ export async function computeElkGraphLayout(
 
     function collect(parent: ElkNode, ox: number, oy: number): void {
       for (const re of parent.edges ?? []) {
-        if (re.id && !collectedEdges.has(re.id)) collectedEdges.set(re.id, { edge: re, ox, oy });
+        if (re.id && !collectedEdges.has(re.id)) {
+          collectedEdges.set(re.id, { edge: re, ox, oy });
+        }
       }
       for (const ch of parent.children ?? []) {
         const x = ox + (ch.x ?? 0);
@@ -333,14 +349,18 @@ export async function computeElkGraphLayout(
     }
 
     collect(res, 0, 0);
-    if (positionedNodes.some((n) => !n)) return null;
+    if (positionedNodes.some((n) => !n)) {
+      return null;
+    }
 
     const edgeRoutes: PrecomputedEdgeRoute[] = [];
     for (let i = 0; i < nonSelfEdges.length; i++) {
       const spec = nonSelfEdges[i]!;
       const hit = collectedEdges.get(`e${i}`);
       const sec = hit?.edge.sections?.[0];
-      if (!hit || !sec) continue;
+      if (!hit || !sec) {
+        continue;
+      }
       const { ox, oy } = hit;
       const pts = [
         { x: round1(sec.startPoint.x + ox), y: round1(sec.startPoint.y + oy) },
@@ -377,7 +397,9 @@ export async function computeElkGraphLayout(
     if (cache) {
       if (cache.size >= MAX_ELK_CACHE_ENTRIES) {
         const oldest = cache.keys().next().value;
-        if (oldest !== undefined) cache.delete(oldest);
+        if (oldest !== undefined) {
+          cache.delete(oldest);
+        }
       }
       cache.set(cacheKey, layout);
     }
@@ -391,17 +413,23 @@ async function computeMachineElkLayout(
   m: ProtocolMachine,
   cache?: ElkLayoutCache,
 ): Promise<PrecomputedGraphLayout | null> {
-  if (m.states.length === 0) return null;
+  if (m.states.length === 0) {
+    return null;
+  }
   const idxMap = new Map(m.states.map((s, i) => [s, i]));
   const seen = new Set<string>();
   const edges: ElkEdgeSpec[] = [];
   for (const tr of m.transitions) {
     const from = idxMap.get(tr.from);
     const to = idxMap.get(tr.to);
-    if (from === undefined || to === undefined) continue;
+    if (from === undefined || to === undefined) {
+      continue;
+    }
     const { trigger, line1, line2 } = formatTransitionLabels(tr);
     const key = JSON.stringify([from, to, trigger]);
-    if (seen.has(key)) continue;
+    if (seen.has(key)) {
+      continue;
+    }
     seen.add(key);
     edges.push({
       from,
@@ -422,7 +450,9 @@ async function computeEffectsElkLayout(
   cache?: ElkLayoutCache,
 ): Promise<PrecomputedGraphLayout | null> {
   const bundled = bundleEffectEdges(effects, formatEffectTargetHint);
-  if (bundled.length === 0) return null;
+  if (bundled.length === 0) {
+    return null;
+  }
   const objLabels = [...new Set(bundled.flatMap((l) => [l.from, l.to]))];
   const objIdx = new Map(objLabels.map((l, i) => [l, i]));
   const edges: ElkEdgeSpec[] = bundled.map((e) => ({
@@ -439,7 +469,9 @@ async function computeDomainDepsElkLayout(
   cache?: ElkLayoutCache,
 ): Promise<PrecomputedGraphLayout | null> {
   const model = extractDomainDependencies(effects);
-  if (!model) return null;
+  if (!model) {
+    return null;
+  }
   const idx = new Map(model.labels.map((l, i) => [l, i]));
   const edges: ElkEdgeSpec[] = model.edges.map((e) => ({
     from: idx.get(e.from)!,
@@ -495,10 +527,14 @@ export async function precomputeSnapshotLayouts(
       [];
     const validParsed: ParsedProtocol[] = [];
     for (const block of protocols) {
-      if (block.text.length > protocolTextLimit(block.sourcePath)) continue;
+      if (block.text.length > protocolTextLimit(block.sourcePath)) {
+        continue;
+      }
       const parsed = parseMessageProtocol(block.text);
       parsedEntries.push({ block, parsed });
-      if (parsed.machines.length > 0 && parsed.steps.length <= 2_048) validParsed.push(parsed);
+      if (parsed.machines.length > 0 && parsed.steps.length <= 2_048) {
+        validParsed.push(parsed);
+      }
     }
     const mergedKey = mergedCfsmLayoutKey(scope);
     if (validParsed.length > 1 && budget > 0 && !layouts[mergedKey]) {
@@ -520,7 +556,9 @@ export async function precomputeSnapshotLayouts(
       }
     }
     for (const { block, parsed } of parsedEntries) {
-      if (budget <= 0) break;
+      if (budget <= 0) {
+        break;
+      }
       const blockKey = protocolBlockKey(block.sourcePath, block.label);
       if (parsed.effects.length > 0 && budget > 0) {
         const cfsmKey = cfsmLayoutKey(blockKey);
@@ -540,9 +578,13 @@ export async function precomputeSnapshotLayouts(
           }
         }
         for (const pm of extractPerDomainModels(parsed.effects)) {
-          if (budget <= 0) break;
+          if (budget <= 0) {
+            break;
+          }
           const pKey = perDomainLayoutKey(blockKey, pm.domain, scope);
-          if (layouts[pKey]) continue;
+          if (layouts[pKey]) {
+            continue;
+          }
           const pLayout = await computeEffectsElkLayout(pm.effects, cache);
           if (pLayout) {
             layouts[pKey] = pLayout;
@@ -551,9 +593,13 @@ export async function precomputeSnapshotLayouts(
         }
       }
       for (const m of parsed.machines) {
-        if (budget <= 0 || m.states.length === 0) continue;
+        if (budget <= 0 || m.states.length === 0) {
+          continue;
+        }
         const mKey = machineLayoutKey(blockKey, m.name);
-        if (layouts[mKey]) continue;
+        if (layouts[mKey]) {
+          continue;
+        }
         const layout = await computeMachineElkLayout(m, cache);
         if (layout) {
           layouts[mKey] = layout;
@@ -567,11 +613,17 @@ export async function precomputeSnapshotLayouts(
     domainObjects: readonly ContextDomainObject[],
     scope?: string,
   ): Promise<void> {
-    if (budget <= 0 || domainObjects.length === 0) return;
+    if (budget <= 0 || domainObjects.length === 0) {
+      return;
+    }
     const extracted = extractContextDiagrams(domainObjects);
-    if (extracted.overflow) return;
+    if (extracted.overflow) {
+      return;
+    }
     for (const entry of extracted.cfsmEntries) {
-      if (budget <= 0) break;
+      if (budget <= 0) {
+        break;
+      }
       const domKey = domainDepsLayoutKey(entry.key, scope);
       if (!layouts[domKey]) {
         const domLayout = await computeDomainDepsElkLayout(entry.effects, cache);
@@ -589,9 +641,13 @@ export async function precomputeSnapshotLayouts(
         }
       }
       for (const pm of extractPerDomainModels(entry.effects)) {
-        if (budget <= 0) break;
+        if (budget <= 0) {
+          break;
+        }
         const pKey = perDomainLayoutKey(entry.key, pm.domain, scope);
-        if (layouts[pKey]) continue;
+        if (layouts[pKey]) {
+          continue;
+        }
         const pLayout = await computeEffectsElkLayout(pm.effects, cache);
         if (pLayout) {
           layouts[pKey] = pLayout;
@@ -600,9 +656,13 @@ export async function precomputeSnapshotLayouts(
       }
     }
     for (const machine of extracted.scopes) {
-      if (budget <= 0 || machine.states.length === 0) continue;
+      if (budget <= 0 || machine.states.length === 0) {
+        continue;
+      }
       const ctxKey = contextMachineLayoutKey(machine.name, scope);
-      if (layouts[ctxKey]) continue;
+      if (layouts[ctxKey]) {
+        continue;
+      }
       const layout = await computeMachineElkLayout(machine, cache);
       if (layout) {
         layouts[ctxKey] = layout;
@@ -617,10 +677,14 @@ export async function precomputeSnapshotLayouts(
     const unitEdges: ElkEdgeSpec[] = [];
     for (const u of input.handoffUnits) {
       const to = idIdx.get(u.id);
-      if (to === undefined) continue;
+      if (to === undefined) {
+        continue;
+      }
       for (const dep of u.dependsOn) {
         const from = idIdx.get(dep);
-        if (from !== undefined) unitEdges.push({ from, to });
+        if (from !== undefined) {
+          unitEdges.push({ from, to });
+        }
       }
     }
     const unitSizes = unitIds.map(() => ({ w: 112, h: 44 }));
@@ -630,7 +694,9 @@ export async function precomputeSnapshotLayouts(
       budget -= 1;
     }
   }
-  if (input.protocols?.length) await addProtocols(input.protocols);
+  if (input.protocols?.length) {
+    await addProtocols(input.protocols);
+  }
   if (input.contextDomainObjects?.length) {
     await addContext(input.contextDomainObjects);
   }
@@ -662,9 +728,13 @@ export async function precomputeSnapshotLayouts(
     }
   }
   for (const task of input.tasks ?? []) {
-    if (budget <= 0) break;
+    if (budget <= 0) {
+      break;
+    }
     const taskScope = `task:${task.slug}`;
-    if (task.protocols?.length) await addProtocols(task.protocols, taskScope);
+    if (task.protocols?.length) {
+      await addProtocols(task.protocols, taskScope);
+    }
     if (task.domainObjects?.length) {
       await addContext(task.domainObjects, taskScope);
     }

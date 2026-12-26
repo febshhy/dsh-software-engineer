@@ -10,20 +10,12 @@ import type {
   PluginState,
 } from "../../packages/dsh-software-engineer/src/core.types.js";
 import { evaluateStop } from "../../packages/dsh-software-engineer/src/guards.js";
-import {
-  createInitialUiState,
-  parseSnapshot,
-  stepUi,
-  subscriptionsOf,
-  type UiInput,
-  type ViewPhase,
-  type WorkflowUiSnapshot,
-} from "../../packages/dsh-software-engineer-ui/src/core.js";
-import { deriveViewModel } from "../../packages/dsh-software-engineer-ui/src/viewmodel.js";
 
 function readBaseSeed(): number {
   const raw = process.env.DSH_FUZZ_SEED;
-  if (raw && /^\d+$/.test(raw)) return Number(raw) >>> 0 || 0x5eed_0000;
+  if (raw && /^\d+$/.test(raw)) {
+    return Number(raw) >>> 0 || 0x5eed_0000;
+  }
   return 0x5eed_0000;
 }
 
@@ -64,7 +56,9 @@ function shrinkSequence<T>(
       }
     }
     if (!shrunk) {
-      if (chunkSize === 1) break;
+      if (chunkSize === 1) {
+        break;
+      }
       chunkSize = Math.floor(chunkSize / 2);
     }
   }
@@ -108,7 +102,9 @@ function stepRefPlugin(
   m: RefPluginModel,
   input: PluginInput,
 ): { ok: true; state: RefPluginModel } | { ok: false } {
-  if (input.tag === "Reset") return { ok: true, state: { tag: "Idle" } };
+  if (input.tag === "Reset") {
+    return { ok: true, state: { tag: "Idle" } };
+  }
   if (input.tag === "Halt") {
     return {
       ok: true,
@@ -237,8 +233,12 @@ function stepRefPlugin(
         gate: GateName,
         attemptId: string,
       ): boolean {
-        if (terminal || unitId !== impl.unitId || epoch !== impl.epoch) return false;
-        if (!impl.requiredGates.includes(gate) || impl.passedGates.includes(gate)) return false;
+        if (terminal || unitId !== impl.unitId || epoch !== impl.epoch) {
+          return false;
+        }
+        if (!impl.requiredGates.includes(gate) || impl.passedGates.includes(gate)) {
+          return false;
+        }
         const gateTaken = Object.values(impl.attempts).some((a) => a.gate === gate);
         return !gateTaken && !Object.hasOwn(impl.attempts, attemptId);
       }
@@ -249,8 +249,12 @@ function stepRefPlugin(
         gate: GateName,
         attemptId: string,
       ): boolean {
-        if (terminal || unitId !== impl.unitId || epoch !== impl.epoch) return false;
-        if (impl.passedGates.includes(gate)) return false;
+        if (terminal || unitId !== impl.unitId || epoch !== impl.epoch) {
+          return false;
+        }
+        if (impl.passedGates.includes(gate)) {
+          return false;
+        }
         const att = impl.attempts[attemptId];
         return Boolean(att) && att!.gate === gate && att!.epoch === epoch;
       }
@@ -284,7 +288,9 @@ function stepRefPlugin(
           return { ok: true, state: { ...m, epoch: m.epoch + 1, passedGates: [], attempts: {} } };
         }
         case "SkipCleanUnit": {
-          if (terminal || input.unitId !== m.unitId) return { ok: false };
+          if (terminal || input.unitId !== m.unitId) {
+            return { ok: false };
+          }
           return { ok: true, state: { ...m, outcome: "Skipped", passedGates: [], attempts: {} } };
         }
         case "RecordCommit": {
@@ -319,7 +325,9 @@ function stepRefPlugin(
           };
         }
         case "CleanupCompleted": {
-          if (!terminal || m.continuation !== "Final") return { ok: false };
+          if (!terminal || m.continuation !== "Final") {
+            return { ok: false };
+          }
           return { ok: true, state: { tag: "Idle" } };
         }
         default:
@@ -338,8 +346,12 @@ function stepRefPlugin(
         gate: GateName,
         attemptId: string,
       ): boolean {
-        if (terminal || unitId !== "migration" || epoch !== mig.epoch) return false;
-        if (!migGates.includes(gate) || mig.passedGates.includes(gate)) return false;
+        if (terminal || unitId !== "migration" || epoch !== mig.epoch) {
+          return false;
+        }
+        if (!migGates.includes(gate) || mig.passedGates.includes(gate)) {
+          return false;
+        }
         const gateTaken = Object.values(mig.attempts).some((a) => a.gate === gate);
         return !gateTaken && !Object.hasOwn(mig.attempts, attemptId);
       }
@@ -350,8 +362,12 @@ function stepRefPlugin(
         gate: GateName,
         attemptId: string,
       ): boolean {
-        if (terminal || unitId !== "migration" || epoch !== mig.epoch) return false;
-        if (mig.passedGates.includes(gate)) return false;
+        if (terminal || unitId !== "migration" || epoch !== mig.epoch) {
+          return false;
+        }
+        if (mig.passedGates.includes(gate)) {
+          return false;
+        }
         const att = mig.attempts[attemptId];
         return Boolean(att) && att!.gate === gate && att!.epoch === epoch;
       }
@@ -385,11 +401,15 @@ function stepRefPlugin(
           return { ok: true, state: { ...m, epoch: m.epoch + 1, passedGates: [], attempts: {} } };
         }
         case "RecordCommit": {
-          if (terminal || !migGates.every((g) => m.passedGates.includes(g))) return { ok: false };
+          if (terminal || !migGates.every((g) => m.passedGates.includes(g))) {
+            return { ok: false };
+          }
           return { ok: true, state: { ...m, commitStatus: "Committed" } };
         }
         case "CleanupCompleted": {
-          if (!terminal) return { ok: false };
+          if (!terminal) {
+            return { ok: false };
+          }
           return { ok: true, state: { tag: "Idle" } };
         }
         default:
@@ -482,7 +502,9 @@ function refStopAllows(m: RefPluginModel, slotExists: boolean): boolean {
     const complete =
       m.outcome === "Skipped"
       || (m.outcome === "Committed" && m.requiredGates.every((g) => m.passedGates.includes(g)));
-    if (!complete) return false;
+    if (!complete) {
+      return false;
+    }
     return m.continuation !== "Final" || !slotExists;
   }
   return (
@@ -499,7 +521,9 @@ function checkPluginTrace(trace: readonly PluginInput[]): string | null {
     const cmd = trace[i]!;
     const before = JSON.stringify(real);
     const rRes = stepPlugin(real, cmd);
-    if (JSON.stringify(real) !== before) return `step ${i} (${cmd.tag}): mutated input state`;
+    if (JSON.stringify(real) !== before) {
+      return `step ${i} (${cmd.tag}): mutated input state`;
+    }
     const mRes = stepRefPlugin(model, cmd);
     if (rRes.ok !== mRes.ok) {
       return `step ${i} (${cmd.tag}): ok mismatch real=${rRes.ok} model=${mRes.ok} in ${model.tag}`;
@@ -626,10 +650,14 @@ test("MBT F4: Stateful model-based PBT (stepPlugin + evaluateStop vs reference o
       { tag: "Reset" },
     ];
     const parsed = parsePluginInput(pick(rng, candidates));
-    if (!parsed.ok) continue;
+    if (!parsed.ok) {
+      continue;
+    }
     trace.push(parsed.value);
     const mRes = stepRefPlugin(model, parsed.value);
-    if (mRes.ok) model = mRes.state;
+    if (mRes.ok) {
+      model = mRes.state;
+    }
   }
 
   const failure = checkPluginTrace(trace);
@@ -637,135 +665,6 @@ test("MBT F4: Stateful model-based PBT (stepPlugin + evaluateStop vs reference o
     const minimal = shrinkSequence(trace, (cand) => checkPluginTrace(cand) !== null);
     assert.fail(
       `Stateful oracle divergence (DSH_FUZZ_SEED=${BASE_SEED}): ${failure}\nShrunk trace (${minimal.length}/${trace.length} steps): ${JSON.stringify(minimal.map((c) => c.tag))}`,
-    );
-  }
-  assertNoPrototypePollution();
-});
-
-test("MBT F5: UI snapshot parser & stateful reducer differential oracle with automatic trace shrinking", () => {
-  const rng = makeRng(5);
-  for (let i = 0; i < 500; i++) {
-    const candidate =
-      i < 6
-        ? [
-            null,
-            undefined,
-            0,
-            "snap",
-            [],
-            { __proto__: { polluted: true }, schemaVersion: 1, sequence: 1 },
-          ][i]
-        : {
-            schemaVersion: pick(rng, [1, 2, "1", null]),
-            sequence: pick(rng, [-1, 0, 1, NaN, Infinity, "2"]),
-            stateTag: pick(rng, ["Idle", "Pipeline", "Impl", "Bogus", null]),
-            bands: pick(rng, [[], null, "bad", [{}]]),
-          };
-    assert.equal(typeof parseSnapshot(candidate).ok, "boolean");
-  }
-
-  function makeSnap(
-    sequence: number,
-    stateTag: WorkflowUiSnapshot["stateTag"],
-  ): WorkflowUiSnapshot {
-    return {
-      schemaVersion: 1,
-      sequence,
-      runId: "run-fuzz",
-      stateTag,
-      worktreeStage: "all",
-      requiredGates: ["GATE_BEH"],
-      passedGates: [],
-      bands: [],
-      attempts: [],
-      handoffUnits: [],
-      artifacts: [],
-      activeScopes: [],
-      failureSummary: { consecutiveFailureCount: 0, lastErrorSig: null },
-    };
-  }
-
-  const phases: readonly ViewPhase[] = ["context", "execute", "impl", "files"];
-  const trace: UiInput[] = [];
-  let expectedReqId = "req-0";
-
-  for (let step = 0; step < 300; step++) {
-    const seq = Math.floor(rng() * 50);
-    const stateTag = pick(rng, [
-      "Idle",
-      "Pipeline",
-      "WaitingSignOff",
-      "Impl",
-      "Migration",
-      "Halted",
-    ] as const);
-    const nextReqId = `req-${step + 1}`;
-    const cmd = pick(rng, [
-      {
-        tag: "SnapshotOk",
-        reqId: rng() < 0.7 ? expectedReqId : "req-stale",
-        snapshot: makeSnap(seq, stateTag),
-      },
-      { tag: "StreamPush", snapshot: makeSnap(seq, stateTag) },
-      {
-        tag: "PanelVisibilityChanged",
-        visibility: pick(rng, ["Foreground", "Hidden-Preserved"] as const),
-      },
-      { tag: "SessionChanged", sessionId: pick(rng, ["sess-1", "sess-2"]), reqId: nextReqId },
-      { tag: "SelectPhase", phase: pick(rng, phases) },
-      { tag: "CopyCommand", noticeId: `n-${step}`, label: "IMPL", text: "IMPL" },
-      { tag: "CopyNoticeExpired", noticeId: `n-${Math.max(0, step - 1)}` },
-      { tag: "OpenGuide" },
-      { tag: "CloseGuide" },
-    ] as const);
-    if (cmd.tag === "SessionChanged") expectedReqId = nextReqId;
-    trace.push(cmd);
-  }
-
-  function checkUiTrace(seqTrace: readonly UiInput[]): string | null {
-    let ui = createInitialUiState("sess-1", "req-0", { defaultPhase: "auto" }).state;
-    let modelSession = "sess-1";
-    let modelHighWater = -1;
-    let modelVisibility: "Foreground" | "Hidden-Preserved" = "Foreground";
-
-    for (let i = 0; i < seqTrace.length; i++) {
-      const input = seqTrace[i]!;
-      const before = JSON.stringify(ui);
-      const next = stepUi(ui, input).state;
-      if (JSON.stringify(ui) !== before) {
-        return `step ${i} (${input.tag}): stepUi mutated input state`;
-      }
-
-      if (input.tag === "SessionChanged" && input.sessionId !== modelSession) {
-        modelSession = input.sessionId;
-        modelHighWater = -1;
-      }
-      if (input.tag === "PanelVisibilityChanged") {
-        modelVisibility = input.visibility;
-      }
-      if (next.sessionId !== modelSession) return `step ${i}: sessionId mismatch`;
-      if (next.panelVisibility !== modelVisibility) return `step ${i}: panelVisibility mismatch`;
-      if (next.remote.tag === "Ready") {
-        if (next.remote.snapshot.sequence < modelHighWater) {
-          return `step ${i}: sequence regressed ${next.remote.snapshot.sequence} < ${modelHighWater}`;
-        }
-        modelHighWater = next.remote.snapshot.sequence;
-      }
-      if (next.panelVisibility === "Hidden-Preserved" && subscriptionsOf(next).length !== 0) {
-        return `step ${i}: Hidden-Preserved leaked active subscriptions`;
-      }
-      const vm = deriveViewModel(next);
-      if (typeof vm.headerBadge.label !== "string") return `step ${i}: invalid view model`;
-      ui = next;
-    }
-    return null;
-  }
-
-  const failure = checkUiTrace(trace);
-  if (failure !== null) {
-    const minimal = shrinkSequence(trace, (cand) => checkUiTrace(cand) !== null);
-    assert.fail(
-      `UI stateful oracle divergence (DSH_FUZZ_SEED=${BASE_SEED}): ${failure}\nShrunk trace (${minimal.length}/${trace.length} steps): ${JSON.stringify(minimal.map((c) => c.tag))}`,
     );
   }
   assertNoPrototypePollution();

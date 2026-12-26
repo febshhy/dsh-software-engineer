@@ -66,6 +66,7 @@
       "style": {
         "noUselessElse": "error",
         "noYodaExpression": "error",
+        "useBlockStatements": "error",
         "useCollapsedElseIf": "error",
         "useConst": "error",
         "useImportType": "error",

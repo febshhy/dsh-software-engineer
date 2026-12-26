@@ -133,7 +133,9 @@ function isWorkerScopes(value: unknown): boolean {
   return (
     isObject(value)
     && Object.values(value).every((scope) => {
-      if (!isObject(scope) || !ROLES.has(scope.role) || !isObject(scope.writeScope)) return false;
+      if (!isObject(scope) || !ROLES.has(scope.role) || !isObject(scope.writeScope)) {
+        return false;
+      }
       return (
         scope.writeScope.tag === "ReadOnly"
         || (scope.writeScope.tag === "Prefixes" && isStringArray(scope.writeScope.prefixes))
@@ -143,9 +145,15 @@ function isWorkerScopes(value: unknown): boolean {
 }
 
 function isState(value: unknown): value is PluginState {
-  if (!isObject(value)) return false;
-  if (value.tag === "Idle") return true;
-  if (!isString(value.slotDir) || normalizeSlotDir(value.slotDir) !== value.slotDir) return false;
+  if (!isObject(value)) {
+    return false;
+  }
+  if (value.tag === "Idle") {
+    return true;
+  }
+  if (!isString(value.slotDir) || normalizeSlotDir(value.slotDir) !== value.slotDir) {
+    return false;
+  }
   const hasTier =
     value.verificationTier === "pbt_fuzz"
     || value.verificationTier === "targeted_fv"
@@ -225,14 +233,18 @@ function isAttempt(value: unknown): value is WorkerAttempt {
   ) {
     return false;
   }
-  if (!isString(value.status) || !ATTEMPT_STATUSES.has(value.status)) return false;
+  if (!isString(value.status) || !ATTEMPT_STATUSES.has(value.status)) {
+    return false;
+  }
   const baseValid =
     (value.phaseKey === undefined || isNonemptyString(value.phaseKey))
     && (value.binding === undefined || isRoute(value.binding))
     && (value.systemRole === undefined || ROLES.has(value.systemRole))
     && (value.codeRevision === undefined || isNonnegativeInteger(value.codeRevision))
     && (value.invalidated === undefined || typeof value.invalidated === "boolean");
-  if (!baseValid) return false;
+  if (!baseValid) {
+    return false;
+  }
   switch (value.status) {
     case "reserved":
       return (
@@ -307,7 +319,9 @@ function isHandoff(value: unknown): boolean {
 }
 
 export function isFrame(value: unknown, scope: string, sequence: number): value is Frame {
-  if (!isObject(value) || value.scope !== scope || value.sequence !== sequence) return false;
+  if (!isObject(value) || value.scope !== scope || value.sequence !== sequence) {
+    return false;
+  }
   if (!isObject(value.record) || typeof value.event !== "object" || value.event === null) {
     return false;
   }

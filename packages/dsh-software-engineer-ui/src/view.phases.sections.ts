@@ -56,9 +56,13 @@ export function renderProtocolHealthPill(
   ctx: PhaseRenderContext,
 ): string {
   const health = summarizeDiagnosticsHealth(diags);
-  if (health.errors === 0 && health.warnings === 0) return "";
+  if (health.errors === 0 && health.warnings === 0) {
+    return "";
+  }
   const parts: string[] = [];
-  if (health.errors > 0) parts.push(ctx.label("protocolHealthErrors", { count: health.errors }));
+  if (health.errors > 0) {
+    parts.push(ctx.label("protocolHealthErrors", { count: health.errors }));
+  }
   if (health.warnings > 0) {
     parts.push(ctx.label("protocolHealthWarnings", { count: health.warnings }));
   }
@@ -67,16 +71,22 @@ export function renderProtocolHealthPill(
 }
 
 export function renderImplCoverageCard(snap: WorkflowUiSnapshot, ctx: PhaseRenderContext): string {
-  if (!snap.protocols?.length || !snap.observedTraces?.length) return "";
+  if (!snap.protocols?.length || !snap.observedTraces?.length) {
+    return "";
+  }
   const expected = snap.protocols
     .map((p) => parseMessageProtocol(p.text))
     .filter((p) => p.machines.length > 0);
   const observed = snap.observedTraces
     .map((t) => parseMessageProtocol(t.trace))
     .filter((p) => p.machines.length > 0);
-  if (expected.length === 0 || observed.length === 0) return "";
+  if (expected.length === 0 || observed.length === 0) {
+    return "";
+  }
   const report = computeUncoveredTransitions(expected, observed);
-  if (report.totalTransitions === 0) return "";
+  if (report.totalTransitions === 0) {
+    return "";
+  }
   const pct = Math.round((report.matchedTransitions / report.totalTransitions) * 100);
   const tone = pct === 100 ? "badgeSuccess" : "badgeWarning";
   const uncoveredHtml =
@@ -95,14 +105,20 @@ export function renderImplCoverageCard(snap: WorkflowUiSnapshot, ctx: PhaseRende
 function resolveGateEvidencePath(snap: WorkflowUiSnapshot, gate: GateName): string | undefined {
   for (let i = snap.attempts.length - 1; i >= 0; i -= 1) {
     const a = snap.attempts[i]!;
-    if (a.invalidated || a.status !== "settled" || !a.outputFile) continue;
-    if (a.role === gate || a.role.endsWith(`.${gate}`)) return a.outputFile;
+    if (a.invalidated || a.status !== "settled" || !a.outputFile) {
+      continue;
+    }
+    if (a.role === gate || a.role.endsWith(`.${gate}`)) {
+      return a.outputFile;
+    }
   }
   return snap.artifacts.find((a) => a.path === "tests/EXECUTION.md" && a.exists)?.path;
 }
 
 export function renderGateMatrix(snap: WorkflowUiSnapshot, ctx: PhaseRenderContext): string {
-  if (snap.requiredGates.length === 0) return "";
+  if (snap.requiredGates.length === 0) {
+    return "";
+  }
   const items = snap.requiredGates.map((gate: GateName) => {
     const passed = snap.passedGates.includes(gate);
     const failed = snap.failureSummary.lastFailedGate === gate;
@@ -137,10 +153,18 @@ export function renderGateMatrix(snap: WorkflowUiSnapshot, ctx: PhaseRenderConte
 }
 
 function workerRowGlyph(status: string, isPass: boolean, isFail: boolean): string {
-  if (status === "running") return "◐";
-  if (status === "reserved") return "○";
-  if (isPass) return "✓";
-  if (isFail) return "✕";
+  if (status === "running") {
+    return "◐";
+  }
+  if (status === "reserved") {
+    return "○";
+  }
+  if (isPass) {
+    return "✓";
+  }
+  if (isFail) {
+    return "✕";
+  }
   return "•";
 }
 
@@ -151,9 +175,15 @@ export function renderWorkerRow(a: UiAttemptView, ctx: PhaseRenderContext): stri
   const statusLabel = a.verdict ?? a.result ?? a.status;
 
   function resolveWorkerStatusClass(): string {
-    if (isPass) return "badge badgeSuccess";
-    if (a.status === "running") return "badge badgeActive";
-    if (isFail) return "badge badgeDanger";
+    if (isPass) {
+      return "badge badgeSuccess";
+    }
+    if (a.status === "running") {
+      return "badge badgeActive";
+    }
+    if (isFail) {
+      return "badge badgeDanger";
+    }
     return "badge";
   }
 
@@ -188,7 +218,9 @@ export function renderWorkersSection(
   attempts: readonly UiAttemptView[],
   ctx: PhaseRenderContext,
 ): string {
-  if (attempts.length === 0) return "";
+  if (attempts.length === 0) {
+    return "";
+  }
   const inFlight = attempts.filter((a) => a.status === "running" || a.status === "reserved");
   const settled = attempts.filter((a) => a.status !== "running" && a.status !== "reserved");
   const currentSettled = settled
@@ -215,7 +247,9 @@ export function renderInvariantsMatrix(
   invariants: readonly UiInvariantView[],
   ctx: PhaseRenderContext,
 ): string {
-  if (invariants.length === 0) return "";
+  if (invariants.length === 0) {
+    return "";
+  }
   const proved = invariants.filter((i) => i.status === "PROVED").length;
   const invBadgeByStatus: Record<string, { readonly cls: string; readonly glyph: string }> = {
     PROVED: { cls: "badge badgeSuccess", glyph: "✓" },
@@ -241,7 +275,9 @@ export function renderInvariantsMatrix(
 }
 
 export function renderAdrDigest(adrs: readonly UiAdrDigest[], ctx: PhaseRenderContext): string {
-  if (adrs.length === 0) return "";
+  if (adrs.length === 0) {
+    return "";
+  }
   const items = adrs
     .map((adr) => {
       const statusPill = adr.status
@@ -265,7 +301,9 @@ export function renderAdrDigest(adrs: readonly UiAdrDigest[], ctx: PhaseRenderCo
 
 export function renderWriteScopeMap(snap: WorkflowUiSnapshot, ctx: PhaseRenderContext): string {
   const unitsWithPaths = snap.handoffUnits.filter((u) => u.writePaths.length > 0);
-  if (unitsWithPaths.length === 0 && snap.activeScopes.length === 0) return "";
+  if (unitsWithPaths.length === 0 && snap.activeScopes.length === 0) {
+    return "";
+  }
   const lockedScopes = new Set(snap.activeScopes.map((s) => s.scope));
   const rows = unitsWithPaths
     .map((u) => {
@@ -295,7 +333,9 @@ export function renderHandoffSummaryCard(
   snap: WorkflowUiSnapshot,
   ctx: PhaseRenderContext,
 ): string {
-  if (!snap.handoffSummary) return "";
+  if (!snap.handoffSummary) {
+    return "";
+  }
   const { summary, frCoverage, verifiedInvariants, deferredFrs, variant, strategies, fileCount } =
     snap.handoffSummary;
   const counts = [
@@ -318,7 +358,9 @@ export function renderHandoffSummaryCard(
     frCoverage.length > 0 || deferredFrs.length > 0
       ? `<div class="coveragePills">${frCoverage.map((fr) => `<span class="badge badgeSuccess">${escapeHtml(fr)}</span>`).join("")}${deferredFrs.map((fr) => `<span class="badge badgeWarning">${escapeHtml(fr)}</span>`).join("")}</div>`
       : "";
-  if (!summary && !counts.length && !metaTags) return "";
+  if (!summary && !counts.length && !metaTags) {
+    return "";
+  }
   return `<section class="panelCard graphSpanFull">${summary ? `<p class="alertDetail">${escapeHtml(summary)}</p>` : ""}${counts.length || metaTags ? `<p class="sectionMeta">${counts.join(" · ")}${metaTags ? ` ${metaTags}` : ""}</p>` : ""}${barHtml}${pillsHtml}</section>`;
 }
 
@@ -436,7 +478,9 @@ export function renderOrderedProtocols(
   vm: UiViewModel,
   ctx: PhaseRenderContext,
 ): string {
-  if (!snap.protocols || snap.protocols.length === 0) return "";
+  if (!snap.protocols || snap.protocols.length === 0) {
+    return "";
+  }
   const selectedUnit = vm.selection.tag === "Unit" ? vm.selection.unitId : snap.unitId;
   const ordered = selectedUnit
     ? [...snap.protocols].sort(
@@ -459,7 +503,9 @@ export function renderProblemNotesHtml(text: string): string {
   let bullets: string[] = [];
 
   function flushBullets(): void {
-    if (!bullets.length) return;
+    if (!bullets.length) {
+      return;
+    }
     parts.push(
       `<ul class="contextTraces">${bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join("")}</ul>`,
     );

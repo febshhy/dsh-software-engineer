@@ -2,10 +2,18 @@
 export type Language = "js" | "go" | "rs" | "py";
 
 export function importLanguage(file: string): Language | null {
-  if (/\.(?:[cm]?[jt]s|[jt]sx)$/i.test(file)) return "js";
-  if (file.endsWith(".go")) return "go";
-  if (file.endsWith(".rs")) return "rs";
-  if (file.endsWith(".py")) return "py";
+  if (/\.(?:[cm]?[jt]s|[jt]sx)$/i.test(file)) {
+    return "js";
+  }
+  if (file.endsWith(".go")) {
+    return "go";
+  }
+  if (file.endsWith(".rs")) {
+    return "rs";
+  }
+  if (file.endsWith(".py")) {
+    return "py";
+  }
   return null;
 }
 
@@ -35,7 +43,9 @@ function skipPyTripleQuote(source: string, start: number, delim: string): number
       k += 2;
       continue;
     }
-    if (source.startsWith(delim, k)) return k + 3;
+    if (source.startsWith(delim, k)) {
+      return k + 3;
+    }
     k += 1;
   }
   return k;
@@ -52,7 +62,9 @@ function tokens(source: string, language: Language): string[] {
   for (let i = 0; i < source.length; ) {
     word.lastIndex = i;
     const match = word.exec(source);
-    if (!match) break;
+    if (!match) {
+      break;
+    }
     const ch = match[0];
     i = match.index;
     if (language === "rs" && (ch === "r" || ch === "br" || ch === "b")) {
@@ -62,7 +74,9 @@ function tokens(source: string, language: Language): string[] {
       if (rawMatch) {
         const closer = `"${rawMatch[1]!}`;
         const end = source.indexOf(closer, rawStart.lastIndex);
-        if (end < 0) break;
+        if (end < 0) {
+          break;
+        }
         i = end + closer.length;
         continue;
       }
@@ -74,7 +88,9 @@ function tokens(source: string, language: Language): string[] {
     }
     if (language === "py" ? ch === "#" : source.startsWith("//", i)) {
       const end = source.indexOf("\n", i);
-      if (end < 0) break;
+      if (end < 0) {
+        break;
+      }
       i = end + 1;
       continue;
     }
@@ -84,7 +100,9 @@ function tokens(source: string, language: Language): string[] {
         continue;
       }
       const end = source.indexOf("*/", i + 2);
-      if (end < 0) break;
+      if (end < 0) {
+        break;
+      }
       i = end + 2;
       continue;
     }
@@ -103,7 +121,9 @@ function tokens(source: string, language: Language): string[] {
     }
     if (language === "go" && ch === "`") {
       const end = source.indexOf("`", i + 1);
-      if (end < 0) break;
+      if (end < 0) {
+        break;
+      }
       out.push(source.slice(i, end + 1));
       i = end + 1;
       continue;
@@ -117,13 +137,21 @@ function tokens(source: string, language: Language): string[] {
           continue;
         }
       }
-      if (ch === "{") braces++;
-      if (ch === "}") braces--;
+      if (ch === "{") {
+        braces++;
+      }
+      if (ch === "}") {
+        braces--;
+      }
       if (ch === "`" || (ch === "}" && expressions.at(-1) === braces)) {
-        if (ch === "}") expressions.pop();
+        if (ch === "}") {
+          expressions.pop();
+        }
         template.lastIndex = i + 1;
         const part = template.exec(source);
-        if (!part) break;
+        if (!part) {
+          break;
+        }
         const interpolation = part[0].endsWith("${");
         if (interpolation) {
           expressions.push(braces);
@@ -141,7 +169,9 @@ function tokens(source: string, language: Language): string[] {
 }
 
 function literal(token: string | undefined): string | null {
-  if (!token || token.length < 2 || !/^["'`]/.test(token)) return null;
+  if (!token || token.length < 2 || !/^["'`]/.test(token)) {
+    return null;
+  }
   return token
     .slice(1, -1)
     .replace(
@@ -153,20 +183,36 @@ function literal(token: string | undefined): string | null {
 
 function jsImport(t: readonly string[], i: number): string | null {
   const keyword = t[i];
-  if (keyword !== "export" && keyword !== "import" && keyword !== "require") return null;
-  if (t[i - 1] === ".") return null;
+  if (keyword !== "export" && keyword !== "import" && keyword !== "require") {
+    return null;
+  }
+  if (t[i - 1] === ".") {
+    return null;
+  }
   let j = i + 1;
-  if (t[j] === "(" && keyword !== "export") return literal(t[j + 1]);
-  if (keyword === "require") return null;
-  if (keyword === "import" && literal(t[j]) !== null) return literal(t[j]);
-  if (t[j] === "type" && t[j + 1] !== "from") j++;
+  if (t[j] === "(" && keyword !== "export") {
+    return literal(t[j + 1]);
+  }
+  if (keyword === "require") {
+    return null;
+  }
+  if (keyword === "import" && literal(t[j]) !== null) {
+    return literal(t[j]);
+  }
+  if (t[j] === "type" && t[j + 1] !== "from") {
+    j++;
+  }
   if (keyword === "import" && /^[\w$]/.test(t[j] ?? "")) {
     j++;
-    if (t[j] === ",") j++;
+    if (t[j] === ",") {
+      j++;
+    }
   }
   if (t[j] === "{") {
     j = t.indexOf("}", j + 1) + 1;
-    if (!j) return null;
+    if (!j) {
+      return null;
+    }
   } else if (t[j] === "*") {
     j += t[j + 1] === "as" ? 3 : 1;
   }
@@ -189,22 +235,30 @@ const languageImportTraits: Readonly<Record<Language, SpecifierExtractor<readonl
     *extract(t) {
       for (let i = 0; i < t.length; i++) {
         const spec = jsImport(t, i);
-        if (spec) yield spec;
+        if (spec) {
+          yield spec;
+        }
       }
     },
   },
   go: {
     *extract(t) {
       for (let i = 0; i < t.length; i++) {
-        if (t[i] !== "import") continue;
+        if (t[i] !== "import") {
+          continue;
+        }
         const group = t[i + 1] === "(";
-        if (group) i++;
+        if (group) {
+          i++;
+        }
         i++;
         while (i < t.length && t[i] !== ")") {
           const spec = literal(t[i]);
           if (spec) {
             yield spec;
-            if (!group) break;
+            if (!group) {
+              break;
+            }
           }
           i++;
         }
@@ -214,7 +268,9 @@ const languageImportTraits: Readonly<Record<Language, SpecifierExtractor<readonl
   py: {
     *extract(t) {
       for (let i = 0; i < t.length; i++) {
-        if (t[i] !== "from" && t[i] !== "import") continue;
+        if (t[i] !== "from" && t[i] !== "import") {
+          continue;
+        }
         const from = t[i] === "from";
         do {
           let name = "";
@@ -230,13 +286,21 @@ const languageImportTraits: Readonly<Record<Language, SpecifierExtractor<readonl
             i += 2;
             name += `.${t[i]}`;
           }
-          if (name) yield name;
+          if (name) {
+            yield name;
+          }
           if (from) {
-            if (t[i + 1] === "import") i++;
+            if (t[i + 1] === "import") {
+              i++;
+            }
             break;
           }
-          if (t[i + 1] === "as") i += 2;
-          if (t[i + 1] !== ",") break;
+          if (t[i + 1] === "as") {
+            i += 2;
+          }
+          if (t[i + 1] !== ",") {
+            break;
+          }
           i++;
         } while (i < t.length);
       }
@@ -245,7 +309,9 @@ const languageImportTraits: Readonly<Record<Language, SpecifierExtractor<readonl
   rs: {
     *extract(t) {
       for (let i = 0; i < t.length; i++) {
-        if (t[i] !== "use") continue;
+        if (t[i] !== "use") {
+          continue;
+        }
         const prefix: string[] = [];
         let name = "";
         i++;
@@ -259,8 +325,12 @@ const languageImportTraits: Readonly<Record<Language, SpecifierExtractor<readonl
             case ",":
             case "}":
             case ";":
-              if (name) yield prefix.join("") + name;
-              if (token === "}") prefix.pop();
+              if (name) {
+                yield prefix.join("") + name;
+              }
+              if (token === "}") {
+                prefix.pop();
+              }
               if (token === ";") {
                 i = t.length;
                 continue;

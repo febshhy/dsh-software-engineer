@@ -27,7 +27,9 @@ function traceDir(workspace: string): string {
 export function resetObservedTraces(workspace: string): void {
   const dir = traceDir(workspace);
   const info = fs.lstatSync(dir, { throwIfNoEntry: false });
-  if (!info) return;
+  if (!info) {
+    return;
+  }
   if (info.isSymbolicLink() || !info.isDirectory()) {
     fs.rmSync(dir, { force: true });
     return;
@@ -72,7 +74,9 @@ function readObserved(workspace: string, flowId: string): Result<string, string>
 }
 
 function clip(text: string | null): string {
-  if (text === null) return "<absent>";
+  if (text === null) {
+    return "<absent>";
+  }
   return text.length > 160 ? `${text.slice(0, 157)}...` : text;
 }
 
@@ -81,7 +85,9 @@ export function verifyObservedTraces(
   workspace: string,
   traces: ProtocolTraces,
 ): Result<TraceVerdict, string> {
-  if (traces.tag === "None") return ok({ tag: "NotRequired", reason: traces.reason });
+  if (traces.tag === "None") {
+    return ok({ tag: "NotRequired", reason: traces.reason });
+  }
   for (const flow of traces.flows) {
     const expected = parseTrace(flow.trace, "tests");
     if (!expected.ok) {
@@ -90,7 +96,9 @@ export function verifyObservedTraces(
       );
     }
     const source = readObserved(workspace, flow.id);
-    if (!source.ok) return source;
+    if (!source.ok) {
+      return source;
+    }
     const observed = parseTrace(source.value, "tests");
     if (!observed.ok) {
       return err(
@@ -120,14 +128,23 @@ const PY_FORBIDDEN =
 
 function collectRegularFiles(root: string): string[] {
   const info = fs.lstatSync(root, { throwIfNoEntry: false });
-  if (!info || info.isSymbolicLink()) return [];
-  if (info.isFile()) return [root];
-  if (!info.isDirectory()) return [];
+  if (!info || info.isSymbolicLink()) {
+    return [];
+  }
+  if (info.isFile()) {
+    return [root];
+  }
+  if (!info.isDirectory()) {
+    return [];
+  }
   const out: string[] = [];
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
     const full = path.join(root, entry.name);
-    if (entry.isDirectory()) out.push(...collectRegularFiles(full));
-    else if (entry.isFile()) out.push(full);
+    if (entry.isDirectory()) {
+      out.push(...collectRegularFiles(full));
+    } else if (entry.isFile()) {
+      out.push(full);
+    }
   }
   return out.sort();
 }
@@ -141,7 +158,9 @@ const forbidden: Record<Language, readonly RegExp[]> = {
 
 function forbiddenImport(language: Language, bytes: Buffer): string | null {
   for (const spec of importSpecifiers(language, bytes.toString("utf8"))) {
-    if (forbidden[language].some((pattern) => pattern.test(spec))) return spec;
+    if (forbidden[language].some((pattern) => pattern.test(spec))) {
+      return spec;
+    }
   }
   return null;
 }
@@ -156,17 +175,22 @@ function createImportMemoCache(maxEntries: number): {
   const cache = new Map<string, string | null>();
   return {
     get(key) {
-      if (!cache.has(key)) return undefined;
+      if (!cache.has(key)) {
+        return undefined;
+      }
       const hit = cache.get(key) ?? null;
       cache.delete(key);
       cache.set(key, hit);
       return hit;
     },
     set(key, violation) {
-      if (cache.has(key)) cache.delete(key);
-      else if (cache.size >= maxEntries) {
+      if (cache.has(key)) {
+        cache.delete(key);
+      } else if (cache.size >= maxEntries) {
         const oldest = cache.keys().next().value;
-        if (oldest !== undefined) cache.delete(oldest);
+        if (oldest !== undefined) {
+          cache.delete(oldest);
+        }
       }
       cache.set(key, violation);
     },
@@ -184,12 +208,18 @@ function checkFileImports(abs: string, language: Language): Result<string | null
   }
   try {
     const st = fs.fstatSync(fd);
-    if (!st.isFile()) return ok(null);
-    if (st.size > MAX_CORE_FILE_BYTES) return err("FILE_TOO_LARGE");
+    if (!st.isFile()) {
+      return ok(null);
+    }
+    if (st.size > MAX_CORE_FILE_BYTES) {
+      return err("FILE_TOO_LARGE");
+    }
     const bytes = fs.readFileSync(fd);
     const cacheKey = `${language}\0${createHash("sha256").update(bytes).digest("hex")}`;
     const cached = defaultImportMemo.get(cacheKey);
-    if (cached !== undefined) return ok(cached);
+    if (cached !== undefined) {
+      return ok(cached);
+    }
     const spec = forbiddenImport(language, bytes);
     defaultImportMemo.set(cacheKey, spec);
     return ok(spec);
@@ -207,12 +237,18 @@ export function verifyCoreImportBoundary(
   for (const rel of new Set(codeWritePaths)) {
     for (const abs of collectRegularFiles(path.join(workspace, rel))) {
       const relPosix = path.relative(workspace, abs).replace(/\\/g, "/");
-      if (visited.has(abs) || !CORE_FILE_PATTERN.test(relPosix)) continue;
+      if (visited.has(abs) || !CORE_FILE_PATTERN.test(relPosix)) {
+        continue;
+      }
       const language = importLanguage(relPosix);
-      if (!language) continue;
+      if (!language) {
+        continue;
+      }
       visited.add(abs);
       const checked = checkFileImports(abs, language);
-      if (!checked.ok) return err(`CORE_BOUNDARY_VIOLATION:${relPosix}:${checked.error}`);
+      if (!checked.ok) {
+        return err(`CORE_BOUNDARY_VIOLATION:${relPosix}:${checked.error}`);
+      }
       if (checked.value !== null) {
         return err(`CORE_BOUNDARY_VIOLATION:${relPosix}:${checked.value}`);
       }
@@ -232,7 +268,9 @@ export function verifyGateBehHostChecks(
       `Host core-import boundary check failed; record RecordGateFail with errorSig '${boundary.error}'.`,
     );
   }
-  if (!unit) return ok({ tag: "NotRequired", reason: "no handoff unit" });
+  if (!unit) {
+    return ok({ tag: "NotRequired", reason: "no handoff unit" });
+  }
   const verdict = verifyObservedTraces(workspace, unit.protocolTraces);
   if (!verdict.ok) {
     return err(

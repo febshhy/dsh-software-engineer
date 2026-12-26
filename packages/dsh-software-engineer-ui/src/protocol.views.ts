@@ -22,7 +22,9 @@ import type { ProtocolDiagnostic } from "./protocol.lint.js";
 export function collectPortNodes(effects: readonly ProtocolEffectLink[]): ReadonlySet<string> {
   const ports = new Set<string>();
   for (const fx of effects) {
-    if (fx.port) ports.add(fx.port);
+    if (fx.port) {
+      ports.add(fx.port);
+    }
   }
   return ports;
 }
@@ -66,7 +68,9 @@ export interface PerDomainGraphModel {
 }
 
 export function domainOfNode(label: string, portNodes?: ReadonlySet<string>): string {
-  if (portNodes?.has(label)) return label;
+  if (portNodes?.has(label)) {
+    return label;
+  }
   const dot = label.indexOf(".");
   return dot > 0 && dot < label.length - 1 ? label.slice(0, dot) : label;
 }
@@ -97,7 +101,9 @@ export function bundleEffectEdges(
 
   for (const fx of effects) {
     const target = fx.toNode ?? fx.port;
-    if (!target) continue;
+    if (!target) {
+      continue;
+    }
     const key = `${fx.fromNode}\0${target}`;
     const label = fx.key ? `Fx(${fx.key}): ${fx.intent}` : fx.intent;
     const hint = formatHint(fx);
@@ -116,7 +122,9 @@ export function bundleEffectEdges(
     }
     if (!group.details.includes(full)) {
       group.intents.push(label);
-      if (hint) group.hints.push(hint);
+      if (hint) {
+        group.hints.push(hint);
+      }
       group.details.push(full);
     }
   }
@@ -177,12 +185,20 @@ export function extractDomainDependencies(
 
   for (const fx of effects) {
     const target = fx.toNode ?? fx.port;
-    if (!target) continue;
+    if (!target) {
+      continue;
+    }
     const fromDom = domainOfNode(fx.fromNode, portNodes);
     const toDom = domainOfNode(target, portNodes);
-    if (!portNodes.has(fromDom)) domainSet.add(fromDom);
-    if (!portNodes.has(toDom)) domainSet.add(toDom);
-    if (fromDom === toDom) continue;
+    if (!portNodes.has(fromDom)) {
+      domainSet.add(fromDom);
+    }
+    if (!portNodes.has(toDom)) {
+      domainSet.add(toDom);
+    }
+    if (fromDom === toDom) {
+      continue;
+    }
     const key = `${fromDom}\0${toDom}`;
     const detail = `${fx.fromNode} → ${target}: ${fx.intent}${fx.toInput ? ` (In: ${fx.toInput})` : ""}`;
     let g = groups.get(key);
@@ -202,7 +218,9 @@ export function extractDomainDependencies(
     }
   }
 
-  if (domainSet.size < 2 || groups.size === 0) return null;
+  if (domainSet.size < 2 || groups.size === 0) {
+    return null;
+  }
   const edges: BundledEffectEdge[] = [];
   for (const g of groups.values()) {
     const preview = g.labels.slice(0, 2).join(", ");
@@ -231,7 +249,9 @@ export function extractPerDomainModels(
 
   for (const fx of effects) {
     const target = fx.toNode ?? fx.port;
-    if (!target) continue;
+    if (!target) {
+      continue;
+    }
     const fromDom = domainOfNode(fx.fromNode, portNodes);
     const toDom = domainOfNode(target, portNodes);
     if (!portNodes.has(fromDom)) {
@@ -244,16 +264,24 @@ export function extractPerDomainModels(
     }
   }
 
-  if (allDomains.size < 2) return [];
+  if (allDomains.size < 2) {
+    return [];
+  }
   const models: PerDomainGraphModel[] = [];
   for (const domain of [...allDomains].sort()) {
     const list = domainEffects.get(domain) ?? [];
-    if (list.length === 0) continue;
+    if (list.length === 0) {
+      continue;
+    }
     const external = new Set<string>();
     for (const fx of list) {
       const target = fx.toNode ?? fx.port;
-      if (domainOfNode(fx.fromNode, portNodes) !== domain) external.add(fx.fromNode);
-      if (target && domainOfNode(target, portNodes) !== domain) external.add(target);
+      if (domainOfNode(fx.fromNode, portNodes) !== domain) {
+        external.add(fx.fromNode);
+      }
+      if (target && domainOfNode(target, portNodes) !== domain) {
+        external.add(target);
+      }
     }
     models.push({ domain, effects: list, externalNodes: [...external], portNodes });
   }
@@ -283,7 +311,9 @@ export function renderCausalEffectGraphView(
   diagnostics?: readonly ProtocolDiagnostic[],
 ): string {
   const bundled = bundleEffectEdges(effects, formatEffectTargetHint, diagnostics);
-  if (bundled.length === 0) return "";
+  if (bundled.length === 0) {
+    return "";
+  }
   const transitions: LayoutTransition[] = [];
   const bundledDetails = new Map<string, readonly string[]>();
   for (const e of bundled) {
@@ -306,7 +336,9 @@ export function renderCausalEffectGraphView(
     precomputed,
     { ...(diagnostics?.length ? { diagnostics } : {}), portNodes, bundledDetails },
   );
-  if (!svg) return "";
+  if (!svg) {
+    return "";
+  }
   return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="cfsm:${key}">${escapeHtml(title)}</summary>${svg}</details>`;
 }
 
@@ -320,7 +352,9 @@ export function renderDomainDependencyGraphSvg(
   diagnostics?: readonly ProtocolDiagnostic[],
 ): string {
   const model = extractDomainDependencies(effects, diagnostics);
-  if (!model) return "";
+  if (!model) {
+    return "";
+  }
   const transitions: LayoutTransition[] = [];
   const bundledDetails = new Map<string, readonly string[]>();
   for (const e of model.edges) {
@@ -341,7 +375,9 @@ export function renderDomainDependencyGraphSvg(
     precomputedLayouts?.[domainDepsLayoutKey(key, layoutScope)],
     { ...(diagnostics?.length ? { diagnostics } : {}), portNodes: model.portNodes, bundledDetails },
   );
-  if (!svg) return "";
+  if (!svg) {
+    return "";
+  }
   return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="domdeps:${escapeHtml(key)}">${escapeHtml(title)}</summary>${svg}</details>`;
 }
 
@@ -355,11 +391,15 @@ export function renderPerDomainGraphsSvg(
   diagnostics?: readonly ProtocolDiagnostic[],
 ): string {
   const models = extractPerDomainModels(effects);
-  if (models.length === 0) return "";
+  if (models.length === 0) {
+    return "";
+  }
   const cards: string[] = [];
   for (const m of models) {
     const bundled = bundleEffectEdges(m.effects, formatHint, diagnostics);
-    if (bundled.length === 0) continue;
+    if (bundled.length === 0) {
+      continue;
+    }
     const labels = [...new Set(bundled.flatMap((e) => [e.from, e.to]))];
     const transitions: LayoutTransition[] = [];
     const bundledDetails = new Map<string, readonly string[]>();
@@ -412,7 +452,9 @@ export function renderSequenceDiagramSvg(
   const messages: SeqMsg[] = [];
   const portNodes = new Set<string>(collectPortNodes(effects));
   for (const fx of effects) {
-    if (messages.length >= 48) break;
+    if (messages.length >= 48) {
+      break;
+    }
     const fxLabel = fx.key ? `Fx(${fx.key}): ${fx.intent}` : fx.intent;
     if (fx.port && fx.toNode) {
       messages.push({ from: fx.fromNode, to: fx.port, label: fxLabel, kind: "port" });
@@ -443,7 +485,9 @@ export function renderSequenceDiagramSvg(
   }
   for (const m of machines ?? []) {
     for (const q of m.queries) {
-      if (messages.length >= 48 || !q.port) break;
+      if (messages.length >= 48 || !q.port) {
+        break;
+      }
       portNodes.add(q.port);
       messages.push({ from: m.name, to: q.port, label: `Query: ${q.query}`, kind: "port" });
       if (q.returns && messages.length < 48) {
@@ -462,7 +506,9 @@ export function renderSequenceDiagramSvg(
     }
   }
   const visibleMsgs = messages.filter((m) => pIndex.has(m.from) && pIndex.has(m.to));
-  if (participants.length < 2 || visibleMsgs.length === 0) return "";
+  if (participants.length < 2 || visibleMsgs.length === 0) {
+    return "";
+  }
 
   const colW = 168;
   const padX = 24;
@@ -531,8 +577,12 @@ export function renderSequenceDiagramSvg(
     .join("");
 
   const legend: DiagramLegendItem[] = [{ kind: "request", label: "Message" }];
-  if (visibleMsgs.some((m) => m.kind === "port")) legend.push({ kind: "port", label: "Port" });
-  if (visibleMsgs.some((m) => m.kind === "fact")) legend.push({ kind: "fact", label: "Fact" });
+  if (visibleMsgs.some((m) => m.kind === "port")) {
+    legend.push({ kind: "port", label: "Port" });
+  }
+  if (visibleMsgs.some((m) => m.kind === "fact")) {
+    legend.push({ kind: "fact", label: "Fact" });
+  }
   const svg = `<svg class="protocolSvg" data-interactive-graph data-layout-engine="sequence" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${lifelines}${arrows}</svg>`;
   const frame = wrapDiagramFrame(
     title,

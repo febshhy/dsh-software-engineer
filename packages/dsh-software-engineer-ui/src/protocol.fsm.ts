@@ -123,12 +123,16 @@ interface MutableMachine {
 
 function addUnique(list: string[], value: string): void {
   const trimmed = value.trim();
-  if (trimmed && !list.includes(trimmed)) list.push(trimmed);
+  if (trimmed && !list.includes(trimmed)) {
+    list.push(trimmed);
+  }
 }
 
 function getOrCreateMachine(map: Map<string, MutableMachine>, name: string): MutableMachine {
   const existing = map.get(name);
-  if (existing) return existing;
+  if (existing) {
+    return existing;
+  }
   const created: MutableMachine = {
     name,
     states: [],
@@ -167,14 +171,22 @@ function ensureState(machine: MutableMachine, raw: string): MutableStateDetail {
 }
 
 function detectPortMode(port: string): "live" | "fake" | undefined {
-  if (port.endsWith(".live")) return "live";
-  if (port.endsWith(".fake")) return "fake";
+  if (port.endsWith(".live")) {
+    return "live";
+  }
+  if (port.endsWith(".fake")) {
+    return "fake";
+  }
   return undefined;
 }
 
 function inputKindFromFlags(flags: readonly ProtocolFlag[]): "request" | "fact" | "duplicate" {
-  if (flags.includes("duplicate")) return "duplicate";
-  if (flags.includes("fact")) return "fact";
+  if (flags.includes("duplicate")) {
+    return "duplicate";
+  }
+  if (flags.includes("fact")) {
+    return "fact";
+  }
   return "request";
 }
 
@@ -223,13 +235,19 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
       toNode = ch.node ?? undefined;
       if (ch.kind === "In" || ch.kind === "Query") {
         toInput = ch.body;
-        if (ch.kind === "In") toInputKind = inputKindFromFlags(ch.flags);
+        if (ch.kind === "In") {
+          toInputKind = inputKindFromFlags(ch.flags);
+        }
         return;
       }
       const firstIn = ch.children.find((g) => !g.node && (g.kind === "In" || g.kind === "Query"));
-      if (!firstIn) return;
+      if (!firstIn) {
+        return;
+      }
       toInput = firstIn.body;
-      if (firstIn.kind === "In") toInputKind = inputKindFromFlags(firstIn.flags);
+      if (firstIn.kind === "In") {
+        toInputKind = inputKindFromFlags(firstIn.flags);
+      }
     }
 
     function inspect(nodes: readonly ProtocolAstNode[]): void {
@@ -238,7 +256,9 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
         if (!port && (ch.kind === "Port" || isPlainPort)) {
           port = ch.body;
           portMode = detectPortMode(ch.body);
-          if (ch.annotations.length > 0) portAnnotations = ch.annotations;
+          if (ch.annotations.length > 0) {
+            portAnnotations = ch.annotations;
+          }
           inspect(ch.children);
         } else if (!toNode && ch.node) {
           extractTargetFromNode(ch);
@@ -265,11 +285,15 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
 
     function inspect(nodes: readonly ProtocolAstNode[]): void {
       for (const ch of nodes) {
-        if (ch.node) continue;
+        if (ch.node) {
+          continue;
+        }
         if (!port && ch.kind === "Port") {
           port = ch.body;
           portMode = detectPortMode(ch.body);
-          if (ch.annotations.length > 0) annotations = ch.annotations;
+          if (ch.annotations.length > 0) {
+            annotations = ch.annotations;
+          }
           inspect(ch.children);
         } else if (!returns && ch.kind === "Plain") {
           returns = ch.body;
@@ -310,7 +334,9 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
       d += 1;
     }
     if (!machine) {
-      for (const ch of node.children) walk(ch, d, machine, trigger, triggerFlags, scopeBox);
+      for (const ch of node.children) {
+        walk(ch, d, machine, trigger, triggerFlags, scopeBox);
+      }
       return;
     }
 
@@ -320,8 +346,12 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
           const parts = splitUnionStates(node.body, isKnownName);
           for (const part of parts) {
             const detail = ensureState(machine, part);
-            if (!scopeBox.state || parts.length === 1) scopeBox.state = detail.name;
-            if (!machine.initialState) machine.initialState = detail.name;
+            if (!scopeBox.state || parts.length === 1) {
+              scopeBox.state = detail.name;
+            }
+            if (!machine.initialState) {
+              machine.initialState = detail.name;
+            }
           }
           steps.push({
             depth: d,
@@ -424,7 +454,9 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
           d += 1;
         },
         View: () => {
-          if (scopeBox.state) addUnique(ensureState(machine, scopeBox.state).views, node.body);
+          if (scopeBox.state) {
+            addUnique(ensureState(machine, scopeBox.state).views, node.body);
+          }
           steps.push({
             depth: d,
             subsystem: machine.name,
@@ -528,10 +560,14 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
       }
     }
 
-    for (const ch of node.children) walk(ch, d, machine, trigger, triggerFlags, scopeBox);
+    for (const ch of node.children) {
+      walk(ch, d, machine, trigger, triggerFlags, scopeBox);
+    }
   }
 
-  for (const root of ast.roots) walk(root, 0, undefined, "", [], { state: "" });
+  for (const root of ast.roots) {
+    walk(root, 0, undefined, "", [], { state: "" });
+  }
 
   const resultMachines: ProtocolMachine[] = [...machines.values()].map((m) => ({
     name: m.name,
@@ -569,18 +605,30 @@ export function mergeParsedProtocols(protocols: readonly ParsedProtocol[]): Pars
 
   for (const parsed of protocols) {
     roots.push(...parsed.ast.roots);
-    if (parsed.ast.diagnostics?.length) diagnostics.push(...parsed.ast.diagnostics);
+    if (parsed.ast.diagnostics?.length) {
+      diagnostics.push(...parsed.ast.diagnostics);
+    }
     steps.push(...parsed.steps);
     for (const m of parsed.machines) {
       const target = getOrCreateMachine(machines, m.name);
-      if (m.initialState && !target.initialState) target.initialState = m.initialState;
-      for (const s of m.states) addUnique(target.states, s);
+      if (m.initialState && !target.initialState) {
+        target.initialState = m.initialState;
+      }
+      for (const s of m.states) {
+        addUnique(target.states, s);
+      }
       for (const sd of m.stateDetails) {
         const dst = ensureState(target, sd.params ? `${sd.name}(${sd.params})` : sd.name);
-        for (const v of sd.views) addUnique(dst.views, v);
-        for (const sub of sd.subs) addUnique(dst.subs, sub);
+        for (const v of sd.views) {
+          addUnique(dst.views, v);
+        }
+        for (const sub of sd.subs) {
+          addUnique(dst.subs, sub);
+        }
       }
-      for (const err of m.errors) addUnique(target.errors, err);
+      for (const err of m.errors) {
+        addUnique(target.errors, err);
+      }
       for (const q of m.queries) {
         if (
           !target.queries.some(
@@ -617,7 +665,9 @@ export function mergeParsedProtocols(protocols: readonly ParsedProtocol[]): Pars
     }
     for (const fx of parsed.effects) {
       const sig = `${fx.fromNode}|${fx.key ?? ""}|${fx.intent}|${fx.port ?? ""}|${fx.toNode ?? ""}|${fx.toInput ?? ""}`;
-      if (effectKeys.has(sig)) continue;
+      if (effectKeys.has(sig)) {
+        continue;
+      }
       effectKeys.add(sig);
       const fxId = nextFxId;
       nextFxId += 1;

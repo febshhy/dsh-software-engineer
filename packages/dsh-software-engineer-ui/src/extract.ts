@@ -158,25 +158,37 @@ export interface UiSnapshotExtras {
 }
 
 function str(v: unknown, max = 160): string | undefined {
-  if (typeof v !== "string") return undefined;
+  if (typeof v !== "string") {
+    return undefined;
+  }
   const t = v.trim();
-  if (!t) return undefined;
+  if (!t) {
+    return undefined;
+  }
   return t.length > max ? `${t.slice(0, max - 3)}...` : t;
 }
 
 function strArr(v: unknown, maxItems = 24, maxLen = 160): string[] {
-  if (!Array.isArray(v)) return [];
+  if (!Array.isArray(v)) {
+    return [];
+  }
   const out: string[] = [];
   for (const item of v) {
-    if (out.length >= maxItems) break;
+    if (out.length >= maxItems) {
+      break;
+    }
     const s = str(item, maxLen);
-    if (s) out.push(s);
+    if (s) {
+      out.push(s);
+    }
   }
   return out;
 }
 
 function safeJsonParse(raw: string | undefined): unknown {
-  if (!raw) return undefined;
+  if (!raw) {
+    return undefined;
+  }
   try {
     return JSON.parse(raw);
   } catch {
@@ -211,7 +223,9 @@ const METRIC_KEYS = [
 
 function extractFirstBalancedJsonObject(text: string, maxLen = 8_192): string | undefined {
   const start = text.indexOf("{");
-  if (start < 0) return undefined;
+  if (start < 0) {
+    return undefined;
+  }
   let depth = 0;
   let inString = false;
   const limit = Math.min(text.length, start + maxLen);
@@ -222,7 +236,9 @@ function extractFirstBalancedJsonObject(text: string, maxLen = 8_192): string | 
         i += 1;
         continue;
       }
-      if (ch === '"') inString = false;
+      if (ch === '"') {
+        inString = false;
+      }
       continue;
     }
     switch (ch) {
@@ -234,7 +250,9 @@ function extractFirstBalancedJsonObject(text: string, maxLen = 8_192): string | 
         break;
       case "}":
         depth -= 1;
-        if (depth === 0) return text.slice(start, i + 1);
+        if (depth === 0) {
+          return text.slice(start, i + 1);
+        }
         break;
     }
   }
@@ -251,11 +269,15 @@ export function parseGateObserveMetrics(
 ): readonly UiGateMetric[] {
   const byGate = new Map<string, UiGateMetric>();
   for (const a of attempts) {
-    if (a.invalidated) continue;
+    if (a.invalidated) {
+      continue;
+    }
     const gate = /^GATE_[A-Z]+$/.test(a.role)
       ? a.role
       : a.role.split(".").find((p) => /^GATE_[A-Z]+$/.test(p));
-    if (!gate) continue;
+    if (!gate) {
+      continue;
+    }
     const metrics: Record<string, string | number> = {};
     const summary = a.summary ?? "";
     const jsonMatch = extractFirstBalancedJsonObject(summary);
@@ -263,7 +285,9 @@ export function parseGateObserveMetrics(
     if (isRecord(parsed)) {
       for (const k of METRIC_KEYS) {
         const v = parsed[k];
-        if (typeof v === "number" || typeof v === "string") metrics[k] = v;
+        if (typeof v === "number" || typeof v === "string") {
+          metrics[k] = v;
+        }
       }
     } else {
       const allowed = new Set<string>(METRIC_KEYS);
@@ -271,7 +295,9 @@ export function parseGateObserveMetrics(
         /\b([A-Z][A-Z0-9_]{2,32})\s*[:=]\s*(-?\d+(?:\.\d+)?|PASS|FAIL)\b/gi,
       )) {
         const key = m[1]!.toUpperCase();
-        if (!allowed.has(key) || key in metrics) continue;
+        if (!allowed.has(key) || key in metrics) {
+          continue;
+        }
         metrics[key] = /^-?\d/.test(m[2]!) ? Number(m[2]!) : m[2]!.toUpperCase();
       }
     }
@@ -285,11 +311,15 @@ export function parseGateObserveMetrics(
 function parsePrecomputedLayouts(
   raw: unknown,
 ): Readonly<Record<string, PrecomputedGraphLayout>> | undefined {
-  if (!isRecord(raw)) return undefined;
+  if (!isRecord(raw)) {
+    return undefined;
+  }
   const out: Record<string, PrecomputedGraphLayout> = {};
   let count = 0;
   for (const [k, v] of Object.entries(raw)) {
-    if (count >= 256 || !k || !isRecord(v) || v.engine !== "elk") continue;
+    if (count >= 256 || !k || !isRecord(v) || v.engine !== "elk") {
+      continue;
+    }
     if (
       typeof v.width !== "number"
       || typeof v.height !== "number"
@@ -525,7 +555,9 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
           },
         };
       });
-    if (surfaces.length > 0) out.surfaces = surfaces;
+    if (surfaces.length > 0) {
+      out.surfaces = surfaces;
+    }
   }
 
   if (isRecord(raw.review)) {
@@ -569,7 +601,9 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
         trace: t.trace as string,
         sourcePath: str(t.sourcePath, 160)!,
       }));
-    if (traces.length > 0) out.observedTraces = traces;
+    if (traces.length > 0) {
+      out.observedTraces = traces;
+    }
   }
 
   if (Array.isArray(raw.gateMetrics)) {
@@ -580,8 +614,11 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
       .map((g) => {
         const metrics: Record<string, string | number> = {};
         if (isRecord(g.metrics)) {
-          for (const [k, v] of Object.entries(g.metrics))
-            if (typeof v === "number" || typeof v === "string") metrics[k] = v;
+          for (const [k, v] of Object.entries(g.metrics)) {
+            if (typeof v === "number" || typeof v === "string") {
+              metrics[k] = v;
+            }
+          }
         }
         return {
           gate: str(g.gate, 32)!,
@@ -589,7 +626,9 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
           metrics,
         };
       });
-    if (gms.length > 0) out.gateMetrics = gms;
+    if (gms.length > 0) {
+      out.gateMetrics = gms;
+    }
   }
 
   if (Array.isArray(raw.timeline)) {
@@ -614,11 +653,15 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
           ? { durationMs: Math.floor(e.durationMs) }
           : {}),
       }));
-    if (tl.length > 0) out.timeline = tl;
+    if (tl.length > 0) {
+      out.timeline = tl;
+    }
   }
 
   const precomputedLayouts = parsePrecomputedLayouts(raw.precomputedLayouts);
-  if (precomputedLayouts) out.precomputedLayouts = precomputedLayouts;
+  if (precomputedLayouts) {
+    out.precomputedLayouts = precomputedLayouts;
+  }
 
   return out;
 }

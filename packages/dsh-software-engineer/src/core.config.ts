@@ -120,7 +120,9 @@ export function checkWorktreeStage(
   stage: WorktreeStage | undefined,
   tag: string,
 ): StageDeniedError | null {
-  if (!stage || stage === "all") return null;
+  if (!stage || stage === "all") {
+    return null;
+  }
   if (stage === "context" && CONTEXT_STAGE_DENIED_TAGS.has(tag)) {
     return stageDeniedError(
       "Worktree stage 'context' only prepares .wave/<slot>/.context (human or AI-generated); run W0-W4 in a 'trigger' worktree or W5 in an 'impl' worktree.",
@@ -143,7 +145,9 @@ export function checkResumeStage(
   stage: WorktreeStage | undefined,
   stateTag: string,
 ): StageDeniedError | null {
-  if (!stage || stage === "all") return null;
+  if (!stage || stage === "all") {
+    return null;
+  }
   if (stage === "context") {
     return stageDeniedError(
       "Worktree stage 'context' only prepares .wave/<slot>/.context (human or AI-generated); run W0-W4 in a 'trigger' worktree or W5 in an 'impl' worktree.",
@@ -182,7 +186,9 @@ export function authorizeUnitWriteScope(params: {
     && lastErrorSig.startsWith("TRACE_MISMATCH:");
 
   function resolveAllowedPaths(): readonly string[] {
-    if (traceMismatchLock) return codeWritePaths;
+    if (traceMismatchLock) {
+      return codeWritePaths;
+    }
     switch (role) {
       case "Ui.code":
         return codeWritePaths;

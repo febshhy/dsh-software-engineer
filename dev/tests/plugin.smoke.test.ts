@@ -90,7 +90,9 @@ function createPackedConsumerEnv(): PackedConsumerEnv {
 let sharedEnv: PackedConsumerEnv | null = null;
 
 function getPackedEnv(): PackedConsumerEnv {
-  if (!sharedEnv) sharedEnv = createPackedConsumerEnv();
+  if (!sharedEnv) {
+    sharedEnv = createPackedConsumerEnv();
+  }
   return sharedEnv;
 }
 
@@ -132,11 +134,16 @@ function assertExportsExist(pkgRoot: string): void {
 
 function listJsRecursive(dir: string): string[] {
   const out: string[] = [];
-  if (!fs.existsSync(dir)) return out;
+  if (!fs.existsSync(dir)) {
+    return out;
+  }
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const abs = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...listJsRecursive(abs));
-    else if (entry.isFile() && entry.name.endsWith(".js")) out.push(abs);
+    if (entry.isDirectory()) {
+      out.push(...listJsRecursive(abs));
+    } else if (entry.isFile() && entry.name.endsWith(".js")) {
+      out.push(abs);
+    }
   }
   return out;
 }
@@ -218,7 +225,9 @@ test("Smoke S1: real npm pack tarball passes size budgets, exports-map resolutio
         const src = fs.readFileSync(file, "utf8");
         for (const m of src.matchAll(importRe)) {
           const spec = m[1]!;
-          if (spec.startsWith("node:")) continue;
+          if (spec.startsWith("node:")) {
+            continue;
+          }
           if (spec.startsWith("./") || spec.startsWith("../")) {
             const resolved = path.resolve(path.dirname(file), spec);
             assert.ok(
@@ -227,7 +236,9 @@ test("Smoke S1: real npm pack tarball passes size budgets, exports-map resolutio
             );
             continue;
           }
-          if (pkgName === "dsh-software-engineer-ui" && allowedUiHostDeps.has(spec)) continue;
+          if (pkgName === "dsh-software-engineer-ui" && allowedUiHostDeps.has(spec)) {
+            continue;
+          }
           assert.fail(`${path.relative(stagedRoot, file)}: unexpected runtime import "${spec}"`);
         }
       }
@@ -598,7 +609,9 @@ test("Smoke S4: shipped browser client bundles mount 3-phase UI and render ELK d
               ...children: unknown[]
             ) {
               const inner = props?.dangerouslySetInnerHTML as { __html?: string } | undefined;
-              if (typeof inner?.__html === "string") renderedHtml = inner.__html;
+              if (typeof inner?.__html === "string") {
+                renderedHtml = inner.__html;
+              }
               return { props, children };
             },
             useId: () => "se-smoke",
@@ -606,7 +619,9 @@ test("Smoke S4: shipped browser client bundles mount 3-phase UI and render ELK d
             useState: <T>(initial: T) => {
               const idx = stateCursor;
               stateCursor += 1;
-              if (!(idx in stateSlots)) stateSlots[idx] = initial;
+              if (!(idx in stateSlots)) {
+                stateSlots[idx] = initial;
+              }
               return [
                 stateSlots[idx] as T,
                 (next: T) => {
@@ -662,7 +677,9 @@ test("Smoke S4: shipped browser client bundles mount 3-phase UI and render ELK d
               /class="protocolSvg" data-interactive-graph data-layout-engine="elk"/,
             );
           } finally {
-            for (const cleanup of cleanups) cleanup();
+            for (const cleanup of cleanups) {
+              cleanup();
+            }
           }
         }
       } finally {

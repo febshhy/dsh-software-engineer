@@ -38,7 +38,9 @@ const IDLE_DELEGATION_TOOLS = new Set<string>([
 ]);
 
 function isIdleDelegationTool(toolName: string, args: Readonly<Record<string, unknown>>): boolean {
-  if (IDLE_DELEGATION_TOOLS.has(toolName)) return true;
+  if (IDLE_DELEGATION_TOOLS.has(toolName)) {
+    return true;
+  }
   if (toolName === "agy_tool") {
     const inner = asStringField(args, "tool");
     return inner !== null && IDLE_DELEGATION_TOOLS.has(inner);
@@ -58,19 +60,35 @@ export function classifyIdleTurnCommand(
       continue;
     }
     for (const block of message.content) {
-      if (block.type !== "text" || typeof block.text !== "string") continue;
+      if (block.type !== "text" || typeof block.text !== "string") {
+        continue;
+      }
       const t = block.text.trim();
-      if (!t || t.startsWith("<system-reminder>")) continue;
+      if (!t || t.startsWith("<system-reminder>")) {
+        continue;
+      }
       parts.push(t);
     }
   }
   const trimmed = parts.join("\n").trim();
-  if (trimmed.length === 0) return null;
-  if (/^CONTEXT(?:\s|$)/.test(trimmed)) return "context";
-  if (/^EXECUTE(?:\s|$)/.test(trimmed)) return "execute";
-  if (/^IMPL(?:\s|$)/.test(trimmed)) return "impl";
-  if (/^MIGRATION_MAP:(?:\s|$)/.test(trimmed)) return "migration";
-  if (/^RESUME(?:\s|$)/.test(trimmed)) return "resume";
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (/^CONTEXT(?:\s|$)/.test(trimmed)) {
+    return "context";
+  }
+  if (/^EXECUTE(?:\s|$)/.test(trimmed)) {
+    return "execute";
+  }
+  if (/^IMPL(?:\s|$)/.test(trimmed)) {
+    return "impl";
+  }
+  if (/^MIGRATION_MAP:(?:\s|$)/.test(trimmed)) {
+    return "migration";
+  }
+  if (/^RESUME(?:\s|$)/.test(trimmed)) {
+    return "resume";
+  }
   return "other";
 }
 
@@ -106,7 +124,9 @@ function evaluateIdleCommandGuard(
           "CONTEXT only prepares .wave/<slot>/.context directly; do not spawn subagents, workflows, or code runners.",
       };
     }
-    if (check) return evaluatePreToolPure({ tag: "Idle" }, check, oracle, contextConfig);
+    if (check) {
+      return evaluatePreToolPure({ tag: "Idle" }, check, oracle, contextConfig);
+    }
     return { kind: "allow" };
   }
 
@@ -143,7 +163,9 @@ function evaluateIdleCommandGuard(
     if (snapshot.toolName === "workflow_transition") {
       const tag = typeof snapshot.args.tag === "string" ? snapshot.args.tag : "";
       const stageDenied = checkWorktreeStage(snapshot.worktreeStage, tag);
-      if (stageDenied) return { kind: "deny", reason: stageDenied.message };
+      if (stageDenied) {
+        return { kind: "deny", reason: stageDenied.message };
+      }
       if (tag !== expectedTag && !IDLE_READ_ONLY_TRANSITION_TAGS.has(tag)) {
         return {
           kind: "deny",
@@ -181,7 +203,9 @@ export function evaluateCordisToolGuard(
 ): GuardDecision {
   if (check) {
     const protectedPath = evaluateReservedToolMutationPure(check, oracle);
-    if (protectedPath.kind === "deny") return protectedPath;
+    if (protectedPath.kind === "deny") {
+      return protectedPath;
+    }
     const target = canonicalizeWorkspacePath(check.targetPath, oracle.workspaceRoot);
     if (target && /^\.wave\/[^/]+\/\.\d{2}\.impl$/.test(target)) {
       if (
@@ -250,6 +274,8 @@ export function evaluateCordisToolGuard(
       };
     }
   }
-  if (!check) return { kind: "allow" };
+  if (!check) {
+    return { kind: "allow" };
+  }
   return evaluatePreToolPure(snapshot.state, check, oracle, config);
 }

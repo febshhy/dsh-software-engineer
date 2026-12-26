@@ -370,7 +370,9 @@ test("CS fundamentals & UI design math: ReDoS-free guards, EFSM lint, Tarjan SCC
   const ids = Array.from({ length: 1000 }, () => nextId());
   for (let i = 0; i < ids.length; i += 1) {
     assert.match(ids[i]!, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    if (i > 0) assert.ok(ids[i]! > ids[i - 1]!, "UUIDv7 must be strictly monotonically increasing");
+    if (i > 0) {
+      assert.ok(ids[i]! > ids[i - 1]!, "UUIDv7 must be strictly monotonically increasing");
+    }
   }
 
   // 5. Spatial grid index places non-overlapping edge labels
@@ -379,7 +381,9 @@ test("CS fundamentals & UI design math: ReDoS-free guards, EFSM lint, Tarjan SCC
     { x: 200, y: 0, w: 120, h: 40 },
   ];
   const grid = createSpatialGridIndex();
-  for (const b of nodeBoxes) grid.insert(b, 6, 20);
+  for (const b of nodeBoxes) {
+    grid.insert(b, 6, 20);
+  }
   const placed: { x: number; y: number; w: number; h: number }[] = [];
   const p1 = placeEdgeLabel([{ x: 160, y: 20 }], 60, 20, nodeBoxes, placed, grid);
   const p2 = placeEdgeLabel([{ x: 160, y: 20 }], 60, 20, nodeBoxes, placed, grid);

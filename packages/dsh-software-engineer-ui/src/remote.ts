@@ -37,7 +37,9 @@ interface SnapshotWorkingDirectory {
 function sessionWorkspace(ctx: UiRemoteContext, sessionId: string): string | undefined {
   const sessions = ctx.get?.("sessions") as SnapshotSessions | undefined;
   const workingDirectory = ctx.get?.("workingDirectory") as SnapshotWorkingDirectory | undefined;
-  if (!sessions || !workingDirectory) return undefined;
+  if (!sessions || !workingDirectory) {
+    return undefined;
+  }
   const session = sessions.get(sessionId);
   return session ? workingDirectory.get(session) : undefined;
 }
@@ -75,7 +77,9 @@ export function registerUiRemote(
   // removes it, while headless observers remain active without Connection.
   ctx.inject?.(["connection"], (remoteCtx) => {
     const connection = remoteCtx.get?.("connection") as SnapshotConnection | undefined;
-    if (!connection) return;
+    if (!connection) {
+      return;
+    }
     remoteCtx.effect(() =>
       connection.fetch.register({
         path: SNAPSHOT_PATH,
@@ -83,8 +87,12 @@ export function registerUiRemote(
         requestBody: "buffered",
         fetch: async (request) => {
           const admission = connection.admit(request);
-          if ("rejection" in admission) return new Response(null, { status: admission.rejection });
-          if (admission.peer.principal.kind !== "owner") return new Response(null, { status: 403 });
+          if ("rejection" in admission) {
+            return new Response(null, { status: admission.rejection });
+          }
+          if (admission.peer.principal.kind !== "owner") {
+            return new Response(null, { status: 403 });
+          }
           const sessionId = new URL(request.url).searchParams.get("sessionId");
           if (!sessionId || sessionId.length > 512 || /[\u0000-\u001f]/.test(sessionId)) {
             return Response.json({ error: "A valid sessionId is required." }, { status: 400 });

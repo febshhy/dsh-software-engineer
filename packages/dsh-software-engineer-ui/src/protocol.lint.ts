@@ -86,14 +86,18 @@ function tarjanScc(
         const w = stack.pop()!;
         onStack.delete(w);
         comp.push(w);
-        if (w === v) break;
+        if (w === v) {
+          break;
+        }
       }
       sccs.push(comp);
     }
   }
 
   for (const v of nodes) {
-    if (!indices.has(v)) strongConnect(v);
+    if (!indices.has(v)) {
+      strongConnect(v);
+    }
   }
   return sccs;
 }
@@ -126,13 +130,19 @@ export function lintParsedProtocol(
   }
 
   const machineByName = new Map<string, ProtocolMachine>();
-  for (const m of parsed.machines) machineByName.set(m.name, m);
+  for (const m of parsed.machines) {
+    machineByName.set(m.name, m);
+  }
 
   function checkMachineReachability(m: ProtocolMachine): void {
-    if (m.states.length <= 1 || m.transitions.length === 0) return;
+    if (m.states.length <= 1 || m.transitions.length === 0) {
+      return;
+    }
     const adj = new Map<string, string[]>();
     for (const tr of m.transitions) {
-      if (tr.from === "*" || tr.to === "*") continue;
+      if (tr.from === "*" || tr.to === "*") {
+        continue;
+      }
       const nexts = adj.get(tr.from) ?? [];
       nexts.push(tr.to);
       adj.set(tr.from, nexts);
@@ -173,9 +183,13 @@ export function lintParsedProtocol(
     }
     const sccs = tarjanScc([...reachable], adj);
     const hasTerminal = m.states.some((s) => (adj.get(s)?.length ?? 0) === 0);
-    if (!hasTerminal) return;
+    if (!hasTerminal) {
+      return;
+    }
     for (const comp of sccs) {
-      if (comp.length < 2) continue;
+      if (comp.length < 2) {
+        continue;
+      }
       const compSet = new Set(comp);
       const hasExit = comp.some((s) => (adj.get(s) ?? []).some((nxt) => !compSet.has(nxt)));
       if (!hasExit) {
@@ -318,12 +332,19 @@ export function lintParsedProtocol(
     }
     const isBound = node.kind === "Fx" || node.kind === "Query" || node.kind === "Port";
     let nextVia = viaBoundary;
-    if (isBound) nextVia = true;
-    else if (node.node) nextVia = false;
-    for (const ch of node.children) checkDirectCrossNode(ch, machine, nextVia);
+    if (isBound) {
+      nextVia = true;
+    } else if (node.node) {
+      nextVia = false;
+    }
+    for (const ch of node.children) {
+      checkDirectCrossNode(ch, machine, nextVia);
+    }
   }
 
-  for (const root of parsed.ast.roots) checkDirectCrossNode(root, undefined, false);
+  for (const root of parsed.ast.roots) {
+    checkDirectCrossNode(root, undefined, false);
+  }
 
   return diags;
 }
@@ -336,8 +357,12 @@ export function computeProtocolCoverage(
   const obsStates = new Set<string>();
   const obsTxs = new Set<string>();
   for (const m of observed.machines) {
-    for (const s of m.states) obsStates.add(`${m.name}|${s}`);
-    for (const tr of m.transitions) obsTxs.add(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`);
+    for (const s of m.states) {
+      obsStates.add(`${m.name}|${s}`);
+    }
+    for (const tr of m.transitions) {
+      obsTxs.add(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`);
+    }
   }
   const obsFx = new Set(
     observed.effects.map((fx) => `${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`),
@@ -350,17 +375,23 @@ export function computeProtocolCoverage(
   for (const m of expected.machines) {
     for (const s of m.states) {
       totalStates += 1;
-      if (obsStates.has(`${m.name}|${s}`)) visitedStates += 1;
+      if (obsStates.has(`${m.name}|${s}`)) {
+        visitedStates += 1;
+      }
     }
     for (const tr of m.transitions) {
       totalTransitions += 1;
-      if (obsTxs.has(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`)) matchedTransitions += 1;
+      if (obsTxs.has(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`)) {
+        matchedTransitions += 1;
+      }
     }
   }
   let matchedEffects = 0;
   const totalEffects = expected.effects.length;
   for (const fx of expected.effects) {
-    if (obsFx.has(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`)) matchedEffects += 1;
+    if (obsFx.has(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`)) {
+      matchedEffects += 1;
+    }
   }
   return {
     visitedStates,
@@ -393,11 +424,16 @@ export function computeUncoveredTransitions(
   const obsFx = new Set<string>();
   for (const obs of observedList) {
     for (const m of obs.machines) {
-      for (const s of m.states) obsStates.add(`${m.name}|${s}`);
-      for (const tr of m.transitions)
+      for (const s of m.states) {
+        obsStates.add(`${m.name}|${s}`);
+      }
+      for (const tr of m.transitions) {
         obsTxs.add(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`);
+      }
     }
-    for (const fx of obs.effects) obsFx.add(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`);
+    for (const fx of obs.effects) {
+      obsFx.add(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`);
+    }
   }
   const seenStates = new Set<string>();
   const seenTxs = new Set<string>();
@@ -412,14 +448,20 @@ export function computeUncoveredTransitions(
     for (const m of exp.machines) {
       for (const s of m.states) {
         const sk = `${m.name}|${s}`;
-        if (seenStates.has(sk)) continue;
+        if (seenStates.has(sk)) {
+          continue;
+        }
         seenStates.add(sk);
         totalStates += 1;
-        if (obsStates.has(sk)) visitedStates += 1;
+        if (obsStates.has(sk)) {
+          visitedStates += 1;
+        }
       }
       for (const tr of m.transitions) {
         const tk = `${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`;
-        if (seenTxs.has(tk)) continue;
+        if (seenTxs.has(tk)) {
+          continue;
+        }
         seenTxs.add(tk);
         totalTransitions += 1;
         if (obsTxs.has(tk)) {
@@ -431,7 +473,9 @@ export function computeUncoveredTransitions(
     }
     for (const fx of exp.effects) {
       totalEffects += 1;
-      if (obsFx.has(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`)) matchedEffects += 1;
+      if (obsFx.has(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`)) {
+        matchedEffects += 1;
+      }
     }
   }
   return {

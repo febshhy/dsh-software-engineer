@@ -41,7 +41,9 @@ export function classifyStateRole(
   label: string,
   info: { readonly isStart: boolean; readonly hasEdges: boolean; readonly outNonSelf: number },
 ): StateRole {
-  if (ERROR_STATE_RE.test(label)) return "error";
+  if (ERROR_STATE_RE.test(label)) {
+    return "error";
+  }
   if (info.hasEdges && info.outNonSelf === 0) {
     return TERMINAL_STATE_RE.test(label) ? "terminal" : "dead-end";
   }
@@ -101,7 +103,9 @@ export function diagramLabel(value: string, columns = 28): string {
   let prefix = "";
   for (const char of value) {
     width += char.charCodeAt(0) > 255 ? 2 : 1;
-    if (width > columns - 1) return escapeHtml(`${prefix}…`);
+    if (width > columns - 1) {
+      return escapeHtml(`${prefix}…`);
+    }
     prefix += char;
   }
   return escapeHtml(value);
@@ -109,7 +113,9 @@ export function diagramLabel(value: string, columns = 28): string {
 
 function textColumns(value: string): number {
   let width = 0;
-  for (const char of value) width += char.charCodeAt(0) > 255 ? 2 : 1;
+  for (const char of value) {
+    width += char.charCodeAt(0) > 255 ? 2 : 1;
+  }
   return width;
 }
 
@@ -128,10 +134,18 @@ export function computeStateNodeSpec(
   const headerText = detail?.params ? `${label}(${detail.params})` : label;
   const lines: string[] = [];
   if (detail) {
-    for (const v of detail.views.slice(0, 2)) lines.push(`entry / ${v}`);
-    if (detail.views.length > 2) lines.push(`entry / +${detail.views.length - 2} more`);
-    for (const s of detail.subs.slice(0, 2)) lines.push(`do / ${s}`);
-    if (detail.subs.length > 2) lines.push(`do / +${detail.subs.length - 2} more`);
+    for (const v of detail.views.slice(0, 2)) {
+      lines.push(`entry / ${v}`);
+    }
+    if (detail.views.length > 2) {
+      lines.push(`entry / +${detail.views.length - 2} more`);
+    }
+    for (const s of detail.subs.slice(0, 2)) {
+      lines.push(`do / ${s}`);
+    }
+    if (detail.subs.length > 2) {
+      lines.push(`do / +${detail.subs.length - 2} more`);
+    }
   }
   if (lines.length === 0) {
     return {
@@ -159,21 +173,36 @@ export function formatTransitionLabels(t: LayoutTransition): {
   readonly line2?: string;
 } {
   const tagParts: string[] = [];
-  if (t.triggerKind === "fact" || t.flags?.includes("fact")) tagParts.push("FACT");
-  if (t.triggerKind === "duplicate" || t.flags?.includes("duplicate")) tagParts.push("DUP");
-  if (t.flags?.includes("noFx")) tagParts.push("NO-FX");
+  if (t.triggerKind === "fact" || t.flags?.includes("fact")) {
+    tagParts.push("FACT");
+  }
+  if (t.triggerKind === "duplicate" || t.flags?.includes("duplicate")) {
+    tagParts.push("DUP");
+  }
+  if (t.flags?.includes("noFx")) {
+    tagParts.push("NO-FX");
+  }
   const tagPrefix = tagParts.length > 0 ? `[${tagParts.join("·")}] ` : "";
   let labeledTrigger = "";
-  if (t.trigger) labeledTrigger = `${tagPrefix}${t.trigger}`;
-  else if (tagParts.length > 0) labeledTrigger = `[${tagParts.join("·")}]`;
+  if (t.trigger) {
+    labeledTrigger = `${tagPrefix}${t.trigger}`;
+  } else if (tagParts.length > 0) {
+    labeledTrigger = `[${tagParts.join("·")}]`;
+  }
   let second: string | undefined;
-  if (t.error) second = `/ Err: ${t.error}`;
-  else if (t.output) second = `/ ${t.output}`;
+  if (t.error) {
+    second = `/ Err: ${t.error}`;
+  } else if (t.output) {
+    second = `/ ${t.output}`;
+  }
   const line1 = labeledTrigger || second || "";
   const line2 = labeledTrigger && second ? second : undefined;
   let plainFallback = "";
-  if (t.output) plainFallback = `/ ${t.output}`;
-  else if (t.error) plainFallback = `/ Err: ${t.error}`;
+  if (t.output) {
+    plainFallback = `/ ${t.output}`;
+  } else if (t.error) {
+    plainFallback = `/ Err: ${t.error}`;
+  }
   const plainLine1 = t.trigger ?? plainFallback;
   const plainLine2 = t.trigger && second ? second : undefined;
   const trigger = plainLine2 ? `${plainLine1} ${plainLine2}` : plainLine1;
@@ -183,7 +212,9 @@ export function formatTransitionLabels(t: LayoutTransition): {
 export function domainToneClass(label: string): string {
   const dom = label.includes(".") ? label.slice(0, label.indexOf(".")) : label;
   let hash = 0;
-  for (let i = 0; i < dom.length; i++) hash = (hash * 31 + dom.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < dom.length; i++) {
+    hash = (hash * 31 + dom.charCodeAt(i)) >>> 0;
+  }
   return `protocolTone-${hash % 4}`;
 }
 
@@ -233,8 +264,12 @@ export function roundedOrthogonalPath(
   pts: readonly { readonly x: number; readonly y: number }[],
   radius = 8,
 ): string {
-  if (pts.length === 0) return "";
-  if (pts.length === 1) return `M ${round1(pts[0]!.x)} ${round1(pts[0]!.y)}`;
+  if (pts.length === 0) {
+    return "";
+  }
+  if (pts.length === 1) {
+    return `M ${round1(pts[0]!.x)} ${round1(pts[0]!.y)}`;
+  }
   const parts = [`M ${round1(pts[0]!.x)} ${round1(pts[0]!.y)}`];
   for (let i = 1; i < pts.length - 1; i++) {
     const prev = pts[i - 1]!;
@@ -314,9 +349,13 @@ export function createSpatialGridIndex(cellSize = SPATIAL_CELL_SIZE): SpatialGri
       for (let gx = x0; gx <= x1; gx++) {
         for (let gy = y0; gy <= y1; gy++) {
           const list = cells.get(`${gx},${gy}`);
-          if (!list) continue;
+          if (!list) {
+            continue;
+          }
           for (const entry of list) {
-            if (seen.has(entry)) continue;
+            if (seen.has(entry)) {
+              continue;
+            }
             seen.add(entry);
             score += boxesOverlap(box, entry.box, entry.pad) * entry.weight;
           }
@@ -338,8 +377,12 @@ export function placeEdgeLabel(
   let grid = spatialGrid;
   if (!grid && nodeBoxes.length + placedLabels.length > 24) {
     grid = createSpatialGridIndex();
-    for (const nb of nodeBoxes) grid.insert(nb, 6, 20);
-    for (const lb of placedLabels) grid.insert(lb, 4, 35);
+    for (const nb of nodeBoxes) {
+      grid.insert(nb, 6, 20);
+    }
+    for (const lb of placedLabels) {
+      grid.insert(lb, 4, 35);
+    }
   }
   let best = candidates[0] ?? { x: 0, y: 0 };
   let bestScore = Number.POSITIVE_INFINITY;
@@ -353,20 +396,30 @@ export function placeEdgeLabel(
       if (grid) {
         score += grid.overlapScore(box);
       } else {
-        for (const nb of nodeBoxes) score += boxesOverlap(box, nb, 6) * 20;
-        for (const lb of placedLabels) score += boxesOverlap(box, lb, 4) * 35;
+        for (const nb of nodeBoxes) {
+          score += boxesOverlap(box, nb, 6) * 20;
+        }
+        for (const lb of placedLabels) {
+          score += boxesOverlap(box, lb, 4) * 35;
+        }
       }
       if (score < bestScore) {
         bestScore = score;
         best = { x: base.x, y: cy };
-        if (score === 0) break;
+        if (score === 0) {
+          break;
+        }
       }
     }
-    if (bestScore === 0) break;
+    if (bestScore === 0) {
+      break;
+    }
   }
   const placed: RectBox = { x: best.x - w / 2, y: best.y - h / 2, w, h };
   placedLabels.push(placed);
-  if (spatialGrid) spatialGrid.insert(placed, 4, 35);
+  if (spatialGrid) {
+    spatialGrid.insert(placed, 4, 35);
+  }
   return best;
 }
 
@@ -404,7 +457,9 @@ export interface DiagramLegendItem {
 }
 
 export function renderDiagramLegend(items: readonly DiagramLegendItem[]): string {
-  if (items.length === 0) return "";
+  if (items.length === 0) {
+    return "";
+  }
   const chips = items
     .map(
       (it) =>

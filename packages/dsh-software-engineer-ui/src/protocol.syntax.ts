@@ -60,22 +60,32 @@ export function stripBlankEdgeLines(text: string): string {
   let start = 0;
   while (start < len) {
     let i = start;
-    while (i < len && (src[i] === " " || src[i] === "\t")) i += 1;
-    if (i < len && src[i] === "\r") i += 1;
+    while (i < len && (src[i] === " " || src[i] === "\t")) {
+      i += 1;
+    }
+    if (i < len && src[i] === "\r") {
+      i += 1;
+    }
     if (i < len && src[i] === "\n") {
       start = i + 1;
       continue;
     }
-    if (i === len) return "";
+    if (i === len) {
+      return "";
+    }
     break;
   }
   let end = len;
   while (end > start) {
     let i = end;
-    while (i > start && (src[i - 1] === " " || src[i - 1] === "\t")) i -= 1;
+    while (i > start && (src[i - 1] === " " || src[i - 1] === "\t")) {
+      i -= 1;
+    }
     if (i > start && src[i - 1] === "\n") {
       i -= 1;
-      if (i > start && src[i - 1] === "\r") i -= 1;
+      if (i > start && src[i - 1] === "\r") {
+        i -= 1;
+      }
       end = i;
       continue;
     }
@@ -113,8 +123,12 @@ export function measureProtocolIndent(
     }
     rawLen += 1;
   }
-  if (rawLen === 0) return { ok: true, indent: 0, rawLen: 0, style: expectedStyle };
-  if (hasSpace && hasTab) return { ok: false, reason: "mixed tabs and spaces in indentation" };
+  if (rawLen === 0) {
+    return { ok: true, indent: 0, rawLen: 0, style: expectedStyle };
+  }
+  if (hasSpace && hasTab) {
+    return { ok: false, reason: "mixed tabs and spaces in indentation" };
+  }
   const style: ProtocolIndentStyle = hasTab ? "tabs" : "spaces";
   if (expectedStyle !== null && expectedStyle !== style) {
     return {
@@ -151,16 +165,23 @@ function splitTopLevel(raw: string, sep: string): string[] {
         i += 1;
         continue;
       }
-      if (ch === quote) quote = null;
+      if (ch === quote) {
+        quote = null;
+      }
       continue;
     }
     if (!end && (ch === '"' || ch === "'")) {
       quote = ch;
       continue;
     }
-    if (!end && ch && Object.hasOwn(OPEN_DELIM, ch)) delims.push(OPEN_DELIM[ch]!);
-    else if (!end && ch && CLOSE_DELIM.has(ch) && delims.at(-1) === ch) delims.pop();
-    if (!end && (delims.length > 0 || ch !== sep)) continue;
+    if (!end && ch && Object.hasOwn(OPEN_DELIM, ch)) {
+      delims.push(OPEN_DELIM[ch]!);
+    } else if (!end && ch && CLOSE_DELIM.has(ch) && delims.at(-1) === ch) {
+      delims.pop();
+    }
+    if (!end && (delims.length > 0 || ch !== sep)) {
+      continue;
+    }
     out.push(raw.slice(start, i));
     start = i + 1;
   }
@@ -176,8 +197,12 @@ function findMatchingOpenParen(text: string): number {
     if (quote) {
       if (ch === quote) {
         let bs = 0;
-        for (let k = i - 1; k >= 0 && text[k] === "\\"; k--) bs += 1;
-        if (bs % 2 === 0) quote = null;
+        for (let k = i - 1; k >= 0 && text[k] === "\\"; k--) {
+          bs += 1;
+        }
+        if (bs % 2 === 0) {
+          quote = null;
+        }
       }
       continue;
     }
@@ -185,10 +210,13 @@ function findMatchingOpenParen(text: string): number {
       quote = ch;
       continue;
     }
-    if (ch === ")") depth += 1;
-    else if (ch === "(") {
+    if (ch === ")") {
+      depth += 1;
+    } else if (ch === "(") {
       depth -= 1;
-      if (depth === 0) return i;
+      if (depth === 0) {
+        return i;
+      }
     }
   }
   return -1;
@@ -213,13 +241,19 @@ function protocolAnnotations(label: string): {
   let text = label;
   while (text.endsWith(")")) {
     const start = findMatchingOpenParen(text);
-    if (start < 1 || !/\s/.test(text[start - 1]!)) break;
+    if (start < 1 || !/\s/.test(text[start - 1]!)) {
+      break;
+    }
     const annotation = text.slice(start + 1, -1);
-    if (/->|→/.test(annotation)) break;
+    if (/->|→/.test(annotation)) {
+      break;
+    }
     const groupNotes: string[] = [];
     for (const part of splitTopLevel(annotation, ",")) {
       const token = part.trim().replace(/\s+/g, " ");
-      if (!token) continue;
+      if (!token) {
+        continue;
+      }
       const norm = token.toLowerCase();
       const flag = Object.hasOwn(PROTOCOL_FLAG_TRAITS, norm)
         ? PROTOCOL_FLAG_TRAITS[norm]
@@ -230,7 +264,9 @@ function protocolAnnotations(label: string): {
         groupNotes.push(token);
       }
     }
-    if (groupNotes.length > 0) annotations.unshift(...groupNotes);
+    if (groupNotes.length > 0) {
+      annotations.unshift(...groupNotes);
+    }
     text = text.slice(0, start).trimEnd();
   }
   return { text, flags: [...flags].sort(), annotations };
@@ -299,24 +335,36 @@ function scanProtocolChunks(
         i += 1;
         continue;
       }
-      if (ch === quote) quote = null;
+      if (ch === quote) {
+        quote = null;
+      }
       continue;
     }
     if (!end && (ch === '"' || ch === "'")) {
       quote = ch;
       continue;
     }
-    if (!end && ch && Object.hasOwn(OPEN_DELIM, ch)) delimiters.push(OPEN_DELIM[ch]!);
-    else if (!end && ch && CLOSE_DELIM.has(ch)) {
-      if (delimiters.at(-1) === ch) delimiters.pop();
-      else if (mode === "strict") return { ok: false, reason: `unexpected '${ch}'` };
+    if (!end && ch && Object.hasOwn(OPEN_DELIM, ch)) {
+      delimiters.push(OPEN_DELIM[ch]!);
+    } else if (!end && ch && CLOSE_DELIM.has(ch)) {
+      if (delimiters.at(-1) === ch) {
+        delimiters.pop();
+      } else if (mode === "strict") {
+        return { ok: false, reason: `unexpected '${ch}'` };
+      }
     }
     const isArrow =
       !end && delimiters.length === 0 && (ch === "→" || (ch === "-" && line[i + 1] === ">"));
-    if (!end && !isArrow) continue;
+    if (!end && !isArrow) {
+      continue;
+    }
     if (mode === "strict") {
-      if (quote) return { ok: false, reason: `unterminated ${quote}` };
-      if (delimiters.length) return { ok: false, reason: `missing '${delimiters.at(-1)}'` };
+      if (quote) {
+        return { ok: false, reason: `unterminated ${quote}` };
+      }
+      if (delimiters.length) {
+        return { ok: false, reason: `missing '${delimiters.at(-1)}'` };
+      }
       const validStrictArrow =
         ch === "-" && i > startPos && line[i - 1] === " " && line[i + 2] === " ";
       if (isArrow && !validStrictArrow) {
@@ -343,7 +391,9 @@ function scanProtocolChunks(
         value: line.slice(i, i + len),
         span: { line: lineNo, col: i + 1, endCol: i + 1 + len },
       });
-      if (len === 2) i += 1;
+      if (len === 2) {
+        i += 1;
+      }
       start = i + 1;
     }
   }
@@ -369,11 +419,15 @@ export function lexProtocolSourceLine(line: string, lineNo = 1): readonly Protoc
       span: { line: lineNo, col: pos + 1, endCol: pos + 2 },
     });
     pos += 1;
-    while (pos < line.length && (line[pos] === " " || line[pos] === "\t")) pos += 1;
+    while (pos < line.length && (line[pos] === " " || line[pos] === "\t")) {
+      pos += 1;
+    }
   }
   const scanned = scanProtocolChunks(line, pos, "preview", lineNo);
   if (scanned.ok) {
-    for (const chunk of scanned.chunks) tokens.push(chunk);
+    for (const chunk of scanned.chunks) {
+      tokens.push(chunk);
+    }
   }
   return tokens;
 }
@@ -385,10 +439,14 @@ export function parseProtocolLine(
   lineNo = 1,
 ): ProtocolLine {
   const scanned = scanProtocolChunks(line, 0, mode, lineNo);
-  if (!scanned.ok) return scanned;
+  if (!scanned.ok) {
+    return scanned;
+  }
   const segments: ProtocolSegment[] = [];
   for (const chunk of scanned.chunks) {
-    if (chunk.kind === "segment") segments.push(protocolSegment(chunk.value, mode, chunk.span));
+    if (chunk.kind === "segment") {
+      segments.push(protocolSegment(chunk.value, mode, chunk.span));
+    }
   }
   return { ok: true, segments };
 }
@@ -418,7 +476,9 @@ export function parseProtocolAst(text: string, mode: ProtocolSyntaxMode = "previ
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx]!;
     const lineNo = idx + 1;
-    if (!line.trim()) continue;
+    if (!line.trim()) {
+      continue;
+    }
     const measured = measureProtocolIndent(line, indentStyle);
     if (!measured.ok) {
       diagnostics.push({ line: lineNo, reason: measured.reason });
@@ -456,7 +516,9 @@ export function parseProtocolAst(text: string, mode: ProtocolSyntaxMode = "previ
       diagnostics.push({ line: lineNo, reason: parsed.reason });
       continue;
     }
-    if (parsed.segments.length === 0) continue;
+    if (parsed.segments.length === 0) {
+      continue;
+    }
     let tail: MutableAstNode | undefined = stack.at(-1)?.tail;
     for (const seg of parsed.segments) {
       const span = seg.span
@@ -480,7 +542,9 @@ export function parseProtocolAst(text: string, mode: ProtocolSyntaxMode = "previ
       (tail?.children ?? roots).push(astNode);
       tail = astNode;
     }
-    if (tail) stack.push({ indent, tail });
+    if (tail) {
+      stack.push({ indent, tail });
+    }
   }
   return diagnostics.length > 0 ? { roots, diagnostics } : { roots };
 }

@@ -52,9 +52,15 @@ export function renderOperatorPanelHtml(
     const phaseTabs = vm.phases
       .map((p) => {
         function phaseGlyph(): string {
-          if (p.status === "done") return "✓";
-          if (p.hasFailure) return "✕";
-          if (p.status === "active") return "●";
+          if (p.status === "done") {
+            return "✓";
+          }
+          if (p.hasFailure) {
+            return "✕";
+          }
+          if (p.status === "active") {
+            return "●";
+          }
           return "○";
         }
 
@@ -118,7 +124,9 @@ export function renderOperatorPanelHtml(
   }
 
   function renderActiveWorkspace(): string {
-    if (vm.remote.tag === "Loading") return renderLoadingSkeleton();
+    if (vm.remote.tag === "Loading") {
+      return renderLoadingSkeleton();
+    }
     if (vm.remote.tag === "Failed") {
       return `<section class="alert alertDanger graphSpanFull" role="alert"><p class="alertTitle">${glyphSpan("✕")} ${label("connectionError")}</p><p class="alertDetail">${escapeHtml(vm.remote.reason)}</p>${
         vm.remote.canRetry

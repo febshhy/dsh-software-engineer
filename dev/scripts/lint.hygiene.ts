@@ -10,7 +10,9 @@ const ALLOWED_TEST_SUFFIX =
 function checkCssCompliance(root: string, report: ReportFn): void {
   const cssRel = "packages/dsh-software-engineer-ui/src/view.module.css";
   const cssPath = path.join(root, cssRel);
-  if (!fs.existsSync(cssPath)) return;
+  if (!fs.existsSync(cssPath)) {
+    return;
+  }
   const css = fs.readFileSync(cssPath, "utf8");
   const lines = css.split("\n");
   lines.forEach((line, idx) => {
@@ -46,7 +48,9 @@ function checkCssCompliance(root: string, report: ReportFn): void {
 function checkProtocolSyntaxSync(root: string, report: ReportFn): void {
   const coreProtoPath = path.join(root, "packages/dsh-software-engineer/src/core.protocol.ts");
   const uiProtoPath = path.join(root, "packages/dsh-software-engineer-ui/src/protocol.syntax.ts");
-  if (!fs.existsSync(coreProtoPath) || !fs.existsSync(uiProtoPath)) return;
+  if (!fs.existsSync(coreProtoPath) || !fs.existsSync(uiProtoPath)) {
+    return;
+  }
   const uiStat = fs.lstatSync(uiProtoPath);
   if (uiStat.isSymbolicLink()) {
     report(
@@ -80,7 +84,9 @@ function checkFileEntry(
     report(rel, 1, 1, "no-mjs-cjs", ".mjs and .cjs files are strictly banned; use .ts.");
     return;
   }
-  if (inDist) return;
+  if (inDist) {
+    return;
+  }
 
   if (name.endsWith(".js")) {
     report(
@@ -148,9 +154,13 @@ export function runRepoHygieneChecks(root: string, report: ReportFn): void {
   const stack = [root];
   while (stack.length > 0) {
     const dir = stack.pop();
-    if (!dir || !fs.existsSync(dir)) continue;
+    if (!dir || !fs.existsSync(dir)) {
+      continue;
+    }
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === "node_modules" || entry.name === ".git") continue;
+      if (entry.name === "node_modules" || entry.name === ".git") {
+        continue;
+      }
       const full = path.join(dir, entry.name);
       const rel = path.relative(root, full).replace(/\\/g, "/");
       const inDist =

@@ -39,7 +39,9 @@ export function parseCanonicalPrompt(
   routeTable: string,
 ): Result<CanonicalPrompt, ParseError> {
   const parsed = parseCanonicalPromptData(text, routeTable);
-  if (!parsed.ok) return parsed;
+  if (!parsed.ok) {
+    return parsed;
+  }
   const { idle, stagePrompts, workers } = parsed.value;
 
   function coordinatorForStage(stage: WorktreeStage, preserveDesignCache = false): string {
@@ -87,7 +89,9 @@ export function loadBundledSkills(
   providerName: string,
 ): readonly SkillRegistrationLike[] {
   try {
-    if (!fs.existsSync(skillsDir)) return [];
+    if (!fs.existsSync(skillsDir)) {
+      return [];
+    }
 
     const entries = fs
       .readdirSync(skillsDir, { withFileTypes: true })
@@ -99,10 +103,14 @@ export function loadBundledSkills(
     for (const dirName of entries) {
       const skillDir = path.join(skillsDir, dirName);
       const skillFile = path.join(skillDir, "SKILL.md");
-      if (!fs.existsSync(skillFile)) continue;
+      if (!fs.existsSync(skillFile)) {
+        continue;
+      }
       const raw = fs.readFileSync(skillFile, "utf-8");
       const parsed = parseSkillFrontmatter(raw);
-      if (!parsed) continue;
+      if (!parsed) {
+        continue;
+      }
       skills.push({
         name: parsed.name,
         description: parsed.description,

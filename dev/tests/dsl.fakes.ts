@@ -40,7 +40,9 @@ export function createMemoryPathOracle(workspaceRoot = "/mem-ws"): MemoryPathOra
     const parts = rel.split("/").filter(Boolean);
     for (let i = 1; i < parts.length; i++) {
       const dir = parts.slice(0, i).join("/");
-      if (!entries.has(dir)) entries.set(dir, { kind: "dir" });
+      if (!entries.has(dir)) {
+        entries.set(dir, { kind: "dir" });
+      }
     }
   }
 
@@ -55,7 +57,9 @@ export function createMemoryPathOracle(workspaceRoot = "/mem-ws"): MemoryPathOra
     let hops = 0;
     while (queue.length > 0) {
       const seg = queue.shift()!;
-      if (!seg || seg === ".") continue;
+      if (!seg || seg === ".") {
+        continue;
+      }
       if (seg === "..") {
         current = path.posix.dirname(current);
         continue;
@@ -73,7 +77,9 @@ export function createMemoryPathOracle(workspaceRoot = "/mem-ws"): MemoryPathOra
       }
       if (entry.kind === "symlink") {
         hops += 1;
-        if (hops > 20) return null;
+        if (hops > 20) {
+          return null;
+        }
         const linkTarget = entry.target.startsWith("/")
           ? path.posix.normalize(entry.target)
           : path.posix.resolve(path.posix.dirname(nextAbs), entry.target);
@@ -120,17 +126,27 @@ export function createMemoryPathOracle(workspaceRoot = "/mem-ws"): MemoryPathOra
       for (const seg of parts) {
         acc = acc ? `${acc}/${seg}` : seg;
         const entry = entries.get(acc);
-        if (!entry) break;
-        if (entry.kind === "symlink") return true;
+        if (!entry) {
+          break;
+        }
+        if (entry.kind === "symlink") {
+          return true;
+        }
       }
       return false;
     },
     statTarget(relativeTarget: string) {
       const norm = relativeTarget.replace(/^\/+|\/+$/g, "");
       const entry = entries.get(norm);
-      if (!entry) return "missing";
-      if (entry.kind === "dir") return { isDirectory: true, nlink: 2 };
-      if (entry.kind === "symlink") return { isDirectory: false, nlink: 1 };
+      if (!entry) {
+        return "missing";
+      }
+      if (entry.kind === "dir") {
+        return { isDirectory: true, nlink: 2 };
+      }
+      if (entry.kind === "symlink") {
+        return { isDirectory: false, nlink: 1 };
+      }
       return { isDirectory: false, nlink: entry.nlink };
     },
   };
@@ -163,9 +179,13 @@ export function createMemoryGitPort(initial: Partial<MemoryGitRepoState> = {}): 
         throw new WorkflowInfraError(infraError("GIT_FAILED", `Unknown workspace: ${workspace}`));
       }
       const cmd = args[0];
-      if (cmd === "rev-parse" && args.includes("--show-toplevel")) return `${state.workspace}\n`;
+      if (cmd === "rev-parse" && args.includes("--show-toplevel")) {
+        return `${state.workspace}\n`;
+      }
       if (cmd === "rev-parse" && args.includes("HEAD")) {
-        if (!state.head) throw new WorkflowInfraError(infraError("GIT_FAILED", "No HEAD commit"));
+        if (!state.head) {
+          throw new WorkflowInfraError(infraError("GIT_FAILED", "No HEAD commit"));
+        }
         return `${state.head}\n`;
       }
       if (cmd === "status" && args.includes("--porcelain=v1")) {
@@ -184,9 +204,13 @@ export function createMemoryGitPort(initial: Partial<MemoryGitRepoState> = {}): 
       );
     },
     realpath(target: string): string {
-      if (target === state.workspace) return state.workspace;
+      if (target === state.workspace) {
+        return state.workspace;
+      }
       const rel = path.posix.relative(state.workspace, target);
-      if (!rel.startsWith("..") && state.entries.has(rel)) return target;
+      if (!rel.startsWith("..") && state.entries.has(rel)) {
+        return target;
+      }
       throw new WorkflowInfraError(infraError("IO_FAILED", `ENOENT: ${target}`));
     },
     entryExists(file: string): boolean {
@@ -250,7 +274,9 @@ export function createMemoryRunJournal(): RunJournalContractAdapter {
   return {
     load(scope: string): LoadedRunJournal {
       const frames = streams.get(scope);
-      if (!frames || frames.length === 0) return { record: undefined, sequence: 0 };
+      if (!frames || frames.length === 0) {
+        return { record: undefined, sequence: 0 };
+      }
       const last = frames[frames.length - 1]!;
       return { record: structuredClone(last.record), sequence: last.sequence };
     },
@@ -283,7 +309,9 @@ export function createMemoryRunJournal(): RunJournalContractAdapter {
           parseError("Run journal event limit must be a nonnegative integer"),
         );
       }
-      if (limit === 0) return [];
+      if (limit === 0) {
+        return [];
+      }
       const frames = streams.get(scope) ?? [];
       return frames.slice(Math.max(0, frames.length - limit)).map((f) => ({
         sequence: f.sequence,
@@ -294,7 +322,9 @@ export function createMemoryRunJournal(): RunJournalContractAdapter {
     recordSlotLink(scope: string, slotDir: SlotDir, record: PersistedRun): void {
       if (record.state.tag === "Idle") {
         const existing = slotPointers.get(slotDir);
-        if (existing && existing.scope !== scope && existing.active) return;
+        if (existing && existing.scope !== scope && existing.active) {
+          return;
+        }
       }
       slotPointers.set(slotDir, {
         slotDir,
@@ -305,7 +335,9 @@ export function createMemoryRunJournal(): RunJournalContractAdapter {
     },
     findLatestForSlot(slotDir: SlotDir) {
       const ptr = slotPointers.get(slotDir);
-      if (!ptr || !ptr.active) return undefined;
+      if (!ptr || !ptr.active) {
+        return undefined;
+      }
       const loaded = this.load(ptr.scope);
       if (
         loaded.record
@@ -319,10 +351,14 @@ export function createMemoryRunJournal(): RunJournalContractAdapter {
     listResumableSlots(): readonly ResumableSlotSummary[] {
       const out: ResumableSlotSummary[] = [];
       for (const ptr of slotPointers.values()) {
-        if (!ptr.active) continue;
+        if (!ptr.active) {
+          continue;
+        }
         const loaded = this.load(ptr.scope);
         const record = loaded.record;
-        if (!record || record.state.tag === "Idle" || record.ownedSlot !== ptr.slotDir) continue;
+        if (!record || record.state.tag === "Idle" || record.ownedSlot !== ptr.slotDir) {
+          continue;
+        }
         const state = record.state;
         out.push({
           slotDir: ptr.slotDir,
@@ -336,7 +372,9 @@ export function createMemoryRunJournal(): RunJournalContractAdapter {
         });
       }
       return out.sort((a, b) => {
-        if (a.slotDir < b.slotDir) return -1;
+        if (a.slotDir < b.slotDir) {
+          return -1;
+        }
         return a.slotDir > b.slotDir ? 1 : 0;
       });
     },

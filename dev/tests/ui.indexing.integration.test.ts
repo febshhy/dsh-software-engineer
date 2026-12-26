@@ -46,7 +46,9 @@ test("Integration UI-1: host verifyObservedTraces and resetObservedTraces are de
 
     const missing = verifyObservedTraces(ws, traces);
     assert.equal(missing.ok, false);
-    if (!missing.ok) assert.match(missing.error, /^TRACE_UNCOVERED:checkout-ok/);
+    if (!missing.ok) {
+      assert.match(missing.error, /^TRACE_UNCOVERED:checkout-ok/);
+    }
 
     const dir = path.join(ws, ".dsh-traces");
     fs.mkdirSync(dir, { recursive: true });
@@ -61,7 +63,9 @@ test("Integration UI-1: host verifyObservedTraces and resetObservedTraces are de
     );
     const mismatched = verifyObservedTraces(ws, traces);
     assert.equal(mismatched.ok, false);
-    if (!mismatched.ok) assert.match(mismatched.error, /^TRACE_MISMATCH:checkout-ok@0\/1\/0\/0/);
+    if (!mismatched.ok) {
+      assert.match(mismatched.error, /^TRACE_MISMATCH:checkout-ok@0\/1\/0\/0/);
+    }
 
     resetObservedTraces(ws);
     assert.equal(fs.existsSync(dir), false);

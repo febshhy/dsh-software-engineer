@@ -45,6 +45,7 @@ export const UI_VIEW_MODULES = new Set([
   "view.phases.ts",
   "view.phases.sections.ts",
   "graph.ts",
+  "diagrams.insights.ts",
   "diagrams.ts",
   "protocol.ts",
   "protocol.svg.ts",

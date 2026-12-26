@@ -56,7 +56,9 @@ function inspectPolicyRecord(
   depth: number,
   nestedPolicy: boolean,
 ): string | undefined {
-  if (depth > 6) return "Cannot verify deeply nested execution-mode settings.";
+  if (depth > 6) {
+    return "Cannot verify deeply nested execution-mode settings.";
+  }
   for (const [key, field] of Object.entries(record)) {
     const normalized = key.replace(/[_-]/g, "").toLowerCase();
     if (FORBIDDEN_SPEED_KEYS.has(normalized) && field !== false && field !== undefined) {
@@ -81,7 +83,9 @@ function inspectPolicyRecord(
         return "Cannot verify provider execution settings.";
       }
       const violation = inspectPolicyRecord(field as Record<string, unknown>, depth + 1, true);
-      if (violation) return violation;
+      if (violation) {
+        return violation;
+      }
     }
   }
   return undefined;
@@ -360,20 +364,30 @@ export function denyRoleRoute(
 }
 
 export function canonicalizeWorkspacePath(raw: string, workspaceRoot?: string): string | null {
-  if (raw.includes("\0")) return null;
+  if (raw.includes("\0")) {
+    return null;
+  }
   const unified = raw.replace(/\\/g, "/").trim();
-  if (unified === "" || /^[A-Za-z]:/.test(unified)) return null;
+  if (unified === "" || /^[A-Za-z]:/.test(unified)) {
+    return null;
+  }
 
   if (unified.startsWith("/")) {
-    if (!workspaceRoot) return null;
+    if (!workspaceRoot) {
+      return null;
+    }
     const rootPosix = path.posix.normalize(workspaceRoot.replace(/\\/g, "/")).replace(/\/+$/, "");
     const targetPosix = path.posix.normalize(unified);
-    if (targetPosix === rootPosix) return "";
+    if (targetPosix === rootPosix) {
+      return "";
+    }
     if (!targetPosix.startsWith(`${rootPosix}/`)) {
       return null;
     }
     const rel = targetPosix.slice(rootPosix.length + 1).replace(/\/+$/, "");
-    if (rel === ".." || rel.startsWith("../") || /^[A-Za-z]:/.test(rel)) return null;
+    if (rel === ".." || rel.startsWith("../") || /^[A-Za-z]:/.test(rel)) {
+      return null;
+    }
     return rel;
   }
 
@@ -423,7 +437,9 @@ export function terminalSlot(
       ? implUnitComplete(state) && state.continuation === "Final"
       : state.commitStatus === "Committed"
         && MIGRATION_GATES.every((gate) => state.passedGates.includes(gate));
-  if (!complete || Object.keys(state.workerScopes).length > 0) return null;
+  if (!complete || Object.keys(state.workerScopes).length > 0) {
+    return null;
+  }
   const slot = canonicalizeWorkspacePath(state.slotDir);
   return slot && /^\.wave\/[A-Za-z0-9_.-]+$/.test(slot) && !isReservedWorkflowPath(slot)
     ? slot
@@ -438,17 +454,29 @@ export function mayEscalate(state: ActiveState, role: WorkerRole): boolean {
   ) {
     return false;
   }
-  if (state.tag === "Pipeline") return state.lastErrorSig.startsWith(`${role}:`);
-  if (!state.lastFailedGate) return false;
-  if (role === "Ui.repair.sec") return state.lastFailedGate === "GATE_SEC";
-  if (role === "Ui.repair.code") return state.lastFailedGate !== "GATE_SEC";
+  if (state.tag === "Pipeline") {
+    return state.lastErrorSig.startsWith(`${role}:`);
+  }
+  if (!state.lastFailedGate) {
+    return false;
+  }
+  if (role === "Ui.repair.sec") {
+    return state.lastFailedGate === "GATE_SEC";
+  }
+  if (role === "Ui.repair.code") {
+    return state.lastFailedGate !== "GATE_SEC";
+  }
   return role === state.lastFailedGate;
 }
 
 export function extractRoleFromPrompt(prompt: string | undefined): WorkerRole | null {
-  if (!prompt) return null;
+  if (!prompt) {
+    return null;
+  }
   const candidates = prompt.split(/\r?\n/).filter((line) => /^[ \t]*ROLE\b/i.test(line));
-  if (candidates.length !== 1) return null;
+  if (candidates.length !== 1) {
+    return null;
+  }
   const role = /^[ \t]*ROLE[ \t]*:[ \t]*([A-Za-z0-9_.]+)[ \t]*$/.exec(candidates[0] ?? "")?.[1];
   return role && VALID_ROLES.has(role) ? (role as WorkerRole) : null;
 }
@@ -551,7 +579,9 @@ export function evaluateSpawn(
   }
 
   const route = matchRoleRoute(role, spawn.provider, spawn.model);
-  if (!route) return denyRoleRoute(role, spawn.provider, spawn.model);
+  if (!route) {
+    return denyRoleRoute(role, spawn.provider, spawn.model);
+  }
 
   const effort = parseEffort(spawn.reasoningEffort);
   if (effort === null) {
@@ -641,7 +671,9 @@ export function evaluateConformanceWritePolicy(
   content?: string,
 ): GuardDecision {
   const canonical = canonicalizeWorkspacePath(targetPath);
-  if (!canonical) return { kind: "allow" };
+  if (!canonical) {
+    return { kind: "allow" };
+  }
   if (CONTRACT_TEST_PATTERN.test(canonical)) {
     return {
       kind: "deny",

@@ -22,6 +22,7 @@ const moduleNames = [
   "protocol",
   "context.render",
   "graph",
+  "diagrams.insights",
   "diagrams",
   "view.phases.sections",
   "view.phases",
@@ -30,6 +31,7 @@ const moduleNames = [
   "browser.diagrams.nav",
   "browser.diagrams",
   "browser.diagrams.pan",
+  "browser.files",
   "browser.rpc",
   "browser",
 ];
@@ -58,9 +60,13 @@ function compactBundleJs(source: string): string {
       out += ch;
       continue;
     }
-    if (lineStart && (ch === " " || ch === "\t")) continue;
+    if (lineStart && (ch === " " || ch === "\t")) {
+      continue;
+    }
     if (ch === "\n") {
-      if (!lineStart) out += "\n";
+      if (!lineStart) {
+        out += "\n";
+      }
       lineStart = true;
       continue;
     }

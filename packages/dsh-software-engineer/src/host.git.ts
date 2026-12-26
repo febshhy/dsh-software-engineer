@@ -15,10 +15,14 @@ export function createUuidV7Generator(): () => string {
   let seq = 0;
   return function nextUuidV7(): string {
     let ms = Date.now();
-    if (ms < lastMs) ms = lastMs;
+    if (ms < lastMs) {
+      ms = lastMs;
+    }
     if (ms === lastMs) {
       seq = (seq + 1) & 0xfff;
-      if (seq === 0) ms += 1;
+      if (seq === 0) {
+        ms += 1;
+      }
     } else {
       seq = crypto.randomInt(0, 0x1000);
     }
@@ -107,7 +111,9 @@ export function createNodePathOracle(workspaceRoot: string): PathOraclePort {
               return null;
             }
             const parent = path.dirname(cursor);
-            if (cursor === parent) return null;
+            if (cursor === parent) {
+              return null;
+            }
             suffix.unshift(path.basename(cursor));
             cursor = parent;
           }
@@ -121,9 +127,13 @@ export function createNodePathOracle(workspaceRoot: string): PathOraclePort {
       for (const segment of relativeTarget.split("/")) {
         cursor = path.join(cursor, segment);
         try {
-          if (fs.lstatSync(cursor).isSymbolicLink()) return true;
+          if (fs.lstatSync(cursor).isSymbolicLink()) {
+            return true;
+          }
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "ENOENT") break;
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+            break;
+          }
           return true;
         }
       }
@@ -148,7 +158,9 @@ function denyGit(message: string): never {
 
 export function gitHead(gitPort: GitPort, workspace: string): string | null {
   const root = gitPort.realpath(gitPort.exec(workspace, "rev-parse", "--show-toplevel").trim());
-  if (root !== workspace) denyGit("The workflow must run at the Git worktree root.");
+  if (root !== workspace) {
+    denyGit("The workflow must run at the Git worktree root.");
+  }
   const commits = gitPort
     .exec(workspace, "for-each-ref", "--format=%(refname)", "refs/heads/")
     .trim();
@@ -156,7 +168,9 @@ export function gitHead(gitPort: GitPort, workspace: string): string | null {
     return gitPort.exec(workspace, "rev-parse", "--verify", "HEAD").trim();
   } catch (error) {
     const symbolic = gitPort.exec(workspace, "symbolic-ref", "-q", "HEAD").trim();
-    if (symbolic.startsWith("refs/heads/") && !commits.split("\n").includes(symbolic)) return null;
+    if (symbolic.startsWith("refs/heads/") && !commits.split("\n").includes(symbolic)) {
+      return null;
+    }
     throw error;
   }
 }
@@ -182,7 +196,9 @@ export function verifyUnitCommit(
   baseline: string | null,
 ): string {
   const head = gitHead(gitPort, workspace);
-  if (head === null || head === baseline) denyGit("No Git commit was made for this unit.");
+  if (head === null || head === baseline) {
+    denyGit("No Git commit was made for this unit.");
+  }
   const parents = gitPort.exec(workspace, "show", "-s", "--format=%P", head).trim();
   if (parents !== (baseline ?? "")) {
     denyGit("Expected exactly one non-merge commit on the unit baseline.");

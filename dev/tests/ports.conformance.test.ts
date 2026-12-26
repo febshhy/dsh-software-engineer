@@ -210,7 +210,9 @@ function runIdPortContract(name: string, makePort: () => IdPort): void {
       const id = port.nextId();
       assert.match(id, UUID_V7_RE, `${name}: invalid UUIDv7 format '${id}'`);
       assert.equal(seen.has(id), false, `${name}: duplicate id '${id}'`);
-      if (prev) assert.ok(id > prev, `${name}: id '${id}' must sort strictly after '${prev}'`);
+      if (prev) {
+        assert.ok(id > prev, `${name}: id '${id}' must sort strictly after '${prev}'`);
+      }
       seen.add(id);
       prev = id;
     }

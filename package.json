@@ -54,7 +54,7 @@
     "test": "npm run build:all && npm run build:test && node dev/scripts/run-tests.ts --suite=all",
     "version:sync": "node dev/scripts/sync-version.ts",
     "version": "node dev/scripts/sync-version.ts --stage",
-    "format": "node dev/scripts/format-blocks.ts && biome format --write .",
+    "format": "biome lint --write --unsafe --only=style/useBlockStatements . && node dev/scripts/format-blocks.ts && biome format --write .",
     "format:check": "biome format .",
     "lint:biome": "biome lint .",
     "lint": "biome format . && biome lint . && node dev/scripts/lint.ts",

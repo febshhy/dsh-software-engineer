@@ -23,19 +23,27 @@ export interface MarkedSection {
 
 function cleanText(raw: string, maxLen?: number): string {
   const cleaned = raw.replace(/[*`]/g, "").trim();
-  if (maxLen !== undefined && cleaned.length > maxLen) return `${cleaned.slice(0, maxLen - 3)}...`;
+  if (maxLen !== undefined && cleaned.length > maxLen) {
+    return `${cleaned.slice(0, maxLen - 3)}...`;
+  }
   return cleaned;
 }
 
 function str(v: string | undefined, max = 160): string | undefined {
-  if (!v) return undefined;
+  if (!v) {
+    return undefined;
+  }
   const t = v.trim();
-  if (!t) return undefined;
+  if (!t) {
+    return undefined;
+  }
   return t.length > max ? `${t.slice(0, max - 3)}...` : t;
 }
 
 function splitChips(cell: string | undefined, max = 8): string[] {
-  if (!cell || /^[-—none]+$/i.test(cell.trim())) return [];
+  if (!cell || /^[-—none]+$/i.test(cell.trim())) {
+    return [];
+  }
   return cell
     .split(/[,;]+/)
     .map((s) => s.trim())
@@ -52,12 +60,16 @@ export function lexMarkedSections(source: string): {
   const sections: MarkedSection[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i]!;
-    if (tok.type !== "heading") continue;
+    if (tok.type !== "heading") {
+      continue;
+    }
     const h = tok as Tokens.Heading;
     const body: Token[] = [];
     for (let j = i + 1; j < tokens.length; j++) {
       const next = tokens[j]!;
-      if (next.type === "heading" && (next as Tokens.Heading).depth <= h.depth) break;
+      if (next.type === "heading" && (next as Tokens.Heading).depth <= h.depth) {
+        break;
+      }
       body.push(next);
     }
     sections.push({ heading: h.text.trim(), depth: h.depth, tokens: body });
@@ -72,11 +84,15 @@ function findSection(sections: readonly MarkedSection[], re: RegExp): MarkedSect
 function tableRowsFromTokens(tokens: readonly Token[], maxRows = 32): string[][] {
   const rows: string[][] = [];
   for (const tok of tokens) {
-    if (tok.type !== "table") continue;
+    if (tok.type !== "table") {
+      continue;
+    }
     const tbl = tok as Tokens.Table;
     for (const row of tbl.rows) {
       rows.push(row.map((cell) => cleanText(cell.text)));
-      if (rows.length >= maxRows) return rows;
+      if (rows.length >= maxRows) {
+        return rows;
+      }
     }
   }
   return rows;
@@ -85,13 +101,19 @@ function tableRowsFromTokens(tokens: readonly Token[], maxRows = 32): string[][]
 function bulletsFromTokens(tokens: readonly Token[], maxItems = 16, maxLen = 160): string[] {
   const out: string[] = [];
   for (const tok of tokens) {
-    if (tok.type !== "list") continue;
+    if (tok.type !== "list") {
+      continue;
+    }
     const list = tok as Tokens.List;
     for (const item of list.items) {
       const cleaned = cleanText(item.text.split(/\r?\n/)[0] ?? "");
-      if (!cleaned || /^none\.?$/i.test(cleaned)) continue;
+      if (!cleaned || /^none\.?$/i.test(cleaned)) {
+        continue;
+      }
       out.push(cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 3)}...` : cleaned);
-      if (out.length >= maxItems) return out;
+      if (out.length >= maxItems) {
+        return out;
+      }
     }
   }
   return out;
@@ -103,7 +125,9 @@ export interface TextExtractor<T> {
 
 function collectText<T>(items: readonly T[], extractor: TextExtractor<T>): string {
   const lines: string[] = [];
-  for (const item of items) extractor.extract(item, lines);
+  for (const item of items) {
+    extractor.extract(item, lines);
+  }
   return lines.join("\n").trim();
 }
 
@@ -111,10 +135,14 @@ const TOKEN_TEXT_HANDLERS: Readonly<Record<string, (tok: Token, lines: string[])
   paragraph: (tok, lines) => lines.push((tok as Tokens.Paragraph).text),
   text: (tok, lines) => lines.push((tok as Tokens.Paragraph).text),
   list: (tok, lines) => {
-    for (const item of (tok as Tokens.List).items) lines.push(item.text);
+    for (const item of (tok as Tokens.List).items) {
+      lines.push(item.text);
+    }
   },
   table: (tok, lines) => {
-    for (const row of (tok as Tokens.Table).rows) lines.push(row.map((c) => c.text).join(" | "));
+    for (const row of (tok as Tokens.Table).rows) {
+      lines.push(row.map((c) => c.text).join(" | "));
+    }
   },
 };
 
@@ -192,7 +220,9 @@ export function extractProtocolBlocksFromMarkdown(
     const handler = Object.hasOwn(tokenHandlers, tok.type) ? tokenHandlers[tok.type] : undefined;
     if (handler) {
       handler(tok);
-      if (blocks.length >= MAX_PROTOCOL_BLOCKS) break;
+      if (blocks.length >= MAX_PROTOCOL_BLOCKS) {
+        break;
+      }
     } else {
       scan.lastLead = undefined;
     }
@@ -222,8 +252,11 @@ export function parseResearchDocs(docs: {
     const claims = tableRowsFromTokens(findSection(sections, /Claim Inventory/i)?.tokens ?? []);
     for (const row of claims) {
       const st = row[1] ?? "";
-      if (/\bVERIFIED\b/i.test(st)) verifiedClaims += 1;
-      else if (/\bDISPUTED\b/i.test(st)) disputedClaims += 1;
+      if (/\bVERIFIED\b/i.test(st)) {
+        verifiedClaims += 1;
+      } else if (/\bDISPUTED\b/i.test(st)) {
+        disputedClaims += 1;
+      }
     }
     coverageGaps += tableRowsFromTokens(
       findSection(sections, /Coverage Gaps/i)?.tokens ?? [],
@@ -236,9 +269,13 @@ export function parseResearchDocs(docs: {
     const counts: Record<"repo" | "ref" | "doc", number> = { repo: 0, ref: 0, doc: 0 };
     for (const row of rows) {
       const kind = (row[1] ?? "").toLowerCase();
-      if (Object.hasOwn(counts, kind)) counts[kind as "repo" | "ref" | "doc"] += 1;
+      if (Object.hasOwn(counts, kind)) {
+        counts[kind as "repo" | "ref" | "doc"] += 1;
+      }
     }
-    if (counts.repo + counts.ref + counts.doc > 0) refCounts = counts;
+    if (counts.repo + counts.ref + counts.doc > 0) {
+      refCounts = counts;
+    }
   }
   const threads = docs.threads.slice(0, 12).map(({ slug, text }) => {
     const { sections } = lexMarkedSections(text);
@@ -260,7 +297,9 @@ export function parseResearchDocs(docs: {
     knownCount + unknownCount + contestedCount + verifiedClaims + disputedClaims + coverageGaps > 0
     || Boolean(refCounts)
     || threads.length > 0;
-  if (!hasAny) return undefined;
+  if (!hasAny) {
+    return undefined;
+  }
   return {
     knownCount,
     unknownCount,
@@ -332,7 +371,9 @@ export function parseOverviewMarkdown(text: string): UiOverviewDigest | undefine
       ...(fvSet.has(name) ? { fvRequired: true } : {}),
     });
   }
-  if (!modules.length && !frs.length && !invariants.length) return undefined;
+  if (!modules.length && !frs.length && !invariants.length) {
+    return undefined;
+  }
   return { modules, frs, invariants };
 }
 
@@ -379,7 +420,9 @@ export function parseArchitectureMarkdown(text: string): UiArchitectureDigest | 
       + errorBuckets.InfraError
       + errorBuckets.Defect
     > 0;
-  if (!modules.length && !hasErr && !surfaces.length && !securityFindings.length) return undefined;
+  if (!modules.length && !hasErr && !surfaces.length && !securityFindings.length) {
+    return undefined;
+  }
   return { modules, errorBuckets, surfaces, securityFindings };
 }
 
@@ -399,7 +442,9 @@ export function parseSurfaceMarkdown(file: string, text: string): UiSurfaceDiges
     error: /\berror\b/i.test(voidSec),
     denied: /\bdenied\b/i.test(voidSec),
   };
-  if (!job && !surfaces.length && !voidSec) return undefined;
+  if (!job && !surfaces.length && !voidSec) {
+    return undefined;
+  }
   return { file, type, ...(job ? { job } : {}), surfaces, voidStates };
 }
 
@@ -407,7 +452,9 @@ export function parseReviewMarkdown(
   reviewText: string | undefined,
   passDocs: readonly { readonly area: string; readonly text: string }[],
 ): UiReviewDigest | undefined {
-  if (!reviewText && passDocs.length === 0) return undefined;
+  if (!reviewText && passDocs.length === 0) {
+    return undefined;
+  }
   const rev = reviewText ? lexMarkedSections(reviewText) : undefined;
   const verdictSec = rev ? findSection(rev.sections, /^Verdict\s*:/i) : undefined;
   const verdictRaw = verdictSec?.heading.match(/Verdict\s*:\s*(PASS|FAIL)/i)?.[1]?.toUpperCase();
@@ -440,8 +487,11 @@ export function parseReviewMarkdown(
     let g = 0;
     for (const row of rows) {
       const sev = (row[1] ?? "").toUpperCase();
-      if (sev.includes("BLOCKER")) b += 1;
-      else if (sev.includes("GAP")) g += 1;
+      if (sev.includes("BLOCKER")) {
+        b += 1;
+      } else if (sev.includes("GAP")) {
+        g += 1;
+      }
     }
     return { area: area.slice(0, 48), verdict: pv, blockers: b, gaps: g };
   });

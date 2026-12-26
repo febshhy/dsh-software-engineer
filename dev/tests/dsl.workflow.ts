@@ -53,7 +53,9 @@ export function stepErr(
   worktreeStage?: WorktreeStageArg,
 ): void {
   const parsed = parsePluginInput(raw);
-  if (!parsed.ok) return;
+  if (!parsed.ok) {
+    return;
+  }
   const res = stepPlugin(
     state,
     parsed.value as PluginInput,
