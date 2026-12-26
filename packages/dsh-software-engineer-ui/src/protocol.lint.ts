@@ -153,6 +153,7 @@ export function lintParsedProtocol(
         }
       }
     }
+    const terminalSet = new Set(m.terminalStates ?? []);
     for (const s of m.states) {
       if (!reachable.has(s)) {
         pushDiag(
@@ -168,6 +169,7 @@ export function lintParsedProtocol(
         isStart: s === start,
         hasEdges: m.transitions.length > 0,
         outNonSelf,
+        isTerminal: terminalSet.has(s),
       });
       if (role === "dead-end") {
         pushDiag("dead-end-state", "warn", m.name, "Dead-end state: no outgoing transitions", {

@@ -251,7 +251,14 @@ export function renderStep(node: TraceNode): string {
       break;
   }
   const flags = node.flags.map(
-    (f) => ({ fact: "Fact", duplicate: "duplicate", unchanged: "S unchanged", noFx: "Fx = []" })[f],
+    (f) =>
+      ({
+        fact: "Fact",
+        duplicate: "duplicate",
+        unchanged: "S unchanged",
+        noFx: "Fx = []",
+        final: "final",
+      })[f],
   );
   return flags.length > 0
     ? `${text.replace(/\s+/g, " ")} (${flags.join(", ")})`
@@ -428,6 +435,16 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
       const errChild = node.children.find((ch) => ch.step.kind === "Err");
       for (const ch of node.children) {
         checkInTransition(ch);
+        if (ch.step.kind === "Transition" && ch.step.from !== ch.step.to) {
+          for (const gch of ch.children.filter((n) => n.step.kind === "Err")) {
+            const reason = (gch.step as Extract<TraceStep, { kind: "Err" }>).reason;
+            errors.push({
+              code: "error-atomicity-violation",
+              node: scope ?? "protocol",
+              message: `Error '${reason}' mutates state ${ch.step.from} -> ${ch.step.to}`,
+            });
+          }
+        }
         if (errChild?.step.kind === "Err" && ch.step.kind === "Fx") {
           errors.push({
             code: "error-atomicity-violation",

@@ -40,6 +40,7 @@ export interface ProtocolTransition {
 export interface ProtocolMachine {
   readonly name: string;
   readonly initialState?: string;
+  readonly terminalStates?: readonly string[];
   readonly states: readonly string[];
   readonly stateDetails: readonly ProtocolState[];
   readonly transitions: readonly ProtocolTransition[];
@@ -115,6 +116,7 @@ interface MutableTransition {
 interface MutableMachine {
   readonly name: string;
   initialState?: string;
+  readonly terminalStates: string[];
   readonly states: string[];
   readonly stateMap: Map<string, MutableStateDetail>;
   readonly transitions: MutableTransition[];
@@ -137,6 +139,7 @@ function getOrCreateMachine(map: Map<string, MutableMachine>, name: string): Mut
   }
   const created: MutableMachine = {
     name,
+    terminalStates: [],
     states: [],
     stateMap: new Map(),
     transitions: [],
@@ -201,6 +204,7 @@ function toProtocolMachines(machines: ReadonlyMap<string, MutableMachine>): Prot
   return [...machines.values()].map((m) => ({
     name: m.name,
     ...(m.initialState ? { initialState: m.initialState } : {}),
+    ...(m.terminalStates.length ? { terminalStates: m.terminalStates } : {}),
     states: m.states,
     stateDetails: [...m.stateMap.values()],
     transitions: m.transitions.map((t) => ({
@@ -391,9 +395,14 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
 
       const nodeKindTraits: Readonly<Partial<Record<ProtocolAstNode["kind"], () => void>>> = {
         State: () => {
+          const isExplicitFinal =
+            node.flags.includes("final") || node.key?.toLowerCase() === "final";
           const parts = splitUnionStates(node.body, isKnownName);
           for (const part of parts) {
             const detail = ensureState(machine, part);
+            if (isExplicitFinal) {
+              addUnique(machine.terminalStates, detail.name);
+            }
             if (!scopeBox.state || parts.length === 1) {
               scopeBox.state = detail.name;
             }
@@ -529,6 +538,9 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
                 };
                 createdTxs.push(tx);
                 lastToState = toDetail.name;
+                if (nextNode.flags.includes("final")) {
+                  addUnique(machine!.terminalStates, toDetail.name);
+                }
                 machine!.transitions.push(tx);
               }
             }
@@ -621,6 +633,9 @@ export function mergeParsedProtocols(protocols: readonly ParsedProtocol[]): Pars
       const target = getOrCreateMachine(machines, m.name);
       if (m.initialState && !target.initialState) {
         target.initialState = m.initialState;
+      }
+      for (const ts of m.terminalStates ?? []) {
+        addUnique(target.terminalStates, ts);
       }
       for (const s of m.states) {
         addUnique(target.states, s);

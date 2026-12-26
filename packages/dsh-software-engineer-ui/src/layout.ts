@@ -54,15 +54,68 @@ function hasAnyStem(label: string, stems: readonly string[]): boolean {
 /** Single source of truth for state classification shared by ELK layer constraints and SVG rendering. */
 export function classifyStateRole(
   label: string,
-  info: { readonly isStart: boolean; readonly hasEdges: boolean; readonly outNonSelf: number },
+  info: {
+    readonly isStart: boolean;
+    readonly hasEdges: boolean;
+    readonly outNonSelf: number;
+    readonly isTerminal?: boolean;
+  },
 ): StateRole {
   if (hasAnyStem(label, ERROR_STEMS)) {
     return "error";
+  }
+  if (info.isTerminal) {
+    return "terminal";
   }
   if (info.hasEdges && info.outNonSelf === 0) {
     return hasAnyStem(label, TERMINAL_STEMS) ? "terminal" : "dead-end";
   }
   return info.isStart ? "start" : "normal";
+}
+
+export interface BoundsAccumulator {
+  readonly includePoint: (x: number, y: number, padX?: number, padY?: number) => void;
+  readonly includeBox: (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    padX?: number,
+    padY?: number,
+  ) => void;
+  readonly bounds: () => {
+    readonly minX: number;
+    readonly minY: number;
+    readonly maxX: number;
+    readonly maxY: number;
+  };
+}
+
+/** Monotonic bounding-box accumulator ensuring every painted SVG element fits strictly inside viewBox. */
+export function createBoundsAccumulator(): BoundsAccumulator {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  return {
+    includePoint(x, y, padX = 0, padY = padX) {
+      minX = Math.min(minX, x - padX);
+      maxX = Math.max(maxX, x + padX);
+      minY = Math.min(minY, y - padY);
+      maxY = Math.max(maxY, y + padY);
+    },
+    includeBox(x, y, w, h, padX = 0, padY = padX) {
+      minX = Math.min(minX, x - padX);
+      maxX = Math.max(maxX, x + w + padX);
+      minY = Math.min(minY, y - padY);
+      maxY = Math.max(maxY, y + h + padY);
+    },
+    bounds() {
+      return Number.isFinite(minX)
+        ? { minX, minY, maxX, maxY }
+        : { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+    },
+  };
 }
 
 export function round1(value: number): number {

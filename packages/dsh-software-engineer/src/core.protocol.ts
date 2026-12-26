@@ -1,7 +1,7 @@
 // Shared by the strict trace verifier and tolerant diagram preview. Both packages
 // compile this source locally so their published artifacts remain independent.
 export type ProtocolSyntaxMode = "strict" | "preview";
-export type ProtocolFlag = "fact" | "duplicate" | "unchanged" | "noFx";
+export type ProtocolFlag = "fact" | "duplicate" | "unchanged" | "noFx" | "final";
 
 export type ProtocolKind =
   "State" | "In" | "Query" | "View" | "Sub" | "Err" | "Fx" | "Port" | "Plain";
@@ -172,7 +172,7 @@ function parseProtocolHead(text: string): {
   const kind = kw[1] as ProtocolKind;
   let pos = kw[0].length;
   let key: string | null = null;
-  if ((kind === "Fx" || kind === "Err") && text[pos] === "(") {
+  if ((kind === "Fx" || kind === "Err" || kind === "State") && text[pos] === "(") {
     let depth = 0;
     let quote: string | null = null;
     const keyStart = pos + 1;
@@ -291,6 +291,7 @@ const PROTOCOL_FLAG_TRAITS: Readonly<Record<string, ProtocolFlag>> = {
   "s unchanged": "unchanged",
   "fx = []": "noFx",
   "fx=[]": "noFx",
+  final: "final",
 };
 
 function protocolAnnotations(label: string): {

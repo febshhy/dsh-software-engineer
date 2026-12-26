@@ -99,6 +99,7 @@ export async function computeElkGraphLayout(
   initialIndex?: number,
   explicitClusters?: readonly ElkClusterSpec[],
   portNodes?: ReadonlySet<string>,
+  terminalStates?: ReadonlySet<string>,
 ): Promise<PrecomputedGraphLayout | null> {
   if (labels.length === 0 || labels.length > MAX_ELK_NODES || edges.length > MAX_ELK_EDGES) {
     return null;
@@ -110,10 +111,12 @@ export async function computeElkGraphLayout(
     ? explicitClusters.map((c) => `${c.name}:${c.nodeIndices.join(",")}`).join(";")
     : "";
   const portSig = portNodes && portNodes.size > 0 ? [...portNodes].sort().join(",") : "";
+  const termSig =
+    terminalStates && terminalStates.size > 0 ? [...terminalStates].sort().join(",") : "";
   const edgeSig = edges
     .map((e) => `${e.from}>${e.to}:${e.label ?? ""}/${e.label2 ?? ""}`)
     .join(",");
-  const cacheKey = `${mode}|${labels.join("\0")}|${sizes}|${edgeSig}|init=${initialIndex ?? ""}|cl=${clusterSig}|pt=${portSig}`;
+  const cacheKey = `${mode}|${labels.join("\0")}|${sizes}|${edgeSig}|init=${initialIndex ?? ""}|cl=${clusterSig}|pt=${portSig}|tm=${termSig}`;
   const cached = cache?.get(cacheKey);
   if (cached && cache) {
     cache.delete(cacheKey);
@@ -187,6 +190,7 @@ export async function computeElkGraphLayout(
         isStart: initialIndex === i,
         hasEdges: nonSelfEdges.length > 0,
         outNonSelf: outNonSelfCount[i] ?? 0,
+        isTerminal: Boolean(terminalStates?.has(labels[i]!)),
       });
       if (initialIndex === i) {
         opts["elk.layered.layering.layerConstraint"] = "FIRST";
@@ -448,7 +452,18 @@ async function computeMachineElkLayout(
       initialIndex = 0;
     }
   }
-  return computeElkGraphLayout(m.states, edges, "state", cache, nodeSizes, initialIndex);
+  const terminalStates = m.terminalStates?.length ? new Set(m.terminalStates) : undefined;
+  return computeElkGraphLayout(
+    m.states,
+    edges,
+    "state",
+    cache,
+    nodeSizes,
+    initialIndex,
+    undefined,
+    undefined,
+    terminalStates,
+  );
 }
 
 async function computeBundledRelationLayout(

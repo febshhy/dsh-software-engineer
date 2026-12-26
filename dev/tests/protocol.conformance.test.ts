@@ -509,3 +509,222 @@ test("Conformance R-1: cross-machine diag isolation, scoped layout keys, port no
     `expected expanded SVG width for rightmost self-message, got ${svgWidth}`,
   );
 });
+
+test("Conformance F-1: explicit accepting set F (State(final) / (final)) eliminates heuristic guessing", async () => {
+  const trace = [
+    "[Orders.Order] State: Draft",
+    "  → In: Seal -> Draft -> Sealed (final)",
+    "[Billing.Ledger] State(final): Immutable",
+  ].join("\n");
+  const parsed = parseMessageProtocol(trace);
+  const order = parsed.machines.find((m) => m.name === "Orders.Order")!;
+  const ledger = parsed.machines.find((m) => m.name === "Billing.Ledger")!;
+  assert.deepEqual(order.terminalStates, ["Sealed"]);
+  assert.deepEqual(ledger.terminalStates, ["Immutable"]);
+  // `Sealed` is NOT in TERMINAL_STEMS, yet explicit (final) prevents dead-end-state warning & renders terminal ring
+  assert.equal(lintParsedProtocol(parsed).filter((d) => d.code === "dead-end-state").length, 0);
+  const block = { sourcePath: "final.md", label: "Final", text: trace };
+  const layouts = await precomputeSnapshotLayouts({ protocols: [block] });
+  const svg = renderStateDiagramSvg(
+    order,
+    "Orders.Order",
+    undefined,
+    layouts[machineLayoutKey(protocolBlockKey("final.md", "Final"), "Orders.Order")],
+  );
+  assert.match(svg, /protocolStateFinal/);
+  // Strict trace parser round-trips (final) cleanly
+  const strict = parseTrace(trace, "any");
+  assert.equal(strict.ok, true);
+  if (strict.ok) {
+    assert.equal(renderTrace(strict.value).includes("(final)"), true);
+  }
+});
+
+test("Oracle PBT O-1: host core.trace and UI protocol.fsm/lint agree on semantics across 150 generated protocols", () => {
+  let seed = 0x13579bdf;
+  const next = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed;
+  };
+  const pick = <T>(arr: readonly T[]): T => arr[next() % arr.length]!;
+  const NODES = ["Orders.Order", "Billing.Invoice", "Inventory.Stock"] as const;
+  const STATES = ["Alpha", "Beta", "Gamma", "Done"] as const;
+  const SHARED_CODES = new Set([
+    "fact-rejected",
+    "error-atomicity-violation",
+    "idempotency-violation",
+    "direct-cross-node-call",
+    "unspecified-reception",
+    "unreachable-state",
+    "nondeterministic-transition",
+  ]);
+  const normalizeCode = (c: string) =>
+    c === "non-deterministic-transition" ? "nondeterministic-transition" : c;
+
+  for (let trial = 0; trial < 150; trial++) {
+    const node = pick(NODES);
+    const other = pick(NODES.filter((n) => n !== node));
+    const lines: string[] = [`[${node}] State: ${STATES[0]}`];
+    const variant = next() % 6;
+    switch (variant) {
+      case 0:
+        lines.push(
+          `  → In: Go${trial}`,
+          `    → ${STATES[0]} -> ${STATES[1]}`,
+          `    → Fx: Notify -> [${other}] In: Ping${trial}`,
+          `[${other}] State: ${STATES[0]}`,
+          `  → In: Ping${trial}`,
+          `    → ${STATES[0]} -> ${STATES[3]}`,
+        );
+        break;
+      case 1:
+        lines.push(`  → In: ExternalEvt${trial} (Fact)`, `    → Err: BadFact`);
+        break;
+      case 2:
+        lines.push(`  → In: DupEvt${trial} (duplicate)`, `    → ${STATES[0]} -> ${STATES[1]}`);
+        break;
+      case 3:
+        lines.push(
+          `  → In: Fork${trial}`,
+          `    → ${STATES[0]} -> ${STATES[1]}`,
+          `  → In: Fork${trial}`,
+          `    → ${STATES[0]} -> ${STATES[2]}`,
+        );
+        break;
+      case 4:
+        lines.push(
+          `  → In: BadErr${trial}`,
+          `    → Err: Failed`,
+          `    → Fx: SideEff -> auditPort.fake`,
+        );
+        break;
+      default:
+        lines.push(`  → In: Direct${trial}`, `    → [${other}] In: Bypass`);
+        break;
+    }
+    const text = lines.join("\n");
+    const hostParsed = parseTrace(text, "any");
+    assert.equal(hostParsed.ok, true, `trial ${trial} failed parseTrace:\n${text}`);
+    if (!hostParsed.ok) {
+      continue;
+    }
+    const hostCodes = new Set(lintTraceSemantics([hostParsed.value]).map((d) => d.code));
+    const uiCodes = new Set(
+      lintParsedProtocol(parseMessageProtocol(text))
+        .map((d) => normalizeCode(d.code))
+        .filter((c) => SHARED_CODES.has(c)),
+    );
+    assert.deepEqual(
+      [...uiCodes].sort(),
+      [...hostCodes].sort(),
+      `trial ${trial} (variant ${variant}) host/UI semantic drift:\n${text}`,
+    );
+  }
+});
+
+test("Algebraic & Geometry PBT O-2: merge monoid laws, referential integrity, and zero SVG viewBox clipping", async () => {
+  const a = parseMessageProtocol(
+    "[Orders.Order] State: Draft\n  → In: Submit\n    → Draft -> Pending\n    → Fx: Charge -> payPort.live",
+  );
+  const b = parseMessageProtocol(
+    "[Orders.Order] State: Pending\n  → In: PayOk (Fact)\n    → Pending -> Paid (final)\n    → Fx: Notify -> [Billing.Invoice] In: Paid (Fact)",
+  );
+  const c = parseMessageProtocol(
+    "[Billing.Invoice] State: Open\n  → In: Paid (Fact)\n    → Open -> Settled (final)",
+  );
+
+  // 1. Idempotence: merge([a, a]) === merge([a]) in states/transitions/effects
+  const idem1 = mergeParsedProtocols([a]);
+  const idem2 = mergeParsedProtocols([a, a]);
+  assert.deepEqual(
+    idem2.machines.map((m) => ({ name: m.name, states: m.states, txs: m.transitions.length })),
+    idem1.machines.map((m) => ({ name: m.name, states: m.states, txs: m.transitions.length })),
+  );
+  assert.equal(idem2.effects.length, idem1.effects.length);
+
+  // 2. Associativity: merge([merge([a, b]), c]) ≡ merge([a, merge([b, c])])
+  const left = mergeParsedProtocols([mergeParsedProtocols([a, b]), c]);
+  const right = mergeParsedProtocols([a, mergeParsedProtocols([b, c])]);
+
+  function summary(p: typeof left) {
+    return {
+      machines: p.machines
+        .map((m) => ({
+          name: m.name,
+          states: [...m.states].sort(),
+          terminals: [...(m.terminalStates ?? [])].sort(),
+          txs: m.transitions.map((t) => `${t.from}->${t.to}:${t.trigger ?? ""}`).sort(),
+        }))
+        .sort((x, y) => x.name.localeCompare(y.name)),
+      effects: p.effects
+        .map((e) => `${e.fromNode}:${e.intent}->${e.toNode ?? e.port ?? ""}`)
+        .sort(),
+    };
+  }
+
+  assert.deepEqual(summary(left), summary(right));
+
+  // 3. Geometric containment: every <rect> and <circle> in rendered state & sequence SVGs fits strictly inside viewBox
+  function assertSvgContained(svgHtml: string, label: string): void {
+    const vb =
+      /viewBox="(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)"/.exec(
+        svgHtml,
+      );
+    assert.ok(vb, `${label}: missing viewBox`);
+    const [vx, vy, vw, vh] = vb.slice(1).map(Number) as [number, number, number, number];
+    for (const m of svgHtml.matchAll(
+      /<rect[^>]*\bx="(-?\d+(?:\.\d+)?)"[^>]*\by="(-?\d+(?:\.\d+)?)"[^>]*\bwidth="(\d+(?:\.\d+)?)"[^>]*\bheight="(\d+(?:\.\d+)?)"/g,
+    )) {
+      const [x, y, w, h] = m.slice(1).map(Number) as [number, number, number, number];
+      assert.ok(
+        x >= vx - 1 && y >= vy - 1 && x + w <= vx + vw + 1 && y + h <= vy + vh + 1,
+        `${label}: rect (${x},${y},${w}x${h}) clipped outside viewBox (${vx},${vy},${vw}x${vh})`,
+      );
+    }
+    for (const m of svgHtml.matchAll(
+      /<circle[^>]*\bcx="(-?\d+(?:\.\d+)?)"[^>]*\bcy="(-?\d+(?:\.\d+)?)"[^>]*\br="(\d+(?:\.\d+)?)"/g,
+    )) {
+      const [cx, cy, r] = m.slice(1).map(Number) as [number, number, number];
+      assert.ok(
+        cx - r >= vx - 1 && cy - r >= vy - 1 && cx + r <= vx + vw + 1 && cy + r <= vy + vh + 1,
+        `${label}: circle (${cx},${cy},r=${r}) clipped outside viewBox (${vx},${vy},${vw}x${vh})`,
+      );
+    }
+  }
+
+  const block = {
+    sourcePath: "geom.md",
+    label: "Geom",
+    text: "[Orders.Order] State: Draft\n  → In: Submit -> Draft -> Pending\n  → In: Retry (duplicate) -> Pending -> Pending (Fx = [])\n  → In: PayOk (Fact) -> Pending -> Paid (final)",
+  };
+  const layouts = await precomputeSnapshotLayouts({ protocols: [block] });
+  const parsedGeom = parseMessageProtocol(block.text);
+  const stateSvg = renderStateDiagramSvg(
+    parsedGeom.machines[0]!,
+    "Orders.Order",
+    undefined,
+    layouts[machineLayoutKey(protocolBlockKey("geom.md", "Geom"), "Orders.Order")],
+  );
+  assertSvgContained(stateSvg, "state diagram");
+  const seqSvg = renderSequenceDiagramSvg(
+    "geom-seq",
+    [
+      {
+        id: 1,
+        fromNode: "Web.Checkout",
+        intent: "Submit",
+        toNode: "Orders.Order",
+        toInput: "Submit",
+      },
+      {
+        id: 2,
+        fromNode: "Orders.Order",
+        intent: "SelfRetryWithLongLabel",
+        toNode: "Orders.Order",
+        toInput: "Retry",
+      },
+    ],
+    "Sequence",
+  );
+  assertSvgContained(seqSvg, "sequence diagram");
+});

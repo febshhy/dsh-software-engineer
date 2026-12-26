@@ -3,6 +3,7 @@
 import type { PrecomputedGraphLayout } from "./extract.js";
 import {
   arrowHeadPoints,
+  createBoundsAccumulator,
   type DiagramLegendItem,
   diagramLabel,
   domainDepsLayoutKey,
@@ -505,19 +506,22 @@ export function renderSequenceDiagramSvg(
   const rowH = 42;
   const topY = padY + headH + 18;
   const botY = topY + visibleMsgs.length * rowH + 16;
-  let maxRightX = padX * 2 + participants.length * colW;
+  const seqBounds = createBoundsAccumulator();
+  seqBounds.includeBox(0, 0, padX * 2 + participants.length * colW, botY + headH + padY);
   for (let idx = 0; idx < visibleMsgs.length; idx++) {
     const m = visibleMsgs[idx]!;
     const fi = pIndex.get(m.from)!;
     const ti = pIndex.get(m.to)!;
     if (fi === ti) {
       const x1 = padX + fi * colW + colW / 2;
-      const pillW = measureEdgeLabelPill(`${idx + 1}. ${m.label}`, undefined, 24).w;
-      maxRightX = Math.max(maxRightX, x1 + 54 + pillW / 2 + 12);
+      const y = topY + idx * rowH + 14;
+      const { w: pillW, h: pillH } = measureEdgeLabelPill(`${idx + 1}. ${m.label}`, undefined, 24);
+      seqBounds.includeBox(x1 + 54 - pillW / 2, y - 10 - pillH / 2, pillW, pillH, 12, 8);
     }
   }
-  const width = Math.ceil(maxRightX);
-  const height = botY + headH + padY;
+  const sb = seqBounds.bounds();
+  const width = Math.ceil(sb.maxX - sb.minX);
+  const height = Math.ceil(sb.maxY - sb.minY);
 
   const lifelines = participants
     .map((name, i) => {
