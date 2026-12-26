@@ -170,8 +170,14 @@ export function extractProtocolBlocksFromMarkdown(
     lastHeading: string | undefined;
     lastLead: string | undefined;
     idx: number;
+    readonly labelCounts: Map<string, number>;
   }
-  const scan: ProtocolScanState = { lastHeading: undefined, lastLead: undefined, idx: 0 };
+  const scan: ProtocolScanState = {
+    lastHeading: undefined,
+    lastLead: undefined,
+    idx: 0,
+    labelCounts: new Map(),
+  };
   const tokenHandlers: Readonly<Record<string, (tok: Token) => void>> = {
     space: () => {},
     heading: function onHeading(tok) {
@@ -205,12 +211,15 @@ export function extractProtocolBlocksFromMarkdown(
       scan.idx += 1;
       const modeMatch = scan.lastLead?.match(/^(?:\*\*)?(Production|Tests)(?:\*\*)?\s*:?$/i);
       const mode = modeMatch?.[1] ? ` (${modeMatch[1]})` : "";
-      let blockLabel = `${label}${mode} #${scan.idx}`;
+      let baseLabel = `${label}${mode} #${scan.idx}`;
       if (scan.lastHeading) {
-        blockLabel = `${label} · ${scan.lastHeading}${mode}`;
+        baseLabel = `${label} · ${scan.lastHeading}${mode}`;
       } else if (scan.idx === 1) {
-        blockLabel = `${label}${mode}`;
+        baseLabel = `${label}${mode}`;
       }
+      const seenCount = (scan.labelCounts.get(baseLabel) ?? 0) + 1;
+      scan.labelCounts.set(baseLabel, seenCount);
+      const blockLabel = seenCount > 1 ? `${baseLabel} #${seenCount}` : baseLabel;
       blocks.push({ sourcePath, label: blockLabel, text: body });
       scan.lastLead = undefined;
     },

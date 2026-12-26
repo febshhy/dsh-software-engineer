@@ -45,6 +45,7 @@ export interface ProtocolMachine {
   readonly transitions: readonly ProtocolTransition[];
   readonly queries: readonly ProtocolQuery[];
   readonly errors: readonly string[];
+  readonly handledInputs?: readonly string[];
 }
 
 export interface ProtocolEffectLink {
@@ -108,7 +109,7 @@ interface MutableTransition {
   error?: string;
   output?: string;
   readonly effectIds: number[];
-  readonly flags?: readonly ProtocolFlag[];
+  flags?: ProtocolFlag[];
 }
 
 interface MutableMachine {
@@ -119,6 +120,7 @@ interface MutableMachine {
   readonly transitions: MutableTransition[];
   readonly queries: ProtocolQuery[];
   readonly errors: string[];
+  readonly handledInputs: string[];
 }
 
 function addUnique(list: string[], value: string): void {
@@ -140,6 +142,7 @@ function getOrCreateMachine(map: Map<string, MutableMachine>, name: string): Mut
     transitions: [],
     queries: [],
     errors: [],
+    handledInputs: [],
   };
   map.set(name, created);
   return created;
@@ -216,65 +219,75 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
   const isPlainState = (n: ProtocolAstNode): boolean =>
     n.kind === "Plain" && isKnownName(n.body) && !n.raw.startsWith("[");
 
-  function extractEffectTarget(fxNode: ProtocolAstNode): {
-    port?: string;
-    portMode?: "live" | "fake";
-    portAnnotations?: readonly string[];
-    toNode?: string;
-    toInput?: string;
-    toInputKind?: "request" | "fact" | "duplicate";
-  } {
-    let port: string | undefined;
-    let portMode: "live" | "fake" | undefined;
-    let portAnnotations: readonly string[] | undefined;
-    let toNode: string | undefined;
-    let toInput: string | undefined;
-    let toInputKind: "request" | "fact" | "duplicate" | undefined;
+  interface ExtractedEffectTarget {
+    readonly port?: string;
+    readonly portMode?: "live" | "fake";
+    readonly portAnnotations?: readonly string[];
+    readonly toNode?: string;
+    readonly toInput?: string;
+    readonly toInputKind?: "request" | "fact" | "duplicate";
+  }
 
-    function extractTargetFromNode(ch: ProtocolAstNode): void {
-      toNode = ch.node ?? undefined;
+  function extractEffectTargets(fxNode: ProtocolAstNode): readonly ExtractedEffectTarget[] {
+    const targets: ExtractedEffectTarget[] = [];
+
+    function extractTargetFromNode(ch: ProtocolAstNode): {
+      readonly toNode?: string;
+      readonly toInput?: string;
+      readonly toInputKind?: "request" | "fact" | "duplicate";
+    } {
+      const toNode = ch.node ?? undefined;
       if (ch.kind === "In" || ch.kind === "Query") {
-        toInput = ch.body;
-        if (ch.kind === "In") {
-          toInputKind = inputKindFromFlags(ch.flags);
-        }
-        return;
+        return {
+          ...(toNode ? { toNode } : {}),
+          toInput: ch.body,
+          ...(ch.kind === "In" ? { toInputKind: inputKindFromFlags(ch.flags) } : {}),
+        };
       }
       const firstIn = ch.children.find((g) => !g.node && (g.kind === "In" || g.kind === "Query"));
       if (!firstIn) {
-        return;
+        return { ...(toNode ? { toNode } : {}) };
       }
-      toInput = firstIn.body;
-      if (firstIn.kind === "In") {
-        toInputKind = inputKindFromFlags(firstIn.flags);
-      }
+      return {
+        ...(toNode ? { toNode } : {}),
+        toInput: firstIn.body,
+        ...(firstIn.kind === "In" ? { toInputKind: inputKindFromFlags(firstIn.flags) } : {}),
+      };
     }
 
-    function inspect(nodes: readonly ProtocolAstNode[]): void {
+    function inspect(
+      nodes: readonly ProtocolAstNode[],
+      activePort?: {
+        readonly port: string;
+        readonly portMode?: "live" | "fake";
+        readonly portAnnotations?: readonly string[];
+      },
+    ): boolean {
+      let foundTarget = false;
       for (const ch of nodes) {
         const isPlainPort = ch.kind === "Plain" && !ch.node && ch.body.toLowerCase() !== "done";
-        if (!port && (ch.kind === "Port" || isPlainPort)) {
-          port = ch.body;
-          portMode = detectPortMode(ch.body);
-          if (ch.annotations.length > 0) {
-            portAnnotations = ch.annotations;
+        if (!activePort && (ch.kind === "Port" || isPlainPort)) {
+          const portMode = detectPortMode(ch.body);
+          const nextPort = {
+            port: ch.body,
+            ...(portMode ? { portMode } : {}),
+            ...(ch.annotations.length > 0 ? { portAnnotations: ch.annotations } : {}),
+          };
+          const hadNested = inspect(ch.children, nextPort);
+          if (!hadNested) {
+            targets.push(nextPort);
           }
-          inspect(ch.children);
-        } else if (!toNode && ch.node) {
-          extractTargetFromNode(ch);
+          foundTarget = true;
+        } else if (ch.node) {
+          targets.push({ ...(activePort ?? {}), ...extractTargetFromNode(ch) });
+          foundTarget = true;
         }
       }
+      return foundTarget;
     }
 
     inspect(fxNode.children);
-    return {
-      ...(port ? { port } : {}),
-      ...(portMode ? { portMode } : {}),
-      ...(portAnnotations ? { portAnnotations } : {}),
-      ...(toNode ? { toNode } : {}),
-      ...(toInput ? { toInput } : {}),
-      ...(toInputKind ? { toInputKind } : {}),
-    };
+    return targets.length > 0 ? targets : [{}];
   }
 
   function extractQuery(queryNode: ProtocolAstNode): ProtocolQuery {
@@ -311,31 +324,42 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
     };
   }
 
+  type WalkContext = "machine" | "effect" | "query";
+
+  interface ScopeBox {
+    lastTxs: MutableTransition[];
+    state: string;
+    readonly inTransitionChild?: boolean;
+  }
+
   function walk(
     node: ProtocolAstNode,
     depth: number,
     curMachine: MutableMachine | undefined,
     curTrigger: string,
     curTriggerFlags: readonly ProtocolFlag[],
-    scopeBox: { lastTx?: MutableTransition; state: string },
+    scopeBox: ScopeBox,
+    walkContext: WalkContext,
   ): void {
     let machine = curMachine;
     let trigger = curTrigger;
     let triggerFlags = curTriggerFlags;
     let d = depth;
+    let nextContext: WalkContext = walkContext;
     const flagProp = node.flags.length > 0 ? { flags: node.flags } : {};
 
     if (node.node) {
       machine = getOrCreateMachine(machines, node.node);
       trigger = "";
       triggerFlags = [];
-      scopeBox = { state: machine.initialState ?? "" };
+      scopeBox = { lastTxs: [], state: machine.initialState ?? "" };
+      nextContext = "machine";
       steps.push({ depth: d, subsystem: machine.name, kind: "node", label: `[${machine.name}]` });
       d += 1;
     }
     if (!machine) {
       for (const ch of node.children) {
-        walk(ch, d, machine, trigger, triggerFlags, scopeBox);
+        walk(ch, d, machine, trigger, triggerFlags, scopeBox, nextContext);
       }
       return;
     }
@@ -363,9 +387,13 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
           d += 1;
         },
         In: () => {
-          trigger = node.raw.slice(node.raw.indexOf(":") + 1).trim();
+          trigger = node.body;
           triggerFlags = node.flags;
-          scopeBox = { state: scopeBox.state };
+          if (walkContext !== "effect" || node.children.length > 0) {
+            addUnique(machine.handledInputs, node.body);
+          }
+          scopeBox = { lastTxs: [], state: scopeBox.state };
+          nextContext = "machine";
           steps.push({
             depth: d,
             subsystem: machine.name,
@@ -378,7 +406,8 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
         Query: () => {
           trigger = node.body;
           triggerFlags = node.flags;
-          scopeBox = { state: scopeBox.state };
+          scopeBox = { lastTxs: [], state: scopeBox.state };
+          nextContext = "query";
           machine.queries.push(extractQuery(node));
           steps.push({
             depth: d,
@@ -389,10 +418,16 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
           });
           d += 1;
         },
-        Err: () => {
+        Err: function handleErr() {
           const message = node.body;
           addUnique(machine.errors, message);
-          if (!scopeBox.lastTx) {
+          if (scopeBox.inTransitionChild && scopeBox.lastTxs.length > 0) {
+            for (const tx of scopeBox.lastTxs) {
+              if (!tx.error) {
+                tx.error = message;
+              }
+            }
+          } else {
             const merged = mergeFlags(triggerFlags, node.flags);
             const fromTo = scopeBox.state || "*";
             const txId = nextTxId;
@@ -407,10 +442,8 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
               effectIds: [],
               ...(merged.length ? { flags: merged } : {}),
             };
-            scopeBox.lastTx = tx;
+            scopeBox.lastTxs = [tx];
             machine.transitions.push(tx);
-          } else if (!scopeBox.lastTx.error) {
-            scopeBox.lastTx.error = message;
           }
           steps.push({
             depth: d,
@@ -423,26 +456,29 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
         },
         Fx: () => {
           const fxLabel = node.key ? `Fx(${node.key}): ${node.body}` : node.body;
-          const fxId = nextFxId;
-          nextFxId += 1;
-          const target = extractEffectTarget(node);
-          effects.push({
-            id: fxId,
-            fromNode: machine.name,
-            ...(scopeBox.lastTx ? { fromTransitionId: scopeBox.lastTx.id } : {}),
-            ...(node.key ? { key: node.key } : {}),
-            intent: node.body,
-            ...target,
-            ...(node.flags.length ? { flags: node.flags } : {}),
-          });
-          if (scopeBox.lastTx) {
-            scopeBox.lastTx.effectIds.push(fxId);
+          const targets = extractEffectTargets(node);
+          const emittedIds: number[] = [];
+          for (const target of targets) {
+            const fxId = nextFxId;
+            nextFxId += 1;
+            emittedIds.push(fxId);
+            effects.push({
+              id: fxId,
+              fromNode: machine.name,
+              ...(scopeBox.lastTxs[0] ? { fromTransitionId: scopeBox.lastTxs[0].id } : {}),
+              ...(node.key ? { key: node.key } : {}),
+              intent: node.body,
+              ...target,
+              ...(node.flags.length ? { flags: node.flags } : {}),
+            });
+          }
+          for (const tx of scopeBox.lastTxs) {
+            tx.effectIds.push(...emittedIds);
             if (fxLabel) {
-              scopeBox.lastTx.output = scopeBox.lastTx.output
-                ? `${scopeBox.lastTx.output}, ${fxLabel}`
-                : fxLabel;
+              tx.output = tx.output ? `${tx.output}, ${fxLabel}` : fxLabel;
             }
           }
+          nextContext = "effect";
           steps.push({
             depth: d,
             subsystem: machine.name,
@@ -487,12 +523,12 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
       const kindTrait = nodeKindTraits[node.kind];
       if (kindTrait) {
         kindTrait();
-      } else if (isPlainState(node) && node.children.some((ch) => !ch.node && isPlainState(ch))) {
-        function emitChain(
-          cur: ProtocolAstNode,
-          curDepth: number,
-          activeBox: { lastTx?: MutableTransition; state: string },
-        ): void {
+      } else if (
+        nextContext === "machine"
+        && isPlainState(node)
+        && node.children.some((ch) => !ch.node && isPlainState(ch))
+      ) {
+        function emitChain(cur: ProtocolAstNode, curDepth: number, activeBox: ScopeBox): void {
           const plainChildren = cur.children.filter((ch) => !ch.node && isPlainState(ch));
           const otherChildren = cur.children.filter((ch) => ch.node || !isPlainState(ch));
           const ensureUnion = (raw: string) => {
@@ -504,7 +540,8 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
             const sameState = nextNode.body.trim() === "S" && !machine!.stateMap.has("S");
             const explicitTargets = sameState ? [] : ensureUnion(nextNode.body);
             const merged = mergeFlags(triggerFlags, mergeFlags(cur.flags, nextNode.flags));
-            let branchBox: { lastTx?: MutableTransition; state: string } = activeBox;
+            const createdTxs: MutableTransition[] = [];
+            let lastToState = activeBox.state;
             for (const fromDetail of fromDetails) {
               for (const toDetail of sameState ? [fromDetail] : explicitTargets) {
                 const txId = nextTxId;
@@ -517,12 +554,18 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
                   effectIds: [],
                   ...(merged.length ? { flags: merged } : {}),
                 };
-                branchBox = { lastTx: tx, state: toDetail.name };
-                activeBox.lastTx = tx;
-                activeBox.state = toDetail.name;
+                createdTxs.push(tx);
+                lastToState = toDetail.name;
                 machine!.transitions.push(tx);
               }
             }
+            const branchBox: ScopeBox = {
+              lastTxs: createdTxs,
+              state: lastToState,
+              inTransitionChild: true,
+            };
+            activeBox.lastTxs = createdTxs;
+            activeBox.state = lastToState;
             steps.push({
               depth: curDepth,
               subsystem: machine!.name,
@@ -536,12 +579,12 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
               emitChain(nextNode, curDepth + 1, branchBox);
             } else {
               for (const grand of nextNode.children) {
-                walk(grand, curDepth + 1, machine, trigger, triggerFlags, branchBox);
+                walk(grand, curDepth + 1, machine, trigger, triggerFlags, branchBox, "machine");
               }
             }
           }
           for (const other of otherChildren) {
-            walk(other, curDepth + 1, machine, trigger, triggerFlags, activeBox);
+            walk(other, curDepth + 1, machine, trigger, triggerFlags, activeBox, "machine");
           }
         }
 
@@ -561,12 +604,12 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
     }
 
     for (const ch of node.children) {
-      walk(ch, d, machine, trigger, triggerFlags, scopeBox);
+      walk(ch, d, machine, trigger, triggerFlags, scopeBox, nextContext);
     }
   }
 
   for (const root of ast.roots) {
-    walk(root, 0, undefined, "", [], { state: "" });
+    walk(root, 0, undefined, "", [], { lastTxs: [], state: "" }, "machine");
   }
 
   const resultMachines: ProtocolMachine[] = [...machines.values()].map((m) => ({
@@ -587,6 +630,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
     })),
     queries: m.queries,
     errors: m.errors,
+    ...(m.handledInputs.length ? { handledInputs: m.handledInputs } : {}),
   }));
 
   return { machines: resultMachines, effects, steps, ast };
@@ -596,7 +640,7 @@ export function parseMessageProtocol(text: string): ParsedProtocol {
 export function mergeParsedProtocols(protocols: readonly ParsedProtocol[]): ParsedProtocol {
   const machines = new Map<string, MutableMachine>();
   const effects: ProtocolEffectLink[] = [];
-  const effectKeys = new Set<string>();
+  const effectIdBySig = new Map<string, number>();
   const steps: ProtocolStep[] = [];
   const roots: ProtocolAstNode[] = [];
   const diagnostics: ProtocolSyntaxDiagnostic[] = [];
@@ -609,6 +653,25 @@ export function mergeParsedProtocols(protocols: readonly ParsedProtocol[]): Pars
       diagnostics.push(...parsed.ast.diagnostics);
     }
     steps.push(...parsed.steps);
+
+    const fxIdMap = new Map<number, number>();
+    const pendingEffects: { readonly oldFx: ProtocolEffectLink; readonly idx: number }[] = [];
+    for (const fx of parsed.effects) {
+      const sig = `${fx.fromNode}|${fx.key ?? ""}|${fx.intent}|${fx.port ?? ""}|${fx.toNode ?? ""}|${fx.toInput ?? ""}`;
+      const existingId = effectIdBySig.get(sig);
+      if (existingId !== undefined) {
+        fxIdMap.set(fx.id, existingId);
+        continue;
+      }
+      const fxId = nextFxId;
+      nextFxId += 1;
+      effectIdBySig.set(sig, fxId);
+      fxIdMap.set(fx.id, fxId);
+      pendingEffects.push({ oldFx: fx, idx: effects.length });
+      effects.push({ ...fx, id: fxId });
+    }
+
+    const txIdMap = new Map<number, number>();
     for (const m of parsed.machines) {
       const target = getOrCreateMachine(machines, m.name);
       if (m.initialState && !target.initialState) {
@@ -629,6 +692,9 @@ export function mergeParsedProtocols(protocols: readonly ParsedProtocol[]): Pars
       for (const err of m.errors) {
         addUnique(target.errors, err);
       }
+      for (const inp of m.handledInputs ?? []) {
+        addUnique(target.handledInputs, inp);
+      }
       for (const q of m.queries) {
         if (
           !target.queries.some(
@@ -638,40 +704,67 @@ export function mergeParsedProtocols(protocols: readonly ParsedProtocol[]): Pars
           target.queries.push(q);
         }
       }
-      for (const tr of m.transitions) {
-        const dup = target.transitions.some(
+
+      function mergeTransition(tr: ProtocolTransition): void {
+        const mappedFxIds = (tr.effectIds ?? [])
+          .map((id) => fxIdMap.get(id))
+          .filter((id): id is number => id !== undefined);
+        const existing = target.transitions.find(
           (et) =>
             et.from === tr.from
             && et.to === tr.to
             && (et.trigger ?? "") === (tr.trigger ?? "")
+            && (et.triggerKind ?? "") === (tr.triggerKind ?? "")
             && (et.error ?? "") === (tr.error ?? ""),
         );
-        if (!dup) {
-          const txId = nextTxId;
-          nextTxId += 1;
-          target.transitions.push({
-            id: txId,
-            from: tr.from,
-            to: tr.to,
-            ...(tr.trigger ? { trigger: tr.trigger } : {}),
-            ...(tr.triggerKind ? { triggerKind: tr.triggerKind } : {}),
-            ...(tr.error ? { error: tr.error } : {}),
-            ...(tr.output ? { output: tr.output } : {}),
-            effectIds: [...(tr.effectIds ?? [])],
-            ...(tr.flags ? { flags: tr.flags } : {}),
-          });
+        if (existing) {
+          txIdMap.set(tr.id, existing.id);
+          for (const fid of mappedFxIds) {
+            if (!existing.effectIds.includes(fid)) {
+              existing.effectIds.push(fid);
+            }
+          }
+          if (tr.output && existing.output !== tr.output) {
+            existing.output = existing.output ? `${existing.output}, ${tr.output}` : tr.output;
+          }
+          if (tr.flags?.length) {
+            existing.flags = mergeFlags(existing.flags ?? [], tr.flags);
+          }
+          return;
         }
+        const txId = nextTxId;
+        nextTxId += 1;
+        txIdMap.set(tr.id, txId);
+        target.transitions.push({
+          id: txId,
+          from: tr.from,
+          to: tr.to,
+          ...(tr.trigger ? { trigger: tr.trigger } : {}),
+          ...(tr.triggerKind ? { triggerKind: tr.triggerKind } : {}),
+          ...(tr.error ? { error: tr.error } : {}),
+          ...(tr.output ? { output: tr.output } : {}),
+          effectIds: mappedFxIds,
+          ...(tr.flags ? { flags: [...tr.flags] } : {}),
+        });
+      }
+
+      for (const tr of m.transitions) {
+        mergeTransition(tr);
       }
     }
-    for (const fx of parsed.effects) {
-      const sig = `${fx.fromNode}|${fx.key ?? ""}|${fx.intent}|${fx.port ?? ""}|${fx.toNode ?? ""}|${fx.toInput ?? ""}`;
-      if (effectKeys.has(sig)) {
+
+    for (const { oldFx, idx } of pendingEffects) {
+      if (oldFx.fromTransitionId === undefined) {
         continue;
       }
-      effectKeys.add(sig);
-      const fxId = nextFxId;
-      nextFxId += 1;
-      effects.push({ ...fx, id: fxId });
+      const mappedTxId = txIdMap.get(oldFx.fromTransitionId);
+      const cur = effects[idx]!;
+      if (mappedTxId === undefined) {
+        const { fromTransitionId: _drop, ...rest } = cur;
+        effects[idx] = rest;
+      } else {
+        effects[idx] = { ...cur, fromTransitionId: mappedTxId };
+      }
     }
   }
 
@@ -693,6 +786,7 @@ export function mergeParsedProtocols(protocols: readonly ParsedProtocol[]): Pars
     })),
     queries: m.queries,
     errors: m.errors,
+    ...(m.handledInputs.length ? { handledInputs: m.handledInputs } : {}),
   }));
 
   return {

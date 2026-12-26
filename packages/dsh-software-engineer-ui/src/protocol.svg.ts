@@ -10,13 +10,13 @@ import {
   domainToneClass,
   formatTransitionLabels,
   type LayoutTransition,
+  measureEdgeLabelPill,
   placeEdgeLabel,
   type RectBox,
   renderEdgeLabelPill,
   round1,
   roundedOrthogonalPath,
   type StateCompartmentLayout,
-  textWidth,
   wrapDiagramFrame,
 } from "./layout.js";
 import { escapeHtml } from "./messages.js";
@@ -90,7 +90,7 @@ function renderDirectedGraphSvg(
       continue;
     }
     const { trigger, line1, line2 } = formatTransitionLabels(t);
-    const key = JSON.stringify([from, to, trigger]);
+    const key = JSON.stringify([from, to, line1, line2 ?? ""]);
     if (seen.has(key)) {
       continue;
     }
@@ -170,7 +170,7 @@ function renderDirectedGraphSvg(
       const mid = cubicPoint(x1, yTop, cx1, cy, cx2, cy, x2, yTop - 1, 0.5);
       minY = Math.min(minY, mid.y - 20, cy);
       if (edge.triggerLine1) {
-        const hw = Math.min(216, textWidth(edge.triggerLine1, 26)) / 2;
+        const hw = measureEdgeLabelPill(edge.triggerLine1, edge.triggerLine2).w / 2;
         minX = Math.min(minX, mid.x - hw);
         maxX = Math.max(maxX, mid.x + hw);
       }
@@ -271,14 +271,17 @@ function renderDirectedGraphSvg(
 
   const nodeDiags = new Map<string, ProtocolDiagnostic[]>();
   for (const d of options?.diagnostics ?? []) {
+    if (mode === "state") {
+      if (d.state) {
+        (nodeDiags.get(d.state) ?? nodeDiags.set(d.state, []).get(d.state)!).push(d);
+      }
+      continue;
+    }
     (nodeDiags.get(d.node) ?? nodeDiags.set(d.node, []).get(d.node)!).push(d);
     const dot = d.node.indexOf(".");
     if (dot > 0) {
       const dom = d.node.slice(0, dot);
       (nodeDiags.get(dom) ?? nodeDiags.set(dom, []).get(dom)!).push(d);
-    }
-    if (d.state) {
-      (nodeDiags.get(d.state) ?? nodeDiags.set(d.state, []).get(d.state)!).push(d);
     }
   }
   let hasDiagHighlight = false;
@@ -355,14 +358,7 @@ function renderDirectedGraphSvg(
     );
     if (triggerLine1) {
       const shiftedCandidates = spec.candidates.map((c) => ({ x: c.x + shiftX, y: c.y + shiftY }));
-      const lw = Math.max(
-        40,
-        Math.min(
-          216,
-          Math.max(textWidth(triggerLine1, 26), triggerLine2 ? textWidth(triggerLine2, 26) : 0),
-        ),
-      );
-      const lh = triggerLine2 ? 30 : 18;
+      const { w: lw, h: lh } = measureEdgeLabelPill(triggerLine1, triggerLine2);
       const pos = placeEdgeLabel(shiftedCandidates, lw, lh, nodeBoxes, placedLabels, labelGrid);
       viewMinX = Math.min(viewMinX, Math.floor(pos.x - lw / 2 - 12));
       viewMaxX = Math.max(viewMaxX, Math.ceil(pos.x + lw / 2 + 12));
@@ -480,10 +476,12 @@ function renderDirectedGraphSvg(
     const spec = stateSpecs?.[nd.index];
     const hasCompartments = Boolean(spec && spec.compartmentLines.length > 0);
     const rx = hasCompartments ? 10 : round1(nd.h / 2);
-    const outerRing =
+    const isTerminalNode =
       role === "terminal"
-        ? `<rect class="protocolStateFinal" x="${round1(left - 3.5)}" y="${round1(top - 3.5)}" width="${round1(nd.w + 7)}" height="${round1(nd.h + 7)}" rx="${round1(rx + 3.5)}" fill="none" />`
-        : "";
+      || (role === "error" && edges.length > 0 && (outNonSelf[nd.index] ?? 0) === 0);
+    const outerRing = isTerminalNode
+      ? `<rect class="protocolStateFinal" x="${round1(left - 3.5)}" y="${round1(top - 3.5)}" width="${round1(nd.w + 7)}" height="${round1(nd.h + 7)}" rx="${round1(rx + 3.5)}" fill="none" />`
+      : "";
     const detail = stateDetailByName?.get(nd.label);
     const degAttrs = ` data-in-deg="${inDegree[nd.index] ?? 0}" data-out-deg="${outNonSelf[nd.index] ?? 0}"`;
     const headerText =
@@ -584,6 +582,7 @@ export function renderStateDiagramSvg(
   precomputed?: PrecomputedGraphLayout,
   diagnostics?: readonly ProtocolDiagnostic[],
 ): string {
+  const machineDiags = diagnostics?.filter((d) => d.node === machine.name);
   return renderDirectedGraphSvg(
     machine.states,
     machine.transitions,
@@ -593,7 +592,7 @@ export function renderStateDiagramSvg(
     extraMeta,
     precomputed,
     machine.stateDetails,
-    diagnostics?.length ? { diagnostics } : undefined,
+    machineDiags?.length ? { diagnostics: machineDiags } : undefined,
   );
 }
 

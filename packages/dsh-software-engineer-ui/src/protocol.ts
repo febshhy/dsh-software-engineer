@@ -145,7 +145,7 @@ function renderMachineCard(
   if (!svg && !footerHtml) {
     return "";
   }
-  return `<details open class="protocolMachine" data-machine-symbol="${escapeHtml(machine.name)}"><summary class="protocolMachineName" data-focus-key="machine:${key}:${escapeHtml(machine.name)}">${escapeHtml(machine.name)}</summary>${svg}${footerHtml}</details>`;
+  return `<details open class="protocolMachine" data-machine-symbol="${escapeHtml(machine.name)}"><summary class="protocolMachineName" data-focus-key="machine:${escapeHtml(key)}:${escapeHtml(machine.name)}">${escapeHtml(machine.name)}</summary>${svg}${footerHtml}</details>`;
 }
 
 const PROTOCOL_FLAG_PILLS: Readonly<Partial<Record<ProtocolFlag, string>>> = {
@@ -251,7 +251,7 @@ export function renderProtocolVisualizer(
       const limit = protocolTextLimit(block.sourcePath);
       if (!parsed?.machines.length || parsed.steps.length > 2_048) {
         const source = block.text.length > limit ? block.sourcePath : block.text;
-        return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}">${escapeHtml(block.label)}</summary><div class="protocolBody"><p>${escapeHtml(msg("protocolFallback"))}</p><pre class="protocolFlow">${escapeHtml(source)}</pre><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div></details>`;
+        return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${escapeHtml(key)}">${escapeHtml(block.label)}</summary><div class="protocolBody"><p>${escapeHtml(msg("protocolFallback"))}</p><pre class="protocolFlow">${escapeHtml(source)}</pre><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div></details>`;
       }
       const flowId = block.label.split(" · ").at(-1)?.trim();
       const obsParsed = flowId ? observedByFlow.get(flowId) : undefined;
@@ -270,7 +270,7 @@ export function renderProtocolVisualizer(
       const diags = lintParsedProtocol(parsed, { isTestTrace: block.sourcePath.endsWith(".impl") });
       const machinesHtml =
         machines.length > 0
-          ? `<div class="protocolMachines">${machines.map((m) => renderMachineCard(m, key, observedMeta, precomputedLayouts?.[machineLayoutKey(key, m.name)], diags)).join("")}</div>`
+          ? `<div class="protocolMachines">${machines.map((m) => renderMachineCard(m, key, observedMeta, precomputedLayouts?.[machineLayoutKey(key, m.name, layoutScope)], diags)).join("")}</div>`
           : "";
       const domainDepsHtml = renderDomainDependencyGraphSvg(
         key,
@@ -285,7 +285,7 @@ export function renderProtocolVisualizer(
         key,
         parsed.effects,
         msg("objectLinks"),
-        precomputedLayouts?.[cfsmLayoutKey(key)],
+        precomputedLayouts?.[cfsmLayoutKey(key, layoutScope)],
         diags,
       );
       const perDomainHtml = renderPerDomainGraphsSvg(
@@ -306,13 +306,13 @@ export function renderProtocolVisualizer(
       const diagsHtml = renderDiagnosticsHtml(diags);
       const flowHtml =
         parsed.steps.length > 0
-          ? `<details><summary data-focus-key="trace:${key}">${escapeHtml(msg("protocolTrace"))}</summary><ul class="protocolFlow">${parsed.steps.map(renderProtocolStep).join("")}</ul></details>`
+          ? `<details><summary data-focus-key="trace:${escapeHtml(key)}">${escapeHtml(msg("protocolTrace"))}</summary><ul class="protocolFlow">${parsed.steps.map(renderProtocolStep).join("")}</ul></details>`
           : "";
       const meta = msg("protocolMeta", {
         subsystems: overlay.machines.length,
         transitions: transitionCount,
       });
-      return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${key}"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${observedBadge}${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${diagsHtml}${domainDepsHtml}${cfsmHtml}${perDomainHtml}${seqHtml}${machinesHtml}${flowHtml}</div></details>`;
+      return `<details class="protocolBlock"${index === 0 ? " open" : ""}><summary class="protocolSummary" data-focus-key="protocol:${escapeHtml(key)}"><span class="protocolTitle">${escapeHtml(block.label)}</span><span class="sectionMeta">${observedBadge}${escapeHtml(meta)}</span></summary><div class="protocolBody"><div class="protocolSourceRow"><code class="artifactPath" title="${escapeHtml(block.sourcePath)}">${escapeHtml(block.sourcePath)}</code><button type="button" class="commandChip" data-action="open-artifact" data-path="${escapeHtml(block.sourcePath)}">${escapeHtml(msg("open"))}</button></div>${diagsHtml}${domainDepsHtml}${cfsmHtml}${perDomainHtml}${seqHtml}${machinesHtml}${flowHtml}</div></details>`;
     })
     .join("");
   return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-protocol-title"><div class="sectionHeader"><h3 id="${prefix}-protocol-title" class="sectionTitle">${escapeHtml(msg("protocolVisualizer"))}</h3><span class="sectionMeta">${protocols.length}</span></div><p class="graphHint">${escapeHtml(msg("protocolHint"))}</p>${mergedDomainDepsHtml}${mergedGraphHtml}<div class="protocolList">${items}</div></section>`;

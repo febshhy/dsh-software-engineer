@@ -1,6 +1,7 @@
 import { err, ok, type Result } from "./core.ids.js";
 import {
   measureProtocolIndent,
+  normalizeProtocolInputName,
   type ProtocolFlag,
   type ProtocolIndentStyle,
   type ProtocolSegment,
@@ -188,7 +189,11 @@ export function parseTrace(
       if (step.kind === "Return" && next?.kind === "Plain" && !next.node) {
         step = { kind: "Transition", from: step.value, to: next.body };
         flags = [...new Set([...flags, ...next.flags])].sort();
-        i++;
+        const afterNext = segments[i + 2];
+        const continuesChain = afterNext?.kind === "Plain" && !afterNext.node;
+        if (!continuesChain) {
+          i++;
+        }
       }
       const node: MutableNode = { step, flags, children: [] };
       (tail?.children ?? roots).push(node);
@@ -312,17 +317,13 @@ export interface TraceSemanticError {
 }
 
 function normalizeStateName(raw: string): string {
-  return raw.replace(/\([^()]*\)\s*$/, "").trim();
+  const trimmed = raw.trim();
+  const paren = trimmed.indexOf("(");
+  return paren > 0 && trimmed.endsWith(")") ? trimmed.slice(0, paren).trim() : trimmed;
 }
 
 function normalizeTraceInput(label: string): string {
-  return label
-    .replace(
-      /\s+\((?:Fact|duplicate|S unchanged|Fx = \[\])(?:\s*,\s*(?:Fact|duplicate|S unchanged|Fx = \[\]))*\)\s*$/,
-      "",
-    )
-    .replace(/\([^()]*\)\s*$/, "")
-    .trim();
+  return normalizeProtocolInputName(label);
 }
 
 /** Pure EFSM/CFSM semantic linter enforced at write time on .context and W1/W2 protocol blocks. */
@@ -429,8 +430,16 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
         }
       }
 
+      const errChild = node.children.find((ch) => ch.step.kind === "Err");
       for (const ch of node.children) {
         checkInTransition(ch);
+        if (errChild && errChild.step.kind === "Err" && ch.step.kind === "Fx") {
+          errors.push({
+            code: "error-atomicity-violation",
+            node: scope ?? "protocol",
+            message: `Error '${errChild.step.reason}' emits side effect '${ch.step.intent}'`,
+          });
+        }
         if (isFact && ch.step.kind === "Err") {
           errors.push({
             code: "fact-rejected",

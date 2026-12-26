@@ -8,6 +8,7 @@ import {
   domainDepsLayoutKey,
   domainToneClass,
   type LayoutTransition,
+  measureEdgeLabelPill,
   perDomainLayoutKey,
   renderEdgeLabelPill,
   round1,
@@ -339,7 +340,7 @@ export function renderCausalEffectGraphView(
   if (!svg) {
     return "";
   }
-  return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="cfsm:${key}">${escapeHtml(title)}</summary>${svg}</details>`;
+  return `<details open class="protocolMachine"><summary class="protocolMachineName" data-focus-key="cfsm:${escapeHtml(key)}">${escapeHtml(title)}</summary>${svg}</details>`;
 }
 
 export function renderDomainDependencyGraphSvg(
@@ -517,7 +518,18 @@ export function renderSequenceDiagramSvg(
   const rowH = 42;
   const topY = padY + headH + 18;
   const botY = topY + visibleMsgs.length * rowH + 16;
-  const width = padX * 2 + participants.length * colW;
+  let maxRightX = padX * 2 + participants.length * colW;
+  for (let idx = 0; idx < visibleMsgs.length; idx++) {
+    const m = visibleMsgs[idx]!;
+    const fi = pIndex.get(m.from)!;
+    const ti = pIndex.get(m.to)!;
+    if (fi === ti) {
+      const x1 = padX + fi * colW + colW / 2;
+      const pillW = measureEdgeLabelPill(`${idx + 1}. ${m.label}`, undefined, 24).w;
+      maxRightX = Math.max(maxRightX, x1 + 54 + pillW / 2 + 12);
+    }
+  }
+  const width = Math.ceil(maxRightX);
   const height = botY + headH + padY;
 
   const lifelines = participants
@@ -592,5 +604,5 @@ export function renderSequenceDiagramSvg(
     legend,
     { showLabelToggle: true },
   );
-  return `<details class="protocolMachine"><summary class="protocolMachineName" data-focus-key="seq:${key}">${escapeHtml(title)}</summary>${frame}</details>`;
+  return `<details class="protocolMachine"><summary class="protocolMachineName" data-focus-key="seq:${escapeHtml(key)}">${escapeHtml(title)}</summary>${frame}</details>`;
 }
