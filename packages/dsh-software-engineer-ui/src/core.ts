@@ -1,5 +1,5 @@
-export * from "./core.types.js";
 export { isGateName, parseSnapshot } from "./core.snapshot.js";
+export * from "./core.types.js";
 
 import type {
   PhaseSelection,
@@ -14,8 +14,6 @@ import type {
   WorkflowUiSnapshot,
 } from "./core.types.js";
 
-// ── Initial State Constructor (Deep-Link / Reload Safe) ─────────────────────
-
 export function createInitialUiState(
   sessionId: string,
   reqId: string,
@@ -24,7 +22,7 @@ export function createInitialUiState(
     reducedMotion?: boolean;
     defaultPhase?: PhaseSelection;
     panelVisibility?: UiState["panelVisibility"];
-  }
+  },
 ): UiStepOutcome {
   const panelVisibility = opts?.panelVisibility ?? "Foreground";
   const state: UiState = {
@@ -42,11 +40,11 @@ export function createInitialUiState(
   return {
     state,
     effects:
-      panelVisibility === "Foreground" ? [{ tag: "FetchSnapshot", key: "fetch-snapshot", sessionId, reqId }] : [],
+      panelVisibility === "Foreground"
+        ? [{ tag: "FetchSnapshot", key: "fetch-snapshot", sessionId, reqId }]
+        : [],
   };
 }
-
-// ── §3 & §5: Total, Idempotent Step(S, In) -> (S', Fx[]) ────────────────────
 
 function selectionsEqual(a: Selection, b: Selection): boolean {
   if (a.tag !== b.tag) return false;
@@ -58,22 +56,35 @@ function selectionsEqual(a: Selection, b: Selection): boolean {
 function dataEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
-  if (Array.isArray(a) || Array.isArray(b))
-    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => dataEqual(v, b[i]));
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a)
+      && Array.isArray(b)
+      && a.length === b.length
+      && a.every((v, i) => dataEqual(v, b[i]))
+    );
+  }
   const ar = a as Record<string, unknown>;
   const br = b as Record<string, unknown>;
   const ak = Object.keys(ar);
   return (
-    ak.length === Object.keys(br).length &&
-    ak.every((k) => Object.prototype.hasOwnProperty.call(br, k) && dataEqual(ar[k], br[k]))
+    ak.length === Object.keys(br).length
+    && ak.every((k) => Object.prototype.hasOwnProperty.call(br, k) && dataEqual(ar[k], br[k]))
   );
 }
 
 function retainedSelection(state: UiState, snap: WorkflowUiSnapshot): Selection {
   const { selection, remote } = state;
   if (remote.tag === "Ready" && remote.snapshot.runId === snap.runId) {
-    if (selection.tag === "Unit" && snap.handoffUnits.some((unit) => unit.id === selection.unitId)) return selection;
-    if (selection.tag === "Band" && snap.bands.some((band) => band.band === selection.band)) return selection;
+    if (
+      selection.tag === "Unit"
+      && snap.handoffUnits.some((unit) => unit.id === selection.unitId)
+    ) {
+      return selection;
+    }
+    if (selection.tag === "Band" && snap.bands.some((band) => band.band === selection.band)) {
+      return selection;
+    }
   }
   return { tag: "None" };
 }
@@ -81,27 +92,27 @@ function retainedSelection(state: UiState, snap: WorkflowUiSnapshot): Selection 
 function snapshotRemote(snap: WorkflowUiSnapshot): RemoteData {
   // An idle run can still carry indexed files, worktree metadata or history.
   const empty =
-    snap.stateTag === "Idle" &&
-    snap.runId === null &&
-    !snap.slotDir &&
-    snap.worktreeStage === "all" &&
-    snap.wave === undefined &&
-    snap.afterWave === undefined &&
-    snap.unitId === undefined &&
-    snap.epoch === undefined &&
-    !snap.haltReason &&
-    snap.attempts.length === 0 &&
-    snap.artifacts.length === 0 &&
-    snap.handoffUnits.length === 0 &&
-    (!snap.tasks || snap.tasks.length === 0) &&
-    (!snap.protocols || snap.protocols.length === 0) &&
-    snap.bands.length === 0 &&
-    snap.activeScopes.length === 0 &&
-    snap.requiredGates.length === 0 &&
-    snap.passedGates.length === 0 &&
-    snap.failureSummary.consecutiveFailureCount === 0 &&
-    snap.failureSummary.lastErrorSig === null &&
-    !snap.failureSummary.lastFailedGate;
+    snap.stateTag === "Idle"
+    && snap.runId === null
+    && !snap.slotDir
+    && snap.worktreeStage === "all"
+    && snap.wave === undefined
+    && snap.afterWave === undefined
+    && snap.unitId === undefined
+    && snap.epoch === undefined
+    && !snap.haltReason
+    && snap.attempts.length === 0
+    && snap.artifacts.length === 0
+    && snap.handoffUnits.length === 0
+    && (!snap.tasks || snap.tasks.length === 0)
+    && (!snap.protocols || snap.protocols.length === 0)
+    && snap.bands.length === 0
+    && snap.activeScopes.length === 0
+    && snap.requiredGates.length === 0
+    && snap.passedGates.length === 0
+    && snap.failureSummary.consecutiveFailureCount === 0
+    && snap.failureSummary.lastErrorSig === null
+    && !snap.failureSummary.lastFailedGate;
   return empty ? { tag: "Empty" } : { tag: "Ready", snapshot: snap, freshness: "Live" };
 }
 
@@ -123,7 +134,10 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
 
     case "CopyCommand":
       return {
-        state: { ...state, copyNotice: { tag: "CopyPending", noticeId: input.noticeId, label: input.label } },
+        state: {
+          ...state,
+          copyNotice: { tag: "CopyPending", noticeId: input.noticeId, label: input.label },
+        },
         effects: [{ tag: "CopyToClipboard", text: input.text, noticeId: input.noticeId }],
       };
 
@@ -140,13 +154,17 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
               ? { tag: "Copied", noticeId: input.noticeId, label: state.copyNotice.label }
               : { tag: "CopyFailed", noticeId: input.noticeId },
         },
-        effects: [{ tag: "ScheduleCopyNoticeExpiry", key: "copy-notice", noticeId: input.noticeId }],
+        effects: [
+          { tag: "ScheduleCopyNoticeExpiry", key: "copy-notice", noticeId: input.noticeId },
+        ],
       };
 
     case "OpenResourceFailed":
       return {
         state: { ...state, copyNotice: { tag: "OpenFailed", noticeId: input.noticeId } },
-        effects: [{ tag: "ScheduleCopyNoticeExpiry", key: "copy-notice", noticeId: input.noticeId }],
+        effects: [
+          { tag: "ScheduleCopyNoticeExpiry", key: "copy-notice", noticeId: input.noticeId },
+        ],
       };
 
     case "CopyNoticeExpired":
@@ -160,8 +178,13 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
         .replace(/\\/g, "/")
         .replace(/^\/+/, "")
         .replace(/^(?:\.\/)+/, "");
-      if (!normalized || normalized.split("/").includes("..") || /[\u0000-\u001f]/.test(normalized))
+      if (
+        !normalized
+        || normalized.split("/").includes("..")
+        || /[\u0000-\u001f]/.test(normalized)
+      ) {
         return { state, effects: [] };
+      }
       const encodeSegment = (segment: string) => encodeURIComponent(segment).replace(/%3A/gi, ":");
       const encoded = normalized.split("/").map(encodeSegment).join("/");
       const address = `dsh-resource://file/session/${encodeSegment(state.sessionId)}/${encoded}`;
@@ -170,16 +193,33 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
 
     case "OpenGuide":
       if (state.guideModal === "Open") return { state, effects: [] };
-      return { state: { ...state, guideModal: "Open" }, effects: [{ tag: "Focus", target: "guide-modal" }] };
+      return {
+        state: { ...state, guideModal: "Open" },
+        effects: [{ tag: "Focus", target: "guide-modal" }],
+      };
 
     case "CloseGuide":
       if (state.guideModal === "Closed") return { state, effects: [] };
-      return { state: { ...state, guideModal: "Closed" }, effects: [{ tag: "Focus", target: "guide-trigger" }] };
+      return {
+        state: { ...state, guideModal: "Closed" },
+        effects: [{ tag: "Focus", target: "guide-trigger" }],
+      };
 
     case "RetryFetch":
       return {
-        state: { ...state, remote: { tag: "Loading", reqId: input.reqId }, stream: { tag: "Subscribing" } },
-        effects: [{ tag: "FetchSnapshot", key: "fetch-snapshot", sessionId: state.sessionId, reqId: input.reqId }],
+        state: {
+          ...state,
+          remote: { tag: "Loading", reqId: input.reqId },
+          stream: { tag: "Subscribing" },
+        },
+        effects: [
+          {
+            tag: "FetchSnapshot",
+            key: "fetch-snapshot",
+            sessionId: state.sessionId,
+            reqId: input.reqId,
+          },
+        ],
       };
 
     case "SessionChanged":
@@ -192,7 +232,14 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
           remote: { tag: "Loading", reqId: input.reqId },
           stream: { tag: "Subscribing" },
         },
-        effects: [{ tag: "FetchSnapshot", key: "fetch-snapshot", sessionId: input.sessionId, reqId: input.reqId }],
+        effects: [
+          {
+            tag: "FetchSnapshot",
+            key: "fetch-snapshot",
+            sessionId: input.sessionId,
+            reqId: input.reqId,
+          },
+        ],
       };
 
     case "PanelVisibilityChanged":
@@ -208,13 +255,23 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
         },
         effects:
           input.visibility === "Foreground" && state.remote.tag === "Loading"
-            ? [{ tag: "FetchSnapshot", key: "fetch-snapshot", sessionId: state.sessionId, reqId: state.remote.reqId }]
+            ? [
+                {
+                  tag: "FetchSnapshot",
+                  key: "fetch-snapshot",
+                  sessionId: state.sessionId,
+                  reqId: state.remote.reqId,
+                },
+              ]
             : [],
       };
 
     case "PaneResized":
       if (state.paneWidth === input.width) return { state, effects: [] };
-      return { state: { ...state, paneWidth: Math.max(240, Math.floor(input.width)) }, effects: [] };
+      return {
+        state: { ...state, paneWidth: Math.max(240, Math.floor(input.width)) },
+        effects: [],
+      };
 
     case "ReducedMotionChanged":
       if (state.reducedMotion === input.reducedMotion) return { state, effects: [] };
@@ -268,16 +325,17 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
       const unchanged =
         remote.tag === "Empty"
           ? state.remote.tag === "Empty"
-          : state.remote.tag === "Ready" &&
-            state.remote.freshness === "Live" &&
-            dataEqual(state.remote.snapshot, input.snapshot);
+          : state.remote.tag === "Ready"
+            && state.remote.freshness === "Live"
+            && dataEqual(state.remote.snapshot, input.snapshot);
       if (
-        unchanged &&
-        state.stream.tag === "Live" &&
-        state.stream.runId === input.snapshot.runId &&
-        state.stream.lastSeq === input.snapshot.sequence
-      )
+        unchanged
+        && state.stream.tag === "Live"
+        && state.stream.runId === input.snapshot.runId
+        && state.stream.lastSeq === input.snapshot.sequence
+      ) {
         return { state, effects: [] };
+      }
       return {
         state: {
           ...state,
@@ -291,7 +349,8 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
 
     case "StreamDropped": {
       const attempt = state.stream.tag === "Reconnecting" ? state.stream.attempt + 1 : 1;
-      const remote: RemoteData = state.remote.tag === "Ready" ? { ...state.remote, freshness: "Stale" } : state.remote;
+      const remote: RemoteData =
+        state.remote.tag === "Ready" ? { ...state.remote, freshness: "Stale" } : state.remote;
       return { state: { ...state, remote, stream: { tag: "Reconnecting", attempt } }, effects: [] };
     }
 
@@ -312,8 +371,6 @@ export function stepUi(state: UiState, input: UiInput): UiStepOutcome {
   }
 }
 
-// ── §6: Pure Subscriptions Sub(S) ───────────────────────────────────────────
-
 export function subscriptionsOf(state: UiState): readonly UiSubscription[] {
   if (state.panelVisibility !== "Foreground") return [];
   if (state.remote.tag === "Failed") return [];
@@ -322,11 +379,20 @@ export function subscriptionsOf(state: UiState): readonly UiSubscription[] {
 
 const PHASE_ORDER: readonly ViewPhase[] = ["context", "execute", "impl", "files"];
 
+const LIVE_PHASE_BY_TAG: Readonly<
+  Record<WorkflowUiSnapshot["stateTag"], (snap: WorkflowUiSnapshot) => WorkflowPhase>
+> = {
+  Idle: () => "context",
+  Pipeline: () => "execute",
+  WaitingSignOff: () => "execute",
+  Impl: () => "impl",
+  Migration: () => "impl",
+  Halted: (snap) => (snap.unitId || snap.handoffFile ? "impl" : "execute"),
+};
+
 export function deriveLivePhase(snap: WorkflowUiSnapshot | null): WorkflowPhase {
   if (!snap) return "context";
-  if (snap.stateTag === "Impl" || snap.stateTag === "Migration") return "impl";
-  if (snap.stateTag === "Pipeline" || snap.stateTag === "WaitingSignOff") return "execute";
-  return snap.stateTag === "Halted" ? (snap.unitId || snap.handoffFile ? "impl" : "execute") : "context";
+  return LIVE_PHASE_BY_TAG[snap.stateTag](snap);
 }
 
 export function resolveViewPhase(state: UiState): ViewPhase {
@@ -337,7 +403,10 @@ export function resolveViewPhase(state: UiState): ViewPhase {
 
 function shiftPhase(state: UiState, delta: number): UiInput {
   const idx = PHASE_ORDER.indexOf(resolveViewPhase(state));
-  return { tag: "SelectPhase", phase: PHASE_ORDER[(idx + delta + PHASE_ORDER.length) % PHASE_ORDER.length]! };
+  return {
+    tag: "SelectPhase",
+    phase: PHASE_ORDER[(idx + delta + PHASE_ORDER.length) % PHASE_ORDER.length]!,
+  };
 }
 
 const KEY_INPUT_HANDLERS: Readonly<Record<string, (state: UiState) => UiInput>> = {
@@ -346,9 +415,13 @@ const KEY_INPUT_HANDLERS: Readonly<Record<string, (state: UiState) => UiInput>> 
   "2": () => ({ tag: "SelectPhase", phase: PHASE_ORDER[1]! }),
   "3": () => ({ tag: "SelectPhase", phase: PHASE_ORDER[2]! }),
   f: (state) =>
-    resolveViewPhase(state) === "files" ? { tag: "FollowLivePhase" } : { tag: "SelectPhase", phase: "files" },
+    resolveViewPhase(state) === "files"
+      ? { tag: "FollowLivePhase" }
+      : { tag: "SelectPhase", phase: "files" },
   F: (state) =>
-    resolveViewPhase(state) === "files" ? { tag: "FollowLivePhase" } : { tag: "SelectPhase", phase: "files" },
+    resolveViewPhase(state) === "files"
+      ? { tag: "FollowLivePhase" }
+      : { tag: "SelectPhase", phase: "files" },
   ArrowRight: (state) => shiftPhase(state, 1),
   ArrowLeft: (state) => shiftPhase(state, -1),
   Home: () => ({ tag: "SelectPhase", phase: "context" }),
@@ -364,7 +437,7 @@ export function mapKeyToInput(state: UiState, key: string): UiInput | null {
 export function mapActionToInput(
   action: string,
   dataset: Readonly<Record<string, string | undefined>>,
-  ids: { readonly reqId: string; readonly noticeId: string }
+  ids: { readonly reqId: string; readonly noticeId: string },
 ): UiInput | null {
   switch (action) {
     case "select-phase": {
@@ -376,7 +449,9 @@ export function mapActionToInput(
     case "follow-live":
       return { tag: "FollowLivePhase" };
     case "copy-command":
-      return typeof dataset.label === "string" && typeof dataset.text === "string" && dataset.text.length > 0
+      return typeof dataset.label === "string"
+        && typeof dataset.text === "string"
+        && dataset.text.length > 0
         ? { tag: "CopyCommand", noticeId: ids.noticeId, label: dataset.label, text: dataset.text }
         : null;
     case "open-artifact":

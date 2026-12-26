@@ -11,8 +11,14 @@ export function parsePathFilter(raw: string | undefined): DiagramPathFilter {
   return raw === "happy" || raw === "errors" ? raw : "all";
 }
 
+const NEXT_PATH_FILTER: Record<DiagramPathFilter, DiagramPathFilter> = {
+  all: "happy",
+  happy: "errors",
+  errors: "all",
+};
+
 export function nextPathFilter(cur: DiagramPathFilter): DiagramPathFilter {
-  return cur === "all" ? "happy" : cur === "happy" ? "errors" : "all";
+  return NEXT_PATH_FILTER[cur];
 }
 
 export function clampDiagramZoom(z: number): number {
@@ -22,13 +28,16 @@ export function clampDiagramZoom(z: number): number {
 export function calcFitZoom(
   base: { readonly width: number; readonly height: number },
   avail: { readonly width: number; readonly height: number },
-  isExpanded: boolean
+  isExpanded: boolean,
 ): number {
   const pad = isExpanded ? 32 : 20;
   const availW = Math.max(180, avail.width - pad);
   const availH = Math.max(140, avail.height - pad);
   if (isExpanded) {
-    return Math.max(MIN_DIAGRAM_ZOOM, Math.min(2.5, Math.min(availW / base.width, availH / base.height)));
+    return Math.max(
+      MIN_DIAGRAM_ZOOM,
+      Math.min(2.5, Math.min(availW / base.width, availH / base.height)),
+    );
   }
   const inlineMaxH = Math.max(240, Math.min(600, availH));
   const fitW = availW / base.width;
@@ -40,7 +49,7 @@ export function calcAnchoredScroll(
   svgPoint: { readonly x: number; readonly y: number },
   relPoint: { readonly x: number; readonly y: number },
   prevZoom: number,
-  nextZoom: number
+  nextZoom: number,
 ): { readonly scrollLeft: number; readonly scrollTop: number } {
   const ratio = nextZoom / prevZoom;
   return {
@@ -64,12 +73,20 @@ export interface MinimapLayout {
 }
 
 export function calcMinimapLayout(
-  scroll: { readonly width: number; readonly height: number; readonly left: number; readonly top: number },
-  client: { readonly width: number; readonly height: number }
+  scroll: {
+    readonly width: number;
+    readonly height: number;
+    readonly left: number;
+    readonly top: number;
+  },
+  client: { readonly width: number; readonly height: number },
 ): MinimapLayout | null {
   if (scroll.width <= client.width + 16 && scroll.height <= client.height + 16) return null;
   const mapW = 148;
-  const mapH = Math.max(48, Math.min(96, Math.round((scroll.height / Math.max(1, scroll.width)) * mapW)));
+  const mapH = Math.max(
+    48,
+    Math.min(96, Math.round((scroll.height / Math.max(1, scroll.width)) * mapW)),
+  );
   const sw = Math.max(1, scroll.width);
   const sh = Math.max(1, scroll.height);
   return {
@@ -120,7 +137,10 @@ export function captureDiagramSnapshot(container: HTMLElement): DiagramFrameSnap
   return { frames, expandedDiagramKey };
 }
 
-export function getSvgBaseSize(svg: SVGSVGElement): { readonly width: number; readonly height: number } {
+export function getSvgBaseSize(svg: SVGSVGElement): {
+  readonly width: number;
+  readonly height: number;
+} {
   const width = Number(svg.getAttribute("width")) || svg.viewBox.baseVal.width || 400;
   const height = Number(svg.getAttribute("height")) || svg.viewBox.baseVal.height || 200;
   return { width, height };
@@ -151,8 +171,13 @@ export function syncMinimap(frame: HTMLElement, wrap: HTMLElement, svg: SVGSVGEl
   const isExpanded = frame.classList.contains("diagramFrameExpanded");
   const layout = isExpanded
     ? calcMinimapLayout(
-        { width: wrap.scrollWidth, height: wrap.scrollHeight, left: wrap.scrollLeft, top: wrap.scrollTop },
-        { width: wrap.clientWidth, height: wrap.clientHeight }
+        {
+          width: wrap.scrollWidth,
+          height: wrap.scrollHeight,
+          left: wrap.scrollLeft,
+          top: wrap.scrollTop,
+        },
+        { width: wrap.clientWidth, height: wrap.clientHeight },
       )
     : null;
   if (!layout) {
@@ -171,7 +196,9 @@ export function syncMinimap(frame: HTMLElement, wrap: HTMLElement, svg: SVGSVGEl
     const oy = vb.height > 0 ? vb.y : 0;
     const sx = layout.mapW / Math.max(1, baseW);
     const sy = layout.mapH / Math.max(1, baseH);
-    for (const r of svg.querySelectorAll<SVGRectElement>("[data-graph-node] > rect:first-of-type")) {
+    for (const r of svg.querySelectorAll<SVGRectElement>(
+      "[data-graph-node] > rect:first-of-type",
+    )) {
       const dot = document.createElement("span");
       dot.className = "diagramMinimapNode";
       const rx = (Number(r.getAttribute("x")) - ox) * sx;
@@ -196,8 +223,10 @@ export function syncMinimap(frame: HTMLElement, wrap: HTMLElement, svg: SVGSVGEl
 export function centerNodeInWrap(wrap: HTMLElement, nodeEl: Element): void {
   const wrapRect = wrap.getBoundingClientRect();
   const nodeRect = nodeEl.getBoundingClientRect();
-  const targetLeft = wrap.scrollLeft + (nodeRect.left - wrapRect.left) + nodeRect.width / 2 - wrap.clientWidth / 2;
-  const targetTop = wrap.scrollTop + (nodeRect.top - wrapRect.top) + nodeRect.height / 2 - wrap.clientHeight / 2;
+  const targetLeft =
+    wrap.scrollLeft + (nodeRect.left - wrapRect.left) + nodeRect.width / 2 - wrap.clientWidth / 2;
+  const targetTop =
+    wrap.scrollTop + (nodeRect.top - wrapRect.top) + nodeRect.height / 2 - wrap.clientHeight / 2;
   wrap.scrollLeft = Math.max(0, Math.round(targetLeft));
   wrap.scrollTop = Math.max(0, Math.round(targetTop));
 }
@@ -236,7 +265,7 @@ export function updateDiagramInspector(
   frame: HTMLElement,
   svg: SVGSVGElement,
   target: Element,
-  container?: HTMLElement
+  container?: HTMLElement,
 ): void {
   const inspector = frame.querySelector<HTMLElement>("[data-diagram-inspector]");
   if (!inspector) return;
@@ -259,7 +288,10 @@ export function updateDiagramInspector(
 
   if (node && node.dataset.graphNode !== undefined) {
     const id = node.dataset.graphNode;
-    const sym = node.dataset.protocolSymbol || node.querySelector("title")?.textContent?.split("\n")[0] || `Node ${id}`;
+    const sym =
+      node.dataset.protocolSymbol
+      || node.querySelector("title")?.textContent?.split("\n")[0]
+      || `Node ${id}`;
     let inCount = node.dataset.inDeg !== undefined ? Number(node.dataset.inDeg) : -1;
     let outCount = node.dataset.outDeg !== undefined ? Number(node.dataset.outDeg) : -1;
     if (inCount < 0 || outCount < 0) {
@@ -281,12 +313,13 @@ export function updateDiagramInspector(
     if (node.dataset.navArtifact) navArtifactPath = node.dataset.navArtifact;
     if (container && sym.includes(".")) {
       const targetCard = [...container.querySelectorAll<HTMLElement>("[data-machine-symbol]")].find(
-        (el) => el.dataset.machineSymbol === sym && !el.contains(frame)
+        (el) => el.dataset.machineSymbol === sym && !el.contains(frame),
       );
       if (targetCard) drillSymbol = sym;
     }
   } else if (edge) {
-    const details = edge.dataset.edgeDetails || edge.parentElement?.querySelector("title")?.textContent || "";
+    const details =
+      edge.dataset.edgeDetails || edge.parentElement?.querySelector("title")?.textContent || "";
     titleEl.textContent = "Transition / Fx";
     bodyEl.textContent = details.replace(/\n/g, " · ");
     copyText = bodyEl.textContent;
@@ -348,7 +381,9 @@ export function syncWarningStepper(frame: HTMLElement, svg: SVGSVGElement): SVGG
     btn.hidden = nodes.length === 0;
     const idx = Number(frame.dataset.warnIndex);
     btn.textContent =
-      Number.isInteger(idx) && idx >= 0 && idx < nodes.length ? `⚠ ${idx + 1}/${nodes.length}` : `⚠ ${nodes.length}`;
+      Number.isInteger(idx) && idx >= 0 && idx < nodes.length
+        ? `⚠ ${idx + 1}/${nodes.length}`
+        : `⚠ ${nodes.length}`;
   }
   return nodes;
 }
@@ -358,7 +393,7 @@ export function jumpToWarning(
   wrap: HTMLElement,
   svg: SVGSVGElement,
   delta: number,
-  container: HTMLElement
+  container: HTMLElement,
 ): void {
   const nodes = syncWarningStepper(frame, svg);
   const next = stepCyclicIndex(Number(frame.dataset.warnIndex), delta, nodes.length);
@@ -377,24 +412,24 @@ export function runDiagramSearch(
   svg: SVGSVGElement,
   query: string,
   advance: boolean,
-  container: HTMLElement
+  container: HTMLElement,
 ): void {
   const q = query.trim().toLowerCase();
   const matches: SVGGElement[] = [];
   for (const n of svg.querySelectorAll<SVGGElement>("[data-graph-node]")) {
     n.classList.remove("diagramSearchMatch");
     if (!q) continue;
-    const text = `${n.dataset.protocolSymbol ?? ""} ${n.querySelector("title")?.textContent ?? ""}`.toLowerCase();
+    const text =
+      `${n.dataset.protocolSymbol ?? ""} ${n.querySelector("title")?.textContent ?? ""}`.toLowerCase();
     if (text.includes(q)) {
       n.classList.add("diagramSearchMatch");
       matches.push(n);
     }
   }
-  const idx = advance
-    ? stepCyclicIndex(Number(frame.dataset.searchIndex), 1, matches.length)
-    : matches.length > 0
-      ? 0
-      : -1;
+  let idx = matches.length > 0 ? 0 : -1;
+  if (advance) {
+    idx = stepCyclicIndex(Number(frame.dataset.searchIndex), 1, matches.length);
+  }
   if (idx < 0) {
     delete frame.dataset.searchIndex;
     return;

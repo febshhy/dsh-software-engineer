@@ -1,16 +1,16 @@
-import { escapeHtml, VIEW_MESSAGES, type ViewTranslator } from "./messages.js";
 import type { ViewPhase, WorkflowPhase } from "./core.js";
-import type { UiViewModel } from "./viewmodel.js";
+import { escapeHtml, VIEW_MESSAGES, type ViewTranslator } from "./messages.js";
 import {
   glyphSpan,
+  type MsgKey,
+  type PhaseRenderContext,
+  type PhaseWorkspaceSlices,
   renderContextPhase,
   renderExecutePhase,
   renderFilesPhase,
   renderImplPhase,
-  type MsgKey,
-  type PhaseRenderContext,
-  type PhaseWorkspaceSlices,
 } from "./view.phases.js";
+import type { UiViewModel } from "./viewmodel.js";
 
 // DSH-compliant 3-phase operator panel shell (Zero DOM, Zero I/O).
 // Mounts inside DSH conversation.view: no <main> or <h1>; all files open via sidebarRight.
@@ -21,13 +21,17 @@ const PHASE_LABEL_KEYS: Record<WorkflowPhase, { readonly title: MsgKey; readonly
   impl: { title: "phaseImpl", sub: "phaseImplSub" },
 };
 
-export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTranslator, idPrefix = "se"): string {
+export function renderOperatorPanelHtml(
+  vm: UiViewModel,
+  translate?: ViewTranslator,
+  idPrefix = "se",
+): string {
   const prefix = escapeHtml(idPrefix);
   function message(key: MsgKey, values: Readonly<Record<string, string | number>> = {}): string {
     const fallback = VIEW_MESSAGES.en[key];
     const template = translate?.(key, fallback) || fallback;
     return template.replace(/\{(\w+)\}/g, (token, name: string) =>
-      Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : token
+      Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : token,
     );
   }
   const label = (key: MsgKey, values?: Readonly<Record<string, string | number>>): string =>
@@ -45,7 +49,13 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
   function renderPhaseRail(): string {
     const phaseTabs = vm.phases
       .map((p) => {
-        const glyph = p.status === "done" ? "✓" : p.hasFailure ? "✕" : p.status === "active" ? "●" : "○";
+        function phaseGlyph(): string {
+          if (p.status === "done") return "✓";
+          if (p.hasFailure) return "✕";
+          if (p.status === "active") return "●";
+          return "○";
+        }
+        const glyph = phaseGlyph();
         const selected = vm.viewPhase === p.id;
         const isLive = vm.livePhase === p.id;
         const keys = PHASE_LABEL_KEYS[p.id];
@@ -65,39 +75,40 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     const banners: string[] = [];
     if (vm.freshnessBanner) {
       banners.push(
-        `<aside class="alert alertWarning graphSpanFull" role="status"><div class="staleRow"><p class="alertTitle">${glyphSpan("▲")} ${escapeHtml(vm.freshnessBanner)}</p><button type="button" class="retryButton" data-action="retry-fetch">${label("refresh")}</button></div><p class="alertDetail">${label("staleDetail")}</p></aside>`
+        `<aside class="alert alertWarning graphSpanFull" role="status"><div class="staleRow"><p class="alertTitle">${glyphSpan("▲")} ${escapeHtml(vm.freshnessBanner)}</p><button type="button" class="retryButton" data-action="retry-fetch">${label("refresh")}</button></div><p class="alertDetail">${label("staleDetail")}</p></aside>`,
       );
     }
     if (vm.isPeeking) {
       const viewedLabel = message(PHASE_LABEL_KEYS[vm.viewPhase as WorkflowPhase].title);
       const liveLabel = message(PHASE_LABEL_KEYS[vm.livePhase].title);
       banners.push(
-        `<aside class="alert graphSpanFull peekBanner" role="status"><div class="staleRow"><p class="alertDetail">${label("peekingPhase", { viewed: viewedLabel, live: liveLabel })}</p><button type="button" class="commandChip" data-action="follow-live">${label("jumpToLive")}</button></div></aside>`
+        `<aside class="alert graphSpanFull peekBanner" role="status"><div class="staleRow"><p class="alertDetail">${label("peekingPhase", { viewed: viewedLabel, live: liveLabel })}</p><button type="button" class="commandChip" data-action="follow-live">${label("jumpToLive")}</button></div></aside>`,
       );
     }
     if (vm.alertBanner && vm.viewPhase !== "files") {
-      const cls =
-        vm.alertBanner.tone === "danger"
-          ? "alert alertDanger graphSpanFull"
-          : vm.alertBanner.tone === "warning"
-            ? "alert alertWarning graphSpanFull"
-            : "alert graphSpanFull";
+      const alertToneCls: Record<string, string> = {
+        danger: "alert alertDanger graphSpanFull",
+        warning: "alert alertWarning graphSpanFull",
+      };
+      const cls = alertToneCls[vm.alertBanner.tone] ?? "alert graphSpanFull";
       const role = vm.alertBanner.urgency === "assertive" ? "alert" : "status";
       const path = vm.alertBanner.actionArtifactPath;
-      const evidence = path
-        ? `<button type="button" class="commandChip" data-focus-key="signoff-evidence" data-action="open-artifact" data-path="${escapeHtml(path)}">${label("inspectEvidence")}</button>`
-        : snap?.stateTag === "WaitingSignOff"
-          ? `<span class="sectionMeta">${label("evidenceUnavailable")}</span>`
-          : "";
+      let evidence = "";
+      if (path) {
+        evidence = `<button type="button" class="commandChip" data-focus-key="signoff-evidence" data-action="open-artifact" data-path="${escapeHtml(path)}">${label("inspectEvidence")}</button>`;
+      } else if (snap?.stateTag === "WaitingSignOff") {
+        evidence = `<span class="sectionMeta">${label("evidenceUnavailable")}</span>`;
+      }
       const cmdChips = (vm.alertBanner.suggestedCommands ?? [])
         .map(
           (c) =>
-            `<button type="button" class="commandChip" data-action="copy-command" data-copy-label="${escapeHtml(c.label)}" data-copy-text="${escapeHtml(c.command)}" title="${escapeHtml(c.command)}">Copy: ${escapeHtml(c.label)}</button>`
+            `<button type="button" class="commandChip" data-action="copy-command" data-copy-label="${escapeHtml(c.label)}" data-copy-text="${escapeHtml(c.command)}" title="${escapeHtml(c.command)}">Copy: ${escapeHtml(c.label)}</button>`,
         )
         .join("");
-      const actionsRow = evidence || cmdChips ? `<div class="insightPillRow">${evidence}${cmdChips}</div>` : "";
+      const actionsRow =
+        evidence || cmdChips ? `<div class="insightPillRow">${evidence}${cmdChips}</div>` : "";
       banners.push(
-        `<aside class="${cls}" role="${role}"><p class="alertTitle">${glyphSpan(vm.alertBanner.glyph)} ${escapeHtml(vm.alertBanner.title)}</p>${vm.alertBanner.detail ? `<p class="alertDetail">${escapeHtml(vm.alertBanner.detail)}</p>` : ""}${actionsRow}</aside>`
+        `<aside class="${cls}" role="${role}"><p class="alertTitle">${glyphSpan(vm.alertBanner.glyph)} ${escapeHtml(vm.alertBanner.title)}</p>${vm.alertBanner.detail ? `<p class="alertDetail">${escapeHtml(vm.alertBanner.detail)}</p>` : ""}${actionsRow}</aside>`,
       );
     }
     return banners.length > 0 ? `<div class="bannerSlot">${banners.join("")}</div>` : "";
@@ -152,7 +163,9 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     const groups = [
       {
         key: "guidePhaseContext" as const,
-        items: [["CONTEXT", `CONTEXT ${slug} ${message("exampleProblem")}`, "guideContext"]] as const,
+        items: [
+          ["CONTEXT", `CONTEXT ${slug} ${message("exampleProblem")}`, "guideContext"],
+        ] as const,
       },
       {
         key: "guidePhaseExecute" as const,
@@ -162,7 +175,10 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
           ["REVISE", `REVISE ${message("exampleFeedback")}`, "guideRevise"],
         ] as const,
       },
-      { key: "guidePhaseImpl" as const, items: [["IMPL", `IMPL ${slug} ${handoff}`, "guideImpl"]] as const },
+      {
+        key: "guidePhaseImpl" as const,
+        items: [["IMPL", `IMPL ${slug} ${handoff}`, "guideImpl"]] as const,
+      },
     ];
     const shortcuts: readonly (readonly [string, MsgKey])[] = [
       ["1 / 2 / 3", "shortcutNavPhases"],
@@ -177,45 +193,53 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
       ["Double-click", "shortcutDiagramDblClick"],
     ];
     const shortcutHtml =
-      `<section class="guidePhaseGroup"><h3 class="guidePhaseHeading">${label("keyboardShortcuts")}</h3><dl class="shortcutList">` +
-      shortcuts
+      `<section class="guidePhaseGroup"><h3 class="guidePhaseHeading">${label("keyboardShortcuts")}</h3><dl class="shortcutList">`
+      + shortcuts
         .map(
           ([keys, desc]) =>
-            `<div class="shortcutRow"><dt><kbd class="kbd">${escapeHtml(keys)}</kbd></dt><dd>${label(desc)}</dd></div>`
+            `<div class="shortcutRow"><dt><kbd class="kbd">${escapeHtml(keys)}</kbd></dt><dd>${label(desc)}</dd></div>`,
         )
-        .join("") +
-      `</dl></section>`;
+        .join("")
+      + `</dl></section>`;
     return (
-      `<p class="alertDetail">${label("guideIntro")}</p>` +
-      groups
+      `<p class="alertDetail">${label("guideIntro")}</p>`
+      + groups
         .map(
           (g) =>
-            `<section class="guidePhaseGroup"><h3 class="guidePhaseHeading">${label(g.key)}</h3>` +
-            g.items
+            `<section class="guidePhaseGroup"><h3 class="guidePhaseHeading">${label(g.key)}</h3>`
+            + g.items
               .map(
                 ([name, example, description]) =>
-                  `<div class="guideCard"><p class="alertDetail">${label(description)}</p><code class="commandPreview">${escapeHtml(example)}</code><div><button type="button" class="commandChip" data-action="copy-command" data-label="${name}" data-text="${escapeHtml(example)}">${label("copyLabel", { label: name })}</button></div></div>`
+                  `<div class="guideCard"><p class="alertDetail">${label(description)}</p><code class="commandPreview">${escapeHtml(example)}</code><div><button type="button" class="commandChip" data-action="copy-command" data-label="${name}" data-text="${escapeHtml(example)}">${label("copyLabel", { label: name })}</button></div></div>`,
               )
-              .join("") +
-            `</section>`
+              .join("")
+            + `</section>`,
         )
-        .join("") +
-      shortcutHtml
+        .join("")
+      + shortcutHtml
     );
   }
 
-  const badgeCls =
-    vm.headerBadge.tone === "danger"
-      ? "badge badgeDanger"
-      : vm.headerBadge.tone === "warning"
-        ? "badge badgeWarning"
-        : vm.headerBadge.tone === "active"
-          ? "badge badgeActive"
-          : "badge";
+  const headerBadgeClasses: Record<string, string> = {
+    danger: "badge badgeDanger",
+    warning: "badge badgeWarning",
+    active: "badge badgeActive",
+  };
+  const badgeCls = headerBadgeClasses[vm.headerBadge.tone] ?? "badge";
+  let slotDirHtml = "";
+  if (snap?.slotDir) {
+    const ctxPath = `${snap.slotDir}/.context`;
+    const hasContext = snap.artifacts.some((a) => a.path === ctxPath && a.exists);
+    slotDirHtml = hasContext
+      ? `<button type="button" class="stagePill slotLink" data-action="open-artifact" data-path="${escapeHtml(ctxPath)}" title="${escapeHtml(ctxPath)}">${escapeHtml(snap.slotDir)}</button>`
+      : `<code class="artifactPath">${escapeHtml(snap.slotDir)}</code>`;
+  }
   const bodyCls = `body${vm.layout === "split-column" ? " bodySplit" : ""}${vm.bodyPresence === "Inert" ? " bodyInert" : ""}`;
   const inactivePanels = (["context", "execute", "impl", "files"] as const)
     .filter((p) => p !== vm.viewPhase)
-    .map((p) => `<div id="${panelId(p)}" role="tabpanel" aria-labelledby="${tabId(p)}" hidden></div>`)
+    .map(
+      (p) => `<div id="${panelId(p)}" role="tabpanel" aria-labelledby="${tabId(p)}" hidden></div>`,
+    )
     .join("");
   const modal =
     vm.guideModalPresence === "Foreground"
@@ -227,13 +251,7 @@ export function renderOperatorPanelHtml(vm: UiViewModel, translate?: ViewTransla
     <div class="headerRow statusBar">
       <div class="headerBadges">
         ${snap && snap.stateTag !== "Idle" ? `<span class="${badgeCls}">${glyphSpan(vm.headerBadge.glyph)} ${escapeHtml(vm.headerBadge.label)}</span>` : ""}
-        ${
-          snap?.slotDir
-            ? snap.artifacts.some((a) => a.path === `${snap.slotDir}/.context` && a.exists)
-              ? `<button type="button" class="stagePill slotLink" data-action="open-artifact" data-path="${escapeHtml(`${snap.slotDir}/.context`)}" title="${escapeHtml(`${snap.slotDir}/.context`)}">${escapeHtml(snap.slotDir)}</button>`
-              : `<code class="artifactPath">${escapeHtml(snap.slotDir)}</code>`
-            : ""
-        }
+        ${slotDirHtml}
         ${snap?.verificationTier ? `<span class="stagePill">${escapeHtml(snap.verificationTier)}</span>` : ""}
         ${snap && snap.worktreeStage !== "all" ? `<span class="stagePill">${label("worktree")}: ${escapeHtml(snap.worktreeStage)}</span>` : ""}
       </div>

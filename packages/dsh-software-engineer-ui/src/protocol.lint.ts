@@ -39,7 +39,7 @@ function normalizeInputLabel(label: string): string {
   return label
     .replace(
       /\s+\((?:Fact|duplicate|S unchanged|Fx = \[\])(?:\s*,\s*(?:Fact|duplicate|S unchanged|Fx = \[\]))*\)\s*$/,
-      ""
+      "",
     )
     .replace(/\([^()]*\)\s*$/, "")
     .trim();
@@ -53,7 +53,10 @@ function normalizeInputLabel(label: string): string {
  * - Brand-Zafiropulo (1983) CFSM unspecified reception: every !M sent to a modeled target must be handled
  * - Idempotency for duplicate facts, dangling sends, and test port hygiene
  */
-function tarjanScc(nodes: readonly string[], adj: ReadonlyMap<string, readonly string[]>): string[][] {
+function tarjanScc(
+  nodes: readonly string[],
+  adj: ReadonlyMap<string, readonly string[]>,
+): string[][] {
   let index = 0;
   const indices = new Map<string, number>();
   const lowlink = new Map<string, number>();
@@ -95,7 +98,7 @@ function tarjanScc(nodes: readonly string[], adj: ReadonlyMap<string, readonly s
 
 export function lintParsedProtocol(
   parsed: ParsedProtocol,
-  options?: { readonly isTestTrace?: boolean }
+  options?: { readonly isTestTrace?: boolean },
 ): readonly ProtocolDiagnostic[] {
   const diags: ProtocolDiagnostic[] = [];
   function pushDiag(
@@ -103,7 +106,7 @@ export function lintParsedProtocol(
     severity: "warn" | "error",
     node: string,
     message: string,
-    extra?: { readonly fromNode?: string; readonly state?: string }
+    extra?: { readonly fromNode?: string; readonly state?: string },
   ): void {
     diags.push({
       code,
@@ -122,55 +125,60 @@ export function lintParsedProtocol(
   const machineByName = new Map<string, ProtocolMachine>();
   for (const m of parsed.machines) machineByName.set(m.name, m);
 
-  for (const m of parsed.machines) {
-    // 1. Formal reachability: BFS from initial state s0 over concrete transitions
-    if (m.states.length > 1 && m.transitions.length > 0) {
-      const adj = new Map<string, string[]>();
-      for (const tr of m.transitions) {
-        if (tr.from === "*" || tr.to === "*") continue;
-        const nexts = adj.get(tr.from) ?? [];
-        nexts.push(tr.to);
-        adj.set(tr.from, nexts);
-      }
-      const start = m.initialState ?? m.states[0]!;
-      const reachable = new Set<string>([start]);
-      const queue: string[] = [start];
-      for (let head = 0; head < queue.length; head++) {
-        const cur = queue[head]!;
-        for (const nxt of adj.get(cur) ?? []) {
-          if (!reachable.has(nxt)) {
-            reachable.add(nxt);
-            queue.push(nxt);
-          }
-        }
-      }
-      for (const s of m.states) {
-        if (!reachable.has(s)) {
-          pushDiag("unreachable-state", "warn", m.name, `State '${s}' is unreachable from initial state '${start}'`, {
-            state: s,
-          });
-        }
-      }
-
-      const sccs = tarjanScc([...reachable], adj);
-      const hasTerminal = m.states.some((s) => (adj.get(s)?.length ?? 0) === 0);
-      if (hasTerminal) {
-        for (const comp of sccs) {
-          if (comp.length < 2) continue;
-          const compSet = new Set(comp);
-          const hasExit = comp.some((s) => (adj.get(s) ?? []).some((nxt) => !compSet.has(nxt)));
-          if (!hasExit) {
-            pushDiag(
-              "livelock-trap",
-              "warn",
-              m.name,
-              `Non-terminal trap cycle {${comp.join(", ")}} has no exit to a terminal state`,
-              { state: comp[0]! }
-            );
-          }
+  function checkMachineReachability(m: ProtocolMachine): void {
+    if (m.states.length <= 1 || m.transitions.length === 0) return;
+    const adj = new Map<string, string[]>();
+    for (const tr of m.transitions) {
+      if (tr.from === "*" || tr.to === "*") continue;
+      const nexts = adj.get(tr.from) ?? [];
+      nexts.push(tr.to);
+      adj.set(tr.from, nexts);
+    }
+    const start = m.initialState ?? m.states[0]!;
+    const reachable = new Set<string>([start]);
+    const queue: string[] = [start];
+    for (let head = 0; head < queue.length; head++) {
+      const cur = queue[head]!;
+      for (const nxt of adj.get(cur) ?? []) {
+        if (!reachable.has(nxt)) {
+          reachable.add(nxt);
+          queue.push(nxt);
         }
       }
     }
+    for (const s of m.states) {
+      if (!reachable.has(s)) {
+        pushDiag(
+          "unreachable-state",
+          "warn",
+          m.name,
+          `State '${s}' is unreachable from initial state '${start}'`,
+          { state: s },
+        );
+      }
+    }
+    const sccs = tarjanScc([...reachable], adj);
+    const hasTerminal = m.states.some((s) => (adj.get(s)?.length ?? 0) === 0);
+    if (!hasTerminal) return;
+    for (const comp of sccs) {
+      if (comp.length < 2) continue;
+      const compSet = new Set(comp);
+      const hasExit = comp.some((s) => (adj.get(s) ?? []).some((nxt) => !compSet.has(nxt)));
+      if (!hasExit) {
+        pushDiag(
+          "livelock-trap",
+          "warn",
+          m.name,
+          `Non-terminal trap cycle {${comp.join(", ")}} has no exit to a terminal state`,
+          { state: comp[0]! },
+        );
+      }
+    }
+  }
+
+  for (const m of parsed.machines) {
+    // 1. Formal reachability: BFS from initial state s0 over concrete transitions
+    checkMachineReachability(m);
 
     // 2. EFSM determinism: check δ(from, trigger, triggerKind) -> unique target state for non-error transitions
     const detTargets = new Map<
@@ -183,7 +191,7 @@ export function lintParsedProtocol(
           "fact-rejected",
           "error",
           m.name,
-          `External Fact '${tr.trigger ?? ""}' cannot be rejected with Err: ${tr.error}`
+          `External Fact '${tr.trigger ?? ""}' cannot be rejected with Err: ${tr.error}`,
         );
       }
       if (tr.error) {
@@ -192,7 +200,7 @@ export function lintParsedProtocol(
             "error-atomicity-violation",
             "error",
             m.name,
-            `Error '${tr.error}' mutates state ${tr.from} -> ${tr.to}`
+            `Error '${tr.error}' mutates state ${tr.from} -> ${tr.to}`,
           );
         }
         if ((tr.effectIds?.length ?? 0) > 0) {
@@ -200,7 +208,7 @@ export function lintParsedProtocol(
             "error-atomicity-violation",
             "error",
             m.name,
-            `Error '${tr.error}' emits ${tr.effectIds!.length} side effect(s)`
+            `Error '${tr.error}' emits ${tr.effectIds!.length} side effect(s)`,
           );
         }
       }
@@ -210,7 +218,7 @@ export function lintParsedProtocol(
             "idempotency-violation",
             "error",
             m.name,
-            `Duplicate input '${tr.trigger ?? ""}' mutates state ${tr.from} -> ${tr.to}`
+            `Duplicate input '${tr.trigger ?? ""}' mutates state ${tr.from} -> ${tr.to}`,
           );
         }
         if ((tr.effectIds?.length ?? 0) > 0) {
@@ -218,14 +226,18 @@ export function lintParsedProtocol(
             "idempotency-violation",
             "error",
             m.name,
-            `Duplicate input '${tr.trigger ?? ""}' emits ${tr.effectIds!.length} effect(s)`
+            `Duplicate input '${tr.trigger ?? ""}' emits ${tr.effectIds!.length} effect(s)`,
           );
         }
       }
       if (!tr.error && tr.from !== "*" && tr.to !== "*" && tr.trigger) {
         const normTrigger = normalizeInputLabel(tr.trigger);
         const detKey = `${tr.from}\0${normTrigger}\0${tr.triggerKind ?? "request"}`;
-        const entry = detTargets.get(detKey) ?? { from: tr.from, trigger: normTrigger, targets: new Set<string>() };
+        const entry = detTargets.get(detKey) ?? {
+          from: tr.from,
+          trigger: normTrigger,
+          targets: new Set<string>(),
+        };
         entry.targets.add(tr.to);
         detTargets.set(detKey, entry);
       }
@@ -245,22 +257,27 @@ export function lintParsedProtocol(
   // 3. CFSM checks: dangling send, Brand-Zafiropulo unspecified reception, test port hygiene
   for (const fx of parsed.effects) {
     if (!fx.port && !fx.toNode) {
-      pushDiag("dangling-effect", "warn", fx.fromNode, `Effect '${fx.intent}' has no target port or node`);
+      pushDiag(
+        "dangling-effect",
+        "warn",
+        fx.fromNode,
+        `Effect '${fx.intent}' has no target port or node`,
+      );
     }
     if (fx.toNode && fx.toInput) {
       const target = machineByName.get(fx.toNode);
       if (target && (target.transitions.length > 0 || target.queries.length > 0)) {
         const want = normalizeInputLabel(fx.toInput);
         const handled =
-          target.transitions.some((tr) => tr.trigger && normalizeInputLabel(tr.trigger) === want) ||
-          target.queries.some((q) => normalizeInputLabel(q.query) === want);
+          target.transitions.some((tr) => tr.trigger && normalizeInputLabel(tr.trigger) === want)
+          || target.queries.some((q) => normalizeInputLabel(q.query) === want);
         if (!handled) {
           pushDiag(
             "unspecified-reception",
             "warn",
             fx.toNode,
             `Unspecified reception: '${fx.fromNode}' sends '${want}' but '${fx.toNode}' defines no handler`,
-            { fromNode: fx.fromNode }
+            { fromNode: fx.fromNode },
           );
         }
       }
@@ -271,18 +288,25 @@ export function lintParsedProtocol(
   }
 
   // 4. Subsystem boundary isolation: cross-node calls must go through Fx, Query, or Port
-  function checkDirectCrossNode(node: ProtocolAstNode, curMachine: string | undefined, viaBoundary: boolean): void {
+  function checkDirectCrossNode(
+    node: ProtocolAstNode,
+    curMachine: string | undefined,
+    viaBoundary: boolean,
+  ): void {
     const machine = node.node ?? curMachine;
     if (node.node && curMachine && node.node !== curMachine && !viaBoundary) {
       pushDiag(
         "direct-cross-node-call",
         "error",
         curMachine,
-        `Direct cross-node call to '[${node.node}]' without an intervening Fx or Query`
+        `Direct cross-node call to '[${node.node}]' without an intervening Fx or Query`,
       );
     }
     const isBound = node.kind === "Fx" || node.kind === "Query" || node.kind === "Port";
-    for (const ch of node.children) checkDirectCrossNode(ch, machine, isBound ? true : node.node ? false : viaBoundary);
+    let nextVia = viaBoundary;
+    if (isBound) nextVia = true;
+    else if (node.node) nextVia = false;
+    for (const ch of node.children) checkDirectCrossNode(ch, machine, nextVia);
   }
   for (const root of parsed.ast.roots) checkDirectCrossNode(root, undefined, false);
 
@@ -290,14 +314,19 @@ export function lintParsedProtocol(
 }
 
 /** Behavioral coverage between expected (design) and observed (recorded test) protocol models. */
-export function computeProtocolCoverage(expected: ParsedProtocol, observed: ParsedProtocol): ProtocolCoverage {
+export function computeProtocolCoverage(
+  expected: ParsedProtocol,
+  observed: ParsedProtocol,
+): ProtocolCoverage {
   const obsStates = new Set<string>();
   const obsTxs = new Set<string>();
   for (const m of observed.machines) {
     for (const s of m.states) obsStates.add(`${m.name}|${s}`);
     for (const tr of m.transitions) obsTxs.add(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`);
   }
-  const obsFx = new Set(observed.effects.map((fx) => `${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`));
+  const obsFx = new Set(
+    observed.effects.map((fx) => `${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`),
+  );
 
   let visitedStates = 0;
   let totalStates = 0;
@@ -318,7 +347,14 @@ export function computeProtocolCoverage(expected: ParsedProtocol, observed: Pars
   for (const fx of expected.effects) {
     if (obsFx.has(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`)) matchedEffects += 1;
   }
-  return { visitedStates, totalStates, matchedTransitions, totalTransitions, matchedEffects, totalEffects };
+  return {
+    visitedStates,
+    totalStates,
+    matchedTransitions,
+    totalTransitions,
+    matchedEffects,
+    totalEffects,
+  };
 }
 
 export interface UncoveredTransition {
@@ -335,7 +371,7 @@ export interface ProtocolCoverageReport extends ProtocolCoverage {
 /** Pure projection: aggregate observed vs expected transition coverage + concrete uncovered transitions list. */
 export function computeUncoveredTransitions(
   expectedList: readonly ParsedProtocol[],
-  observedList: readonly ParsedProtocol[]
+  observedList: readonly ParsedProtocol[],
 ): ProtocolCoverageReport {
   const obsStates = new Set<string>();
   const obsTxs = new Set<string>();
@@ -343,7 +379,8 @@ export function computeUncoveredTransitions(
   for (const obs of observedList) {
     for (const m of obs.machines) {
       for (const s of m.states) obsStates.add(`${m.name}|${s}`);
-      for (const tr of m.transitions) obsTxs.add(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`);
+      for (const tr of m.transitions)
+        obsTxs.add(`${m.name}|${tr.from}|${tr.to}|${tr.trigger ?? ""}`);
     }
     for (const fx of obs.effects) obsFx.add(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`);
   }
@@ -382,7 +419,15 @@ export function computeUncoveredTransitions(
       if (obsFx.has(`${fx.fromNode}|${fx.intent}|${fx.toNode ?? ""}`)) matchedEffects += 1;
     }
   }
-  return { visitedStates, totalStates, matchedTransitions, totalTransitions, matchedEffects, totalEffects, uncovered };
+  return {
+    visitedStates,
+    totalStates,
+    matchedTransitions,
+    totalTransitions,
+    matchedEffects,
+    totalEffects,
+    uncovered,
+  };
 }
 
 export interface ProtocolHealthSummary {
@@ -391,12 +436,16 @@ export interface ProtocolHealthSummary {
 }
 
 /** Pure diagnostic severity counter for phase-header protocol health pills. */
-export function summarizeDiagnosticsHealth(diags: readonly ProtocolDiagnostic[]): ProtocolHealthSummary {
+export function summarizeDiagnosticsHealth(
+  diags: readonly ProtocolDiagnostic[],
+): ProtocolHealthSummary {
   let errors = 0;
   let warnings = 0;
   for (const d of diags) {
     if (d.severity === "error") errors += 1;
-    else warnings += 1;
+    else {
+      warnings += 1;
+    }
   }
   return { errors, warnings };
 }

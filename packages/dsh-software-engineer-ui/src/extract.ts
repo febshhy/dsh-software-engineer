@@ -1,6 +1,11 @@
 // Pure browser-safe snapshot extra types, .context parser, gate telemetry, and boundary validator (Zero DOM, Zero I/O, Zero Async).
 
-import { contextDomainObjects, isRecord, parseMarkdownContextParts, type ContextDomainObject } from "./context.js";
+import {
+  type ContextDomainObject,
+  contextDomainObjects,
+  isRecord,
+  parseMarkdownContextParts,
+} from "./context.js";
 
 export interface UiContextSummary {
   readonly problem?: string;
@@ -24,8 +29,16 @@ export interface UiResearchSummary {
 }
 
 export interface UiOverviewDigest {
-  readonly modules: readonly { readonly name: string; readonly action: string; readonly summary?: string }[];
-  readonly frs: readonly { readonly id: string; readonly statement: string; readonly status: "addressed" | "gap" }[];
+  readonly modules: readonly {
+    readonly name: string;
+    readonly action: string;
+    readonly summary?: string;
+  }[];
+  readonly frs: readonly {
+    readonly id: string;
+    readonly statement: string;
+    readonly status: "addressed" | "gap";
+  }[];
   readonly invariants: readonly {
     readonly name: string;
     readonly derivation?: string;
@@ -44,8 +57,14 @@ export interface UiArchitectureModule {
 
 export interface UiArchitectureDigest {
   readonly modules: readonly UiArchitectureModule[];
-  readonly errorBuckets: Readonly<Record<"ParseError" | "DomainError" | "InfraError" | "Defect", number>>;
-  readonly surfaces: readonly { readonly name: string; readonly type: string; readonly consumer?: string }[];
+  readonly errorBuckets: Readonly<
+    Record<"ParseError" | "DomainError" | "InfraError" | "Defect", number>
+  >;
+  readonly surfaces: readonly {
+    readonly name: string;
+    readonly type: string;
+    readonly consumer?: string;
+  }[];
   readonly securityFindings: readonly string[];
 }
 
@@ -165,8 +184,6 @@ function safeJsonParse(raw: string | undefined): unknown {
   }
 }
 
-// ── Phase 0: .context (2-section problem-space world model Markdown) ─────────
-
 export function parseContextDocument(text: string): UiContextSummary {
   const { problemText, domainObjects } = parseMarkdownContextParts(text);
   const problem = str(problemText, 2400);
@@ -175,8 +192,6 @@ export function parseContextDocument(text: string): UiContextSummary {
     domainObjects,
   };
 }
-
-// ── Wave 5: Gate OBSERVE telemetry ──────────────────────────────────────────
 
 const METRIC_KEYS = [
   "TEST_PASSED",
@@ -210,11 +225,17 @@ function extractFirstBalancedJsonObject(text: string, maxLen = 8_192): string | 
       if (ch === '"') inString = false;
       continue;
     }
-    if (ch === '"') inString = true;
-    else if (ch === "{") depth += 1;
-    else if (ch === "}") {
-      depth -= 1;
-      if (depth === 0) return text.slice(start, i + 1);
+    switch (ch) {
+      case '"':
+        inString = true;
+        break;
+      case "{":
+        depth += 1;
+        break;
+      case "}":
+        depth -= 1;
+        if (depth === 0) return text.slice(start, i + 1);
+        break;
     }
   }
   return undefined;
@@ -226,12 +247,14 @@ export function parseGateObserveMetrics(
     readonly verdict?: string;
     readonly summary?: string;
     readonly invalidated?: boolean;
-  }[]
+  }[],
 ): readonly UiGateMetric[] {
   const byGate = new Map<string, UiGateMetric>();
   for (const a of attempts) {
     if (a.invalidated) continue;
-    const gate = /^GATE_[A-Z]+$/.test(a.role) ? a.role : a.role.split(".").find((p) => /^GATE_[A-Z]+$/.test(p));
+    const gate = /^GATE_[A-Z]+$/.test(a.role)
+      ? a.role
+      : a.role.split(".").find((p) => /^GATE_[A-Z]+$/.test(p));
     if (!gate) continue;
     const metrics: Record<string, string | number> = {};
     const summary = a.summary ?? "";
@@ -244,7 +267,9 @@ export function parseGateObserveMetrics(
       }
     } else {
       const allowed = new Set<string>(METRIC_KEYS);
-      for (const m of summary.matchAll(/\b([A-Z][A-Z0-9_]{2,32})\s*[:=]\s*(-?\d+(?:\.\d+)?|PASS|FAIL)\b/gi)) {
+      for (const m of summary.matchAll(
+        /\b([A-Z][A-Z0-9_]{2,32})\s*[:=]\s*(-?\d+(?:\.\d+)?|PASS|FAIL)\b/gi,
+      )) {
         const key = m[1]!.toUpperCase();
         if (!allowed.has(key) || key in metrics) continue;
         metrics[key] = /^-?\d/.test(m[2]!) ? Number(m[2]!) : m[2]!.toUpperCase();
@@ -257,28 +282,31 @@ export function parseGateObserveMetrics(
   return [...byGate.values()];
 }
 
-function parsePrecomputedLayouts(raw: unknown): Readonly<Record<string, PrecomputedGraphLayout>> | undefined {
+function parsePrecomputedLayouts(
+  raw: unknown,
+): Readonly<Record<string, PrecomputedGraphLayout>> | undefined {
   if (!isRecord(raw)) return undefined;
   const out: Record<string, PrecomputedGraphLayout> = {};
   let count = 0;
   for (const [k, v] of Object.entries(raw)) {
     if (count >= 256 || !k || !isRecord(v) || v.engine !== "elk") continue;
     if (
-      typeof v.width !== "number" ||
-      typeof v.height !== "number" ||
-      !Array.isArray(v.nodes) ||
-      !Array.isArray(v.edges)
-    )
+      typeof v.width !== "number"
+      || typeof v.height !== "number"
+      || !Array.isArray(v.nodes)
+      || !Array.isArray(v.edges)
+    ) {
       continue;
+    }
     const nodes = v.nodes
       .filter(isRecord)
       .filter(
         (n) =>
-          typeof n.label === "string" &&
-          typeof n.x === "number" &&
-          typeof n.y === "number" &&
-          typeof n.w === "number" &&
-          typeof n.h === "number"
+          typeof n.label === "string"
+          && typeof n.x === "number"
+          && typeof n.y === "number"
+          && typeof n.w === "number"
+          && typeof n.h === "number",
       )
       .slice(0, 128)
       .map((n) => ({
@@ -290,11 +318,15 @@ function parsePrecomputedLayouts(raw: unknown): Readonly<Record<string, Precompu
       }));
     const edges = v.edges
       .filter(isRecord)
-      .filter((e) => typeof e.from === "number" && typeof e.to === "number" && Array.isArray(e.points))
+      .filter(
+        (e) => typeof e.from === "number" && typeof e.to === "number" && Array.isArray(e.points),
+      )
       .slice(0, 384)
       .map((e) => {
         const lp =
-          isRecord(e.labelPos) && typeof e.labelPos.x === "number" && typeof e.labelPos.y === "number"
+          isRecord(e.labelPos)
+          && typeof e.labelPos.x === "number"
+          && typeof e.labelPos.y === "number"
             ? { x: e.labelPos.x as number, y: e.labelPos.y as number }
             : undefined;
         return {
@@ -312,11 +344,11 @@ function parsePrecomputedLayouts(raw: unknown): Readonly<Record<string, Precompu
           .filter(isRecord)
           .filter(
             (c) =>
-              typeof c.name === "string" &&
-              typeof c.x === "number" &&
-              typeof c.y === "number" &&
-              typeof c.w === "number" &&
-              typeof c.h === "number"
+              typeof c.name === "string"
+              && typeof c.x === "number"
+              && typeof c.y === "number"
+              && typeof c.w === "number"
+              && typeof c.h === "number",
           )
           .slice(0, 64)
           .map((c) => ({
@@ -339,8 +371,6 @@ function parsePrecomputedLayouts(raw: unknown): Readonly<Record<string, Precompu
   }
   return count > 0 ? out : undefined;
 }
-
-// ── Boundary validation for snapshot extras (used by core.ts) ───────────────
 
 export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExtras {
   const out: {
@@ -366,7 +396,8 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
 
   if (isRecord(raw.research)) {
     const r = raw.research;
-    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+    const num = (v: unknown) =>
+      typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
     const rc = isRecord(r.refCounts)
       ? { repo: num(r.refCounts.repo), ref: num(r.refCounts.ref), doc: num(r.refCounts.doc) }
       : undefined;
@@ -437,7 +468,8 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
   if (isRecord(raw.architecture)) {
     const a = raw.architecture;
     const eb = isRecord(a.errorBuckets) ? a.errorBuckets : {};
-    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+    const num = (v: unknown) =>
+      typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
     out.architecture = {
       modules: Array.isArray(a.modules)
         ? a.modules
@@ -502,7 +534,8 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
       verdict: rv.verdict === "PASS" || rv.verdict === "FAIL" ? rv.verdict : "UNKNOWN",
       blockers: strArr(rv.blockers, 12, 160),
       gaps: strArr(rv.gaps, 12, 160),
-      weakCount: typeof rv.weakCount === "number" && rv.weakCount >= 0 ? Math.floor(rv.weakCount) : 0,
+      weakCount:
+        typeof rv.weakCount === "number" && rv.weakCount >= 0 ? Math.floor(rv.weakCount) : 0,
       ...(str(rv.backArcTarget, 120) ? { backArcTarget: str(rv.backArcTarget, 120)! } : {}),
       passFindings: Array.isArray(rv.passFindings)
         ? rv.passFindings
@@ -524,14 +557,18 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
       .filter(isRecord)
       .filter(
         (t) =>
-          str(t.flowId, 64) &&
-          typeof t.trace === "string" &&
-          t.trace.length > 0 &&
-          t.trace.length <= 32_768 &&
-          str(t.sourcePath, 160)
+          str(t.flowId, 64)
+          && typeof t.trace === "string"
+          && t.trace.length > 0
+          && t.trace.length <= 32_768
+          && str(t.sourcePath, 160),
       )
       .slice(0, 48)
-      .map((t) => ({ flowId: str(t.flowId, 64)!, trace: t.trace as string, sourcePath: str(t.sourcePath, 160)! }));
+      .map((t) => ({
+        flowId: str(t.flowId, 64)!,
+        trace: t.trace as string,
+        sourcePath: str(t.sourcePath, 160)!,
+      }));
     if (traces.length > 0) out.observedTraces = traces;
   }
 
@@ -542,10 +579,15 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
       .slice(0, 8)
       .map((g) => {
         const metrics: Record<string, string | number> = {};
-        if (isRecord(g.metrics))
+        if (isRecord(g.metrics)) {
           for (const [k, v] of Object.entries(g.metrics))
             if (typeof v === "number" || typeof v === "string") metrics[k] = v;
-        return { gate: str(g.gate, 32)!, ...(str(g.verdict, 16) ? { verdict: str(g.verdict, 16)! } : {}), metrics };
+        }
+        return {
+          gate: str(g.gate, 32)!,
+          ...(str(g.verdict, 16) ? { verdict: str(g.verdict, 16)! } : {}),
+          metrics,
+        };
       });
     if (gms.length > 0) out.gateMetrics = gms;
   }
@@ -555,7 +597,11 @@ export function parseSnapshotExtras(raw: Record<string, unknown>): UiSnapshotExt
     const tl = raw.timeline
       .filter(isRecord)
       .filter(
-        (e) => typeof e.seq === "number" && str(e.label, 80) && typeof e.kind === "string" && validKinds.has(e.kind)
+        (e) =>
+          typeof e.seq === "number"
+          && str(e.label, 80)
+          && typeof e.kind === "string"
+          && validKinds.has(e.kind),
       )
       .slice(0, 48)
       .map((e) => ({

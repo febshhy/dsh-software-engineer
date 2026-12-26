@@ -11,6 +11,36 @@ export function importLanguage(file: string): Language | null {
 
 // Keep quoted tokens intact. In particular, never search across a completed
 // statement for a later `from`, or interpret quoted example code as imports.
+function skipRustBlockComment(source: string, start: number): number {
+  let depth = 1;
+  let k = start + 2;
+  while (k < source.length && depth > 0) {
+    if (source.startsWith("/*", k)) {
+      depth += 1;
+      k += 2;
+    } else if (source.startsWith("*/", k)) {
+      depth -= 1;
+      k += 2;
+    } else {
+      k += 1;
+    }
+  }
+  return k;
+}
+
+function skipPyTripleQuote(source: string, start: number, delim: string): number {
+  let k = start + 3;
+  while (k < source.length) {
+    if (source[k] === "\\") {
+      k += 2;
+      continue;
+    }
+    if (source.startsWith(delim, k)) return k + 3;
+    k += 1;
+  }
+  return k;
+}
+
 function tokens(source: string, language: Language): string[] {
   const out: string[] = [];
   const word = /[\w$]+|::|\S/g;
@@ -50,20 +80,7 @@ function tokens(source: string, language: Language): string[] {
     }
     if (language !== "py" && source.startsWith("/*", i)) {
       if (language === "rs") {
-        let depth = 1;
-        let k = i + 2;
-        while (k < source.length && depth > 0) {
-          if (source.startsWith("/*", k)) {
-            depth += 1;
-            k += 2;
-          } else if (source.startsWith("*/", k)) {
-            depth -= 1;
-            k += 2;
-          } else {
-            k += 1;
-          }
-        }
-        i = k;
+        i = skipRustBlockComment(source, i);
         continue;
       }
       const end = source.indexOf("*/", i + 2);
@@ -73,20 +90,7 @@ function tokens(source: string, language: Language): string[] {
     }
     if (ch === '"' || ch === "'") {
       if (language === "py" && source.startsWith(ch.repeat(3), i)) {
-        const delim = ch.repeat(3);
-        let k = i + 3;
-        while (k < source.length) {
-          if (source[k] === "\\") {
-            k += 2;
-            continue;
-          }
-          if (source.startsWith(delim, k)) {
-            k += 3;
-            break;
-          }
-          k += 1;
-        }
-        i = k;
+        i = skipPyTripleQuote(source, i, ch.repeat(3));
         continue;
       }
       quote.lastIndex = i;
@@ -121,7 +125,10 @@ function tokens(source: string, language: Language): string[] {
         const part = template.exec(source);
         if (!part) break;
         const interpolation = part[0].endsWith("${");
-        if (interpolation) expressions.push(braces++);
+        if (interpolation) {
+          expressions.push(braces);
+          braces++;
+        }
         out.push(ch === "`" && !interpolation ? source.slice(i, template.lastIndex) : "`");
         i = template.lastIndex;
         continue;
@@ -139,7 +146,8 @@ function literal(token: string | undefined): string | null {
     .slice(1, -1)
     .replace(
       /\\(?:x([\da-f]{2})|u([\da-f]{4})|u\{([\da-f]{1,6})\}|(.))/gi,
-      (_, x, u, point, char) => char ?? String.fromCodePoint(Math.min(0x10ffff, parseInt(x ?? u ?? point, 16)))
+      (_, x, u, point, char) =>
+        char ?? String.fromCodePoint(Math.min(0x10ffff, parseInt(x ?? u ?? point, 16))),
     );
 }
 
@@ -169,7 +177,10 @@ export interface SpecifierExtractor<TInput> {
   readonly extract: (input: TInput) => Generator<string>;
 }
 
-export function* extractSpecifiers<TInput>(input: TInput, extractor: SpecifierExtractor<TInput>): Generator<string> {
+export function* extractSpecifiers<TInput>(
+  input: TInput,
+  extractor: SpecifierExtractor<TInput>,
+): Generator<string> {
   yield* extractor.extract(input);
 }
 
@@ -188,12 +199,14 @@ const languageImportTraits: Readonly<Record<Language, SpecifierExtractor<readonl
         if (t[i] !== "import") continue;
         const group = t[i + 1] === "(";
         if (group) i++;
-        while (++i < t.length && t[i] !== ")") {
+        i++;
+        while (i < t.length && t[i] !== ")") {
           const spec = literal(t[i]);
           if (spec) {
             yield spec;
             if (!group) break;
           }
+          i++;
         }
       }
     },
@@ -209,7 +222,10 @@ const languageImportTraits: Readonly<Record<Language, SpecifierExtractor<readonl
             i++;
             name += ".";
           }
-          if (t[i + 1] !== "import") name += t[++i] ?? "";
+          if (t[i + 1] !== "import") {
+            i++;
+            name += t[i] ?? "";
+          }
           while (t[i + 1] === ".") {
             i += 2;
             name += `.${t[i]}`;
@@ -232,18 +248,33 @@ const languageImportTraits: Readonly<Record<Language, SpecifierExtractor<readonl
         if (t[i] !== "use") continue;
         const prefix: string[] = [];
         let name = "";
-        while (++i < t.length) {
+        i++;
+        while (i < t.length) {
           const token = t[i]!;
-          if (token === "{") {
-            prefix.push(name);
-            name = "";
-          } else if (token === "," || token === "}" || token === ";") {
-            if (name) yield prefix.join("") + name;
-            if (token === "}") prefix.pop();
-            if (token === ";") break;
-            name = "";
-          } else if (token === "as") i++;
-          else name += token;
+          switch (token) {
+            case "{":
+              prefix.push(name);
+              name = "";
+              break;
+            case ",":
+            case "}":
+            case ";":
+              if (name) yield prefix.join("") + name;
+              if (token === "}") prefix.pop();
+              if (token === ";") {
+                i = t.length;
+                continue;
+              }
+              name = "";
+              break;
+            case "as":
+              i++;
+              break;
+            default:
+              name += token;
+              break;
+          }
+          i++;
         }
       }
     },

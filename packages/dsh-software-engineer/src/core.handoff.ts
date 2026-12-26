@@ -3,18 +3,16 @@ import { parseTrace, TRACE_FLOW_ID_PATTERN } from "./core.trace.js";
 import {
   ALL_GATES,
   err,
+  type GateName,
   ok,
+  type ParseError,
   parseError,
+  type Result,
   VALID_STRATEGIES,
   VALID_VARIANTS,
-  type GateName,
-  type ParseError,
-  type Result,
   type WorkflowStrategy,
   type WorkflowVariant,
 } from "./core.types.js";
-
-// ── Pure Strict Handoff Codec & Text Formatters ─────────────────────────────
 
 export const MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_UNIT_BYTES = 64 * 1024;
@@ -115,7 +113,8 @@ const WAVE_REFERENCE = /(^|[^a-zA-Z0-9_.-])\.wave(?=$|[^a-zA-Z0-9_.-])/i;
 const INVALID_PATH_CHARS = /[\\:*?"<>|\[\]{}$`;&\s\u0000-\u001f\u007f]/u;
 const BANNED_UNIT_TEST_PATH = /(?:^|\/)tests\/unit(?:\/|$)|(?:^|\/)[^/]+\.unit(?:\.[^/]+)+$/i;
 const BANNED_CONFORMANCE_SUBDIR = /(?:^|\/)tests\/conformance(?:\/|$)/i;
-const BANNED_CONTRACT_TEST_PATH = /(?:^|\/)tests\/contract(?:\/|$)|(?:^|\/)tests\/[^/]+\.contract(?:\.[^/]+)+$/i;
+const BANNED_CONTRACT_TEST_PATH =
+  /(?:^|\/)tests\/contract(?:\/|$)|(?:^|\/)tests\/[^/]+\.contract(?:\.[^/]+)+$/i;
 const BANNED_PERMANENT_EPHEMERAL_SUBDIR = /(?:^|\/)tests\/(?:pbt|fuzz|fv)(?:\/|$)/i;
 const BANNED_MISCLASSIFIED_CONFORMANCE =
   /(?:^|\/)tests\/[^/]*?(?:pbt|fuzz|proptest|hypothesis|kani|lean|fv)[^/]*\.conformance(?:\.[^/]+)+$/i;
@@ -137,15 +136,15 @@ function parseStrictJson(source: Uint8Array): Result<unknown, ParseError> {
 function decodeRecord(
   value: unknown,
   field: string,
-  keys: readonly string[]
+  keys: readonly string[],
 ): Result<Record<string, unknown>, ParseError> {
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    Array.isArray(value) ||
-    Object.keys(value).length !== keys.length ||
-    !keys.every((key) => Object.hasOwn(value, key))
-  ) {
+  const isPlainObj = typeof value === "object" && value !== null && !Array.isArray(value);
+  if (!isPlainObj) {
+    return handoffErr(`${field} must have exactly these keys: ${keys.join(", ")}`);
+  }
+  const hasExactKeys =
+    Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+  if (!hasExactKeys) {
     return handoffErr(`${field} must have exactly these keys: ${keys.join(", ")}`);
   }
   return ok(value as Record<string, unknown>);
@@ -156,7 +155,7 @@ function decodeArray<T>(
   field: string,
   decode: (item: unknown, itemField: string, index: number) => Result<T, ParseError>,
   maximum = MAX_ITEMS,
-  minimum = 0
+  minimum = 0,
 ): Result<T[], ParseError> {
   if (!Array.isArray(value) || value.length < minimum || value.length > maximum) {
     return handoffErr(`${field} must be an array with ${minimum}–${maximum} items`);
@@ -171,7 +170,11 @@ function decodeArray<T>(
 }
 
 function decodeText(value: unknown, field: string): Result<string, ParseError> {
-  if (typeof value !== "string" || value.trim().length === 0 || utf8ByteLength(value) > MAX_TEXT_BYTES) {
+  if (
+    typeof value !== "string"
+    || value.trim().length === 0
+    || utf8ByteLength(value) > MAX_TEXT_BYTES
+  ) {
     return handoffErr(`${field} must be non-blank text of at most ${MAX_TEXT_BYTES} UTF-8 bytes`);
   }
   if (CONTROL_CHARACTERS.test(value) || hasControlMarkers(value)) {
@@ -188,7 +191,9 @@ function decodeUnitText(value: unknown, field: string): Result<string, ParseErro
 }
 
 function assertUnique<T>(values: T[], field: string): Result<T[], ParseError> {
-  if (new Set(values).size !== values.length) return handoffErr(`${field} must not contain duplicates`);
+  if (new Set(values).size !== values.length) {
+    return handoffErr(`${field} must not contain duplicates`);
+  }
   return ok(values);
 }
 
@@ -197,7 +202,7 @@ function decodeUniqueArray<T>(
   field: string,
   decode: (item: unknown, itemField: string, index: number) => Result<T, ParseError>,
   maximum = MAX_ITEMS,
-  minimum = 0
+  minimum = 0,
 ): Result<T[], ParseError> {
   const arr = decodeArray(value, field, decode, maximum, minimum);
   if (!arr.ok) return arr;
@@ -205,27 +210,25 @@ function decodeUniqueArray<T>(
 }
 
 function decodeWritePathSyntax(value: unknown, field: string): Result<string, ParseError> {
-  if (
-    typeof value !== "string" ||
-    utf8ByteLength(value) > MAX_PATH_BYTES ||
-    INVALID_PATH_CHARS.test(value.replaceAll(" ", "")) ||
-    CONTROL_CHARACTERS.test(value) ||
-    value.startsWith("/") ||
-    value.startsWith("-")
-  ) {
+  if (typeof value !== "string" || utf8ByteLength(value) > MAX_PATH_BYTES) {
+    return handoffErr(`${field} must be a canonical repo-relative path`);
+  }
+  const hasIllegalChars =
+    INVALID_PATH_CHARS.test(value.replaceAll(" ", "")) || CONTROL_CHARACTERS.test(value);
+  if (hasIllegalChars || value.startsWith("/") || value.startsWith("-")) {
     return handoffErr(`${field} must be a canonical repo-relative path`);
   }
   const components = value.split("/");
   if (
-    components.length > MAX_PATH_COMPONENTS ||
-    components.some(
+    components.length > MAX_PATH_COMPONENTS
+    || components.some(
       (part) =>
-        !part ||
-        utf8ByteLength(part) > 255 ||
-        part.trim() !== part ||
-        part.endsWith(".") ||
-        part.toLowerCase() === ".git" ||
-        part.toLowerCase() === ".wave"
+        !part
+        || utf8ByteLength(part) > 255
+        || part.trim() !== part
+        || part.endsWith(".")
+        || part.toLowerCase() === ".git"
+        || part.toLowerCase() === ".wave",
     )
   ) {
     return handoffErr(`${field} must be a canonical repo-relative path outside .git and .wave`);
@@ -235,16 +238,18 @@ function decodeWritePathSyntax(value: unknown, field: string): Result<string, Pa
   }
   if (BANNED_CONTRACT_TEST_PATH.test(value)) {
     return handoffErr(
-      `${field} targets banned contract-test path; express interface/schema checks in tests/<domain>.conformance.test.<ext>`
+      `${field} targets banned contract-test path; express interface/schema checks in tests/<domain>.conformance.test.<ext>`,
     );
   }
   if (BANNED_CONFORMANCE_SUBDIR.test(value)) {
     return handoffErr(
-      `${field} must use flat dot-separated tests/<name>.conformance.test.<ext> instead of tests/conformance/`
+      `${field} must use flat dot-separated tests/<name>.conformance.test.<ext> instead of tests/conformance/`,
     );
   }
   if (BANNED_PERMANENT_EPHEMERAL_SUBDIR.test(value)) {
-    return handoffErr(`${field} targets banned ephemeral test directory (tests/pbt, tests/fuzz, tests/fv)`);
+    return handoffErr(
+      `${field} targets banned ephemeral test directory (tests/pbt, tests/fuzz, tests/fv)`,
+    );
   }
   if (BANNED_MISCLASSIFIED_CONFORMANCE.test(value)) {
     return handoffErr(`${field} must not mix PBT, fuzz, or FV into a *.conformance.* test file`);
@@ -268,7 +273,7 @@ function splitPathSegments(p: string): readonly string[] {
 
 function findPathTrieOverlap(
   root: PathTrieNode,
-  rawPath: string
+  rawPath: string,
 ): { readonly id: string; readonly path: string } | undefined {
   let node: PathTrieNode | undefined = root;
   if (node.owner) return node.owner;
@@ -299,14 +304,20 @@ function insertPathTrie(root: PathTrieNode, rawPath: string, ownerId: string): v
   if (!node.owner) node.owner = { id: ownerId, path: rawPath };
 }
 
-function decodeProtocolTraces(value: unknown, field: string, flowIds: Set<string>): Result<ProtocolTraces, ParseError> {
+function decodeProtocolTraces(
+  value: unknown,
+  field: string,
+  flowIds: Set<string>,
+): Result<ProtocolTraces, ParseError> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return handoffErr(`${field} must be a JSON object`);
   }
   const record = value as Record<string, unknown>;
   if (record.tag === "None") {
     for (const key of Object.keys(record)) {
-      if (key !== "tag" && key !== "reason") return handoffErr(`${field} contains unknown field '${key}'`);
+      if (key !== "tag" && key !== "reason") {
+        return handoffErr(`${field} contains unknown field '${key}'`);
+      }
     }
     const reason = decodeUnitText(record.reason, `${field}.reason`);
     if (!reason.ok) return reason;
@@ -314,41 +325,51 @@ function decodeProtocolTraces(value: unknown, field: string, flowIds: Set<string
   }
   if (record.tag !== "Traces") return handoffErr(`${field}.tag must be 'Traces' or 'None'`);
   for (const key of Object.keys(record)) {
-    if (key !== "tag" && key !== "flows") return handoffErr(`${field} contains unknown field '${key}'`);
+    if (key !== "tag" && key !== "flows") {
+      return handoffErr(`${field} contains unknown field '${key}'`);
+    }
   }
-  const flows = decodeArray(
-    record.flows,
-    `${field}.flows`,
-    (item, itemField): Result<ProtocolTraceFlow, ParseError> => {
-      if (typeof item !== "object" || item === null || Array.isArray(item)) {
-        return handoffErr(`${itemField} must be a JSON object`);
+  function decodeTraceFlow(
+    item: unknown,
+    itemField: string,
+  ): Result<ProtocolTraceFlow, ParseError> {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      return handoffErr(`${itemField} must be a JSON object`);
+    }
+    const flow = item as Record<string, unknown>;
+    for (const key of Object.keys(flow)) {
+      if (key !== "id" && key !== "trace") {
+        return handoffErr(`${itemField} contains unknown field '${key}'`);
       }
-      const flow = item as Record<string, unknown>;
-      for (const key of Object.keys(flow)) {
-        if (key !== "id" && key !== "trace") return handoffErr(`${itemField} contains unknown field '${key}'`);
-      }
-      if (typeof flow.id !== "string" || flow.id.length > 64 || !TRACE_FLOW_ID_PATTERN.test(flow.id)) {
-        return handoffErr(`${itemField}.id must be a 1-64 char kebab-case identifier`);
-      }
-      if (flowIds.has(flow.id)) return handoffErr(`${itemField}.id '${flow.id}' is not unique in the plan`);
-      flowIds.add(flow.id);
-      if (
-        typeof flow.trace !== "string" ||
-        CONTROL_CHARACTERS.test(flow.trace.replaceAll("\n", "")) ||
-        hasControlMarkers(flow.trace) ||
-        WAVE_REFERENCE.test(flow.trace)
-      ) {
-        return handoffErr(
-          `${itemField}.trace must be plain trace text without control characters, policy markers or slot references`
-        );
-      }
-      const parsed = parseTrace(flow.trace, "tests");
-      if (!parsed.ok) return handoffErr(`${itemField}.trace line ${parsed.error.line}: ${parsed.error.reason}`);
-      return ok({ id: flow.id, trace: flow.trace });
-    },
-    MAX_TRACE_FLOWS,
-    1
-  );
+    }
+    if (
+      typeof flow.id !== "string"
+      || flow.id.length > 64
+      || !TRACE_FLOW_ID_PATTERN.test(flow.id)
+    ) {
+      return handoffErr(`${itemField}.id must be a 1-64 char kebab-case identifier`);
+    }
+    if (flowIds.has(flow.id)) {
+      return handoffErr(`${itemField}.id '${flow.id}' is not unique in the plan`);
+    }
+    flowIds.add(flow.id);
+    if (
+      typeof flow.trace !== "string"
+      || CONTROL_CHARACTERS.test(flow.trace.replaceAll("\n", ""))
+      || hasControlMarkers(flow.trace)
+      || WAVE_REFERENCE.test(flow.trace)
+    ) {
+      return handoffErr(
+        `${itemField}.trace must be plain trace text without control characters, policy markers or slot references`,
+      );
+    }
+    const parsed = parseTrace(flow.trace, "tests");
+    if (!parsed.ok) {
+      return handoffErr(`${itemField}.trace line ${parsed.error.line}: ${parsed.error.reason}`);
+    }
+    return ok({ id: flow.id, trace: flow.trace });
+  }
+  const flows = decodeArray(record.flows, `${field}.flows`, decodeTraceFlow, MAX_TRACE_FLOWS, 1);
   if (!flows.ok) return flows;
   return ok({ tag: "Traces", flows: flows.value });
 }
@@ -359,7 +380,7 @@ function decodeUnit(
   index: number,
   earlier: Set<string>,
   maxBytes: number,
-  flowIds: Set<string>
+  flowIds: Set<string>,
 ): Result<HandoffUnit, ParseError> {
   const requiredKeys = [
     "id",
@@ -391,7 +412,9 @@ function decodeUnit(
   const id = `U${index + 1}`;
   if (unit.id !== id) return handoffErr(`${field}.id must be ${id}`);
   const dependsOn = decodeUniqueArray(unit.dependsOn, `${field}.dependsOn`, (dep, depField) => {
-    if (typeof dep !== "string" || !earlier.has(dep)) return handoffErr(`${depField} must name an earlier unit`);
+    if (typeof dep !== "string" || !earlier.has(dep)) {
+      return handoffErr(`${depField} must name an earlier unit`);
+    }
     return ok(dep);
   });
   if (!dependsOn.ok) return dependsOn;
@@ -405,14 +428,17 @@ function decodeUnit(
       return ok(known);
     },
     ALL_GATES.length,
-    1
+    1,
   );
   if (!requiredGates.ok) return requiredGates;
 
   const inputField = `${field}.roleInputs`;
   const inputs = decodeRecord(unit.roleInputs, inputField, ["code", "tests", "gates"]);
   if (!inputs.ok) return inputs;
-  const code = decodeRecord(inputs.value.code, `${inputField}.code`, ["writePaths", "requirements"]);
+  const code = decodeRecord(inputs.value.code, `${inputField}.code`, [
+    "writePaths",
+    "requirements",
+  ]);
   if (!code.ok) return code;
   const tests = decodeRecord(inputs.value.tests, `${inputField}.tests`, ["writePaths", "cases"]);
   if (!tests.ok) return tests;
@@ -422,15 +448,19 @@ function decodeUnit(
   const codeWritePaths = decodeUniqueArray(
     code.value.writePaths,
     `${inputField}.code.writePaths`,
-    decodeWritePathSyntax
+    decodeWritePathSyntax,
   );
   if (!codeWritePaths.ok) return codeWritePaths;
-  const codeRequirements = decodeArray(code.value.requirements, `${inputField}.code.requirements`, decodeUnitText);
+  const codeRequirements = decodeArray(
+    code.value.requirements,
+    `${inputField}.code.requirements`,
+    decodeUnitText,
+  );
   if (!codeRequirements.ok) return codeRequirements;
   const testWritePaths = decodeUniqueArray(
     tests.value.writePaths,
     `${inputField}.tests.writePaths`,
-    decodeWritePathSyntax
+    decodeWritePathSyntax,
   );
   if (!testWritePaths.ok) return testWritePaths;
   const testCases = decodeArray(tests.value.cases, `${inputField}.tests.cases`, decodeUnitText);
@@ -438,13 +468,21 @@ function decodeUnit(
 
   const gateBeh = decodeArray(gates.value.GATE_BEH, `${inputField}.gates.GATE_BEH`, decodeUnitText);
   if (!gateBeh.ok) return gateBeh;
-  const gatePerf = decodeArray(gates.value.GATE_PERF, `${inputField}.gates.GATE_PERF`, decodeUnitText);
+  const gatePerf = decodeArray(
+    gates.value.GATE_PERF,
+    `${inputField}.gates.GATE_PERF`,
+    decodeUnitText,
+  );
   if (!gatePerf.ok) return gatePerf;
   const gateRun = decodeArray(gates.value.GATE_RUN, `${inputField}.gates.GATE_RUN`, decodeUnitText);
   if (!gateRun.ok) return gateRun;
   const gateSec = decodeArray(gates.value.GATE_SEC, `${inputField}.gates.GATE_SEC`, decodeUnitText);
   if (!gateSec.ok) return gateSec;
-  const gateDocs = decodeArray(gates.value.GATE_DOCS, `${inputField}.gates.GATE_DOCS`, decodeUnitText);
+  const gateDocs = decodeArray(
+    gates.value.GATE_DOCS,
+    `${inputField}.gates.GATE_DOCS`,
+    decodeUnitText,
+  );
   if (!gateDocs.ok) return gateDocs;
 
   const roleInputs: HandoffRoleInputs = {
@@ -466,7 +504,7 @@ function decodeUnit(
     const conflict = findPathTrieOverlap(codeTrie, b);
     if (conflict !== undefined) {
       return handoffErr(
-        `${inputField}.code.writePaths ('${conflict.path}') overlaps ${inputField}.tests.writePaths ('${b}')`
+        `${inputField}.code.writePaths ('${conflict.path}') overlaps ${inputField}.tests.writePaths ('${b}')`,
       );
     }
   }
@@ -479,9 +517,17 @@ function decodeUnit(
   }
   const frIds = decodeUniqueArray(unit.frIds, `${field}.frIds`, decodeUnitText);
   if (!frIds.ok) return frIds;
-  const invariantSlugs = decodeUniqueArray(unit.invariantSlugs, `${field}.invariantSlugs`, decodeUnitText);
+  const invariantSlugs = decodeUniqueArray(
+    unit.invariantSlugs,
+    `${field}.invariantSlugs`,
+    decodeUnitText,
+  );
   if (!invariantSlugs.ok) return invariantSlugs;
-  const domainShapes = decodeUniqueArray(unit.domainShapes, `${field}.domainShapes`, decodeUnitText);
+  const domainShapes = decodeUniqueArray(
+    unit.domainShapes,
+    `${field}.domainShapes`,
+    decodeUnitText,
+  );
   if (!domainShapes.ok) return domainShapes;
   const errorTypes = decodeUniqueArray(unit.errorTypes, `${field}.errorTypes`, decodeUnitText);
   if (!errorTypes.ok) return errorTypes;
@@ -491,24 +537,30 @@ function decodeUnit(
   let waveGroup: number | undefined;
   if (unit.waveGroup !== undefined) {
     if (
-      typeof unit.waveGroup !== "number" ||
-      !Number.isSafeInteger(unit.waveGroup) ||
-      unit.waveGroup < 1 ||
-      unit.waveGroup > MAX_UNITS
+      typeof unit.waveGroup !== "number"
+      || !Number.isSafeInteger(unit.waveGroup)
+      || unit.waveGroup < 1
+      || unit.waveGroup > MAX_UNITS
     ) {
       return handoffErr(`${field}.waveGroup must be an integer in 1..${MAX_UNITS}`);
     }
     waveGroup = unit.waveGroup;
   }
 
-  const protocolTraces = decodeProtocolTraces(unit.protocolTraces, `${field}.protocolTraces`, flowIds);
+  const protocolTraces = decodeProtocolTraces(
+    unit.protocolTraces,
+    `${field}.protocolTraces`,
+    flowIds,
+  );
   if (!protocolTraces.ok) return protocolTraces;
   if (
-    protocolTraces.value.tag === "Traces" &&
-    !roleInputs.tests.writePaths.some((p) => /(?:^|\/)[^/]+\.conformance\.test\.[^/]+$/.test(p) || p === "tests")
+    protocolTraces.value.tag === "Traces"
+    && !roleInputs.tests.writePaths.some(
+      (p) => /(?:^|\/)[^/]+\.conformance\.test\.[^/]+$/.test(p) || p === "tests",
+    )
   ) {
     return handoffErr(
-      `${field}.roleInputs.tests.writePaths must include a *.conformance.test.<ext> path when protocolTraces.tag is 'Traces'`
+      `${field}.roleInputs.tests.writePaths must include a *.conformance.test.<ext> path when protocolTraces.tag is 'Traces'`,
     );
   }
 
@@ -542,18 +594,22 @@ function validateWaveGroups(units: readonly HandoffUnit[]): Result<void, ParseEr
     }
     for (const dep of unit.dependsOn) {
       if (group.members.has(dep)) {
-        return handoffErr(`waveGroup ${unit.waveGroup} cannot contain mutually dependent units (${dep}, ${unit.id})`);
+        return handoffErr(
+          `waveGroup ${unit.waveGroup} cannot contain mutually dependent units (${dep}, ${unit.id})`,
+        );
       }
     }
     if (group.deps.has(unit.id)) {
-      return handoffErr(`waveGroup ${unit.waveGroup} cannot contain mutually dependent units (${unit.id})`);
+      return handoffErr(
+        `waveGroup ${unit.waveGroup} cannot contain mutually dependent units (${unit.id})`,
+      );
     }
     const unitPaths = [...unit.roleInputs.code.writePaths, ...unit.roleInputs.tests.writePaths];
     for (const a of unitPaths) {
       const conflict = findPathTrieOverlap(group.trie, a);
       if (conflict !== undefined) {
         return handoffErr(
-          `waveGroup ${unit.waveGroup} units ${conflict.id} and ${unit.id} have overlapping writePaths ('${a}' vs '${conflict.path}')`
+          `waveGroup ${unit.waveGroup} units ${conflict.id} and ${unit.id} have overlapping writePaths ('${a}' vs '${conflict.path}')`,
         );
       }
     }
@@ -568,7 +624,7 @@ function validateWaveGroups(units: readonly HandoffUnit[]): Result<void, ParseEr
 export function parseHandoffBytes(
   source: Uint8Array,
   expectedSequence: number,
-  maxUnitBytes = MAX_UNIT_BYTES
+  maxUnitBytes = MAX_UNIT_BYTES,
 ): Result<HandoffPlan, ParseError> {
   if (!Number.isSafeInteger(expectedSequence) || expectedSequence < 0) {
     return handoffErr("expectedSequence must be a non-negative safe integer");
@@ -584,17 +640,25 @@ export function parseHandoffBytes(
   const parsed = decodeRecord(raw.value, "plan", ["metadata", "units"]);
   if (!parsed.ok) return parsed;
   if (
-    typeof parsed.value.metadata !== "object" ||
-    parsed.value.metadata === null ||
-    Array.isArray(parsed.value.metadata)
+    typeof parsed.value.metadata !== "object"
+    || parsed.value.metadata === null
+    || Array.isArray(parsed.value.metadata)
   ) {
     return handoffErr("metadata must be a JSON object");
   }
   const meta = parsed.value.metadata as Record<string, unknown>;
-  const requiredMetaKeys = ["sequence", "summary", "frCoverage", "verifiedInvariants", "deferredFrs"];
+  const requiredMetaKeys = [
+    "sequence",
+    "summary",
+    "frCoverage",
+    "verifiedInvariants",
+    "deferredFrs",
+  ];
   const allowedMetaKeys = [...requiredMetaKeys, "variant", "strategies"];
   for (const key of Object.keys(meta)) {
-    if (!allowedMetaKeys.includes(key)) return handoffErr(`metadata contains unknown field '${key}'`);
+    if (!allowedMetaKeys.includes(key)) {
+      return handoffErr(`metadata contains unknown field '${key}'`);
+    }
   }
   for (const key of requiredMetaKeys) {
     if (!Object.hasOwn(meta, key)) return handoffErr(`metadata is missing required field '${key}'`);
@@ -619,7 +683,7 @@ export function parseHandoffBytes(
           return handoffErr(`${itemField} must be in STRATEGY_REGISTRY`);
         }
         return ok(item as WorkflowStrategy);
-      }
+      },
     );
     if (!decodedStrategies.ok) return decodedStrategies;
     strategies = decodedStrategies.value;
@@ -628,7 +692,11 @@ export function parseHandoffBytes(
   if (!summary.ok) return summary;
   const frCoverage = decodeArray(meta.frCoverage, "metadata.frCoverage", decodeText);
   if (!frCoverage.ok) return frCoverage;
-  const verifiedInvariants = decodeArray(meta.verifiedInvariants, "metadata.verifiedInvariants", decodeText);
+  const verifiedInvariants = decodeArray(
+    meta.verifiedInvariants,
+    "metadata.verifiedInvariants",
+    decodeText,
+  );
   if (!verifiedInvariants.ok) return verifiedInvariants;
   const deferredFrs = decodeArray(meta.deferredFrs, "metadata.deferredFrs", decodeText);
   if (!deferredFrs.ok) return deferredFrs;
@@ -651,7 +719,7 @@ export function parseHandoffBytes(
     "units",
     (value, field, index) => decodeUnit(value, field, index, earlier, unitByteLimit, flowIds),
     MAX_UNITS,
-    1
+    1,
   );
   if (!units.ok) return units;
   const waveCheck = validateWaveGroups(units.value);
@@ -680,7 +748,9 @@ export function formatHandoffUnitText(fileName: string, unit: HandoffUnit): stri
   lines.push(`## Tests (writePaths: ${unit.roleInputs.tests.writePaths.join(", ") || "none"})`);
   for (const tc of unit.roleInputs.tests.cases) lines.push(`- ${tc}`);
 
-  const gateEntries = Object.entries(unit.roleInputs.gates).filter(([, checks]) => checks.length > 0);
+  const gateEntries = Object.entries(unit.roleInputs.gates).filter(
+    ([, checks]) => checks.length > 0,
+  );
   if (gateEntries.length > 0) {
     lines.push("");
     lines.push("## Gates");
@@ -706,7 +776,7 @@ export function formatHandoffIndexText(
   metadata: { readonly sequence: number; readonly summary: string },
   totalUnits: number,
   offset: number,
-  units: readonly HandoffIndexEntry[]
+  units: readonly HandoffIndexEntry[],
 ): string {
   const start = totalUnits === 0 ? 0 : offset + 1;
   const end = Math.min(totalUnits, offset + units.length);

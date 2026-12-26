@@ -18,15 +18,19 @@ const moduleNames = [
   "protocol.fsm",
   "protocol.lint",
   "protocol.views",
+  "protocol.svg",
   "protocol",
   "context.render",
   "graph",
   "diagrams",
+  "view.phases.sections",
   "view.phases",
   "view",
   "client",
   "browser.diagrams.nav",
   "browser.diagrams",
+  "browser.diagrams.pan",
+  "browser.rpc",
   "browser",
 ];
 const moduleSet = new Set(moduleNames);
@@ -40,7 +44,8 @@ function compactBundleJs(source: string): string {
     if (quote !== null) {
       out += ch;
       if (ch === "\\" && i + 1 < source.length) {
-        out += source[++i]!;
+        i += 1;
+        out += source[i]!;
       } else if (ch === quote) {
         quote = null;
       }
@@ -70,7 +75,9 @@ const modules = await Promise.all(
     for (const match of source.matchAll(localImportRe)) {
       const dep = match[1];
       if (!dep || !moduleSet.has(dep)) {
-        throw new Error(`Client bundle module "${name}" imports missing module "${dep}" — add it to build-client.ts`);
+        throw new Error(
+          `Client bundle module "${name}" imports missing module "${dep}" — add it to build-client.ts`,
+        );
       }
     }
     return compactBundleJs(
@@ -79,9 +86,9 @@ const modules = await Promise.all(
         .replace(/^export\s+\*\s+from\s+["'][^"']+["'];\s*/gm, "")
         .replace(/^export\s+\{[\s\S]*?\}\s+from\s+["'][^"']+["'];\s*/gm, "")
         .replace(/^export\s+\{[^}]*\};\s*$/gm, "")
-        .replace(/^export /gm, "")
+        .replace(/^export /gm, ""),
     );
-  })
+  }),
 );
 const rawCss = await readFile(path.join(root, "src/view.module.css"), "utf8");
 const css = rawCss
@@ -93,7 +100,10 @@ const css = rawCss
 for (const id of ["dsh-software-engineer", "dsh-software-engineer-ui"] as const) {
   const output = `window.__ModuleLoader__.load({id:${JSON.stringify(id)},factory(require){\nconst React = require('react');\nconst PANEL_CSS = ${JSON.stringify(css)};\n${modules.join("\n")}\nreturn { inject: ['slots', 'sidebarRight', 'locale'], apply: applyBrowser };\n}});\n`;
   await writeFile(
-    path.join(root, id === "dsh-software-engineer" ? "dist/client.js" : "dist/client-standalone.js"),
-    output
+    path.join(
+      root,
+      id === "dsh-software-engineer" ? "dist/client.js" : "dist/client-standalone.js",
+    ),
+    output,
   );
 }

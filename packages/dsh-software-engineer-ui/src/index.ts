@@ -1,5 +1,4 @@
 import crypto from "node:crypto";
-import { idleSnapshot, registerUiRemote, type UiRemoteContext } from "./remote.js";
 import {
   parseSnapshot,
   type UiHandoffSummary,
@@ -7,8 +6,12 @@ import {
   type UiWaveTask,
   type WorkflowUiSnapshot,
 } from "./core.js";
-import { parseGateObserveMetrics, type PrecomputedGraphLayout } from "./extract.js";
-import { createElkLayoutCache, precomputeSnapshotLayouts, type SnapshotLayoutInput } from "./indexer.elk.js";
+import { type PrecomputedGraphLayout, parseGateObserveMetrics } from "./extract.js";
+import {
+  createElkLayoutCache,
+  precomputeSnapshotLayouts,
+  type SnapshotLayoutInput,
+} from "./indexer.elk.js";
 import {
   hydrateSnapshotFromJournalReadOnly,
   hydrateSnapshotFromJournalReadOnlyAsync,
@@ -16,6 +19,7 @@ import {
   indexWorkspaceTasksReadOnly,
   type SlotIndexResult,
 } from "./indexer.js";
+import { idleSnapshot, registerUiRemote, type UiRemoteContext } from "./remote.js";
 
 export {
   hydrateSnapshotFromJournalReadOnly,
@@ -23,8 +27,6 @@ export {
   indexWorkspaceTasksReadOnly,
   type SlotIndexResult,
 } from "./indexer.js";
-
-// ── Thin Read-Only Cordis Host Observer (Zero Writes, Zero Tool/Guard Hooks) ─
 
 export interface HostCordisContext {
   get?(key: string): unknown;
@@ -34,7 +36,7 @@ export interface HostCordisContext {
   provide?(name: string, service: unknown): void;
 }
 
-export interface WorkflowUiObserverService {
+export interface WorkflowUiObserver {
   readonly readOnly: true;
   getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null;
   getLatestSnapshotAsync(sessionId: string, workspace?: string): Promise<WorkflowUiSnapshot | null>;
@@ -74,9 +76,16 @@ export function apply(ctx: HostCordisContext): void {
   const elkCache = new Map<string, Readonly<Record<string, PrecomputedGraphLayout>>>();
   const elkPending = new Map<string, Promise<Readonly<Record<string, PrecomputedGraphLayout>>>>();
   const hydrationPending = new Map<string, Promise<WorkflowUiSnapshot | null>>();
-  const lastGoodHandoff = new Map<string, { units: readonly UiHandoffUnit[]; summary?: UiHandoffSummary }>();
+  const lastGoodHandoff = new Map<
+    string,
+    { units: readonly UiHandoffUnit[]; summary?: UiHandoffSummary }
+  >();
 
-  function elkKeyFor(workspace: string, slotDir: string | undefined, input: SnapshotLayoutInput): string {
+  function elkKeyFor(
+    workspace: string,
+    slotDir: string | undefined,
+    input: SnapshotLayoutInput,
+  ): string {
     const hash = crypto.createHash("sha256");
     hash.update(
       JSON.stringify({
@@ -88,17 +97,17 @@ export function apply(ctx: HostCordisContext): void {
           protocols: t.protocols ?? [],
           domainObjects: t.domainObjects ?? [],
         })),
-      })
+      }),
     );
     return `${workspace}\0${slotDir ?? ""}\0${hash.digest("hex")}`;
   }
 
   function hasLayoutWork(input: SnapshotLayoutInput): boolean {
     return Boolean(
-      input.protocols?.length ||
-        input.contextDomainObjects?.length ||
-        input.handoffUnits?.length ||
-        input.tasks?.some((t) => t.protocols?.length || t.domainObjects?.length)
+      input.protocols?.length
+        || input.contextDomainObjects?.length
+        || input.handoffUnits?.length
+        || input.tasks?.some((t) => t.protocols?.length || t.domainObjects?.length),
     );
   }
 
@@ -106,7 +115,7 @@ export function apply(ctx: HostCordisContext): void {
     cacheKey: string,
     input: SnapshotLayoutInput,
     sessionId?: string,
-    workspace?: string
+    workspace?: string,
   ): Promise<Readonly<Record<string, PrecomputedGraphLayout>>> | undefined {
     if (!alive || !hasLayoutWork(input)) return undefined;
     const inflight = elkPending.get(cacheKey);
@@ -129,7 +138,7 @@ export function apply(ctx: HostCordisContext): void {
     cacheKey: string,
     input: SnapshotLayoutInput,
     sessionId?: string,
-    workspace?: string
+    workspace?: string,
   ): Readonly<Record<string, PrecomputedGraphLayout>> | undefined {
     const cached = getLru(elkCache, cacheKey);
     if (cached) return cached;
@@ -156,7 +165,11 @@ export function apply(ctx: HostCordisContext): void {
     return snapshot;
   }
 
-  function getCachedSlotIndex(workspace: string, slotDir: string, handoffFile?: string): SlotIndexResult {
+  function getCachedSlotIndex(
+    workspace: string,
+    slotDir: string,
+    handoffFile?: string,
+  ): SlotIndexResult {
     const key = `${workspace}\0${slotDir}\0${handoffFile ?? ""}`;
     const now = Date.now();
     const cached = getLru(indexCache, key);
@@ -182,13 +195,15 @@ export function apply(ctx: HostCordisContext): void {
 
   function buildSnapshot(
     sessionId: string,
-    workspace?: string
+    workspace?: string,
   ): {
     readonly snapshot: WorkflowUiSnapshot | null;
     readonly elkKey?: string;
     readonly elkInput?: SnapshotLayoutInput;
   } {
-    const base = getLru(latestBySession, sessionId) ?? (workspace ? getCachedHydration(workspace, sessionId) : null);
+    const base =
+      getLru(latestBySession, sessionId)
+      ?? (workspace ? getCachedHydration(workspace, sessionId) : null);
     if (!base) {
       if (!workspace) return { snapshot: null };
       const tasks = getCachedWorkspaceTasks(workspace);
@@ -212,7 +227,9 @@ export function apply(ctx: HostCordisContext): void {
         ? { ...base, lastSignOffRewindAtMs: rewindAt }
         : base;
     const liveMetrics =
-      !snap.gateMetrics?.length && snap.attempts.length > 0 ? parseGateObserveMetrics(snap.attempts) : undefined;
+      !snap.gateMetrics?.length && snap.attempts.length > 0
+        ? parseGateObserveMetrics(snap.attempts)
+        : undefined;
     const withMetrics: WorkflowUiSnapshot =
       liveMetrics && liveMetrics.length > 0 ? { ...snap, gateMetrics: liveMetrics } : snap;
     if (!workspace) return { snapshot: withMetrics };
@@ -236,29 +253,37 @@ export function apply(ctx: HostCordisContext): void {
       };
     }
     const needsSlotIndex =
-      withMetrics.artifacts.length === 0 ||
-      withMetrics.handoffUnits.length === 0 ||
-      !withMetrics.handoffSummary ||
-      !withMetrics.protocols ||
-      !withMetrics.invariants ||
-      !withMetrics.adrs ||
-      !withMetrics.contextSummary ||
-      !withMetrics.architecture;
+      withMetrics.artifacts.length === 0
+      || withMetrics.handoffUnits.length === 0
+      || !withMetrics.handoffSummary
+      || !withMetrics.protocols
+      || !withMetrics.invariants
+      || !withMetrics.adrs
+      || !withMetrics.contextSummary
+      || !withMetrics.architecture;
     const indexed = needsSlotIndex
       ? getCachedSlotIndex(workspace, withMetrics.slotDir, withMetrics.handoffFile)
       : undefined;
     const mergedProtocols =
-      withMetrics.protocols && withMetrics.protocols.length > 0 ? withMetrics.protocols : (indexed?.protocols ?? []);
+      withMetrics.protocols && withMetrics.protocols.length > 0
+        ? withMetrics.protocols
+        : (indexed?.protocols ?? []);
     const mergedContext = withMetrics.contextSummary ?? indexed?.contextSummary;
-    const mergedUnits = withMetrics.handoffUnits.length > 0 ? withMetrics.handoffUnits : (indexed?.handoffUnits ?? []);
+    const mergedUnits =
+      withMetrics.handoffUnits.length > 0
+        ? withMetrics.handoffUnits
+        : (indexed?.handoffUnits ?? []);
     const elkInput: SnapshotLayoutInput = {
       ...(mergedProtocols.length > 0 ? { protocols: mergedProtocols } : {}),
-      ...(mergedContext?.domainObjects?.length ? { contextDomainObjects: mergedContext.domainObjects } : {}),
+      ...(mergedContext?.domainObjects?.length
+        ? { contextDomainObjects: mergedContext.domainObjects }
+        : {}),
       ...(mergedUnits.length > 0 ? { handoffUnits: mergedUnits } : {}),
       ...(tasks && tasks.length > 0 ? { tasks } : {}),
     };
     const elkKey = elkKeyFor(workspace, withMetrics.slotDir, elkInput);
-    const precomputedLayouts = withMetrics.precomputedLayouts ?? warmElkLayouts(elkKey, elkInput, sessionId, workspace);
+    const precomputedLayouts =
+      withMetrics.precomputedLayouts ?? warmElkLayouts(elkKey, elkInput, sessionId, workspace);
     if (!indexed) {
       return {
         snapshot: {
@@ -274,34 +299,33 @@ export function apply(ctx: HostCordisContext): void {
       snapshot: {
         ...withMetrics,
         artifacts: withMetrics.artifacts.length > 0 ? withMetrics.artifacts : indexed.artifacts,
-        handoffUnits: withMetrics.handoffUnits.length > 0 ? withMetrics.handoffUnits : indexed.handoffUnits,
-        ...(withMetrics.handoffSummary ? {} : indexed.handoffSummary ? { handoffSummary: indexed.handoffSummary } : {}),
+        handoffUnits:
+          withMetrics.handoffUnits.length > 0 ? withMetrics.handoffUnits : indexed.handoffUnits,
+        ...(!withMetrics.handoffSummary && indexed.handoffSummary
+          ? { handoffSummary: indexed.handoffSummary }
+          : {}),
         ...(mergedProtocols.length > 0 ? { protocols: mergedProtocols } : {}),
-        ...(withMetrics.invariants && withMetrics.invariants.length > 0
-          ? {}
-          : indexed.invariants.length > 0
-            ? { invariants: indexed.invariants }
-            : {}),
-        ...(withMetrics.adrs && withMetrics.adrs.length > 0
-          ? {}
-          : indexed.adrs.length > 0
-            ? { adrs: indexed.adrs }
-            : {}),
-        ...(withMetrics.contextSummary ? {} : indexed.contextSummary ? { contextSummary: indexed.contextSummary } : {}),
-        ...(withMetrics.research ? {} : indexed.research ? { research: indexed.research } : {}),
-        ...(withMetrics.overview ? {} : indexed.overview ? { overview: indexed.overview } : {}),
-        ...(withMetrics.architecture ? {} : indexed.architecture ? { architecture: indexed.architecture } : {}),
-        ...(withMetrics.surfaces && withMetrics.surfaces.length > 0
-          ? {}
-          : indexed.surfaces && indexed.surfaces.length > 0
-            ? { surfaces: indexed.surfaces }
-            : {}),
-        ...(withMetrics.review ? {} : indexed.review ? { review: indexed.review } : {}),
-        ...(withMetrics.observedTraces && withMetrics.observedTraces.length > 0
-          ? {}
-          : indexed.observedTraces && indexed.observedTraces.length > 0
-            ? { observedTraces: indexed.observedTraces }
-            : {}),
+        ...(!withMetrics.invariants?.length && indexed.invariants.length > 0
+          ? { invariants: indexed.invariants }
+          : {}),
+        ...(!withMetrics.adrs?.length && indexed.adrs.length > 0 ? { adrs: indexed.adrs } : {}),
+        ...(!withMetrics.contextSummary && indexed.contextSummary
+          ? { contextSummary: indexed.contextSummary }
+          : {}),
+        ...(!withMetrics.research && indexed.research ? { research: indexed.research } : {}),
+        ...(!withMetrics.overview && indexed.overview ? { overview: indexed.overview } : {}),
+        ...(!withMetrics.architecture && indexed.architecture
+          ? { architecture: indexed.architecture }
+          : {}),
+        ...(!withMetrics.surfaces?.length && indexed.surfaces && indexed.surfaces.length > 0
+          ? { surfaces: indexed.surfaces }
+          : {}),
+        ...(!withMetrics.review && indexed.review ? { review: indexed.review } : {}),
+        ...(!withMetrics.observedTraces?.length
+        && indexed.observedTraces
+        && indexed.observedTraces.length > 0
+          ? { observedTraces: indexed.observedTraces }
+          : {}),
         ...(precomputedLayouts ? { precomputedLayouts } : {}),
         ...(tasks && tasks.length > 0 ? { tasks } : {}),
       },
@@ -310,12 +334,15 @@ export function apply(ctx: HostCordisContext): void {
     };
   }
 
-  const service: WorkflowUiObserverService = {
+  const observer: WorkflowUiObserver = {
     readOnly: true,
     getLatestSnapshot(sessionId: string, workspace?: string): WorkflowUiSnapshot | null {
       return buildSnapshot(sessionId, workspace).snapshot;
     },
-    async getLatestSnapshotAsync(sessionId: string, workspace?: string): Promise<WorkflowUiSnapshot | null> {
+    async getLatestSnapshotAsync(
+      sessionId: string,
+      workspace?: string,
+    ): Promise<WorkflowUiSnapshot | null> {
       if (workspace && !latestBySession.has(sessionId)) {
         const hKey = `${workspace}\0${sessionId}`;
         const cached = getLru(hydrationCache, hKey);
@@ -336,7 +363,12 @@ export function apply(ctx: HostCordisContext): void {
         }
       }
       const built = buildSnapshot(sessionId, workspace);
-      if (!built.snapshot || built.snapshot.precomputedLayouts || !built.elkKey || !built.elkInput) {
+      if (
+        !built.snapshot
+        || built.snapshot.precomputedLayouts
+        || !built.elkKey
+        || !built.elkInput
+      ) {
         return built.snapshot;
       }
       const pending = startElkLayouts(built.elkKey, built.elkInput, sessionId, workspace);
@@ -368,48 +400,59 @@ export function apply(ctx: HostCordisContext): void {
     },
   };
 
-  ctx.provide?.("workflowUiObserver", service);
+  ctx.provide?.("workflowUiObserver", observer);
   // Keep observing headlessly; attach the route whenever Connection is ready.
-  registerUiRemote(ctx, service);
+  registerUiRemote(ctx, observer);
 
   ctx.effect(function registerSnapshotObserver() {
-    const off = ctx.on("workflow/snapshot-updated", function handleSnapshotUpdated(payload: unknown) {
-      if (payload === null || typeof payload !== "object") return;
-      const record = payload as { sessionId?: unknown; snapshot?: unknown };
-      if (typeof record.sessionId !== "string" || !record.sessionId) return;
-      const parsed = parseSnapshot(record.snapshot);
-      if (!parsed.ok) return;
-      const prev = latestBySession.get(record.sessionId);
-      if (prev && prev.runId === parsed.value.runId && parsed.value.sequence <= prev.sequence) return;
-      const sessionSuffix = `\0${record.sessionId}`;
-      for (const key of hydrationCache.keys()) if (key.endsWith(sessionSuffix)) hydrationCache.delete(key);
-      const runReset = parsed.value.stateTag === "Idle" || (prev && prev.runId !== parsed.value.runId);
-      if (runReset) {
-        lastRewindAtBySession.delete(record.sessionId);
-        workspaceTasksCache.clear();
-      } else if (prev?.stateTag === "WaitingSignOff" && parsed.value.stateTag === "Pipeline") {
-        setLru(lastRewindAtBySession, record.sessionId, Date.now());
-      }
-      const slotDir = parsed.value.slotDir ?? prev?.slotDir;
-      if (
-        slotDir &&
-        (runReset || prev?.stateTag !== parsed.value.stateTag || prev?.handoffFile !== parsed.value.handoffFile)
-      ) {
-        const needle = `\0${slotDir}\0`;
-        for (const key of indexCache.keys()) if (key.includes(needle)) indexCache.delete(key);
-        for (const key of elkCache.keys()) if (key.includes(needle)) elkCache.delete(key);
-        if (runReset) {
-          for (const key of lastGoodHandoff.keys()) if (key.includes(needle)) lastGoodHandoff.delete(key);
+    const off = ctx.on(
+      "workflow/snapshot-updated",
+      function handleSnapshotUpdated(payload: unknown) {
+        if (payload === null || typeof payload !== "object") return;
+        const record = payload as { sessionId?: unknown; snapshot?: unknown };
+        if (typeof record.sessionId !== "string" || !record.sessionId) return;
+        const parsed = parseSnapshot(record.snapshot);
+        if (!parsed.ok) return;
+        const prev = latestBySession.get(record.sessionId);
+        if (prev && prev.runId === parsed.value.runId && parsed.value.sequence <= prev.sequence) {
+          return;
         }
-      }
-      const rewindAt = parsed.value.lastSignOffRewindAtMs ?? lastRewindAtBySession.get(record.sessionId);
-      const nextSnap: WorkflowUiSnapshot =
-        rewindAt !== undefined && parsed.value.lastSignOffRewindAtMs === undefined
-          ? { ...parsed.value, lastSignOffRewindAtMs: rewindAt }
-          : parsed.value;
-      setLru(latestBySession, record.sessionId, nextSnap);
-      for (const fn of listenersBySession.get(record.sessionId) ?? []) fn(nextSnap);
-    });
+        const sessionSuffix = `\0${record.sessionId}`;
+        for (const key of hydrationCache.keys())
+          if (key.endsWith(sessionSuffix)) hydrationCache.delete(key);
+        const runReset =
+          parsed.value.stateTag === "Idle" || (prev && prev.runId !== parsed.value.runId);
+        if (runReset) {
+          lastRewindAtBySession.delete(record.sessionId);
+          workspaceTasksCache.clear();
+        } else if (prev?.stateTag === "WaitingSignOff" && parsed.value.stateTag === "Pipeline") {
+          setLru(lastRewindAtBySession, record.sessionId, Date.now());
+        }
+        const slotDir = parsed.value.slotDir ?? prev?.slotDir;
+        if (
+          slotDir
+          && (runReset
+            || prev?.stateTag !== parsed.value.stateTag
+            || prev?.handoffFile !== parsed.value.handoffFile)
+        ) {
+          const needle = `\0${slotDir}\0`;
+          for (const key of indexCache.keys()) if (key.includes(needle)) indexCache.delete(key);
+          for (const key of elkCache.keys()) if (key.includes(needle)) elkCache.delete(key);
+          if (runReset) {
+            for (const key of lastGoodHandoff.keys())
+              if (key.includes(needle)) lastGoodHandoff.delete(key);
+          }
+        }
+        const rewindAt =
+          parsed.value.lastSignOffRewindAtMs ?? lastRewindAtBySession.get(record.sessionId);
+        const nextSnap: WorkflowUiSnapshot =
+          rewindAt !== undefined && parsed.value.lastSignOffRewindAtMs === undefined
+            ? { ...parsed.value, lastSignOffRewindAtMs: rewindAt }
+            : parsed.value;
+        setLru(latestBySession, record.sessionId, nextSnap);
+        for (const fn of listenersBySession.get(record.sessionId) ?? []) fn(nextSnap);
+      },
+    );
     return () => {
       alive = false;
       off();
@@ -428,23 +471,23 @@ export function apply(ctx: HostCordisContext): void {
   });
 }
 
-export { createUiController } from "./client.js";
+export { createUiShell } from "./client.js";
 export {
   createInitialUiState,
   mapActionToInput,
   mapKeyToInput,
+  type PhaseSelection,
   parseSnapshot,
   stepUi,
   subscriptionsOf,
-  type PhaseSelection,
-  type ViewPhase,
-  type WorkflowPhase,
   type UiEffect,
   type UiHandoffSummary,
   type UiInput,
   type UiState,
   type UiSubscription,
+  type ViewPhase,
+  type WorkflowPhase,
   type WorkflowUiSnapshot,
 } from "./core.js";
-export { deriveViewModel, type AlertBannerView, type UiViewModel } from "./viewmodel.js";
 export { renderOperatorPanelHtml } from "./view.js";
+export { type AlertBannerView, deriveViewModel, type UiViewModel } from "./viewmodel.js";

@@ -95,7 +95,8 @@ export const VIEW_MESSAGES = {
     sequenceDiagram: "Sequence diagram",
     protocolFallback: "No diagram available. Open the source for the full trace.",
     protocolTrace: "Message trace",
-    protocolHint: "Design and handoff traces describe expected behavior, not recorded test results.",
+    protocolHint:
+      "Design and handoff traces describe expected behavior, not recorded test results.",
     protocolMeta: "{subsystems} subsystems · {transitions} transitions",
     invariantMatrix: "Invariants & proofs",
     adrDigest: "Architecture decisions (ADRs)",
@@ -105,7 +106,8 @@ export const VIEW_MESSAGES = {
     observedMatch: "Observed {matched}/{total}",
     criticalPathCount: "Critical path {count}",
     traceabilityGraph: "End-to-End Traceability",
-    traceabilityHint: "Domains → FRs → Invariants → Modules → Units → Gates. Click any node to focus its lineage.",
+    traceabilityHint:
+      "Domains → FRs → Invariants → Modules → Units → Gates. Click any node to focus its lineage.",
     architectureGraph: "Architecture & Port Map",
     errorTopology: "Error topology",
     securityFindings: "Security findings",
@@ -142,7 +144,8 @@ export const VIEW_MESSAGES = {
     shortcutNavEsc: "Close dialog, exit fullscreen, or clear diagram highlight",
     shortcutDiagramZoom: "Zoom in, zoom out, or fit diagram (when focused or fullscreen)",
     shortcutDiagramPan: "Zoom at cursor (Ctrl/Cmd + Scroll) or pan (Drag)",
-    shortcutDiagramDblClick: "Toggle Fit / 100% (Double-click canvas) or zoom node (Double-click node)",
+    shortcutDiagramDblClick:
+      "Toggle Fit / 100% (Double-click canvas) or zoom node (Double-click node)",
     shortcutDiagramFullscreen: "Toggle diagram fullscreen (F inside diagram) or reset 100% (1)",
     shortcutDiagramSearch: "Search nodes in fullscreen (/) or jump to warnings ([ / ])",
     protocolCoverageTitle: "Observed vs expected protocol coverage",
@@ -162,7 +165,8 @@ export const VIEW_MESSAGES = {
     commandGuide: "提示词指南",
     closeGuide: "关闭提示词指南",
     monitor: "软件工程师工作流监控",
-    guideIntro: "聊天提示词示例。复制不会发送任何内容。请将 invoice-currencies 替换为项目标识并编辑需求。",
+    guideIntro:
+      "聊天提示词示例。复制不会发送任何内容。请将 invoice-currencies 替换为项目标识并编辑需求。",
     guideContext: "保存项目上下文，不修改代码。",
     guideExecute: "调研并设计方案以供评审。",
     guideSignoff: "在确认阶段批准已评审的设计。",
@@ -306,5 +310,9 @@ export const VIEW_MESSAGES = {
 export type ViewTranslator = (key: string, fallback: string) => string;
 
 export function escapeHtml(text: string): string {
-  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
 }

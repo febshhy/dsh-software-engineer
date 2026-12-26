@@ -16,7 +16,14 @@ import type {
   UiTimelineEvent,
   WorkflowUiSnapshot,
 } from "./core.js";
-import { arrowHeadPoints, diagramLabel, domainToneClass, round1, textWidth, wrapDiagramFrame } from "./layout.js";
+import {
+  arrowHeadPoints,
+  diagramLabel,
+  domainToneClass,
+  round1,
+  textWidth,
+  wrapDiagramFrame,
+} from "./layout.js";
 import { escapeHtml, type VIEW_MESSAGES } from "./messages.js";
 
 type MsgKey = keyof typeof VIEW_MESSAGES.en;
@@ -32,9 +39,12 @@ interface TraceInput {
   readonly artifacts?: readonly UiArtifactLink[];
 }
 
-// ── 1. End-to-End Traceability SVG (FR -> Invariant -> Module -> Unit -> Gate)
-
-export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix: string, defaultOpen = true): string {
+export function renderTraceabilityDiagram(
+  input: TraceInput,
+  msg: MsgFn,
+  prefix: string,
+  defaultOpen = true,
+): string {
   interface ColItem {
     readonly id: string;
     readonly label: string;
@@ -53,13 +63,14 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
 
   const frMap = new Map<string, ColItem>();
   for (const f of input.overview?.frs ?? []) {
-    if (!frMap.has(f.id))
+    if (!frMap.has(f.id)) {
       frMap.set(f.id, {
         id: `fr:${f.id}`,
         label: f.id,
         sub: f.status,
         tone: f.status === "gap" ? "protocolTone-2" : "protocolTone-0",
       });
+    }
   }
   for (const u of input.handoffUnits ?? []) {
     for (const id of u.frIds ?? []) {
@@ -70,26 +81,33 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
   if (frItems.length) cols.push({ title: "FRs", items: frItems });
 
   const invMap = new Map<string, ColItem>();
+  const invToneByStatus: Record<string, string> = {
+    PROVED: "protocolTone-1",
+    FAILED: "protocolTone-2",
+  };
   for (const inv of input.invariants ?? []) {
     invMap.set(inv.id, {
       id: `inv:${inv.id}`,
       label: inv.id,
       sub: [inv.version, inv.tool, inv.status].filter(Boolean).join(" · "),
-      tone: inv.status === "PROVED" ? "protocolTone-1" : inv.status === "FAILED" ? "protocolTone-2" : "protocolTone-3",
+      tone: (inv.status && invToneByStatus[inv.status]) || "protocolTone-3",
     });
   }
   for (const inv of input.overview?.invariants ?? []) {
-    if (!invMap.has(inv.name))
+    if (!invMap.has(inv.name)) {
       invMap.set(inv.name, {
         id: `inv:${inv.name}`,
         label: inv.name,
         sub: inv.sec ? "SEC" : inv.derivation,
         tone: "protocolTone-3",
       });
+    }
   }
   for (const u of input.handoffUnits ?? []) {
     for (const slug of u.invariantSlugs ?? []) {
-      if (!invMap.has(slug)) invMap.set(slug, { id: `inv:${slug}`, label: slug, tone: "protocolTone-3" });
+      if (!invMap.has(slug)) {
+        invMap.set(slug, { id: `inv:${slug}`, label: slug, tone: "protocolTone-3" });
+      }
     }
   }
   const invItems = [...invMap.values()].slice(0, 32);
@@ -148,7 +166,9 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
   const headerH = 26;
   const padX = 16;
   const padY = 14;
-  const colWidths = cols.map((c) => Math.max(112, Math.min(184, ...c.items.map((it) => textWidth(it.label, 22)))));
+  const colWidths = cols.map((c) =>
+    Math.max(112, Math.min(184, ...c.items.map((it) => textWidth(it.label, 22)))),
+  );
   const maxRows = Math.max(...cols.map((c) => c.items.length));
   const bodyH = maxRows * nodeH + Math.max(0, maxRows - 1) * gapY;
 
@@ -158,14 +178,22 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
     const cw = colWidths[ci]!;
     const cx = cursorX + cw / 2;
     colHeaders.push(
-      `<text class="diagramColHeader" x="${round1(cx)}" y="${round1(padY + 13)}" text-anchor="middle">${escapeHtml(col.title)} (${col.items.length})</text>`
+      `<text class="diagramColHeader" x="${round1(cx)}" y="${round1(padY + 13)}" text-anchor="middle">${escapeHtml(col.title)} (${col.items.length})</text>`,
     );
     const colH = col.items.length * nodeH + Math.max(0, col.items.length - 1) * gapY;
     const startY = padY + headerH + (bodyH - colH) / 2;
     col.items.forEach((item, ri) => {
       const idx = nodeIdx.size;
       nodeIdx.set(item.id, idx);
-      pos.set(item.id, { x: cursorX, y: startY + ri * (nodeH + gapY), w: cw, h: nodeH, colIdx: ci, idx, item });
+      pos.set(item.id, {
+        x: cursorX,
+        y: startY + ri * (nodeH + gapY),
+        w: cw,
+        h: nodeH,
+        colIdx: ci,
+        idx,
+        item,
+      });
     });
     cursorX += cw + (ci + 1 < cols.length ? gapX : 0);
   });
@@ -252,7 +280,8 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
       let d: string;
       let head: string;
       if (colDelta > 1) {
-        const laneY = baseBottom + 16 + (skipIdx++ % 4) * 10;
+        const laneY = baseBottom + 16 + (skipIdx % 4) * 10;
+        skipIdx += 1;
         maxArcY = Math.max(maxArcY, laneY + 8);
         d = `M ${round1(x1)} ${round1(y1)} C ${round1(x1 + 24)} ${round1(laneY)}, ${round1(x2 - 24)} ${round1(laneY)}, ${round1(x2 - 1)} ${round1(y2)}`;
         head = arrowHeadPoints(x2 - 1, y2, x2 - 24, laneY, 6);
@@ -282,13 +311,22 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
         ? `<text class="protocolNodeDomain" x="${cx}" y="${round1(y + h / 2 + 12)}" text-anchor="middle">${diagramLabel(item.sub, 20)}</text>`
         : "";
       const navAttrs: string[] = [];
-      if (item.id.startsWith("unit:")) {
-        navAttrs.push(`data-nav-unit="${escapeHtml(item.id.slice(5))}"`);
-      } else if (item.id.startsWith("dom:")) {
-        navAttrs.push(`data-protocol-symbol="${escapeHtml(item.id.slice(4))}"`);
-      } else if (item.id.startsWith("inv:") || item.id.startsWith("mod:")) {
-        const hit = findArtifactFor(item.id.slice(4));
-        if (hit) navAttrs.push(`data-nav-artifact="${escapeHtml(hit)}"`);
+      const colonIdx = item.id.indexOf(":");
+      const itemKind = colonIdx > 0 ? item.id.slice(0, colonIdx) : "";
+      const itemValue = colonIdx > 0 ? item.id.slice(colonIdx + 1) : "";
+      switch (itemKind) {
+        case "unit":
+          navAttrs.push(`data-nav-unit="${escapeHtml(itemValue)}"`);
+          break;
+        case "dom":
+          navAttrs.push(`data-protocol-symbol="${escapeHtml(itemValue)}"`);
+          break;
+        case "inv":
+        case "mod": {
+          const hit = findArtifactFor(itemValue);
+          if (hit) navAttrs.push(`data-nav-artifact="${escapeHtml(hit)}"`);
+          break;
+        }
       }
       const navStr = navAttrs.length > 0 ? ` ${navAttrs.join(" ")}` : "";
       return `<g class="protocolSvgNode protocolRelationNode ${item.tone}" data-graph-node="${idx}"${navStr} tabindex="0"><title>${escapeHtml(item.label)}</title><rect x="${round1(x)}" y="${round1(y)}" width="${round1(w)}" height="${h}" rx="7" /><rect class="protocolNodeAccent" x="${round1(x)}" y="${round1(y)}" width="3.5" height="${h}" rx="2" /><text class="protocolNodeTitle" x="${cx}" y="${labelY}" text-anchor="middle">${diagramLabel(item.label, 22)}</text>${subSvg}</g>`;
@@ -300,15 +338,13 @@ export function renderTraceabilityDiagram(input: TraceInput, msg: MsgFn, prefix:
   return `<details class="graphCard graphSpanFull"${defaultOpen ? " open" : ""} aria-labelledby="${prefix}-traceability-title"><summary class="graphHeader protocolSummary" data-focus-key="traceability:${prefix}"><h3 id="${prefix}-traceability-title" class="graphTitle">${escapeHtml(title)}</h3><span class="sectionMeta">${cols.length} stages · ${edges.length} links</span></summary><p class="graphHint">${escapeHtml(msg("traceabilityHint"))}</p>${wrapDiagramFrame(title, `traceability:${prefix}`, svg, `${pos.size} nodes`)}</details>`;
 }
 
-// ── 2. C4-Style Architecture / Port-Adapter SVG ─────────────────────────────
-
 export function renderArchitectureDiagram(
   arch: UiArchitectureDigest,
   units: readonly UiHandoffUnit[],
   msg: MsgFn,
   prefix: string,
   defaultOpen = true,
-  artifacts?: readonly UiArtifactLink[]
+  artifacts?: readonly UiArtifactLink[],
 ): string {
   const portSet = new Set<string>();
   for (const m of arch.modules) for (const p of m.ports) portSet.add(p);
@@ -318,13 +354,19 @@ export function renderArchitectureDiagram(
   const modules = arch.modules.slice(0, 24);
 
   const errTotal =
-    arch.errorBuckets.ParseError +
-    arch.errorBuckets.DomainError +
-    arch.errorBuckets.InfraError +
-    arch.errorBuckets.Defect;
+    arch.errorBuckets.ParseError
+    + arch.errorBuckets.DomainError
+    + arch.errorBuckets.InfraError
+    + arch.errorBuckets.Defect;
+  const errorBucketBadge: Record<"ParseError" | "DomainError" | "InfraError" | "Defect", string> = {
+    Defect: "badgeDanger",
+    DomainError: "badgeWarning",
+    ParseError: "badge",
+    InfraError: "badge",
+  };
   const errBar =
     errTotal > 0
-      ? `<div class="insightPillRow"><span class="sectionMeta">${escapeHtml(msg("errorTopology"))}:</span>${(["ParseError", "DomainError", "InfraError", "Defect"] as const).map((k) => (arch.errorBuckets[k] > 0 ? `<span class="badge ${k === "Defect" ? "badgeDanger" : k === "DomainError" ? "badgeWarning" : "badge"}">${k}: ${arch.errorBuckets[k]}</span>` : "")).join("")}</div>`
+      ? `<div class="insightPillRow"><span class="sectionMeta">${escapeHtml(msg("errorTopology"))}:</span>${(["ParseError", "DomainError", "InfraError", "Defect"] as const).map((k) => (arch.errorBuckets[k] > 0 ? `<span class="badge ${errorBucketBadge[k]}">${k}: ${arch.errorBuckets[k]}</span>` : "")).join("")}</div>`
       : "";
 
   const cols: {
@@ -332,13 +374,14 @@ export function renderArchitectureDiagram(
     readonly tone: string;
     readonly items: { readonly id: string; readonly title: string; readonly sub?: string }[];
   }[] = [];
-  if (surfaces.length)
+  if (surfaces.length) {
     cols.push({
       name: "Surfaces",
       tone: "protocolTone-2",
       items: surfaces.map((s) => ({ id: `s:${s.name}`, title: s.name, sub: s.type })),
     });
-  if (modules.length)
+  }
+  if (modules.length) {
     cols.push({
       name: "Core Modules",
       tone: "protocolTone-0",
@@ -348,12 +391,14 @@ export function renderArchitectureDiagram(
         sub: `${m.action}${m.types.length ? ` · ${m.types.length} types` : ""}`,
       })),
     });
-  if (ports.length)
+  }
+  if (ports.length) {
     cols.push({
       name: "Ports / Adapters",
       tone: "protocolTone-1",
       items: ports.map((p) => ({ id: `p:${p}`, title: p, sub: "Port" })),
     });
+  }
   if (cols.length === 0 && !errBar) return "";
 
   let diagramHtml = "";
@@ -375,10 +420,11 @@ export function renderArchitectureDiagram(
     const nodeSvg: string[] = [];
     cols.forEach((col, ci) => {
       const x = padX + ci * (colW + gapX);
-      const ch = clusterTop + col.items.length * nodeH + Math.max(0, col.items.length - 1) * gapY + 12;
+      const ch =
+        clusterTop + col.items.length * nodeH + Math.max(0, col.items.length - 1) * gapY + 12;
       const cy = padY + (colBodyH + clusterTop + 12 - ch) / 2;
       clusterSvg.push(
-        `<g class="protocolCluster ${col.tone}"><rect x="${round1(x - 8)}" y="${round1(cy)}" width="${round1(colW + 16)}" height="${round1(ch)}" rx="10" /><text class="protocolClusterLabel" x="${round1(x + 2)}" y="${round1(cy + 15)}">${escapeHtml(col.name)}</text></g>`
+        `<g class="protocolCluster ${col.tone}"><rect x="${round1(x - 8)}" y="${round1(cy)}" width="${round1(colW + 16)}" height="${round1(ch)}" rx="10" /><text class="protocolClusterLabel" x="${round1(x + 2)}" y="${round1(cy + 15)}">${escapeHtml(col.name)}</text></g>`,
       );
       col.items.forEach((it, ri) => {
         const idx = pos.size;
@@ -387,11 +433,12 @@ export function renderArchitectureDiagram(
         const cx = round1(x + colW / 2);
         const low = it.title.toLowerCase();
         const hitPath = (artifacts ?? []).find(
-          (a) => a.exists && (a.path.toLowerCase().includes(low) || a.label.toLowerCase().includes(low))
+          (a) =>
+            a.exists && (a.path.toLowerCase().includes(low) || a.label.toLowerCase().includes(low)),
         )?.path;
         const navAttr = hitPath ? ` data-nav-artifact="${escapeHtml(hitPath)}"` : "";
         nodeSvg.push(
-          `<g class="protocolSvgNode protocolRelationNode ${col.tone}" data-graph-node="${idx}"${navAttr} tabindex="0"><title>${escapeHtml(it.title)}</title><rect x="${round1(x)}" y="${round1(ny)}" width="${colW}" height="${nodeH}" rx="7" /><rect class="protocolNodeAccent" x="${round1(x)}" y="${round1(ny)}" width="3.5" height="${nodeH}" rx="2" /><text class="protocolNodeTitle" x="${cx}" y="${round1(ny + 17)}" text-anchor="middle">${diagramLabel(it.title, 22)}</text>${it.sub ? `<text class="protocolNodeDomain" x="${cx}" y="${round1(ny + 31)}" text-anchor="middle">${diagramLabel(it.sub, 22)}</text>` : ""}</g>`
+          `<g class="protocolSvgNode protocolRelationNode ${col.tone}" data-graph-node="${idx}"${navAttr} tabindex="0"><title>${escapeHtml(it.title)}</title><rect x="${round1(x)}" y="${round1(ny)}" width="${colW}" height="${nodeH}" rx="7" /><rect class="protocolNodeAccent" x="${round1(x)}" y="${round1(ny)}" width="3.5" height="${nodeH}" rx="2" /><text class="protocolNodeTitle" x="${cx}" y="${round1(ny + 17)}" text-anchor="middle">${diagramLabel(it.title, 22)}</text>${it.sub ? `<text class="protocolNodeDomain" x="${cx}" y="${round1(ny + 31)}" text-anchor="middle">${diagramLabel(it.sub, 22)}</text>` : ""}</g>`,
         );
       });
     });
@@ -408,7 +455,7 @@ export function renderArchitectureDiagram(
       const cx = (x1 + x2) / 2;
       const d = `M ${round1(x1)} ${round1(y1)} C ${round1(cx)} ${round1(y1)}, ${round1(cx)} ${round1(y2)}, ${round1(x2 - 1)} ${round1(y2)}`;
       edgeSvg.push(
-        `<g data-graph-edge data-edge-from="${a.idx}" data-edge-to="${b.idx}"><title>${escapeHtml(`${a.title} → ${b.title}`)}</title><path class="edgeHitTarget" d="${d}" fill="none" /><path class="protocolEdge" d="${d}" fill="none" /><polygon class="protocolEdgeHead" points="${arrowHeadPoints(x2 - 1, y2, cx, y2, 6)}" /></g>`
+        `<g data-graph-edge data-edge-from="${a.idx}" data-edge-to="${b.idx}"><title>${escapeHtml(`${a.title} → ${b.title}`)}</title><path class="edgeHitTarget" d="${d}" fill="none" /><path class="protocolEdge" d="${d}" fill="none" /><polygon class="protocolEdgeHead" points="${arrowHeadPoints(x2 - 1, y2, cx, y2, 6)}" /></g>`,
       );
     }
     for (const m of modules) {
@@ -420,10 +467,10 @@ export function renderArchitectureDiagram(
           .toLowerCase()
           .split(/[^a-z0-9]+/)
           .filter((t) => t.length >= 3);
-      for (const s of surfaces) {
+      function linkSurfaceToModules(s: (typeof surfaces)[number]): void {
         if (modules.length === 1) {
           drawLink(`s:${s.name}`, `m:${modules[0]!.name}`);
-          continue;
+          return;
         }
         const sToks = toks(`${s.name} ${s.type}`);
         for (const m of modules) {
@@ -431,11 +478,17 @@ export function renderArchitectureDiagram(
           if (sToks.some((t) => mText.includes(t))) drawLink(`s:${s.name}`, `m:${m.name}`);
         }
       }
+      for (const s of surfaces) linkSurfaceToModules(s);
     }
 
     const title = msg("architectureGraph");
     const svg = `<svg class="protocolSvg" data-interactive-graph viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${clusterSvg.join("")}${edgeSvg.join("")}${nodeSvg.join("")}</svg>`;
-    diagramHtml = wrapDiagramFrame(title, `arch:${prefix}`, svg, `${modules.length} modules · ${ports.length} ports`);
+    diagramHtml = wrapDiagramFrame(
+      title,
+      `arch:${prefix}`,
+      svg,
+      `${modules.length} modules · ${ports.length} ports`,
+    );
   }
 
   const secHtml =
@@ -446,13 +499,11 @@ export function renderArchitectureDiagram(
   return `<details class="graphCard graphSpanFull"${defaultOpen ? " open" : ""} aria-labelledby="${prefix}-arch-title"><summary class="graphHeader protocolSummary" data-focus-key="arch:${prefix}"><h3 id="${prefix}-arch-title" class="graphTitle">${escapeHtml(msg("architectureGraph"))}</h3><span class="sectionMeta">${modules.length} modules · ${ports.length} ports</span></summary>${diagramHtml}${errBar}${secHtml}</details>`;
 }
 
-// ── 3. Execution Timeline SVG & Gate Telemetry ──────────────────────────────
-
 export function renderTimelineAndTelemetry(
   timeline: readonly UiTimelineEvent[] | undefined,
   gateMetrics: readonly UiGateMetric[] | undefined,
   msg: MsgFn,
-  prefix: string
+  prefix: string,
 ): string {
   const hasTimeline = Boolean(timeline && timeline.length > 1);
   const hasMetrics = Boolean(gateMetrics && gateMetrics.length > 0);
@@ -465,31 +516,30 @@ export function renderTimelineAndTelemetry(
     const padX = 18;
     const width = padX * 2 + items.length * stepW;
     const height = 74;
+    const timelineKindClass: Record<string, string> = {
+      rewind: "timelineNodeRewind",
+      gate: "timelineNodeGate",
+      commit: "timelineNodeCommit",
+    };
+    function formatTimelineDuration(ms: number | undefined): string {
+      if (ms === undefined || ms <= 0) return "";
+      if (ms >= 60_000) return `${Math.floor(ms / 60_000)}m${Math.round((ms % 60_000) / 1000)}s`;
+      if (ms >= 1_000) return `${Math.round(ms / 100) / 10}s`;
+      return `${ms}ms`;
+    }
     const nodes = items
       .map((ev, i) => {
         const cx = round1(padX + i * stepW + stepW / 2);
         const cy = 34;
-        const cls =
-          ev.kind === "rewind"
-            ? "timelineNodeRewind"
-            : ev.kind === "gate"
-              ? "timelineNodeGate"
-              : ev.kind === "commit"
-                ? "timelineNodeCommit"
-                : "timelineNodeBase";
+        const cls = timelineKindClass[ev.kind] ?? "timelineNodeBase";
         const line =
           i > 0
             ? `<line class="protocolEdge" x1="${round1(cx - stepW + 8)}" y1="${cy}" x2="${round1(cx - 8)}" y2="${cy}" />`
             : "";
-        const dur =
-          ev.durationMs !== undefined && ev.durationMs > 0
-            ? ev.durationMs >= 60_000
-              ? `${Math.floor(ev.durationMs / 60_000)}m${Math.round((ev.durationMs % 60_000) / 1000)}s`
-              : ev.durationMs >= 1_000
-                ? `${Math.round(ev.durationMs / 100) / 10}s`
-                : `${ev.durationMs}ms`
-            : "";
-        const tag = [ev.wave !== undefined ? `W${ev.wave}` : "", ev.label, dur].filter(Boolean).join(" · ");
+        const dur = formatTimelineDuration(ev.durationMs);
+        const tag = [ev.wave !== undefined ? `W${ev.wave}` : "", ev.label, dur]
+          .filter(Boolean)
+          .join(" · ");
         const seqLabel = dur ? `#${ev.seq} · ${dur}` : `#${ev.seq}`;
         return `${line}<g class="${cls}"><title>${escapeHtml(`#${ev.seq} ${tag}`)}</title><circle cx="${cx}" cy="${cy}" r="7" /><text class="timelineLabel" x="${cx}" y="58" text-anchor="middle">${diagramLabel(ev.label, 12)}</text><text class="timelineSeq" x="${cx}" y="16" text-anchor="middle">${escapeHtml(seqLabel)}</text></g>`;
       })
@@ -499,17 +549,20 @@ export function renderTimelineAndTelemetry(
       title,
       `timeline:${prefix}`,
       `<svg class="protocolSvg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(title)}">${nodes}</svg>`,
-      `${items.length} events`
+      `${items.length} events`,
     );
   }
 
   let metricsHtml = "";
   if (hasMetrics && gateMetrics) {
+    const verdictBadge: Record<string, string> = { PASS: "badgeSuccess", FAIL: "badgeDanger" };
     const cards = gateMetrics
       .map((g) => {
-        const cls = g.verdict === "PASS" ? "badgeSuccess" : g.verdict === "FAIL" ? "badgeDanger" : "";
+        const cls = (g.verdict && verdictBadge[g.verdict]) || "";
         const pills = Object.entries(g.metrics)
-          .map(([k, v]) => `<span class="routePill">${escapeHtml(k)}=${escapeHtml(String(v))}</span>`)
+          .map(
+            ([k, v]) => `<span class="routePill">${escapeHtml(k)}=${escapeHtml(String(v))}</span>`,
+          )
           .join("");
         return `<div class="telemetryRow"><span class="badge ${cls}">${escapeHtml(g.gate)}${g.verdict ? ` ${escapeHtml(g.verdict)}` : ""}</span><div class="telemetryPills">${pills}</div></div>`;
       })
@@ -520,8 +573,6 @@ export function renderTimelineAndTelemetry(
   return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-telemetry-title"><div class="sectionHeader"><h3 id="${prefix}-telemetry-title" class="sectionTitle">${escapeHtml(msg("executionTelemetry"))}</h3></div>${timelineSvg}${metricsHtml}</section>`;
 }
 
-// ── 4. Wave 0..3 Structured Insights (Context Scope, Research, Surfaces, Review)
-
 export function renderWaveInsightsSection(
   data: {
     readonly contextSummary?: UiContextSummary;
@@ -530,7 +581,7 @@ export function renderWaveInsightsSection(
     readonly review?: UiReviewDigest;
   },
   msg: MsgFn,
-  prefix: string
+  prefix: string,
 ): string {
   const blocks: string[] = [];
 
@@ -554,7 +605,7 @@ export function renderWaveInsightsSection(
       })
       .join("")}</ul></div>`;
     blocks.push(
-      `<details class="protocolBlock"><summary class="protocolSummary" data-focus-key="insight-context:${prefix}"><span>${escapeHtml(msg("contextScope"))}</span><span class="sectionMeta"><span class="stagePill">${objs.length} objects</span></span></summary><div class="protocolBody insightGrid">${domainList}</div></details>`
+      `<details class="protocolBlock"><summary class="protocolSummary" data-focus-key="insight-context:${prefix}"><span>${escapeHtml(msg("contextScope"))}</span><span class="sectionMeta"><span class="stagePill">${objs.length} objects</span></span></summary><div class="protocolBody insightGrid">${domainList}</div></details>`,
     );
   }
 
@@ -563,8 +614,12 @@ export function renderWaveInsightsSection(
     const badges = [
       r.knownCount ? `<span class="badge badgeSuccess">KNOWN ${r.knownCount}</span>` : "",
       r.unknownCount ? `<span class="badge badgeWarning">UNKNOWN ${r.unknownCount}</span>` : "",
-      r.contestedCount ? `<span class="badge badgeDanger">CONTESTED ${r.contestedCount}</span>` : "",
-      r.verifiedClaims ? `<span class="badge badgeSuccess">Verified ${r.verifiedClaims}</span>` : "",
+      r.contestedCount
+        ? `<span class="badge badgeDanger">CONTESTED ${r.contestedCount}</span>`
+        : "",
+      r.verifiedClaims
+        ? `<span class="badge badgeSuccess">Verified ${r.verifiedClaims}</span>`
+        : "",
       r.disputedClaims ? `<span class="badge badgeDanger">Disputed ${r.disputedClaims}</span>` : "",
       r.coverageGaps ? `<span class="badge badgeWarning">Gaps ${r.coverageGaps}</span>` : "",
       r.refCounts
@@ -577,7 +632,7 @@ export function renderWaveInsightsSection(
       ? `<ul class="contextTraces">${r.threads.map((t) => `<li><strong>${escapeHtml(t.slug)}</strong>${t.synopsis ? ` — ${escapeHtml(t.synopsis)}` : ""} (${t.gapCount} gaps, ${t.questionCount} Qs)</li>`).join("")}</ul>`
       : "";
     blocks.push(
-      `<details class="protocolBlock"><summary class="protocolSummary" data-focus-key="insight-research:${prefix}"><span>${escapeHtml(msg("researchMatrix"))}</span><span class="sectionMeta">${r.threads.length} threads</span></summary><div class="protocolBody"><div class="insightPillRow">${badges}</div>${threads}</div></details>`
+      `<details class="protocolBlock"><summary class="protocolSummary" data-focus-key="insight-research:${prefix}"><span>${escapeHtml(msg("researchMatrix"))}</span><span class="sectionMeta">${r.threads.length} threads</span></summary><div class="protocolBody"><div class="insightPillRow">${badges}</div>${threads}</div></details>`,
     );
   }
 
@@ -590,19 +645,25 @@ export function renderWaveInsightsSection(
       })
       .join("");
     blocks.push(
-      `<details class="protocolBlock"><summary class="protocolSummary" data-focus-key="insight-surfaces:${prefix}"><span>${escapeHtml(msg("surfaceMatrix"))}</span><span class="sectionMeta">${data.surfaces.length}</span></summary><div class="protocolBody">${rows}</div></details>`
+      `<details class="protocolBlock"><summary class="protocolSummary" data-focus-key="insight-surfaces:${prefix}"><span>${escapeHtml(msg("surfaceMatrix"))}</span><span class="sectionMeta">${data.surfaces.length}</span></summary><div class="protocolBody">${rows}</div></details>`,
     );
   }
 
   if (data.review) {
     const rv = data.review;
-    const vCls = rv.verdict === "PASS" ? "badgeSuccess" : rv.verdict === "FAIL" ? "badgeDanger" : "";
+    const reviewVerdictBadge: Record<string, string> = {
+      PASS: "badgeSuccess",
+      FAIL: "badgeDanger",
+    };
+    const vCls = reviewVerdictBadge[rv.verdict] ?? "";
     const pills = [
       `<span class="badge ${vCls}">${escapeHtml(rv.verdict)}</span>`,
       `<span class="badge ${rv.blockers.length ? "badgeDanger" : ""}">Blockers: ${rv.blockers.length}</span>`,
       `<span class="badge ${rv.gaps.length ? "badgeWarning" : ""}">Gaps: ${rv.gaps.length}</span>`,
       rv.weakCount ? `<span class="badge">Weak: ${rv.weakCount}</span>` : "",
-      rv.backArcTarget ? `<span class="routePill">Back-Arc: ${escapeHtml(rv.backArcTarget)}</span>` : "",
+      rv.backArcTarget
+        ? `<span class="routePill">Back-Arc: ${escapeHtml(rv.backArcTarget)}</span>`
+        : "",
     ]
       .filter(Boolean)
       .join("");
@@ -610,15 +671,13 @@ export function renderWaveInsightsSection(
       ? `<ul class="contextTraces">${rv.passFindings.map((p) => `<li><strong>${escapeHtml(p.area)}</strong>: ${escapeHtml(p.verdict)} (${p.blockers} blockers, ${p.gaps} gaps)</li>`).join("")}</ul>`
       : "";
     blocks.push(
-      `<details class="protocolBlock"><summary class="protocolSummary" data-focus-key="insight-review:${prefix}"><span>${escapeHtml(msg("reviewScorecard"))}</span><span class="sectionMeta">${escapeHtml(rv.verdict)}</span></summary><div class="protocolBody"><div class="insightPillRow">${pills}</div>${passes}</div></details>`
+      `<details class="protocolBlock"><summary class="protocolSummary" data-focus-key="insight-review:${prefix}"><span>${escapeHtml(msg("reviewScorecard"))}</span><span class="sectionMeta">${escapeHtml(rv.verdict)}</span></summary><div class="protocolBody"><div class="insightPillRow">${pills}</div>${passes}</div></details>`,
     );
   }
 
   if (!blocks.length) return "";
   return `<section class="panelCard graphSpanFull" aria-labelledby="${prefix}-insights-title"><div class="sectionHeader"><h3 id="${prefix}-insights-title" class="sectionTitle">${escapeHtml(msg("waveInsights"))}</h3><span class="sectionMeta">${blocks.length}</span></div><div class="protocolList">${blocks.join("")}</div></section>`;
 }
-
-// ── 5. Rewind Revision Delta (v1 -> v2 comparison) ──────────────────────────
 
 export interface RevisionDeltaRow {
   readonly nodeId: string;
@@ -659,7 +718,9 @@ export function computeRevisionDelta(snap: WorkflowUiSnapshot): RevisionDeltaSum
   }
   const rewindAt = snap.lastSignOffRewindAtMs;
   const updatedFileCount =
-    rewindAt === undefined ? 0 : snap.artifacts.filter((a) => a.mtimeMs !== undefined && a.mtimeMs > rewindAt).length;
+    rewindAt === undefined
+      ? 0
+      : snap.artifacts.filter((a) => a.mtimeMs !== undefined && a.mtimeMs > rewindAt).length;
   return { priorAttemptCount: prior.length, updatedFileCount, rows };
 }
 
@@ -668,7 +729,9 @@ export function renderRevisionDeltaCard(snap: WorkflowUiSnapshot, msg: MsgFn): s
   if (!delta) return "";
   const pills = [
     `<span class="badge">${delta.priorAttemptCount} prior attempts</span>`,
-    delta.updatedFileCount > 0 ? `<span class="badge badgeActive">${delta.updatedFileCount} updated files</span>` : "",
+    delta.updatedFileCount > 0
+      ? `<span class="badge badgeActive">${delta.updatedFileCount} updated files</span>`
+      : "",
     snap.review
       ? `<span class="badge ${snap.review.verdict === "PASS" ? "badgeSuccess" : "badgeWarning"}">Review: ${escapeHtml(snap.review.verdict)} (${snap.review.blockers.length}B · ${snap.review.gaps.length}G)</span>`
       : "",
@@ -681,7 +744,7 @@ export function renderRevisionDeltaCard(snap: WorkflowUiSnapshot, msg: MsgFn): s
           .slice(0, 16)
           .map(
             (r) =>
-              `<li><strong>${escapeHtml(r.nodeId)}</strong> (${escapeHtml(r.role)}): ${escapeHtml(r.priorVerdict)} → <strong>${escapeHtml(r.currentVerdict)}</strong>${r.changed ? ' <span class="badge badgeSuccess">updated</span>' : ""}</li>`
+              `<li><strong>${escapeHtml(r.nodeId)}</strong> (${escapeHtml(r.role)}): ${escapeHtml(r.priorVerdict)} → <strong>${escapeHtml(r.currentVerdict)}</strong>${r.changed ? ' <span class="badge badgeSuccess">updated</span>' : ""}</li>`,
           )
           .join("")}</ul>`
       : "";

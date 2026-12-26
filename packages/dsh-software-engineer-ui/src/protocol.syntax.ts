@@ -3,7 +3,8 @@
 export type ProtocolSyntaxMode = "strict" | "preview";
 export type ProtocolFlag = "fact" | "duplicate" | "unchanged" | "noFx";
 
-export type ProtocolKind = "State" | "In" | "Query" | "View" | "Sub" | "Err" | "Fx" | "Port" | "Plain";
+export type ProtocolKind =
+  "State" | "In" | "Query" | "View" | "Sub" | "Err" | "Fx" | "Port" | "Plain";
 
 export interface ProtocolSpan {
   readonly line: number;
@@ -89,9 +90,14 @@ export function stripBlankEdgeLines(text: string): string {
  */
 export function measureProtocolIndent(
   line: string,
-  expectedStyle: ProtocolIndentStyle | null
+  expectedStyle: ProtocolIndentStyle | null,
 ):
-  | { readonly ok: true; readonly indent: number; readonly rawLen: number; readonly style: ProtocolIndentStyle | null }
+  | {
+      readonly ok: true;
+      readonly indent: number;
+      readonly rawLen: number;
+      readonly style: ProtocolIndentStyle | null;
+    }
   | { readonly ok: false; readonly reason: string } {
   let rawLen = 0;
   let hasSpace = false;
@@ -100,14 +106,19 @@ export function measureProtocolIndent(
     const ch = line[rawLen];
     if (ch === " ") hasSpace = true;
     else if (ch === "\t") hasTab = true;
-    else break;
+    else {
+      break;
+    }
     rawLen += 1;
   }
   if (rawLen === 0) return { ok: true, indent: 0, rawLen: 0, style: expectedStyle };
   if (hasSpace && hasTab) return { ok: false, reason: "mixed tabs and spaces in indentation" };
   const style: ProtocolIndentStyle = hasTab ? "tabs" : "spaces";
   if (expectedStyle !== null && expectedStyle !== style) {
-    return { ok: false, reason: "inconsistent indentation: do not mix tabs and spaces in the same block" };
+    return {
+      ok: false,
+      reason: "inconsistent indentation: do not mix tabs and spaces in the same block",
+    };
   }
   return { ok: true, indent: rawLen, rawLen, style };
 }
@@ -190,7 +201,11 @@ const PROTOCOL_FLAG_TRAITS: Readonly<Record<string, ProtocolFlag>> = {
   "fx=[]": "noFx",
 };
 
-function protocolAnnotations(label: string): { text: string; flags: ProtocolFlag[]; annotations: string[] } {
+function protocolAnnotations(label: string): {
+  text: string;
+  flags: ProtocolFlag[];
+  annotations: string[];
+} {
   const flags = new Set<ProtocolFlag>();
   const annotations: string[] = [];
   let text = label;
@@ -204,9 +219,13 @@ function protocolAnnotations(label: string): { text: string; flags: ProtocolFlag
       const token = part.trim().replace(/\s+/g, " ");
       if (!token) continue;
       const norm = token.toLowerCase();
-      const flag = Object.hasOwn(PROTOCOL_FLAG_TRAITS, norm) ? PROTOCOL_FLAG_TRAITS[norm] : undefined;
+      const flag = Object.hasOwn(PROTOCOL_FLAG_TRAITS, norm)
+        ? PROTOCOL_FLAG_TRAITS[norm]
+        : undefined;
       if (flag) flags.add(flag);
-      else groupNotes.push(token);
+      else {
+        groupNotes.push(token);
+      }
     }
     if (groupNotes.length > 0) annotations.unshift(...groupNotes);
     text = text.slice(0, start).trimEnd();
@@ -214,7 +233,11 @@ function protocolAnnotations(label: string): { text: string; flags: ProtocolFlag
   return { text, flags: [...flags].sort(), annotations };
 }
 
-function protocolSegment(segment: string, mode: ProtocolSyntaxMode, span?: ProtocolSpan): ProtocolSegment {
+function protocolSegment(
+  segment: string,
+  mode: ProtocolSyntaxMode,
+  span?: ProtocolSpan,
+): ProtocolSegment {
   const address = (mode === "strict" ? STRICT_ADDRESS : PREVIEW_ADDRESS).exec(segment);
   const node = address?.[1] ?? null;
   const raw = address ? address[2]!.trim() : segment;
@@ -257,8 +280,10 @@ function scanProtocolChunks(
   line: string,
   startPos: number,
   mode: ProtocolSyntaxMode,
-  lineNo: number
-): { readonly ok: true; readonly chunks: readonly ScannedChunk[] } | { readonly ok: false; readonly reason: string } {
+  lineNo: number,
+):
+  | { readonly ok: true; readonly chunks: readonly ScannedChunk[] }
+  | { readonly ok: false; readonly reason: string } {
   const chunks: ScannedChunk[] = [];
   const delimiters: string[] = [];
   let quote: string | null = null;
@@ -283,12 +308,15 @@ function scanProtocolChunks(
       if (delimiters.at(-1) === ch) delimiters.pop();
       else if (mode === "strict") return { ok: false, reason: `unexpected '${ch}'` };
     }
-    const isArrow = !end && delimiters.length === 0 && (ch === "→" || (ch === "-" && line[i + 1] === ">"));
+    const isArrow =
+      !end && delimiters.length === 0 && (ch === "→" || (ch === "-" && line[i + 1] === ">"));
     if (!end && !isArrow) continue;
     if (mode === "strict") {
       if (quote) return { ok: false, reason: `unterminated ${quote}` };
       if (delimiters.length) return { ok: false, reason: `missing '${delimiters.at(-1)}'` };
-      if (isArrow && (ch !== "-" || i <= startPos || line[i - 1] !== " " || line[i + 2] !== " ")) {
+      const validStrictArrow =
+        ch === "-" && i > startPos && line[i - 1] === " " && line[i + 2] === " ";
+      if (isArrow && !validStrictArrow) {
         return { ok: false, reason: "inline arrows must use ' -> '" };
       }
     }
@@ -297,7 +325,11 @@ function scanProtocolChunks(
     if (trimmed) {
       const lead = rawSlice.length - rawSlice.trimStart().length;
       const col = start + lead + 1;
-      chunks.push({ kind: "segment", value: trimmed, span: { line: lineNo, col, endCol: col + trimmed.length } });
+      chunks.push({
+        kind: "segment",
+        value: trimmed,
+        span: { line: lineNo, col, endCol: col + trimmed.length },
+      });
     } else if (mode === "strict") {
       return { ok: false, reason: "empty '->' segment" };
     }
@@ -328,7 +360,11 @@ export function lexProtocolSourceLine(line: string, lineNo = 1): readonly Protoc
     });
   }
   if (line[pos] === "→") {
-    tokens.push({ kind: "causal", value: "→", span: { line: lineNo, col: pos + 1, endCol: pos + 2 } });
+    tokens.push({
+      kind: "causal",
+      value: "→",
+      span: { line: lineNo, col: pos + 1, endCol: pos + 2 },
+    });
     pos += 1;
     while (pos < line.length && (line[pos] === " " || line[pos] === "\t")) pos += 1;
   }
@@ -340,7 +376,11 @@ export function lexProtocolSourceLine(line: string, lineNo = 1): readonly Protoc
 }
 
 /** Parse an inline chain, recognizing arrows only at the outermost nesting level (quote-aware). */
-export function parseProtocolLine(line: string, mode: ProtocolSyntaxMode, lineNo = 1): ProtocolLine {
+export function parseProtocolLine(
+  line: string,
+  mode: ProtocolSyntaxMode,
+  lineNo = 1,
+): ProtocolLine {
   const scanned = scanProtocolChunks(line, 0, mode, lineNo);
   if (!scanned.ok) return scanned;
   const segments: ProtocolSegment[] = [];
@@ -417,7 +457,11 @@ export function parseProtocolAst(text: string, mode: ProtocolSyntaxMode = "previ
     let tail: MutableAstNode | undefined = stack.at(-1)?.tail;
     for (const seg of parsed.segments) {
       const span = seg.span
-        ? { line: seg.span.line, col: seg.span.col + contentOffset, endCol: seg.span.endCol + contentOffset }
+        ? {
+            line: seg.span.line,
+            col: seg.span.col + contentOffset,
+            endCol: seg.span.endCol + contentOffset,
+          }
         : { line: lineNo, col: contentOffset + 1, endCol: line.length + 1 };
       const astNode: MutableAstNode = {
         kind: seg.kind,

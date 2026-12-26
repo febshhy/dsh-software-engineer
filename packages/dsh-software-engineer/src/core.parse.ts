@@ -7,6 +7,7 @@ import {
   type GateName,
   type ImplContinuation,
   isNodeId,
+  isRecord,
   normalizeSlotDir,
   ok,
   type ParseError,
@@ -27,14 +28,11 @@ import {
   type WorkerRole,
   type WorkflowStrategy,
   type WorkflowVariant,
-  isRecord,
   type WriteScope,
 } from "./core.types.js";
 
 export { checkWorktreeStage, parseGuardConfig, parseWorktreeStage } from "./core.config.js";
 export { ALL_WORKER_ROLES, normalizeSlotDir };
-
-// ── Deterministic Plugin State Machine ──────────────────────────────────────
 
 function parseWaveNumber(v: unknown): WaveNumber | null {
   if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 4) {
@@ -52,7 +50,11 @@ function parseVerificationTier(v: unknown): VerificationTier | null {
 }
 
 function parseContinuation(raw: Record<string, unknown>): ImplContinuation | null {
-  if (raw.continuation === "NextUnit" || raw.continuation === "NextImplFile" || raw.continuation === "Final") {
+  if (
+    raw.continuation === "NextUnit"
+    || raw.continuation === "NextImplFile"
+    || raw.continuation === "Final"
+  ) {
     return raw.continuation;
   }
   return null;
@@ -63,10 +65,14 @@ function parseGateAttemptIdentity(raw: Record<string, unknown>): GateAttemptIden
   const attemptRes = parseAttemptId(raw.attemptId);
   const epochRes = parsePositiveEpoch(raw.epoch);
   const { gate } = raw;
-  if (!unitRes.ok || !attemptRes.ok || !epochRes.ok || typeof gate !== "string" || !VALID_GATES.has(gate)) {
-    return null;
-  }
-  return { unitId: unitRes.value, gate: gate as GateName, epoch: epochRes.value, attemptId: attemptRes.value };
+  if (!unitRes.ok || !attemptRes.ok || !epochRes.ok) return null;
+  if (typeof gate !== "string" || !VALID_GATES.has(gate)) return null;
+  return {
+    unitId: unitRes.value,
+    gate: gate as GateName,
+    epoch: epochRes.value,
+    attemptId: attemptRes.value,
+  };
 }
 
 function parseGateArray(v: unknown): readonly GateName[] | null {
@@ -115,7 +121,9 @@ function parseWriteScope(v: unknown): WriteScope | null {
 }
 
 export function parsePluginInput(raw: unknown): Result<PluginInput, ParseError> {
-  if (!isRecord(raw) || typeof raw.tag !== "string") return err(parseError("Expected object with string 'tag'."));
+  if (!isRecord(raw) || typeof raw.tag !== "string") {
+    return err(parseError("Expected object with string 'tag'."));
+  }
   switch (raw.tag) {
     case "StartPipeline": {
       const slotDir = normalizeSlotDir(raw.slotDir);
@@ -124,8 +132,8 @@ export function parsePluginInput(raw: unknown): Result<PluginInput, ParseError> 
         return err(
           parseError(
             "StartPipeline requires slotDir matching '.wave/<name>' and optional verificationTier ('pbt_fuzz' | 'targeted_fv' | 'fv_fuzz').",
-            "INVALID_SLOT_DIR"
-          )
+            "INVALID_SLOT_DIR",
+          ),
         );
       }
       return ok({ tag: "StartPipeline", slotDir, verificationTier });
@@ -139,18 +147,24 @@ export function parsePluginInput(raw: unknown): Result<PluginInput, ParseError> 
     case "RewindPipeline": {
       const { wave, affectedNodeIds } = raw;
       const reason = asNonEmptyString(raw.reason);
-      if (
-        affectedNodeIds !== undefined &&
-        (!Array.isArray(affectedNodeIds) ||
-          affectedNodeIds.length < 1 ||
-          affectedNodeIds.length > 128 ||
-          !affectedNodeIds.every(isNodeId) ||
-          new Set(affectedNodeIds).size !== affectedNodeIds.length)
-      ) {
-        return err(parseError("affectedNodeIds must name 1..128 distinct pipeline nodes."));
+      if (affectedNodeIds !== undefined) {
+        const validIds =
+          Array.isArray(affectedNodeIds)
+          && affectedNodeIds.length >= 1
+          && affectedNodeIds.length <= 128
+          && affectedNodeIds.every(isNodeId)
+          && new Set(affectedNodeIds).size === affectedNodeIds.length;
+        if (!validIds) {
+          return err(parseError("affectedNodeIds must name 1..128 distinct pipeline nodes."));
+        }
       }
       return (wave === 0 || wave === 2) && reason
-        ? ok({ tag: "RewindPipeline", wave, reason, ...(affectedNodeIds !== undefined ? { affectedNodeIds } : {}) })
+        ? ok({
+            tag: "RewindPipeline",
+            wave,
+            reason,
+            ...(affectedNodeIds !== undefined ? { affectedNodeIds } : {}),
+          })
         : err(parseError("RewindPipeline requires wave 0 or 2 and non-empty reason."));
     }
     case "RecordPipelineFail": {
@@ -167,22 +181,17 @@ export function parsePluginInput(raw: unknown): Result<PluginInput, ParseError> 
       const requiredGates = parseGateArray(raw.requiredGates);
       const continuation = parseContinuation(raw);
       const verificationTier = parseVerificationTier(raw.verificationTier);
-      const codeWritePaths = raw.codeWritePaths === undefined ? undefined : parsePrefixArray(raw.codeWritePaths);
-      const testWritePaths = raw.testWritePaths === undefined ? undefined : parsePrefixArray(raw.testWritePaths);
-      if (
-        !slotDir ||
-        !unitRes.ok ||
-        !requiredGates ||
-        !continuation ||
-        !verificationTier ||
-        codeWritePaths === null ||
-        testWritePaths === null
-      ) {
-        return err(
-          parseError(
-            "StartImplUnit requires slotDir ('.wave/<name>'), unitId, non-empty requiredGates, continuation ('NextUnit' | 'NextImplFile' | 'Final'), and optional verificationTier."
-          )
-        );
+      const codeWritePaths =
+        raw.codeWritePaths === undefined ? undefined : parsePrefixArray(raw.codeWritePaths);
+      const testWritePaths =
+        raw.testWritePaths === undefined ? undefined : parsePrefixArray(raw.testWritePaths);
+      const startImplErr =
+        "StartImplUnit requires slotDir ('.wave/<name>'), unitId, non-empty requiredGates, continuation ('NextUnit' | 'NextImplFile' | 'Final'), and optional verificationTier.";
+      if (!slotDir || !unitRes.ok || !requiredGates || !continuation) {
+        return err(parseError(startImplErr));
+      }
+      if (!verificationTier || codeWritePaths === null || testWritePaths === null) {
+        return err(parseError(startImplErr));
       }
       return ok({
         tag: "StartImplUnit",
@@ -198,8 +207,17 @@ export function parsePluginInput(raw: unknown): Result<PluginInput, ParseError> 
     case "RegisterWorkerScope": {
       const sessionRes = parseSessionId(raw.sessionId);
       const writeScope = parseWriteScope(raw.writeScope);
-      if (!sessionRes.ok || typeof raw.role !== "string" || !VALID_ROLES.has(raw.role) || !writeScope) {
-        return err(parseError("RegisterWorkerScope requires sessionId, valid WorkerRole, and valid WriteScope."));
+      if (
+        !sessionRes.ok
+        || typeof raw.role !== "string"
+        || !VALID_ROLES.has(raw.role)
+        || !writeScope
+      ) {
+        return err(
+          parseError(
+            "RegisterWorkerScope requires sessionId, valid WorkerRole, and valid WriteScope.",
+          ),
+        );
       }
       return ok({
         tag: "RegisterWorkerScope",
@@ -221,8 +239,8 @@ export function parsePluginInput(raw: unknown): Result<PluginInput, ParseError> 
       if (!identity) {
         return err(
           parseError(
-            `${raw.tag} requires non-empty unitId and attemptId, a valid gate and a positive safe-integer epoch.`
-          )
+            `${raw.tag} requires non-empty unitId and attemptId, a valid gate and a positive safe-integer epoch.`,
+          ),
         );
       }
       if (raw.tag === "RecordGateFail") {
@@ -251,17 +269,20 @@ export function parsePluginInput(raw: unknown): Result<PluginInput, ParseError> 
         return err(
           parseError(
             "StartMigration requires slotDir ('.wave/<name>'), allowedTargets, and targetsToDelete.",
-            "INVALID_SLOT_DIR"
-          )
+            "INVALID_SLOT_DIR",
+          ),
         );
       }
-      if (raw.variant !== undefined && (typeof raw.variant !== "string" || !VALID_VARIANTS.has(raw.variant))) {
+      if (
+        raw.variant !== undefined
+        && (typeof raw.variant !== "string" || !VALID_VARIANTS.has(raw.variant))
+      ) {
         return err(parseError("StartMigration variant must be in VARIANT_REGISTRY."));
       }
       if (
-        raw.strategies !== undefined &&
-        (!Array.isArray(raw.strategies) ||
-          raw.strategies.some((i) => typeof i !== "string" || !VALID_STRATEGIES.has(i)))
+        raw.strategies !== undefined
+        && (!Array.isArray(raw.strategies)
+          || raw.strategies.some((i) => typeof i !== "string" || !VALID_STRATEGIES.has(i)))
       ) {
         return err(parseError("StartMigration strategies must be in STRATEGY_REGISTRY."));
       }
@@ -271,12 +292,16 @@ export function parsePluginInput(raw: unknown): Result<PluginInput, ParseError> 
         allowedTargets,
         targetsToDelete,
         ...(raw.variant !== undefined ? { variant: raw.variant as WorkflowVariant } : {}),
-        ...(raw.strategies !== undefined ? { strategies: [...new Set(raw.strategies as WorkflowStrategy[])] } : {}),
+        ...(raw.strategies !== undefined
+          ? { strategies: [...new Set(raw.strategies as WorkflowStrategy[])] }
+          : {}),
       });
     }
     case "Halt": {
       const reason = asNonEmptyString(raw.reason);
-      return reason ? ok({ tag: "Halt", reason }) : err(parseError("Halt requires non-empty reason."));
+      return reason
+        ? ok({ tag: "Halt", reason })
+        : err(parseError("Halt requires non-empty reason."));
     }
     case "Reset":
       return ok({ tag: "Reset" });

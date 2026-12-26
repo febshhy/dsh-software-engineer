@@ -14,7 +14,6 @@ import {
   type WaveTaskStage,
 } from "./core.js";
 import { parseContextDocument, type UiObservedTrace, type UiSurfaceDigest } from "./extract.js";
-import { stripBlankEdgeLines } from "./protocol.syntax.js";
 import {
   extractProtocolBlocksFromMarkdown,
   parseAdrMetadata,
@@ -24,23 +23,30 @@ import {
   parseReviewMarkdown,
   parseSurfaceMarkdown,
 } from "./indexer.markdown.js";
+import { stripBlankEdgeLines } from "./protocol.syntax.js";
 
 const MAX_HANDOFF_READ_BYTES = 524_288;
 const MAX_CONTEXT_FILE_BYTES = 131_072;
 
 function isFsMissingOrAccessError(err: unknown): boolean {
   if (!isRecord(err) || typeof err.code !== "string") return false;
-  return err.code === "ENOENT" || err.code === "ENOTDIR" || err.code === "EACCES" || err.code === "ELOOP";
+  return (
+    err.code === "ENOENT" || err.code === "ENOTDIR" || err.code === "EACCES" || err.code === "ELOOP"
+  );
 }
 
 function asStringArray(v: unknown): string[] {
-  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length > 0) : [];
+  return Array.isArray(v)
+    ? v.filter((x): x is string => typeof x === "string" && x.length > 0)
+    : [];
 }
 
 function statSafeRegularFile(
   rootReal: string,
-  fullPath: string
-): { readonly safe: true; readonly mtimeMs: number; readonly size: number } | { readonly safe: false } {
+  fullPath: string,
+):
+  | { readonly safe: true; readonly mtimeMs: number; readonly size: number }
+  | { readonly safe: false } {
   try {
     const stat = fs.lstatSync(fullPath);
     if (!stat.isFile() || stat.isSymbolicLink()) return { safe: false };
@@ -69,9 +75,46 @@ function isSafeDir(rootReal: string, fullPath: string): boolean {
   }
 }
 
+function collectUnitTraceFlows(
+  unitId: string,
+  sourcePath: string,
+  traces: unknown,
+  out: UiProtocolBlock[],
+): void {
+  if (!isRecord(traces) || traces.tag !== "Traces" || !Array.isArray(traces.flows)) return;
+  for (const flow of traces.flows.slice(0, 32)) {
+    if (
+      !isRecord(flow)
+      || typeof flow.id !== "string"
+      || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(flow.id)
+    ) {
+      continue;
+    }
+    if (typeof flow.trace !== "string" || !flow.trace.trim() || flow.trace.length > 32_768) {
+      continue;
+    }
+    out.push({
+      sourcePath,
+      label: `Expected test · ${unitId} · ${flow.id}`,
+      text: flow.trace,
+    });
+  }
+}
+
+function collectGateCriteria(gates: unknown): Record<string, readonly string[]> {
+  const out: Record<string, readonly string[]> = {};
+  if (!isRecord(gates)) return out;
+  for (const [gk, gv] of Object.entries(gates)) {
+    if (!isGateName(gk)) continue;
+    const items = asStringArray(gv).slice(0, 8);
+    if (items.length > 0) out[gk] = items;
+  }
+  return out;
+}
+
 function parseHandoffJsonReadOnly(
   fullPath: string,
-  sourcePath?: string
+  sourcePath?: string,
 ): {
   readonly protocols?: readonly UiProtocolBlock[];
   readonly ok: boolean;
@@ -92,15 +135,11 @@ function parseHandoffJsonReadOnly(
     for (const item of parsed.units) {
       if (!isRecord(item) || typeof item.id !== "string" || !item.id) continue;
       const traces = item.protocolTraces;
-      if (sourcePath && isRecord(traces) && traces.tag === "Traces" && Array.isArray(traces.flows)) {
-        for (const flow of traces.flows.slice(0, 32)) {
-          if (!isRecord(flow) || typeof flow.id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(flow.id)) continue;
-          if (typeof flow.trace !== "string" || !flow.trace.trim() || flow.trace.length > 32_768) continue;
-          protocols.push({ sourcePath, label: `Expected test · ${item.id} · ${flow.id}`, text: flow.trace });
-        }
-      }
+      if (sourcePath) collectUnitTraceFlows(item.id, sourcePath, traces, protocols);
       const dependsOn = asStringArray(item.dependsOn);
-      const requiredGates = Array.isArray(item.requiredGates) ? item.requiredGates.filter(isGateName) : [];
+      const requiredGates = Array.isArray(item.requiredGates)
+        ? item.requiredGates.filter(isGateName)
+        : [];
       const ri = isRecord(item.roleInputs) ? item.roleInputs : undefined;
       const codeWp = isRecord(ri?.code) ? asStringArray(ri.code.writePaths) : [];
       const testWp = isRecord(ri?.tests) ? asStringArray(ri.tests.writePaths) : [];
@@ -110,18 +149,16 @@ function parseHandoffJsonReadOnly(
       const domainShapes = asStringArray(item.domainShapes);
       const errorTypes = asStringArray(item.errorTypes);
       const portDeps = asStringArray(item.portDeps);
-      const requirements = isRecord(ri?.code) ? asStringArray(ri.code.requirements).slice(0, 12) : [];
+      const requirements = isRecord(ri?.code)
+        ? asStringArray(ri.code.requirements).slice(0, 12)
+        : [];
       const testCases = isRecord(ri?.tests) ? asStringArray(ri.tests.cases).slice(0, 12) : [];
-      const gateCriteria: Record<string, readonly string[]> = {};
-      if (isRecord(ri?.gates)) {
-        for (const [gk, gv] of Object.entries(ri.gates)) {
-          if (!isGateName(gk)) continue;
-          const items = asStringArray(gv).slice(0, 8);
-          if (items.length > 0) gateCriteria[gk] = items;
-        }
-      }
+      const gateCriteria = collectGateCriteria(ri?.gates);
       const protocolReason =
-        isRecord(traces) && traces.tag === "None" && typeof traces.reason === "string" && traces.reason.trim()
+        isRecord(traces)
+        && traces.tag === "None"
+        && typeof traces.reason === "string"
+        && traces.reason.trim()
           ? traces.reason.trim().slice(0, 140)
           : undefined;
       units.push({
@@ -152,13 +189,24 @@ function parseHandoffJsonReadOnly(
     const verifiedInvariants = meta ? asStringArray(meta.verifiedInvariants) : [];
     const deferredFrs = meta ? asStringArray(meta.deferredFrs) : [];
     const summaryText =
-      meta && typeof meta.summary === "string" && meta.summary.trim().length > 0 ? meta.summary.trim() : undefined;
-    const variant = meta && typeof meta.variant === "string" && meta.variant.trim() ? meta.variant.trim() : undefined;
+      meta && typeof meta.summary === "string" && meta.summary.trim().length > 0
+        ? meta.summary.trim()
+        : undefined;
+    const variant =
+      meta && typeof meta.variant === "string" && meta.variant.trim()
+        ? meta.variant.trim()
+        : undefined;
     const strategies = meta ? asStringArray(meta.strategies) : [];
     const sequence =
-      meta && typeof meta.sequence === "number" && Number.isInteger(meta.sequence) ? meta.sequence : undefined;
+      meta && typeof meta.sequence === "number" && Number.isInteger(meta.sequence)
+        ? meta.sequence
+        : undefined;
     const summary: UiHandoffSummary | undefined =
-      summaryText || frCoverage.length > 0 || verifiedInvariants.length > 0 || deferredFrs.length > 0 || variant
+      summaryText
+      || frCoverage.length > 0
+      || verifiedInvariants.length > 0
+      || deferredFrs.length > 0
+      || variant
         ? {
             ...(summaryText ? { summary: summaryText } : {}),
             frCoverage,
@@ -175,7 +223,11 @@ function parseHandoffJsonReadOnly(
   }
 }
 
-function listDirFilesSafe(rootReal: string, dirPath: string, filter: (name: string) => boolean): string[] {
+function listDirFilesSafe(
+  rootReal: string,
+  dirPath: string,
+  filter: (name: string) => boolean,
+): string[] {
   if (!isSafeDir(rootReal, dirPath)) return [];
   try {
     return fs.readdirSync(dirPath).filter(filter).sort();
@@ -199,7 +251,10 @@ function createTextMemoCache(maxEntries: number): {
   readonly get: (fullPath: string, mtimeMs: number, size: number) => string | undefined;
   readonly set: (fullPath: string, mtimeMs: number, size: number, text: string) => void;
 } {
-  const cache = new Map<string, { readonly mtimeMs: number; readonly size: number; readonly text: string }>();
+  const cache = new Map<
+    string,
+    { readonly mtimeMs: number; readonly size: number; readonly text: string }
+  >();
   return {
     get(fullPath, mtimeMs, size) {
       const hit = cache.get(fullPath);
@@ -276,7 +331,12 @@ function extractSlotDigestsReadOnly(rootReal: string, slotFull: string): UiSnaps
       text: readSafeText(rootReal, path.join(researchDir, f), 131_072) ?? "",
     }))
     .filter((t) => Boolean(t.text));
-  const research = parseResearchDocs({ explore, reviews, ...(refIndex ? { refIndex } : {}), threads });
+  const research = parseResearchDocs({
+    explore,
+    reviews,
+    ...(refIndex ? { refIndex } : {}),
+    threads,
+  });
   const designsDir = path.join(slotFull, "designs");
   const designFiles = listDirFilesSafe(rootReal, designsDir, (f) => f.endsWith(".md"));
   const overviewFile = designFiles.find((f) => /^01[-_.]/.test(f));
@@ -319,7 +379,11 @@ const MAX_PROTOCOL_BLOCKS = 32;
 const MAX_CONTEXT_READ_BYTES = 65_536;
 const MAX_WAVE_TASKS = 24;
 
-function extractSlotProtocolsReadOnly(rootReal: string, slotFull: string, slotDir: string): readonly UiProtocolBlock[] {
+function extractSlotProtocolsReadOnly(
+  rootReal: string,
+  slotFull: string,
+  slotDir: string,
+): readonly UiProtocolBlock[] {
   const designsDir = path.join(slotFull, "designs");
   const files = listDirFilesSafe(rootReal, designsDir, (f) => f.endsWith(".md")).slice(0, 24);
   const results: UiProtocolBlock[] = [];
@@ -330,7 +394,11 @@ function extractSlotProtocolsReadOnly(rootReal: string, slotFull: string, slotDi
     if (!info.safe || info.size > MAX_PROTOCOL_FILE_BYTES) continue;
     try {
       const content = fs.readFileSync(full, "utf8");
-      const found = extractProtocolBlocksFromMarkdown(`${slotDir}/designs/${file}`, file.replace(/\.md$/, ""), content);
+      const found = extractProtocolBlocksFromMarkdown(
+        `${slotDir}/designs/${file}`,
+        file.replace(/\.md$/, ""),
+        content,
+      );
       for (const b of found) {
         if (results.length >= MAX_PROTOCOL_BLOCKS) break;
         results.push(b);
@@ -342,19 +410,34 @@ function extractSlotProtocolsReadOnly(rootReal: string, slotFull: string, slotDi
   return results;
 }
 
-function parseInvariantStatusReadOnly(rootReal: string, fullPath: string): "PROVED" | "FAILED" | "UNKNOWN" {
+function detectProofTool(resultText: string): "quint" | "bend2" | "pbt_fuzz" | undefined {
+  if (/\bquint\b/i.test(resultText)) return "quint";
+  if (/\bbend2\b/i.test(resultText)) return "bend2";
+  if (/\b(?:pbt_fuzz|pbt|hegel|fast-check|proptest|hypothesis|fuzz)\b/i.test(resultText)) {
+    return "pbt_fuzz";
+  }
+  return undefined;
+}
+
+function parseInvariantStatusReadOnly(
+  rootReal: string,
+  fullPath: string,
+): "PROVED" | "FAILED" | "UNKNOWN" {
   const info = statSafeRegularFile(rootReal, fullPath);
   if (!info.safe || info.size > MAX_CONTEXT_READ_BYTES) return "UNKNOWN";
   try {
     const text = fs.readFileSync(fullPath, "utf8").replace(/^\uFEFF/, "");
-    const explicitVerdict = /^##[ \t]+Verdict:[ \t]*(PROVED|UNVERIFIED|COUNTEREXAMPLE|PASS|FAIL(?:ED)?)\b/im.exec(text);
+    const explicitVerdict =
+      /^##[ \t]+Verdict:[ \t]*(PROVED|UNVERIFIED|COUNTEREXAMPLE|PASS|FAIL(?:ED)?)\b/im.exec(text);
     if (explicitVerdict) {
       const v = explicitVerdict[1]!.toUpperCase();
       if (v === "PROVED" || v === "PASS") return "PROVED";
       if (v === "COUNTEREXAMPLE" || v === "FAIL" || v === "FAILED") return "FAILED";
       return "UNKNOWN";
     }
-    if (/\b(?:FAIL(?:ED)?|COUNTEREXAMPLE|VIOLAT(?:ED|ION)|DISPROVED)\b/i.test(text)) return "FAILED";
+    if (/\b(?:FAIL(?:ED)?|COUNTEREXAMPLE|VIOLAT(?:ED|ION)|DISPROVED)\b/i.test(text)) {
+      return "FAILED";
+    }
     if (/\b(?:PROVED|PASS(?:ED)?|VERIFIED|QED|NO\s+COUNTEREXAMPLE)\b/i.test(text)) return "PROVED";
     return "UNKNOWN";
   } catch {
@@ -362,14 +445,20 @@ function parseInvariantStatusReadOnly(rootReal: string, fullPath: string): "PROV
   }
 }
 
-function parseAdrDigestReadOnly(rootReal: string, fullPath: string, id: string, relPath: string): UiAdrDigest {
+function parseAdrDigestReadOnly(
+  rootReal: string,
+  fullPath: string,
+  id: string,
+  relPath: string,
+): UiAdrDigest {
   const info = statSafeRegularFile(rootReal, fullPath);
   if (!info.safe || info.size > MAX_CONTEXT_READ_BYTES) return { id, title: id, path: relPath };
   try {
     const text = fs.readFileSync(fullPath, "utf8").replace(/^\uFEFF/, "");
     const heading = text.match(/^#\s+(?:ADR-\d+[:\s—–-]+)?(.+)$/m)?.[1]?.trim();
     const status = text.match(/^(?:\*\*)?Status(?:\*\*)?:\s*(.+)$/im)?.[1]?.trim();
-    const title = heading ? (heading.length > 100 ? `${heading.slice(0, 97)}...` : heading) : id;
+    let title = id;
+    if (heading) title = heading.length > 100 ? `${heading.slice(0, 97)}...` : heading;
     const meta = parseAdrMetadata(text);
     const refs = meta.refs.filter((r) => r !== id);
     return {
@@ -404,14 +493,21 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
       const slotDir = `.wave/${slug}`;
       const contextPath = path.join(slotFull, ".context");
       const contextInfo = statSafeRegularFile(rootReal, contextPath);
-      const designFiles = listDirFilesSafe(rootReal, path.join(slotFull, "designs"), (f) => f.endsWith(".md"));
+      const designFiles = listDirFilesSafe(rootReal, path.join(slotFull, "designs"), (f) =>
+        f.endsWith(".md"),
+      );
       const reviewInfo = statSafeRegularFile(rootReal, path.join(slotFull, "REVIEW.md"));
       const handoffFiles = listDirFilesSafe(rootReal, slotFull, (f) => /^\.\d{2}\.impl$/.test(f));
       let unitCount: number | undefined;
-      const protocols: UiProtocolBlock[] = [...extractSlotProtocolsReadOnly(rootReal, slotFull, slotDir)];
+      const protocols: UiProtocolBlock[] = [
+        ...extractSlotProtocolsReadOnly(rootReal, slotFull, slotDir),
+      ];
       if (handoffFiles.length > 0) {
         const latestHandoff = handoffFiles[handoffFiles.length - 1]!;
-        const parsed = parseHandoffJsonReadOnly(path.join(slotFull, latestHandoff), `${slotDir}/${latestHandoff}`);
+        const parsed = parseHandoffJsonReadOnly(
+          path.join(slotFull, latestHandoff),
+          `${slotDir}/${latestHandoff}`,
+        );
         if (parsed.ok) {
           unitCount = parsed.units.length;
           protocols.push(...(parsed.protocols ?? []));
@@ -426,7 +522,10 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
       }
       const stage = resolveTaskStage();
       const artifactCount =
-        (contextInfo.safe ? 1 : 0) + designFiles.length + (reviewInfo.safe ? 1 : 0) + handoffFiles.length;
+        (contextInfo.safe ? 1 : 0)
+        + designFiles.length
+        + (reviewInfo.safe ? 1 : 0)
+        + handoffFiles.length;
       let mtimeMs: number | undefined;
       try {
         mtimeMs = Math.floor(fs.lstatSync(slotFull).mtimeMs);
@@ -453,7 +552,9 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
         ...(mtimeMs !== undefined ? { mtimeMs } : {}),
       });
     }
-    return tasks.sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0) || a.slug.localeCompare(b.slug));
+    return tasks.sort(
+      (a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0) || a.slug.localeCompare(b.slug),
+    );
   } catch {
     return [];
   }
@@ -463,13 +564,14 @@ export function indexWorkspaceTasksReadOnly(workspace: string): readonly UiWaveT
 export function indexSlotArtifactsReadOnly(
   workspace: string,
   slotDir: string,
-  preferredHandoffFile?: string
+  preferredHandoffFile?: string,
 ): SlotIndexResult {
   try {
     const rootReal = fs.realpathSync(workspace);
     const slotFull = path.resolve(rootReal, slotDir);
-    if (!slotFull.startsWith(`${rootReal}${path.sep}`))
+    if (!slotFull.startsWith(`${rootReal}${path.sep}`)) {
       return { artifacts: [], handoffUnits: [], protocols: [], invariants: [], adrs: [] };
+    }
 
     const artifacts: UiArtifactLink[] = [];
     const pushIfSafe = (full: string, link: Omit<UiArtifactLink, "exists" | "mtimeMs">) => {
@@ -490,7 +592,9 @@ export function indexSlotArtifactsReadOnly(
       path: "ref/INDEX.md",
       wave: 0,
     });
-    for (const file of listDirFilesSafe(rootReal, path.join(slotFull, "researchs"), (f) => f.endsWith(".md"))) {
+    for (const file of listDirFilesSafe(rootReal, path.join(slotFull, "researchs"), (f) =>
+      f.endsWith(".md"),
+    )) {
       pushIfSafe(path.join(slotFull, "researchs", file), {
         kind: "context",
         label: file.replace(/\.md$/, ""),
@@ -498,7 +602,9 @@ export function indexSlotArtifactsReadOnly(
         wave: 0,
       });
     }
-    const scratchFiles = listDirFilesSafe(rootReal, path.join(slotFull, "scratchs"), (f) => f.endsWith(".md"));
+    const scratchFiles = listDirFilesSafe(rootReal, path.join(slotFull, "scratchs"), (f) =>
+      f.endsWith(".md"),
+    );
     for (const file of scratchFiles) {
       if (/^(?:c|rc)\d*/i.test(file)) {
         pushIfSafe(path.join(slotFull, "scratchs", file), {
@@ -511,7 +617,9 @@ export function indexSlotArtifactsReadOnly(
     }
 
     // W1 & W2: Design documents (01-* is W1 overview; 02+ are W2 deep designs)
-    for (const file of listDirFilesSafe(rootReal, path.join(slotFull, "designs"), (f) => f.endsWith(".md"))) {
+    for (const file of listDirFilesSafe(rootReal, path.join(slotFull, "designs"), (f) =>
+      f.endsWith(".md"),
+    )) {
       const wave = /^01[-_.]/.test(file) ? 1 : 2;
       pushIfSafe(path.join(slotFull, "designs", file), {
         kind: "design",
@@ -549,13 +657,7 @@ export function indexSlotArtifactsReadOnly(
             .match(/^##\s*(?:Invariant|Statement(?:\s*&\s*Assumptions)?)\s*\n+([^\n]+)/im)?.[1]
             ?.trim()
             .slice(0, 140);
-          const tool: "quint" | "bend2" | "pbt_fuzz" | undefined = /\bquint\b/i.test(resultText)
-            ? "quint"
-            : /\bbend2\b/i.test(resultText)
-              ? "bend2"
-              : /\b(?:pbt_fuzz|pbt|hegel|fast-check|proptest|hypothesis|fuzz)\b/i.test(resultText)
-                ? "pbt_fuzz"
-                : undefined;
+          const tool = detectProofTool(resultText);
           invariants.push({
             id: inv,
             version: latest,
@@ -569,10 +671,11 @@ export function indexSlotArtifactsReadOnly(
         }
       }
     }
-    for (const file of listDirFilesSafe(rootReal, path.join(rootReal, "benchmarks"), (f) => !f.startsWith(".")).slice(
-      0,
-      8
-    )) {
+    for (const file of listDirFilesSafe(
+      rootReal,
+      path.join(rootReal, "benchmarks"),
+      (f) => !f.startsWith("."),
+    ).slice(0, 8)) {
       pushIfSafe(path.join(rootReal, "benchmarks", file), {
         kind: "proof",
         label: `Benchmark ${file}`,
@@ -580,10 +683,11 @@ export function indexSlotArtifactsReadOnly(
         wave: 2,
       });
     }
-    for (const file of listDirFilesSafe(rootReal, path.join(rootReal, "fitness"), (f) => !f.startsWith(".")).slice(
-      0,
-      8
-    )) {
+    for (const file of listDirFilesSafe(
+      rootReal,
+      path.join(rootReal, "fitness"),
+      (f) => !f.startsWith("."),
+    ).slice(0, 8)) {
       pushIfSafe(path.join(rootReal, "fitness", file), {
         kind: "proof",
         label: `Fitness ${file}`,
@@ -610,9 +714,9 @@ export function indexSlotArtifactsReadOnly(
       wave: 3,
     });
     const adrs: UiAdrDigest[] = [];
-    for (const file of listDirFilesSafe(rootReal, path.join(rootReal, "adr"), (f) => /^ADR-\d+\.md$/.test(f)).slice(
-      -5
-    )) {
+    for (const file of listDirFilesSafe(rootReal, path.join(rootReal, "adr"), (f) =>
+      /^ADR-\d+\.md$/.test(f),
+    ).slice(-5)) {
       const id = file.replace(/\.md$/, "");
       const relPath = `adr/${file}`;
       const fullPath = path.join(rootReal, "adr", file);

@@ -11,7 +11,9 @@ export interface UiRemoteContext {
 interface SnapshotConnection {
   admit(request: {
     readonly headers: Headers;
-  }): { readonly rejection: 401 | 403 } | { readonly peer: { readonly principal: { readonly kind: string } } };
+  }):
+    | { readonly rejection: 401 | 403 }
+    | { readonly peer: { readonly principal: { readonly kind: string } } };
   readonly fetch: {
     register(route: {
       readonly path: string;
@@ -62,8 +64,11 @@ export function idleSnapshot(): WorkflowUiSnapshot {
 export function registerUiRemote(
   ctx: UiRemoteContext,
   observer: {
-    getLatestSnapshotAsync(sessionId: string, workspace?: string): Promise<WorkflowUiSnapshot | null>;
-  }
+    getLatestSnapshotAsync(
+      sessionId: string,
+      workspace?: string,
+    ): Promise<WorkflowUiSnapshot | null>;
+  },
 ): void {
   // Connection may become ready after this observer, or be replaced on reload.
   // The injected child owns the route so either dependency or observer teardown
@@ -92,7 +97,7 @@ export function registerUiRemote(
             headers: { "Cache-Control": "no-store" },
           });
         },
-      })
+      }),
     );
   });
 }

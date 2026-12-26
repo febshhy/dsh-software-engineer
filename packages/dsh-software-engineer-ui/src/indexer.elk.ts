@@ -1,10 +1,15 @@
 // Host-side asynchronous ELK layered orthogonal layout engine (0 transitive deps via `elkjs`).
 
-import ELKImport, { type ELK as ElkInstance, type ElkExtendedEdge, type ElkNode, type ElkPoint } from "elkjs";
+import ELKImport, {
+  type ElkExtendedEdge,
+  type ELK as ElkInstance,
+  type ElkNode,
+  type ElkPoint,
+} from "elkjs";
 import type { ContextDomainObject } from "./context.js";
 import { extractContextDiagrams } from "./context.render.js";
-import type { PrecomputedEdgeRoute, PrecomputedGraphLayout } from "./extract.js";
 import type { UiHandoffUnit, UiProtocolBlock, UiWaveTask } from "./core.js";
+import type { PrecomputedEdgeRoute, PrecomputedGraphLayout } from "./extract.js";
 import {
   cfsmLayoutKey,
   classifyStateRole,
@@ -15,26 +20,32 @@ import {
   formatTransitionLabels,
   machineLayoutKey,
   mergedCfsmLayoutKey,
+  type NodeSizeSpec,
   perDomainLayoutKey,
   protocolBlockKey,
   protocolTextLimit,
   round1,
   textWidth,
-  type NodeSizeSpec,
 } from "./layout.js";
 import {
   formatEffectTargetHint,
   mergeParsedProtocols,
-  parseMessageProtocol,
   type ParsedProtocol,
   type ProtocolEffectLink,
   type ProtocolMachine,
+  parseMessageProtocol,
 } from "./protocol.js";
-import { bundleEffectEdges, extractDomainDependencies, extractPerDomainModels } from "./protocol.views.js";
+import {
+  bundleEffectEdges,
+  extractDomainDependencies,
+  extractPerDomainModels,
+} from "./protocol.views.js";
 
 type ElkCtor = new () => ElkInstance;
 const ElkConstructor = (
-  typeof ELKImport === "function" ? ELKImport : (ELKImport as unknown as { default: ElkCtor }).default
+  typeof ELKImport === "function"
+    ? ELKImport
+    : (ELKImport as unknown as { default: ElkCtor }).default
 ) as ElkCtor;
 const elk: ElkInstance = new ElkConstructor();
 const MAX_ELK_NODES = 128;
@@ -52,9 +63,11 @@ function elkCacheKey(
   labels: readonly string[],
   edges: readonly ElkEdgeSpec[],
   mode: "state" | "relation",
-  nodeSizes?: readonly NodeSizeSpec[]
+  nodeSizes?: readonly NodeSizeSpec[],
 ): string {
-  const sizes = nodeSizes ? nodeSizes.map((s) => `${Math.round(s.w)}x${Math.round(s.h)}`).join(",") : "";
+  const sizes = nodeSizes
+    ? nodeSizes.map((s) => `${Math.round(s.w)}x${Math.round(s.h)}`).join(",")
+    : "";
   return `${mode}|${labels.join("\0")}|${sizes}|${edges.map((e) => `${e.from}>${e.to}:${e.label ?? ""}/${e.label2 ?? ""}`).join(",")}`;
 }
 
@@ -72,9 +85,11 @@ export async function computeElkGraphLayout(
   mode: "state" | "relation",
   cache?: ElkLayoutCache,
   nodeSizes?: readonly NodeSizeSpec[],
-  initialIndex?: number
+  initialIndex?: number,
 ): Promise<PrecomputedGraphLayout | null> {
-  if (labels.length === 0 || labels.length > MAX_ELK_NODES || edges.length > MAX_ELK_EDGES) return null;
+  if (labels.length === 0 || labels.length > MAX_ELK_NODES || edges.length > MAX_ELK_EDGES) {
+    return null;
+  }
   const cacheKey = `${elkCacheKey(labels, edges, mode, nodeSizes)}|init=${initialIndex ?? ""}`;
   const cached = cache?.get(cacheKey);
   if (cached && cache) {
@@ -88,7 +103,10 @@ export async function computeElkGraphLayout(
     const dot = mode === "relation" ? label.indexOf(".") : -1;
     if (dot > 0 && dot < label.length - 1) {
       return {
-        w: Math.max(132, Math.max(textWidth(label.slice(0, dot), 20), textWidth(label.slice(dot + 1), 24)) + 10),
+        w: Math.max(
+          132,
+          Math.max(textWidth(label.slice(0, dot), 20), textWidth(label.slice(dot + 1), 24)) + 10,
+        ),
         h: defaultH,
       };
     }
@@ -96,14 +114,17 @@ export async function computeElkGraphLayout(
   });
 
   const nonSelfEdges = edges.filter(
-    (e) => e.from !== e.to && e.from >= 0 && e.from < labels.length && e.to >= 0 && e.to < labels.length
+    (e) =>
+      e.from !== e.to && e.from >= 0 && e.from < labels.length && e.to >= 0 && e.to < labels.length,
   );
   const selfLoopCount = new Array<number>(labels.length).fill(0);
   const outNonSelfCount = new Array<number>(labels.length).fill(0);
   for (const e of edges) {
     if (e.from < 0 || e.from >= labels.length || e.to < 0 || e.to >= labels.length) continue;
     if (e.from === e.to) selfLoopCount[e.from]! += 1;
-    else outNonSelfCount[e.from]! += 1;
+    else {
+      outNonSelfCount[e.from]! += 1;
+    }
   }
   const children: ElkNode[] = [];
   const clusterMap = new Map<string, number[]>();
@@ -163,22 +184,25 @@ export async function computeElkGraphLayout(
     });
   }
   labels.forEach((_, i) => {
-    if (!clustered.has(i)) {
-      const nodeOpts = buildNodeOptions(i);
-      children.push({
-        id: `n${i}`,
-        width: dims[i]!.w,
-        height: dims[i]!.h,
-        ...(nodeOpts ? { layoutOptions: nodeOpts } : {}),
-      });
-    }
+    if (clustered.has(i)) return;
+    const nodeOpts = buildNodeOptions(i);
+    children.push({
+      id: `n${i}`,
+      width: dims[i]!.w,
+      height: dims[i]!.h,
+      ...(nodeOpts ? { layoutOptions: nodeOpts } : {}),
+    });
   });
 
   const elkEdges: ElkExtendedEdge[] = nonSelfEdges.map((e, i) => {
     const labelW = e.label
-      ? Math.max(48, Math.min(220, Math.max(textWidth(e.label, 26), e.label2 ? textWidth(e.label2, 26) : 0)))
+      ? Math.max(
+          48,
+          Math.min(220, Math.max(textWidth(e.label, 26), e.label2 ? textWidth(e.label2, 26) : 0)),
+        )
       : 0;
-    const labelH = e.label ? (e.label2 ? 34 : 22) : 0;
+    let labelH = 0;
+    if (e.label) labelH = e.label2 ? 34 : 22;
     return {
       id: `e${i}`,
       sources: [`n${e.from}`],
@@ -255,7 +279,13 @@ export async function computeElkGraphLayout(
         const w = ch.width ?? 116;
         const h = ch.height ?? defaultH;
         if (ch.id.startsWith("c:")) {
-          clusters.push({ name: ch.id.slice(2), x: round1(x), y: round1(y), w: round1(w), h: round1(h) });
+          clusters.push({
+            name: ch.id.slice(2),
+            x: round1(x),
+            y: round1(y),
+            w: round1(w),
+            h: round1(h),
+          });
           collect(ch, x, y);
         } else if (ch.id.startsWith("n")) {
           const idx = Number(ch.id.slice(1));
@@ -283,15 +313,26 @@ export async function computeElkGraphLayout(
       const { ox, oy } = hit;
       const pts = [
         { x: round1(sec.startPoint.x + ox), y: round1(sec.startPoint.y + oy) },
-        ...(sec.bendPoints ?? []).map((p: ElkPoint) => ({ x: round1(p.x + ox), y: round1(p.y + oy) })),
+        ...(sec.bendPoints ?? []).map((p: ElkPoint) => ({
+          x: round1(p.x + ox),
+          y: round1(p.y + oy),
+        })),
         { x: round1(sec.endPoint.x + ox), y: round1(sec.endPoint.y + oy) },
       ];
       const lbl = hit.edge.labels?.[0];
       const labelPos =
         lbl && typeof lbl.x === "number" && typeof lbl.y === "number"
-          ? { x: round1(lbl.x + ox + (lbl.width ?? 0) / 2), y: round1(lbl.y + oy + (lbl.height ?? 0) / 2) }
+          ? {
+              x: round1(lbl.x + ox + (lbl.width ?? 0) / 2),
+              y: round1(lbl.y + oy + (lbl.height ?? 0) / 2),
+            }
           : undefined;
-      edgeRoutes.push({ from: spec.from, to: spec.to, points: pts, ...(labelPos ? { labelPos } : {}) });
+      edgeRoutes.push({
+        from: spec.from,
+        to: spec.to,
+        points: pts,
+        ...(labelPos ? { labelPos } : {}),
+      });
     }
 
     const layout: PrecomputedGraphLayout = {
@@ -317,7 +358,7 @@ export async function computeElkGraphLayout(
 
 async function computeMachineElkLayout(
   m: ProtocolMachine,
-  cache?: ElkLayoutCache
+  cache?: ElkLayoutCache,
 ): Promise<PrecomputedGraphLayout | null> {
   if (m.states.length === 0) return null;
   const idxMap = new Map(m.states.map((s, i) => [s, i]));
@@ -331,7 +372,12 @@ async function computeMachineElkLayout(
     const key = JSON.stringify([from, to, trigger]);
     if (seen.has(key)) continue;
     seen.add(key);
-    edges.push({ from, to, ...(line1 ? { label: line1 } : {}), ...(line2 ? { label2: line2 } : {}) });
+    edges.push({
+      from,
+      to,
+      ...(line1 ? { label: line1 } : {}),
+      ...(line2 ? { label2: line2 } : {}),
+    });
   }
   const detailByName = new Map(m.stateDetails.map((d) => [d.name, d]));
   const nodeSizes = m.states.map((s) => computeStateNodeSpec(s, detailByName.get(s)));
@@ -342,7 +388,7 @@ async function computeMachineElkLayout(
 
 async function computeEffectsElkLayout(
   effects: readonly ProtocolEffectLink[],
-  cache?: ElkLayoutCache
+  cache?: ElkLayoutCache,
 ): Promise<PrecomputedGraphLayout | null> {
   const bundled = bundleEffectEdges(effects, formatEffectTargetHint);
   if (bundled.length === 0) return null;
@@ -359,7 +405,7 @@ async function computeEffectsElkLayout(
 
 async function computeDomainDepsElkLayout(
   effects: readonly ProtocolEffectLink[],
-  cache?: ElkLayoutCache
+  cache?: ElkLayoutCache,
 ): Promise<PrecomputedGraphLayout | null> {
   const model = extractDomainDependencies(effects);
   if (!model) return null;
@@ -383,13 +429,17 @@ export interface SnapshotLayoutInput {
 /** Pre-compute ELK orthogonal layouts across protocol machines, merged CFSM, context diagrams, and idle tasks. */
 export async function precomputeSnapshotLayouts(
   input: SnapshotLayoutInput,
-  cache?: ElkLayoutCache
+  cache?: ElkLayoutCache,
 ): Promise<Readonly<Record<string, PrecomputedGraphLayout>>> {
   const layouts: Record<string, PrecomputedGraphLayout> = {};
   let budget = MAX_PRECOMPUTED_LAYOUTS;
 
-  async function addProtocols(protocols: readonly UiProtocolBlock[], scope?: string): Promise<void> {
-    const parsedEntries: { readonly block: UiProtocolBlock; readonly parsed: ParsedProtocol }[] = [];
+  async function addProtocols(
+    protocols: readonly UiProtocolBlock[],
+    scope?: string,
+  ): Promise<void> {
+    const parsedEntries: { readonly block: UiProtocolBlock; readonly parsed: ParsedProtocol }[] =
+      [];
     const validParsed: ParsedProtocol[] = [];
     for (const block of protocols) {
       if (block.text.length > protocolTextLimit(block.sourcePath)) continue;
@@ -460,7 +510,10 @@ export async function precomputeSnapshotLayouts(
     }
   }
 
-  async function addContext(domainObjects: readonly ContextDomainObject[], scope?: string): Promise<void> {
+  async function addContext(
+    domainObjects: readonly ContextDomainObject[],
+    scope?: string,
+  ): Promise<void> {
     if (budget <= 0 || domainObjects.length === 0) return;
     const extracted = extractContextDiagrams(domainObjects);
     if (extracted.overflow) return;

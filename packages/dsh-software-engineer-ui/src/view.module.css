@@ -32,7 +32,11 @@
   --se-code-font: ui-monospace, SFMono-Regular, monospace;
   --se-surface-card: var(--dsw-alias-bg-layer-1);
   --se-surface-elevated: var(--dsw-alias-bg-layer-2);
-  --se-surface-hover: color-mix(in oklch, var(--dsw-alias-brand-primary) 8%, var(--dsw-alias-bg-layer-1));
+  --se-surface-hover: color-mix(
+    in oklch,
+    var(--dsw-alias-brand-primary) 8%,
+    var(--dsw-alias-bg-layer-1)
+  );
   --se-border-subtle: var(--dsw-alias-border-l1);
   --se-border-hover: color-mix(
     in oklch,
@@ -41,7 +45,8 @@
   );
   --se-specular-top: inset 0 1px 0 oklch(100% 0 0 / 8%);
   --se-shadow-elevated:
-    var(--se-specular-top), 0 1px 2px color-mix(in oklch, var(--dsw-alias-label-primary) 8%, transparent),
+    var(--se-specular-top),
+    0 1px 2px color-mix(in oklch, var(--dsw-alias-label-primary) 8%, transparent),
     0 8px 24px color-mix(in oklch, var(--dsw-alias-label-primary) 10%, transparent);
   min-width: 0;
   color: var(--dsw-alias-label-primary);
@@ -220,27 +225,67 @@
   }
 
   .badgeActive {
-    border-color: color-mix(in oklch, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-border-l1));
+    border-color: color-mix(
+      in oklch,
+      var(--dsw-alias-brand-primary) 55%,
+      var(--dsw-alias-border-l1)
+    );
     background: color-mix(in oklch, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-base));
     color: color-mix(in oklch, var(--dsw-alias-brand-primary) 72%, var(--dsw-alias-label-primary));
   }
 
   .badgeSuccess {
-    border-color: color-mix(in oklch, var(--dsw-alias-state-success-primary) 55%, var(--dsw-alias-border-l1));
-    background: color-mix(in oklch, var(--dsw-alias-state-success-primary) 10%, var(--dsw-alias-bg-base));
-    color: color-mix(in oklch, var(--dsw-alias-state-success-primary) 70%, var(--dsw-alias-label-primary));
+    border-color: color-mix(
+      in oklch,
+      var(--dsw-alias-state-success-primary) 55%,
+      var(--dsw-alias-border-l1)
+    );
+    background: color-mix(
+      in oklch,
+      var(--dsw-alias-state-success-primary) 10%,
+      var(--dsw-alias-bg-base)
+    );
+    color: color-mix(
+      in oklch,
+      var(--dsw-alias-state-success-primary) 70%,
+      var(--dsw-alias-label-primary)
+    );
   }
 
   .badgeWarning {
-    border-color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 58%, var(--dsw-alias-border-l1));
-    background: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 10%, var(--dsw-alias-bg-base));
-    color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 55%, var(--dsw-alias-label-primary));
+    border-color: color-mix(
+      in oklch,
+      var(--dsw-alias-state-warn-primary) 58%,
+      var(--dsw-alias-border-l1)
+    );
+    background: color-mix(
+      in oklch,
+      var(--dsw-alias-state-warn-primary) 10%,
+      var(--dsw-alias-bg-base)
+    );
+    color: color-mix(
+      in oklch,
+      var(--dsw-alias-state-warn-primary) 55%,
+      var(--dsw-alias-label-primary)
+    );
   }
 
   .badgeDanger {
-    border-color: color-mix(in oklch, var(--dsw-alias-state-error-primary) 60%, var(--dsw-alias-border-l1));
-    background: color-mix(in oklch, var(--dsw-alias-state-error-primary) 10%, var(--dsw-alias-bg-base));
-    color: color-mix(in oklch, var(--dsw-alias-state-error-primary) 72%, var(--dsw-alias-label-primary));
+    border-color: color-mix(
+      in oklch,
+      var(--dsw-alias-state-error-primary) 60%,
+      var(--dsw-alias-border-l1)
+    );
+    background: color-mix(
+      in oklch,
+      var(--dsw-alias-state-error-primary) 10%,
+      var(--dsw-alias-bg-base)
+    );
+    color: color-mix(
+      in oklch,
+      var(--dsw-alias-state-error-primary) 72%,
+      var(--dsw-alias-label-primary)
+    );
   }
 
   .commandChip,
@@ -413,13 +458,29 @@
   }
 
   .alertWarning {
-    border-color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 50%, var(--dsw-alias-border-l1));
-    background: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 8%, var(--dsw-alias-bg-base));
+    border-color: color-mix(
+      in oklch,
+      var(--dsw-alias-state-warn-primary) 50%,
+      var(--dsw-alias-border-l1)
+    );
+    background: color-mix(
+      in oklch,
+      var(--dsw-alias-state-warn-primary) 8%,
+      var(--dsw-alias-bg-base)
+    );
   }
 
   .alertDanger {
-    border-color: color-mix(in oklch, var(--dsw-alias-state-error-primary) 55%, var(--dsw-alias-border-l1));
-    background: color-mix(in oklch, var(--dsw-alias-state-error-primary) 8%, var(--dsw-alias-bg-base));
+    border-color: color-mix(
+      in oklch,
+      var(--dsw-alias-state-error-primary) 55%,
+      var(--dsw-alias-border-l1)
+    );
+    background: color-mix(
+      in oklch,
+      var(--dsw-alias-state-error-primary) 8%,
+      var(--dsw-alias-bg-base)
+    );
   }
 
   /* Guide, panel and graph cards */
@@ -501,7 +562,11 @@
   }
 
   .waveColActive {
-    border-color: color-mix(in oklch, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-border-l1));
+    border-color: color-mix(
+      in oklch,
+      var(--dsw-alias-brand-primary) 55%,
+      var(--dsw-alias-border-l1)
+    );
     background: color-mix(in oklch, var(--dsw-alias-brand-primary) 7%, var(--dsw-alias-bg-layer-1));
   }
 
@@ -592,8 +657,16 @@
   }
 
   .graphNode-done {
-    border-color: color-mix(in oklch, var(--dsw-alias-state-success-primary) 50%, var(--dsw-alias-border-l1));
-    background: color-mix(in oklch, var(--dsw-alias-state-success-primary) 8%, var(--dsw-alias-bg-base));
+    border-color: color-mix(
+      in oklch,
+      var(--dsw-alias-state-success-primary) 50%,
+      var(--dsw-alias-border-l1)
+    );
+    background: color-mix(
+      in oklch,
+      var(--dsw-alias-state-success-primary) 8%,
+      var(--dsw-alias-bg-base)
+    );
   }
 
   .graphNode-running {
@@ -603,7 +676,11 @@
 
   .graphNode-failed {
     border-color: var(--dsw-alias-state-error-primary);
-    background: color-mix(in oklch, var(--dsw-alias-state-error-primary) 10%, var(--dsw-alias-bg-base));
+    background: color-mix(
+      in oklch,
+      var(--dsw-alias-state-error-primary) 10%,
+      var(--dsw-alias-bg-base)
+    );
   }
 
   .graphNode-skipped {
@@ -648,7 +725,11 @@
   .graphNodeMeta {
     font-size: var(--se-text-2xs);
     font-variant-numeric: tabular-nums;
-    color: color-mix(in oklch, var(--dsw-alias-label-secondary) 78%, var(--dsw-alias-label-primary));
+    color: color-mix(
+      in oklch,
+      var(--dsw-alias-label-secondary) 78%,
+      var(--dsw-alias-label-primary)
+    );
   }
 
   .signOffMarker {
@@ -659,7 +740,11 @@
     padding: 3px var(--se-space-2);
     border-radius: var(--se-radius-pill);
     border: 1px solid var(--dsw-alias-state-warn-primary);
-    background: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 12%, var(--dsw-alias-bg-base));
+    background: color-mix(
+      in oklch,
+      var(--dsw-alias-state-warn-primary) 12%,
+      var(--dsw-alias-bg-base)
+    );
     color: var(--dsw-alias-state-warn-primary);
     font-size: var(--se-text-xs);
     font-weight: 600;
@@ -722,7 +807,8 @@
     gap: var(--se-space-2);
     padding: var(--se-space-3);
     border-radius: var(--se-radius-sm);
-    border: 1px solid color-mix(in oklch, var(--dsw-alias-brand-primary) 35%, var(--dsw-alias-border-l1));
+    border: 1px solid
+      color-mix(in oklch, var(--dsw-alias-brand-primary) 35%, var(--dsw-alias-border-l1));
     background: var(--se-surface-elevated);
   }
 
@@ -986,7 +1072,11 @@
   .artifactPath {
     font-family: var(--se-code-font);
     font-size: var(--se-text-sm);
-    color: color-mix(in oklch, var(--dsw-alias-label-secondary) 78%, var(--dsw-alias-label-primary));
+    color: color-mix(
+      in oklch,
+      var(--dsw-alias-label-secondary) 78%,
+      var(--dsw-alias-label-primary)
+    );
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1430,7 +1520,11 @@
     .dagNode,
     .stagePill {
       border-width: 1px;
-      border-color: color-mix(in oklch, var(--dsw-alias-label-primary) 45%, var(--se-border-subtle));
+      border-color: color-mix(
+        in oklch,
+        var(--dsw-alias-label-primary) 45%,
+        var(--se-border-subtle)
+      );
     }
 
     .alertDetail,
@@ -1439,7 +1533,11 @@
     .protocolStep-port,
     .protocolStep-view,
     .protocolStep-sub {
-      color: color-mix(in oklch, var(--dsw-alias-label-primary) 75%, var(--dsw-alias-label-secondary));
+      color: color-mix(
+        in oklch,
+        var(--dsw-alias-label-primary) 75%,
+        var(--dsw-alias-label-secondary)
+      );
     }
 
     .protocolSvgNode rect,
@@ -1687,14 +1785,22 @@
   }
 
   .protocolStep-error {
-    color: color-mix(in oklch, var(--dsw-alias-state-error-primary) 75%, var(--dsw-alias-label-primary));
+    color: color-mix(
+      in oklch,
+      var(--dsw-alias-state-error-primary) 75%,
+      var(--dsw-alias-label-primary)
+    );
     font-weight: 600;
     border-inline-start-color: var(--dsw-alias-state-error-primary);
   }
 
   .protocolStep-effect {
     color: var(--dsw-alias-label-primary);
-    border-inline-start-color: color-mix(in oklch, var(--dsw-alias-brand-primary) 45%, var(--se-border-subtle));
+    border-inline-start-color: color-mix(
+      in oklch,
+      var(--dsw-alias-brand-primary) 45%,
+      var(--se-border-subtle)
+    );
   }
 
   .protocolStep-port,
@@ -1763,7 +1869,11 @@
   }
 
   .protocolTone-3 {
-    --se-tone: color-mix(in oklch, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-state-error-primary));
+    --se-tone: color-mix(
+      in oklch,
+      var(--dsw-alias-brand-primary) 55%,
+      var(--dsw-alias-state-error-primary)
+    );
   }
 
   .protocolSvgNode rect {
@@ -1786,22 +1896,38 @@
 
   .protocolStateTerminal rect {
     fill: color-mix(in oklch, var(--dsw-alias-state-success-primary) 10%, var(--se-surface-card));
-    stroke: color-mix(in oklch, var(--dsw-alias-state-success-primary) 68%, var(--dsw-alias-label-primary));
+    stroke: color-mix(
+      in oklch,
+      var(--dsw-alias-state-success-primary) 68%,
+      var(--dsw-alias-label-primary)
+    );
   }
 
   .protocolStateError rect {
     fill: color-mix(in oklch, var(--dsw-alias-state-error-primary) 10%, var(--se-surface-card));
-    stroke: color-mix(in oklch, var(--dsw-alias-state-error-primary) 72%, var(--dsw-alias-label-primary));
+    stroke: color-mix(
+      in oklch,
+      var(--dsw-alias-state-error-primary) 72%,
+      var(--dsw-alias-label-primary)
+    );
   }
 
   .protocolSvgNode .protocolStateFinal {
     fill: none;
-    stroke: color-mix(in oklch, var(--dsw-alias-state-success-primary) 65%, var(--dsw-alias-label-secondary));
+    stroke: color-mix(
+      in oklch,
+      var(--dsw-alias-state-success-primary) 65%,
+      var(--dsw-alias-label-secondary)
+    );
     stroke-width: 1.35;
   }
 
   .protocolStateError .protocolStateFinal {
-    stroke: color-mix(in oklch, var(--dsw-alias-state-error-primary) 70%, var(--dsw-alias-label-secondary));
+    stroke: color-mix(
+      in oklch,
+      var(--dsw-alias-state-error-primary) 70%,
+      var(--dsw-alias-label-secondary)
+    );
   }
 
   .protocolStateHeader {
@@ -1830,12 +1956,24 @@
   }
 
   .protocolRelationNode rect {
-    fill: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 9%, var(--se-surface-card));
-    stroke: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 62%, var(--dsw-alias-label-secondary));
+    fill: color-mix(
+      in oklch,
+      var(--se-tone, var(--dsw-alias-brand-primary)) 9%,
+      var(--se-surface-card)
+    );
+    stroke: color-mix(
+      in oklch,
+      var(--se-tone, var(--dsw-alias-brand-primary)) 62%,
+      var(--dsw-alias-label-secondary)
+    );
   }
 
   .protocolRelationNode .protocolNodeAccent {
-    fill: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 85%, var(--dsw-alias-label-primary));
+    fill: color-mix(
+      in oklch,
+      var(--se-tone, var(--dsw-alias-brand-primary)) 85%,
+      var(--dsw-alias-label-primary)
+    );
     stroke: none;
   }
 
@@ -1919,34 +2057,62 @@
   }
 
   .protocolEdgeSelf {
-    stroke: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 74%, var(--dsw-alias-label-primary));
+    stroke: color-mix(
+      in oklch,
+      var(--dsw-alias-state-warn-primary) 74%,
+      var(--dsw-alias-label-primary)
+    );
     stroke-dasharray: 4 2.5;
   }
 
   .protocolEdgeBack {
-    stroke: color-mix(in oklch, var(--dsw-alias-label-secondary) 82%, var(--dsw-alias-label-primary));
+    stroke: color-mix(
+      in oklch,
+      var(--dsw-alias-label-secondary) 82%,
+      var(--dsw-alias-label-primary)
+    );
     stroke-dasharray: 3 2.5;
   }
 
   .protocolEdgeFact {
-    stroke: color-mix(in oklch, var(--dsw-alias-state-success-primary) 76%, var(--dsw-alias-label-primary));
+    stroke: color-mix(
+      in oklch,
+      var(--dsw-alias-state-success-primary) 76%,
+      var(--dsw-alias-label-primary)
+    );
   }
 
   .protocolEdgeDup {
-    stroke: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 76%, var(--dsw-alias-label-primary));
+    stroke: color-mix(
+      in oklch,
+      var(--dsw-alias-state-warn-primary) 76%,
+      var(--dsw-alias-label-primary)
+    );
     stroke-dasharray: 2 2.5;
   }
 
   .protocolEdgeError {
-    stroke: color-mix(in oklch, var(--dsw-alias-state-error-primary) 80%, var(--dsw-alias-label-primary));
+    stroke: color-mix(
+      in oklch,
+      var(--dsw-alias-state-error-primary) 80%,
+      var(--dsw-alias-label-primary)
+    );
   }
 
   .protocolEdgeReturn {
-    stroke: color-mix(in oklch, var(--dsw-alias-state-success-primary) 74%, var(--dsw-alias-label-primary));
+    stroke: color-mix(
+      in oklch,
+      var(--dsw-alias-state-success-primary) 74%,
+      var(--dsw-alias-label-primary)
+    );
   }
 
   .protocolEdgePort {
-    stroke: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 74%, var(--dsw-alias-label-primary));
+    stroke: color-mix(
+      in oklch,
+      var(--dsw-alias-state-warn-primary) 74%,
+      var(--dsw-alias-label-primary)
+    );
   }
 
   .protocolEdgeHead {
@@ -1954,7 +2120,11 @@
   }
 
   .protocolEdgeHeadSelf {
-    fill: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 74%, var(--dsw-alias-label-primary));
+    fill: color-mix(
+      in oklch,
+      var(--dsw-alias-state-warn-primary) 74%,
+      var(--dsw-alias-label-primary)
+    );
   }
 
   .protocolEdgeHeadBack {
@@ -1962,15 +2132,27 @@
   }
 
   .protocolEdgeHeadReturn {
-    fill: color-mix(in oklch, var(--dsw-alias-state-success-primary) 74%, var(--dsw-alias-label-primary));
+    fill: color-mix(
+      in oklch,
+      var(--dsw-alias-state-success-primary) 74%,
+      var(--dsw-alias-label-primary)
+    );
   }
 
   .protocolEdgeHeadPort {
-    fill: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 74%, var(--dsw-alias-label-primary));
+    fill: color-mix(
+      in oklch,
+      var(--dsw-alias-state-warn-primary) 74%,
+      var(--dsw-alias-label-primary)
+    );
   }
 
   .protocolEdgeHeadError {
-    fill: color-mix(in oklch, var(--dsw-alias-state-error-primary) 80%, var(--dsw-alias-label-primary));
+    fill: color-mix(
+      in oklch,
+      var(--dsw-alias-state-error-primary) 80%,
+      var(--dsw-alias-label-primary)
+    );
   }
 
   .coverageBar {
@@ -2083,12 +2265,20 @@
 
   .panelWarningAccent {
     background: var(--se-surface-elevated);
-    border-color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 45%, var(--se-border-subtle));
+    border-color: color-mix(
+      in oklch,
+      var(--dsw-alias-state-warn-primary) 45%,
+      var(--se-border-subtle)
+    );
   }
 
   .contextUnverifiedBlock {
     border-style: dashed;
-    border-color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 45%, var(--se-border-subtle));
+    border-color: color-mix(
+      in oklch,
+      var(--dsw-alias-state-warn-primary) 45%,
+      var(--se-border-subtle)
+    );
     background: var(--se-surface-card);
   }
 
@@ -2195,7 +2385,11 @@
   }
 
   .diagramWarnBtn {
-    border-color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 60%, var(--se-border-subtle));
+    border-color: color-mix(
+      in oklch,
+      var(--dsw-alias-state-warn-primary) 60%,
+      var(--se-border-subtle)
+    );
     color: var(--dsw-alias-state-warn-primary);
   }
 
@@ -2215,7 +2409,11 @@
   .diagramMinimapNode {
     position: absolute;
     border-radius: 1.5px;
-    background: color-mix(in oklch, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-label-secondary));
+    background: color-mix(
+      in oklch,
+      var(--dsw-alias-brand-primary) 55%,
+      var(--dsw-alias-label-secondary)
+    );
     pointer-events: none;
   }
 
@@ -2340,7 +2538,11 @@
   }
 
   .diagramInspector[data-severity="warn"] {
-    border-color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 65%, var(--se-border-subtle));
+    border-color: color-mix(
+      in oklch,
+      var(--dsw-alias-state-warn-primary) 65%,
+      var(--se-border-subtle)
+    );
   }
 
   .diagramInspectorTitle {
@@ -2522,7 +2724,11 @@
   }
 
   .protocolCluster rect {
-    fill: color-mix(in oklch, var(--se-tone, var(--dsw-alias-brand-primary)) 8%, var(--se-surface-card));
+    fill: color-mix(
+      in oklch,
+      var(--se-tone, var(--dsw-alias-brand-primary)) 8%,
+      var(--se-surface-card)
+    );
     stroke: color-mix(
       in oklch,
       var(--se-tone, var(--dsw-alias-brand-primary)) 52%,

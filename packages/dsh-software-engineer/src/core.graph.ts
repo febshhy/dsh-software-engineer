@@ -2,8 +2,6 @@ import { matchTag } from "./core.ids.js";
 import type { PipelinePlan } from "./core.pipeline.js";
 import type { PluginState, WorkerRole } from "./core.types.js";
 
-// ── Pure FBP Graph Projection & Failure-Payload Summary ─────────────────────
-
 export const FORCED_EVOLVED_THRESHOLD = 3;
 const MAX_FAILURE_PAYLOADS = 10;
 
@@ -38,7 +36,7 @@ export interface FailureSummary {
 export function summarizeFailures(
   state: PluginState,
   attempts: Readonly<Record<string, AttemptGraphEntry>>,
-  currentPhase?: string
+  currentPhase?: string,
 ): FailureSummary {
   const consecutiveFailureCount =
     state.tag === "Pipeline" || state.tag === "Impl" ? (state.consecutiveFailureCount ?? 0) : 0;
@@ -110,7 +108,7 @@ export function formatRunGraphFbp(input: FbpGraphInput): string {
         `MIGRATION: commit=${s.commitStatus} | GATES[epoch=${s.gateEpoch}]: passed=[${s.passedGates.join(",")}]`,
       ],
       Halted: (s) => [`HALT_REASON: ${s.reason}`],
-    })
+    }),
   );
 
   const phaseAttempts = Object.values(attempts)
@@ -130,7 +128,7 @@ export function formatRunGraphFbp(input: FbpGraphInput): string {
   const failures = summarizeFailures(state, attempts, currentPhase);
   if (failures.consecutiveFailureCount > 0 || failures.failurePayloads.length > 0) {
     lines.push(
-      `FAILURES: streak=${failures.consecutiveFailureCount} forcedEvolved=${failures.forcedEvolvedEligible} lastSig=${failures.lastErrorSig ?? "none"}`
+      `FAILURES: streak=${failures.consecutiveFailureCount} forcedEvolved=${failures.forcedEvolvedEligible} lastSig=${failures.lastErrorSig ?? "none"}`,
     );
   }
 

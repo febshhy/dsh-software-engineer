@@ -39,7 +39,7 @@ const ERROR_STATE_RE = /(?:error|fail|reject|cancel|abort|timeout|invalid|denied
 /** Single source of truth for state classification shared by ELK layer constraints and SVG rendering. */
 export function classifyStateRole(
   label: string,
-  info: { readonly isStart: boolean; readonly hasEdges: boolean; readonly outNonSelf: number }
+  info: { readonly isStart: boolean; readonly hasEdges: boolean; readonly outNonSelf: number },
 ): StateRole {
   if (ERROR_STATE_RE.test(label)) return "error";
   if (info.hasEdges && info.outNonSelf === 0) {
@@ -111,7 +111,11 @@ export function textWidth(value: string, columns = 28): number {
 
 export function computeStateNodeSpec(
   label: string,
-  detail?: { readonly params?: string; readonly views: readonly string[]; readonly subs: readonly string[] }
+  detail?: {
+    readonly params?: string;
+    readonly views: readonly string[];
+    readonly subs: readonly string[];
+  },
 ): StateCompartmentLayout {
   const headerText = detail?.params ? `${label}(${detail.params})` : label;
   const lines: string[] = [];
@@ -131,7 +135,7 @@ export function computeStateNodeSpec(
   }
   const maxLineW = Math.max(
     textWidth(headerText, 26),
-    ...lines.map((line) => Math.min(32, textColumns(line)) * 6.8 + 26)
+    ...lines.map((line) => Math.min(32, textColumns(line)) * 6.8 + 26),
   );
   return {
     w: Math.max(148, Math.min(256, maxLineW)),
@@ -151,11 +155,18 @@ export function formatTransitionLabels(t: LayoutTransition): {
   if (t.triggerKind === "duplicate" || t.flags?.includes("duplicate")) tagParts.push("DUP");
   if (t.flags?.includes("noFx")) tagParts.push("NO-FX");
   const tagPrefix = tagParts.length > 0 ? `[${tagParts.join("·")}] ` : "";
-  const labeledTrigger = t.trigger ? `${tagPrefix}${t.trigger}` : tagParts.length > 0 ? `[${tagParts.join("·")}]` : "";
-  const second = t.error ? `/ Err: ${t.error}` : t.output ? `/ ${t.output}` : undefined;
+  let labeledTrigger = "";
+  if (t.trigger) labeledTrigger = `${tagPrefix}${t.trigger}`;
+  else if (tagParts.length > 0) labeledTrigger = `[${tagParts.join("·")}]`;
+  let second: string | undefined;
+  if (t.error) second = `/ Err: ${t.error}`;
+  else if (t.output) second = `/ ${t.output}`;
   const line1 = labeledTrigger || second || "";
   const line2 = labeledTrigger && second ? second : undefined;
-  const plainLine1 = t.trigger ?? (t.output ? `/ ${t.output}` : t.error ? `/ Err: ${t.error}` : "");
+  let plainFallback = "";
+  if (t.output) plainFallback = `/ ${t.output}`;
+  else if (t.error) plainFallback = `/ Err: ${t.error}`;
+  const plainLine1 = t.trigger ?? plainFallback;
   const plainLine2 = t.trigger && second ? second : undefined;
   const trigger = plainLine2 ? `${plainLine1} ${plainLine2}` : plainLine1;
   return { trigger, line1, ...(line2 ? { line2 } : {}) };
@@ -168,7 +179,13 @@ export function domainToneClass(label: string): string {
   return `protocolTone-${hash % 4}`;
 }
 
-export function arrowHeadPoints(tipX: number, tipY: number, fromX: number, fromY: number, size = 7.5): string {
+export function arrowHeadPoints(
+  tipX: number,
+  tipY: number,
+  fromX: number,
+  fromY: number,
+  size = 7.5,
+): string {
   const dx = tipX - fromX;
   const dy = tipY - fromY;
   const len = Math.hypot(dx, dy);
@@ -191,7 +208,7 @@ export function cubicPoint(
   y2: number,
   x3: number,
   y3: number,
-  t = 0.5
+  t = 0.5,
 ): { readonly x: number; readonly y: number } {
   const u = 1 - t;
   const tt = t * t;
@@ -204,7 +221,10 @@ export function cubicPoint(
   };
 }
 
-export function roundedOrthogonalPath(pts: readonly { readonly x: number; readonly y: number }[], radius = 8): string {
+export function roundedOrthogonalPath(
+  pts: readonly { readonly x: number; readonly y: number }[],
+  radius = 8,
+): string {
   if (pts.length === 0) return "";
   if (pts.length === 1) return `M ${round1(pts[0]!.x)} ${round1(pts[0]!.y)}`;
   const parts = [`M ${round1(pts[0]!.x)} ${round1(pts[0]!.y)}`];
@@ -223,7 +243,9 @@ export function roundedOrthogonalPath(pts: readonly { readonly x: number; readon
     const ay = cur.y - ((cur.y - prev.y) / d1) * r;
     const bx = cur.x + ((next.x - cur.x) / d2) * r;
     const by = cur.y + ((next.y - cur.y) / d2) * r;
-    parts.push(`L ${round1(ax)} ${round1(ay)} Q ${round1(cur.x)} ${round1(cur.y)} ${round1(bx)} ${round1(by)}`);
+    parts.push(
+      `L ${round1(ax)} ${round1(ay)} Q ${round1(cur.x)} ${round1(cur.y)} ${round1(bx)} ${round1(by)}`,
+    );
   }
   const last = pts[pts.length - 1]!;
   parts.push(`L ${round1(last.x)} ${round1(last.y)}`);
@@ -268,7 +290,9 @@ export function createSpatialGridIndex(cellSize = SPATIAL_CELL_SIZE): SpatialGri
           const key = `${gx},${gy}`;
           const list = cells.get(key);
           if (list) list.push(entry);
-          else cells.set(key, [entry]);
+          else {
+            cells.set(key, [entry]);
+          }
         }
       }
     },
@@ -298,7 +322,7 @@ export function placeEdgeLabel(
   h: number,
   nodeBoxes: readonly RectBox[],
   placedLabels: RectBox[],
-  spatialGrid?: SpatialGridIndex
+  spatialGrid?: SpatialGridIndex,
 ): { readonly x: number; readonly y: number } {
   let grid = spatialGrid;
   if (!grid && nodeBoxes.length + placedLabels.length > 24) {
@@ -335,7 +359,13 @@ export function placeEdgeLabel(
   return best;
 }
 
-export function renderEdgeLabelPill(cx: number, cy: number, line1: string, line2?: string, columns = 26): string {
+export function renderEdgeLabelPill(
+  cx: number,
+  cy: number,
+  line1: string,
+  line2?: string,
+  columns = 26,
+): string {
   const w1 = Math.min(columns, textColumns(line1)) * 7.6 + 20;
   const w2 = line2 ? Math.min(columns, textColumns(line2)) * 7.0 + 20 : 0;
   const w = Math.max(48, Math.min(236, Math.max(w1, w2)));
@@ -367,7 +397,7 @@ export function renderDiagramLegend(items: readonly DiagramLegendItem[]): string
   const chips = items
     .map(
       (it) =>
-        `<span class="diagramLegendItem"><span class="diagramLegendSwatch diagramLegend-${it.kind}" aria-hidden="true"></span>${escapeHtml(it.label)}</span>`
+        `<span class="diagramLegendItem"><span class="diagramLegendSwatch diagramLegend-${it.kind}" aria-hidden="true"></span>${escapeHtml(it.label)}</span>`,
     )
     .join("");
   return `<div class="diagramLegend" aria-label="Diagram legend">${chips}</div>`;
@@ -379,7 +409,7 @@ export function wrapDiagramFrame(
   svgMarkup: string,
   extraMeta?: string,
   legendItems?: readonly DiagramLegendItem[],
-  options?: { readonly showPathFilter?: boolean; readonly showLabelToggle?: boolean }
+  options?: { readonly showPathFilter?: boolean; readonly showLabelToggle?: boolean },
 ): string {
   const metaHtml = extraMeta ? `<span class="diagramMeta">${extraMeta}</span>` : "";
   const titleHtml = `<span class="diagramToolbarTitle" title="${escapeHtml(title)}">${escapeHtml(title)}</span>`;

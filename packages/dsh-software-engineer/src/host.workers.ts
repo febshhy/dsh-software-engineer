@@ -1,5 +1,4 @@
 import type { ClosingResult } from "./core.pipeline.js";
-import { applyCancelWorkerPolicy, evaluateWorkerPreparation } from "./core.workers.js";
 import {
   type ParseError,
   parseNodeId,
@@ -11,7 +10,7 @@ import {
   WorkflowParseError,
   type WorktreeStage,
 } from "./core.types.js";
-import type { CordisContext } from "./host.types.js";
+import { applyCancelWorkerPolicy, evaluateWorkerPreparation } from "./core.workers.js";
 import { DEFAULT_ID_PORT, type IdPort } from "./host.git.js";
 import {
   checkedInput,
@@ -30,6 +29,7 @@ import {
   workerScope,
 } from "./host.runtime.js";
 import { resetObservedTraces, verifyGateBehHostChecks } from "./host.trace.js";
+import type { CordisContext } from "./host.types.js";
 import type { PersistedRun, WorkerAttempt } from "./store.journal.js";
 
 function must<T>(res: Result<T, ParseError>): T {
@@ -47,18 +47,22 @@ export interface HostWorkerDeps {
 }
 
 export interface HostWorkerOps {
-  readonly prepare: (cell: RunCell, record: PersistedRun, value: Record<string, unknown>) => Record<string, unknown>;
+  readonly prepare: (
+    cell: RunCell,
+    record: PersistedRun,
+    value: Record<string, unknown>,
+  ) => Record<string, unknown>;
   readonly recordResult: (
     cell: RunCell,
     record: PersistedRun,
-    value: Record<string, unknown>
+    value: Record<string, unknown>,
   ) => Record<string, unknown>;
   readonly settle: (
     cell: RunCell,
     record: PersistedRun,
     entry: [string, WorkerAttempt],
     outcome: string,
-    closing: ClosingResult
+    closing: ClosingResult,
   ) => void;
   readonly reconcile: (access: RunAccess, signal: AbortSignal) => Promise<void>;
 }
@@ -67,12 +71,19 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
   const { ctx, worktreeStage, publish, lifecycle, view } = deps;
   const idPort = deps.idPort ?? DEFAULT_ID_PORT;
 
-  function prepare(cell: RunCell, record: PersistedRun, value: Record<string, unknown>): Record<string, unknown> {
+  function prepare(
+    cell: RunCell,
+    record: PersistedRun,
+    value: Record<string, unknown>,
+  ): Record<string, unknown> {
     let state = record.state;
     const warm = value.tag === "PrepareRepair";
     const priorId = warm ? textField(value.attemptId, "attemptId") : undefined;
-    const previous = priorId && Object.hasOwn(record.attempts, priorId) ? record.attempts[priorId] : undefined;
-    const role: WorkerRole = warm ? "Ui.repair.code" : must(parseWorkerRole(textField(value.role, "role")));
+    const previous =
+      priorId && Object.hasOwn(record.attempts, priorId) ? record.attempts[priorId] : undefined;
+    const role: WorkerRole = warm
+      ? "Ui.repair.code"
+      : must(parseWorkerRole(textField(value.role, "role")));
     const scope = workerScope(value.writeScope);
     const nodeId = warm && previous ? previous.nodeId : textField(value.nodeId, "nodeId", 64);
     const prep = evaluateWorkerPreparation({
@@ -102,15 +113,28 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
             .slice(0, 12)}-${attemptId.replace(/-/g, "").slice(0, 16)}`;
     state = transition(
       state,
-      { tag: "RegisterWorkerScope", sessionId: must(parseSessionId(name)), role, writeScope: scope },
-      { worktreeStage: worktreeStage }
+      {
+        tag: "RegisterWorkerScope",
+        sessionId: must(parseSessionId(name)),
+        role,
+        writeScope: scope,
+      },
+      { worktreeStage: worktreeStage },
     ).state;
     if (VALID_GATES.has(role)) {
-      if (state.tag !== "Impl" && state.tag !== "Migration") deny("Gates are not allowed in this phase.");
+      if (state.tag !== "Impl" && state.tag !== "Migration") {
+        deny("Gates are not allowed in this phase.");
+      }
       state = transition(
         state,
-        checkedInput({ tag: "RegisterGateAttempt", gate: role, attemptId, unitId: value.unitId, epoch: value.epoch }),
-        { worktreeStage: worktreeStage }
+        checkedInput({
+          tag: "RegisterGateAttempt",
+          gate: role,
+          attemptId,
+          unitId: value.unitId,
+          epoch: value.epoch,
+        }),
+        { worktreeStage: worktreeStage },
       ).state;
     }
     const codeRevision = prep.value.nextCodeRevision;
@@ -124,7 +148,10 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
       codeRevision,
       systemRole: warm && previous ? (previous.systemRole ?? previous.role) : role,
       ...(warm && previous && previous.sessionId
-        ? { sessionId: previous.sessionId, ...(previous.binding ? { binding: previous.binding } : {}) }
+        ? {
+            sessionId: previous.sessionId,
+            ...(previous.binding ? { binding: previous.binding } : {}),
+          }
         : {}),
     };
     let attempts = { ...record.attempts, [attemptId]: attempt };
@@ -147,58 +174,85 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
         role,
         ...(priorId ? { resumedFrom: priorId } : {}),
         ...(VALID_GATES.has(role) ? { unitId: value.unitId, epoch: value.epoch } : {}),
-      }
+      },
     );
     return { attemptId, nodeId, name, role };
   }
 
-  function recordResult(cell: RunCell, record: PersistedRun, value: Record<string, unknown>): Record<string, unknown> {
+  function recordResult(
+    cell: RunCell,
+    record: PersistedRun,
+    value: Record<string, unknown>,
+  ): Record<string, unknown> {
     const attemptId = textField(value.attemptId, "attemptId");
     const attempt = Object.hasOwn(record.attempts, attemptId) && record.attempts[attemptId];
-    if (!attempt || attempt.phaseKey !== phaseKey(record)) deny("Worker attempt is not part of the active phase.");
+    if (!attempt || attempt.phaseKey !== phaseKey(record)) {
+      deny("Worker attempt is not part of the active phase.");
+    }
     let state = record.state;
-    const event: Record<string, unknown> = { tag: value.tag, attemptId, nodeId: attempt.nodeId, role: attempt.role };
+    const event: Record<string, unknown> = {
+      tag: value.tag,
+      attemptId,
+      nodeId: attempt.nodeId,
+      role: attempt.role,
+    };
     let updated: WorkerAttempt;
     let codeRevision = record.codeRevision;
     if (value.tag === "CancelWorker") {
-      if (attempt.status !== "reserved") deny("Only a reservation that has not started can be cancelled.");
+      if (attempt.status !== "reserved") {
+        deny("Only a reservation that has not started can be cancelled.");
+      }
       const reason = textField(value.reason, "reason");
-      if (scopeState(state))
+      if (scopeState(state)) {
         state = transition(
           state,
           { tag: "UnregisterWorkerScope", sessionId: must(parseSessionId(attempt.name)) },
-          { worktreeStage: worktreeStage }
+          { worktreeStage: worktreeStage },
         ).state;
+      }
       const cancelled = applyCancelWorkerPolicy(state, attemptId, attempt, codeRevision);
       state = cancelled.state;
       codeRevision = cancelled.codeRevision;
       updated = { ...attempt, status: "cancelled", outcome: "admission-cancelled" };
       event.reason = reason;
     } else {
-      if (attempt.status !== "settled" || attempt.result !== undefined)
+      if (attempt.status !== "settled" || attempt.result !== undefined) {
         deny("Worker result is not ready or was already recorded.");
+      }
       if (value.tag === "RecordWorkerResult") {
-        if (VALID_GATES.has(attempt.role)) deny("Gate results require the gate identity and epoch.");
+        if (VALID_GATES.has(attempt.role)) {
+          deny("Gate results require the gate identity and epoch.");
+        }
         const status = value.status;
-        if (status !== "done" && status !== "evolved" && status !== "failed") deny("Invalid worker status.");
-        if (status !== "failed" && attempt.outcome !== "completed")
+        if (status !== "done" && status !== "evolved" && status !== "failed") {
+          deny("Invalid worker status.");
+        }
+        if (status !== "failed" && attempt.outcome !== "completed") {
           deny("An abnormal worker stop cannot be recorded as successful.");
-        if (status !== "failed" && attempt.structuredStatus !== status)
+        }
+        if (status !== "failed" && attempt.structuredStatus !== status) {
           deny("Worker success requires the child's matching structured execution status.");
+        }
         const artifactDigest =
-          status !== "failed" &&
-          validateRecordedArtifact(cell.workspace, attempt.role, attempt.outputFile, attempt.contentVerdict);
+          status !== "failed"
+          && validateRecordedArtifact(
+            cell.workspace,
+            attempt.role,
+            attempt.outputFile,
+            attempt.contentVerdict,
+          );
         let failSig: string | undefined;
         if (status === "failed") {
           const reason = textField(value.reason, "reason");
           const prefix = `${attempt.role}:`;
           failSig = reason.startsWith(prefix) ? reason : `${prefix}${reason}`;
-          if (state.tag === "Pipeline")
+          if (state.tag === "Pipeline") {
             state = transition(
               state,
               { tag: "RecordPipelineFail", errorSig: failSig },
-              { worktreeStage: worktreeStage }
+              { worktreeStage: worktreeStage },
             ).state;
+          }
           event.reason = reason;
         }
         updated = {
@@ -210,21 +264,27 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
         event.status = status;
       } else {
         const input = checkedInput(value);
-        if (input.tag !== "RecordGatePass" && input.tag !== "RecordGateFail") deny("Invalid result tag.");
-        if (attempt.role !== input.gate) deny("Gate result does not match the registered worker role.");
-        if (input.tag === "RecordGatePass" && attempt.verdict !== "PASS")
+        if (input.tag !== "RecordGatePass" && input.tag !== "RecordGateFail") {
+          deny("Invalid result tag.");
+        }
+        if (attempt.role !== input.gate) {
+          deny("Gate result does not match the registered worker role.");
+        }
+        if (input.tag === "RecordGatePass" && attempt.verdict !== "PASS") {
           deny("The child's verified closing verdict was not PASS.");
-        if (
-          input.tag === "RecordGatePass" &&
-          input.gate === "GATE_BEH" &&
-          state.tag === "Impl" &&
-          record.handoff &&
-          record.ownedSlot
-        ) {
+        }
+        const needsBehHostCheck =
+          input.tag === "RecordGatePass"
+          && input.gate === "GATE_BEH"
+          && Boolean(record.handoff)
+          && Boolean(record.ownedSlot);
+        if (state.tag === "Impl" && needsBehHostCheck) {
           const activeUnit = state.activeUnit;
           const check = verifyGateBehHostChecks(
             cell.workspace,
-            inspectHandoff(cell, record.ownedSlot, record.handoff.fileName).plan.units.find((u) => u.id === activeUnit)
+            inspectHandoff(cell, record.ownedSlot!, record.handoff!.fileName).plan.units.find(
+              (u) => u.id === activeUnit,
+            ),
           );
           if (!check.ok) deny(check.error);
         }
@@ -250,7 +310,7 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
         ...(codeRevision !== undefined ? { codeRevision } : {}),
         attempts: { ...record.attempts, [attemptId]: updated },
       },
-      event
+      event,
     );
     return view(cell, false);
   }
@@ -260,11 +320,15 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
     record: PersistedRun,
     [attemptId, attempt]: [string, WorkerAttempt],
     outcome: string,
-    closing: ClosingResult
+    closing: ClosingResult,
   ): void {
     let state = record.state;
-    if (scopeState(state))
-      state = transition(state, { tag: "UnregisterWorkerScope", sessionId: must(parseSessionId(attempt.name)) }).state;
+    if (scopeState(state)) {
+      state = transition(state, {
+        tag: "UnregisterWorkerScope",
+        sessionId: must(parseSessionId(attempt.name)),
+      }).state;
+    }
     cell.recovering.delete(attemptId);
     const next: WorkerAttempt = {
       name: attempt.name,
@@ -294,7 +358,7 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
         name: attempt.name,
         outcome,
         ...(next.verdict ? { verdict: next.verdict } : {}),
-      }
+      },
     );
   }
 
@@ -311,7 +375,7 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
         (err) => {
           signal.removeEventListener("abort", onAbort);
           reject(err);
-        }
+        },
       );
     });
   }
@@ -328,32 +392,47 @@ export function createHostWorkerOps(deps: HostWorkerDeps): HostWorkerOps {
     if (!before || !manager?.listDescendants || (cell.recovering.size === 0 && !hasRunning)) return;
     // Decouple shared reconcile job from Caller A's signal and bound liveness with a timeout.
     const job = (async function reconcileRunningAttempts() {
-      const descendants = await manager.listDescendants!(access.root.id, AbortSignal.timeout(10_000));
-      if (cell.record?.runId !== before.runId || descendants.some((row) => row.kind !== "child")) return;
+      const descendants = await manager.listDescendants!(
+        access.root.id,
+        AbortSignal.timeout(10_000),
+      );
+      if (cell.record?.runId !== before.runId || descendants.some((row) => row.kind !== "child")) {
+        return;
+      }
       for (const attemptId of Object.keys(before.attempts)) {
         const current = cell.record;
         const attempt = current?.attempts[attemptId];
         if (!current || !attempt || !inFlight(attempt)) continue;
         const child = descendants.find(
           (row) =>
-            row.kind === "child" &&
-            row.parentId === access.root.id &&
-            (attempt.sessionId ? row.id === attempt.sessionId : row.name === attempt.name)
+            row.kind === "child"
+            && row.parentId === access.root.id
+            && (attempt.sessionId ? row.id === attempt.sessionId : row.name === attempt.name),
         );
-        if (cell.recovering.has(attemptId) && child?.activity === "running" && attempt.status === "reserved") {
+        if (
+          cell.recovering.has(attemptId)
+          && child?.activity === "running"
+          && attempt.status === "reserved"
+        ) {
           publish(
             cell,
             {
               ...current,
               attempts: {
                 ...current.attempts,
-                [attemptId]: { ...attempt, status: "running", sessionId: must(parseSessionId(child.id)) },
+                [attemptId]: {
+                  ...attempt,
+                  status: "running",
+                  sessionId: must(parseSessionId(child.id)),
+                },
               },
             },
-            { tag: "WorkerRecovered", attemptId, nodeId: attempt.nodeId, name: attempt.name }
+            { tag: "WorkerRecovered", attemptId, nodeId: attempt.nodeId, name: attempt.name },
           );
         } else if (attempt.status === "running" && child?.activity !== "running") {
-          settle(cell, current, [attemptId, attempt], "no-verified-settlement", { verdict: "FAIL" });
+          settle(cell, current, [attemptId, attempt], "no-verified-settlement", {
+            verdict: "FAIL",
+          });
         }
       }
     })();

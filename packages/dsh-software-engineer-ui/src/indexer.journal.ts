@@ -42,8 +42,10 @@ function isSafeDir(rootReal: string, fullPath: string): boolean {
 
 function statSafeRegularFile(
   rootReal: string,
-  fullPath: string
-): { readonly safe: true; readonly mtimeMs: number; readonly size: number } | { readonly safe: false } {
+  fullPath: string,
+):
+  | { readonly safe: true; readonly mtimeMs: number; readonly size: number }
+  | { readonly safe: false } {
   try {
     const stat = fs.lstatSync(fullPath);
     if (!stat.isFile() || stat.isSymbolicLink()) return { safe: false };
@@ -83,8 +85,11 @@ async function isSafeDirAsync(rootReal: string, fullPath: string): Promise<boole
 
 async function statSafeRegularFileAsync(
   rootReal: string,
-  fullPath: string
-): Promise<{ readonly safe: true; readonly mtimeMs: number; readonly size: number } | { readonly safe: false }> {
+  fullPath: string,
+): Promise<
+  | { readonly safe: true; readonly mtimeMs: number; readonly size: number }
+  | { readonly safe: false }
+> {
   try {
     const stat = await fsp.lstat(fullPath);
     if (!stat.isFile() || stat.isSymbolicLink()) return { safe: false };
@@ -112,7 +117,7 @@ function classifyTimelineKind(tag: string): UiTimelineEvent["kind"] {
 
 function projectJournalFrameToSnapshot(
   frame: Record<string, unknown>,
-  priorFrames: readonly VerifiedJournalFrame[]
+  priorFrames: readonly VerifiedJournalFrame[],
 ): WorkflowUiSnapshot | null {
   if (typeof frame.sequence !== "number" || !isRecord(frame.record)) return null;
   const rec = frame.record;
@@ -128,7 +133,9 @@ function projectJournalFrameToSnapshot(
       if (prior.frame.record.runId !== currentRunId) break;
       const ev = isRecord(prior.frame.event) ? prior.frame.event : undefined;
       const evTag = typeof ev?.tag === "string" ? ev.tag : undefined;
-      if (evTag === "RewindToWave" && lastSignOffRewindAtMs === undefined) lastSignOffRewindAtMs = prior.mtimeMs;
+      if (evTag === "RewindToWave" && lastSignOffRewindAtMs === undefined) {
+        lastSignOffRewindAtMs = prior.mtimeMs;
+      }
       if (evTag && typeof prior.frame.sequence === "number") {
         const kind = classifyTimelineKind(evTag);
         const evWave = typeof ev?.wave === "number" ? ev.wave : undefined;
@@ -148,7 +155,10 @@ function projectJournalFrameToSnapshot(
       const cur = rawTimeline[i]!;
       const prev = i > 0 ? rawTimeline[i - 1]! : undefined;
       const delta = prev ? Math.max(0, cur.mtimeMs - prev.mtimeMs) : undefined;
-      timeline.push({ ...cur.ev, ...(delta !== undefined && delta > 0 ? { durationMs: delta } : {}) });
+      timeline.push({
+        ...cur.ev,
+        ...(delta !== undefined && delta > 0 ? { durationMs: delta } : {}),
+      });
     }
   }
   const plan = isRecord(rec.pipelinePlan) ? rec.pipelinePlan : undefined;
@@ -172,8 +182,12 @@ function projectJournalFrameToSnapshot(
     ];
   });
   const scopesMap = isRecord(st.workerScopes) ? st.workerScopes : {};
+  function formatJournalWriteScope(ws: Record<string, unknown> | undefined): string | undefined {
+    if (!ws) return undefined;
+    return ws.tag === "ReadOnly" ? "read-only" : asStringArray(ws.prefixes).join(", ");
+  }
   const attemptsObj = isRecord(rec.attempts) ? rec.attempts : {};
-  const attempts = Object.entries(attemptsObj).flatMap(([attemptId, v]) => {
+  const attempts = Object.entries(attemptsObj).flatMap(function mapAttemptEntry([attemptId, v]) {
     if (!isRecord(v) || typeof v.nodeId !== "string" || typeof v.role !== "string") return [];
     const binding = isRecord(v.binding) ? v.binding : undefined;
     const settled = v.status === "settled";
@@ -183,7 +197,7 @@ function projectJournalFrameToSnapshot(
         ? (scopesMap[v.name] as Record<string, unknown>)
         : undefined;
     const ws = wsEntry && isRecord(wsEntry.writeScope) ? wsEntry.writeScope : undefined;
-    const writeScope = ws ? (ws.tag === "ReadOnly" ? "read-only" : asStringArray(ws.prefixes).join(", ")) : undefined;
+    const writeScope = formatJournalWriteScope(ws);
     return [
       {
         attemptId,
@@ -193,10 +207,14 @@ function projectJournalFrameToSnapshot(
         status: typeof v.status === "string" ? v.status : "settled",
         ...(settled && typeof v.verdict === "string" ? { verdict: v.verdict } : {}),
         ...(settled && typeof v.result === "string" ? { result: v.result } : {}),
-        ...(settled && typeof v.contentVerdict === "string" ? { contentVerdict: v.contentVerdict } : {}),
+        ...(settled && typeof v.contentVerdict === "string"
+          ? { contentVerdict: v.contentVerdict }
+          : {}),
         ...(binding && typeof binding.provider === "string" ? { provider: binding.provider } : {}),
         ...(binding && typeof binding.model === "string" ? { model: binding.model } : {}),
-        ...(binding && typeof binding.reasoningEffort === "string" ? { effort: binding.reasoningEffort } : {}),
+        ...(binding && typeof binding.reasoningEffort === "string"
+          ? { effort: binding.reasoningEffort }
+          : {}),
         ...(settled && typeof v.outputFile === "string" ? { outputFile: v.outputFile } : {}),
         ...(settled && typeof v.summary === "string" ? { summary: v.summary } : {}),
         ...(v.invalidated === true ? { invalidated: true } : {}),
@@ -213,13 +231,8 @@ function projectJournalFrameToSnapshot(
           ? (scopesMap[a.name] as Record<string, unknown>)
           : undefined;
       const ws = wsEntry && isRecord(wsEntry.writeScope) ? wsEntry.writeScope : undefined;
-      const scopeText = ws
-        ? ws.tag === "ReadOnly"
-          ? "read-only"
-          : asStringArray(ws.prefixes).join(", ")
-        : typeof a.nodeId === "string"
-          ? a.nodeId
-          : attemptId;
+      const fallbackScope = typeof a.nodeId === "string" ? a.nodeId : attemptId;
+      const scopeText = formatJournalWriteScope(ws) ?? fallbackScope;
       return {
         sessionId: typeof a.sessionId === "string" ? a.sessionId : attemptId,
         role: typeof a.role === "string" ? a.role : "worker",
@@ -231,24 +244,44 @@ function projectJournalFrameToSnapshot(
     st.tag === "Impl" && isRecord(st.unitOutcome) && typeof st.unitOutcome.tag === "string"
       ? st.unitOutcome.tag
       : undefined;
-  const verificationTier = typeof st.verificationTier === "string" ? st.verificationTier : undefined;
+  const verificationTier =
+    typeof st.verificationTier === "string" ? st.verificationTier : undefined;
   const lastRewind =
-    st.tag === "Pipeline" &&
-    isRecord(st.lastRewind) &&
-    typeof st.lastRewind.wave === "number" &&
-    typeof st.lastRewind.reason === "string"
+    st.tag === "Pipeline"
+    && isRecord(st.lastRewind)
+    && typeof st.lastRewind.wave === "number"
+    && typeof st.lastRewind.reason === "string"
       ? { wave: st.lastRewind.wave, reason: st.lastRewind.reason }
       : undefined;
-  const continuation = st.tag === "Impl" && typeof st.continuation === "string" ? st.continuation : undefined;
+  const continuation =
+    st.tag === "Impl" && typeof st.continuation === "string" ? st.continuation : undefined;
   const unitStatuses =
     st.tag === "Impl" && typeof st.activeUnit === "string" && unitOutcome
       ? { [st.activeUnit]: unitOutcome }
       : undefined;
   const gateMetrics = parseGateObserveMetrics(attempts);
+  const runId = st.tag !== "Idle" && typeof rec.runId === "string" ? rec.runId : null;
+  let unitFields: Record<string, unknown> = {};
+  if (st.tag === "Impl" && typeof st.activeUnit === "string") {
+    unitFields = {
+      unitId: st.activeUnit,
+      ...(unitOutcome ? { unitOutcome } : {}),
+      ...(continuation ? { continuation } : {}),
+      ...(unitStatuses ? { unitStatuses } : {}),
+    };
+  } else if (st.tag === "Migration") {
+    unitFields = { unitId: MIGRATION_UNIT_ID };
+  }
+  let requiredGates: unknown = [];
+  if (st.tag === "Impl") {
+    requiredGates = st.requiredGates;
+  } else if (st.tag === "Migration") {
+    requiredGates = MIGRATION_GATES;
+  }
   const parsed = parseSnapshot({
     schemaVersion: 1,
     sequence: frame.sequence,
-    runId: st.tag === "Idle" ? null : typeof rec.runId === "string" ? rec.runId : null,
+    runId,
     stateTag: st.tag,
     worktreeStage: "all",
     ...(verificationTier ? { verificationTier } : {}),
@@ -256,21 +289,16 @@ function projectJournalFrameToSnapshot(
     ...(st.tag === "Pipeline" && typeof st.wave === "number"
       ? { wave: st.wave, ...(lastRewind ? { lastRewind } : {}) }
       : {}),
-    ...(st.tag === "WaitingSignOff" && typeof st.afterWave === "number" ? { afterWave: st.afterWave } : {}),
-    ...(st.tag === "Impl" && typeof st.activeUnit === "string"
-      ? {
-          unitId: st.activeUnit,
-          ...(unitOutcome ? { unitOutcome } : {}),
-          ...(continuation ? { continuation } : {}),
-          ...(unitStatuses ? { unitStatuses } : {}),
-        }
-      : st.tag === "Migration"
-        ? { unitId: MIGRATION_UNIT_ID }
-        : {}),
+    ...(st.tag === "WaitingSignOff" && typeof st.afterWave === "number"
+      ? { afterWave: st.afterWave }
+      : {}),
+    ...unitFields,
     ...(handoff && typeof handoff.fileName === "string" ? { handoffFile: handoff.fileName } : {}),
-    ...(handoff && typeof handoff.unitIndex === "number" ? { handoffUnitIndex: handoff.unitIndex } : {}),
+    ...(handoff && typeof handoff.unitIndex === "number"
+      ? { handoffUnitIndex: handoff.unitIndex }
+      : {}),
     ...(typeof st.gateEpoch === "number" ? { epoch: st.gateEpoch } : {}),
-    requiredGates: st.tag === "Impl" ? st.requiredGates : st.tag === "Migration" ? MIGRATION_GATES : [],
+    requiredGates,
     passedGates: st.tag === "Impl" || st.tag === "Migration" ? st.passedGates : [],
     ...(st.tag === "Halted" && typeof st.reason === "string" ? { haltReason: st.reason } : {}),
     ...(lastSignOffRewindAtMs !== undefined ? { lastSignOffRewindAtMs } : {}),
@@ -280,9 +308,12 @@ function projectJournalFrameToSnapshot(
     artifacts: [],
     activeScopes,
     failureSummary: {
-      consecutiveFailureCount: typeof st.consecutiveFailureCount === "number" ? st.consecutiveFailureCount : 0,
+      consecutiveFailureCount:
+        typeof st.consecutiveFailureCount === "number" ? st.consecutiveFailureCount : 0,
       lastErrorSig: typeof st.lastErrorSig === "string" ? st.lastErrorSig : null,
-      ...(st.tag === "Impl" && isGateName(st.lastFailedGate) ? { lastFailedGate: st.lastFailedGate } : {}),
+      ...(st.tag === "Impl" && isGateName(st.lastFailedGate)
+        ? { lastFailedGate: st.lastFailedGate }
+        : {}),
     },
     ...(timeline.length > 0 ? { timeline } : {}),
     ...(gateMetrics.length > 0 ? { gateMetrics } : {}),
@@ -291,7 +322,10 @@ function projectJournalFrameToSnapshot(
 }
 
 /** Strictly read-only cold-start hydration from RunJournal frames (SHA-256 verified). */
-export function hydrateSnapshotFromJournalReadOnly(workspace: string, sessionId: string): WorkflowUiSnapshot | null {
+export function hydrateSnapshotFromJournalReadOnly(
+  workspace: string,
+  sessionId: string,
+): WorkflowUiSnapshot | null {
   try {
     const rootReal = fs.realpathSync.native(workspace);
     const scope = createHash("sha256")
@@ -310,23 +344,28 @@ export function hydrateSnapshotFromJournalReadOnly(workspace: string, sessionId:
       .readdirSync(journalDir)
       .filter((f) => /^\d{16}\.frame$/.test(f))
       .sort();
+    function collectPriorFrames(startIdx: number, runId: string): VerifiedJournalFrame[] {
+      const collected: VerifiedJournalFrame[] = [];
+      const floor = Math.max(0, startIdx - 31);
+      for (let j = startIdx - 1; j >= floor; j -= 1) {
+        const prior = readVerifiedFrame(frames[j]!);
+        if (!prior) continue;
+        collected.push(prior);
+        if (isRecord(prior.frame.record) && prior.frame.record.runId !== runId) break;
+      }
+      return collected;
+    }
     for (let i = frames.length - 1; i >= 0; i -= 1) {
       const verified = readVerifiedFrame(frames[i]!);
       if (!verified) continue;
-      const priorFrames: VerifiedJournalFrame[] = [verified];
       const currentRunId =
         isRecord(verified.frame.record) && typeof verified.frame.record.runId === "string"
           ? verified.frame.record.runId
           : null;
-      if (currentRunId !== null) {
-        const floor = Math.max(0, i - 31);
-        for (let j = i - 1; j >= floor; j -= 1) {
-          const prior = readVerifiedFrame(frames[j]!);
-          if (!prior) continue;
-          priorFrames.push(prior);
-          if (isRecord(prior.frame.record) && prior.frame.record.runId !== currentRunId) break;
-        }
-      }
+      const priorFrames: VerifiedJournalFrame[] = [
+        verified,
+        ...(currentRunId !== null ? collectPriorFrames(i, currentRunId) : []),
+      ];
       const snapshot = projectJournalFrameToSnapshot(verified.frame, priorFrames);
       if (snapshot) return snapshot;
     }
@@ -339,7 +378,7 @@ export function hydrateSnapshotFromJournalReadOnly(workspace: string, sessionId:
 /** Async read-only cold-start hydration from RunJournal frames (non-blocking fs/promises). */
 export async function hydrateSnapshotFromJournalReadOnlyAsync(
   workspace: string,
-  sessionId: string
+  sessionId: string,
 ): Promise<WorkflowUiSnapshot | null> {
   try {
     const rootReal = await fsp.realpath(workspace);
@@ -356,23 +395,31 @@ export async function hydrateSnapshotFromJournalReadOnlyAsync(
       return frame ? { frame, mtimeMs: info.mtimeMs } : null;
     }
     const names = (await fsp.readdir(journalDir)).filter((f) => /^\d{16}\.frame$/.test(f)).sort();
+    async function collectPriorFramesAsync(
+      startIdx: number,
+      runId: string,
+    ): Promise<VerifiedJournalFrame[]> {
+      const collected: VerifiedJournalFrame[] = [];
+      const floor = Math.max(0, startIdx - 31);
+      for (let j = startIdx - 1; j >= floor; j -= 1) {
+        const prior = await readVerifiedFrameAsync(names[j]!);
+        if (!prior) continue;
+        collected.push(prior);
+        if (isRecord(prior.frame.record) && prior.frame.record.runId !== runId) break;
+      }
+      return collected;
+    }
     for (let i = names.length - 1; i >= 0; i -= 1) {
       const verified = await readVerifiedFrameAsync(names[i]!);
       if (!verified) continue;
-      const priorFrames: VerifiedJournalFrame[] = [verified];
       const currentRunId =
         isRecord(verified.frame.record) && typeof verified.frame.record.runId === "string"
           ? verified.frame.record.runId
           : null;
-      if (currentRunId !== null) {
-        const floor = Math.max(0, i - 31);
-        for (let j = i - 1; j >= floor; j -= 1) {
-          const prior = await readVerifiedFrameAsync(names[j]!);
-          if (!prior) continue;
-          priorFrames.push(prior);
-          if (isRecord(prior.frame.record) && prior.frame.record.runId !== currentRunId) break;
-        }
-      }
+      const priorFrames: VerifiedJournalFrame[] = [
+        verified,
+        ...(currentRunId !== null ? await collectPriorFramesAsync(i, currentRunId) : []),
+      ];
       const snapshot = projectJournalFrameToSnapshot(verified.frame, priorFrames);
       if (snapshot) return snapshot;
     }

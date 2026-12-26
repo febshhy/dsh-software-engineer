@@ -9,7 +9,11 @@ import {
   type ToolCallCheck,
 } from "./core.types.js";
 import { evaluatePreToolPure } from "./guards.js";
-import { canonicalizeWorkspacePath, NOOP_PATH_ORACLE, type PathOraclePort } from "./guards.routes.js";
+import {
+  canonicalizeWorkspacePath,
+  NOOP_PATH_ORACLE,
+  type PathOraclePort,
+} from "./guards.routes.js";
 import { evaluateReservedToolMutationPure } from "./guards.shell.js";
 
 function asStringField(args: Readonly<Record<string, unknown>>, key: string): string | null {
@@ -37,10 +41,17 @@ function isIdleDelegationTool(toolName: string, args: Readonly<Record<string, un
   return false;
 }
 
-export function classifyIdleTurnCommand(messages: readonly RawUserMessage[]): IdleTurnCommand | "other" | null {
+export function classifyIdleTurnCommand(
+  messages: readonly RawUserMessage[],
+): IdleTurnCommand | "other" | null {
   const parts: string[] = [];
   for (const message of messages) {
-    if (message.source?.kind === "dsh-software-engineer-guard" || message.source?.kind === "time-context") continue;
+    if (
+      message.source?.kind === "dsh-software-engineer-guard"
+      || message.source?.kind === "time-context"
+    ) {
+      continue;
+    }
     for (const block of message.content) {
       if (block.type !== "text" || typeof block.text !== "string") continue;
       const t = block.text.trim();
@@ -62,7 +73,7 @@ function evaluateIdleCommandGuard(
   snapshot: CordisGuardSnapshot,
   check: ToolCallCheck | null,
   oracle: PathOraclePort,
-  config?: GuardConfig
+  config?: GuardConfig,
 ): GuardDecision {
   const command = snapshot.idleTurnCommand;
   const contextConfig: GuardConfig = config
@@ -108,23 +119,22 @@ function evaluateIdleCommandGuard(
     return { kind: "allow" };
   }
 
-  if (command === "execute" || command === "impl" || command === "migration" || command === "resume") {
-    const expectedTag =
-      command === "execute"
-        ? "StartPipeline"
-        : command === "impl"
-          ? "StartImplUnit"
-          : command === "resume"
-            ? "ResumeRun"
-            : "StartMigration";
-    const label =
-      command === "execute"
-        ? "EXECUTE"
-        : command === "impl"
-          ? "IMPL"
-          : command === "resume"
-            ? "RESUME"
-            : "MIGRATION_MAP";
+  const activationCommands: Record<
+    "execute" | "impl" | "migration" | "resume",
+    { readonly tag: string; readonly label: string }
+  > = {
+    execute: { tag: "StartPipeline", label: "EXECUTE" },
+    impl: { tag: "StartImplUnit", label: "IMPL" },
+    migration: { tag: "StartMigration", label: "MIGRATION_MAP" },
+    resume: { tag: "ResumeRun", label: "RESUME" },
+  };
+  if (
+    command === "execute"
+    || command === "impl"
+    || command === "migration"
+    || command === "resume"
+  ) {
+    const { tag: expectedTag, label } = activationCommands[command];
     if (snapshot.toolName === "workflow_transition") {
       const tag = typeof snapshot.args.tag === "string" ? snapshot.args.tag : "";
       const stageDenied = checkWorktreeStage(snapshot.worktreeStage, tag);
@@ -162,7 +172,7 @@ export function evaluateCordisToolGuard(
   snapshot: CordisGuardSnapshot,
   check: ToolCallCheck | null,
   oracle: PathOraclePort = NOOP_PATH_ORACLE,
-  config?: GuardConfig
+  config?: GuardConfig,
 ): GuardDecision {
   if (check) {
     const protectedPath = evaluateReservedToolMutationPure(check, oracle);
@@ -170,10 +180,13 @@ export function evaluateCordisToolGuard(
     const target = canonicalizeWorkspacePath(check.targetPath, oracle.workspaceRoot);
     if (target && /^\.wave\/[^/]+\/\.\d{2}\.impl$/.test(target)) {
       if (
-        (check.operation === "read" || check.operation === "write" || check.operation === "delete") &&
-        !snapshot.ownsTargetSlot
+        (check.operation === "read" || check.operation === "write" || check.operation === "delete")
+        && !snapshot.ownsTargetSlot
       ) {
-        return { kind: "deny", reason: "This implementation handoff belongs to a different workflow slot." };
+        return {
+          kind: "deny",
+          reason: "This implementation handoff belongs to a different workflow slot.",
+        };
       }
       if (check.operation === "read" && snapshot.isCoordinator) {
         return { kind: "deny", reason: "Use ReadHandoff to validate and read the selected unit." };
@@ -189,27 +202,29 @@ export function evaluateCordisToolGuard(
   if (snapshot.toolName === "working_directory" && snapshot.args.cd !== undefined) {
     return { kind: "deny", reason: "Do not change directories during an active workflow." };
   }
+  const isNonSubagentDelegation =
+    isIdleDelegationTool(snapshot.toolName, snapshot.args)
+    && snapshot.toolName !== "subagent"
+    && snapshot.toolName !== "subagent_fork";
   if (
-    snapshot.toolName === "workflow" ||
-    snapshot.toolName === "run_code" ||
-    (isIdleDelegationTool(snapshot.toolName, snapshot.args) &&
-      snapshot.toolName !== "subagent" &&
-      snapshot.toolName !== "subagent_fork")
+    snapshot.toolName === "workflow"
+    || snapshot.toolName === "run_code"
+    || isNonSubagentDelegation
   ) {
     return { kind: "deny", reason: "Use reserved native worker attempts for this workflow." };
   }
   if (snapshot.toolName === "subagent" || snapshot.toolName === "subagent_fork") {
     const attempt = snapshot.spawnAttempt;
-    if (
-      !snapshot.isCoordinator ||
-      !attempt ||
-      attempt.name !== snapshot.args.name ||
-      attempt.status !== "reserved" ||
-      attempt.hasSession
-    ) {
+    const isFreshReservedAttempt =
+      Boolean(attempt)
+      && attempt!.name === snapshot.args.name
+      && attempt!.status === "reserved"
+      && !attempt!.hasSession;
+    if (!snapshot.isCoordinator || !isFreshReservedAttempt) {
       return {
         kind: "deny",
-        reason: "Prepare a fresh worker attempt and use its returned name. Use send_message for a warm repair.",
+        reason:
+          "Prepare a fresh worker attempt and use its returned name. Use send_message for a warm repair.",
       };
     }
     if (!snapshot.spawnCwdValid) {
@@ -218,8 +233,16 @@ export function evaluateCordisToolGuard(
   }
   if (snapshot.toolName === "send_message" && snapshot.isCoordinator) {
     const attempt = snapshot.messageAttempt;
-    if (!attempt || attempt.status !== "reserved" || !attempt.hasSession || attempt.role !== "Ui.repair.code") {
-      return { kind: "deny", reason: "PrepareRepair is required before sending a warm-worker delta." };
+    if (
+      !attempt
+      || attempt.status !== "reserved"
+      || !attempt.hasSession
+      || attempt.role !== "Ui.repair.code"
+    ) {
+      return {
+        kind: "deny",
+        reason: "PrepareRepair is required before sending a warm-worker delta.",
+      };
     }
   }
   if (!check) return { kind: "allow" };

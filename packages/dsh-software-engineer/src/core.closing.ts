@@ -1,17 +1,15 @@
 import { parseDocumentJson, parseResultBlock } from "./core.documents.js";
 import { validateMarkdownProtocolBlocks } from "./core.trace.js";
 import {
+  type ContentBlock,
   err,
+  type GateName,
   isRecord,
   ok,
-  VALID_GATES,
-  type ContentBlock,
-  type GateName,
   type Result,
+  VALID_GATES,
   type WorkerRole,
 } from "./core.types.js";
-
-// ── Closing Result & Gate Observation Parser ────────────────────────────────
 
 export interface ClosingResult {
   readonly status?: "done" | "evolved" | "failed";
@@ -32,7 +30,14 @@ export const GATE_METRICS: Readonly<Record<GateName, readonly string[]>> = {
     "DEAD_COMMENTS",
     "LINT_SUPPRESSIONS",
   ],
-  GATE_PERF: ["SIZE_BEFORE", "SIZE_AFTER", "SIZE_DELTA", "PEAK_RSS", "COMPILE_TIME", "BENCH_PASS_FAIL"],
+  GATE_PERF: [
+    "SIZE_BEFORE",
+    "SIZE_AFTER",
+    "SIZE_DELTA",
+    "PEAK_RSS",
+    "COMPILE_TIME",
+    "BENCH_PASS_FAIL",
+  ],
   GATE_RUN: [
     "HELP_EXIT_CODE",
     "STARTUP_MS",
@@ -42,11 +47,23 @@ export const GATE_METRICS: Readonly<Record<GateName, readonly string[]>> = {
     "SHUTDOWN_EXIT",
     "UI_SMOKE",
   ],
-  GATE_SEC: ["FUZZ_CRASHES", "AUDIT_VULNS", "UNSAFE_BLOCKS", "STUB_MARKERS", "NEW_DEPS", "SECRET_HITS"],
+  GATE_SEC: [
+    "FUZZ_CRASHES",
+    "AUDIT_VULNS",
+    "UNSAFE_BLOCKS",
+    "STUB_MARKERS",
+    "NEW_DEPS",
+    "SECRET_HITS",
+  ],
   GATE_DOCS: ["DOCS_DIFF_STAT", "FILE_SIZES", "LEAKAGE_HITS"],
 };
 
-const ALLOWED_NON_GATE_VERDICTS: ReadonlySet<string> = new Set(["PASS", "PROVED", "UNVERIFIED", "COUNTEREXAMPLE"]);
+const ALLOWED_NON_GATE_VERDICTS: ReadonlySet<string> = new Set([
+  "PASS",
+  "PROVED",
+  "UNVERIFIED",
+  "COUNTEREXAMPLE",
+]);
 
 const NUMERIC_METRIC_KEYS: readonly string[] = [
   "TEST_PASSED",
@@ -90,7 +107,11 @@ const ZERO_REQUIRED_METRIC_KEYS: readonly string[] = [
   "SHUTDOWN_EXIT",
 ];
 
-const MEASURED_TEXT_KEYS: readonly string[] = ["DOCS_DIFF_STAT", "BAD_ARG_OUTPUT", "BENCH_PASS_FAIL"];
+const MEASURED_TEXT_KEYS: readonly string[] = [
+  "DOCS_DIFF_STAT",
+  "BAD_ARG_OUTPUT",
+  "BENCH_PASS_FAIL",
+];
 
 const MEASURED_LIST_KEYS: readonly string[] = ["LOG_LINES_SAMPLE", "NEW_DEPS"];
 
@@ -100,15 +121,35 @@ function isMeasuredText(value: unknown): boolean {
   return typeof value === "string" && value.trim().length > 0 && !PLACEHOLDER_PATTERN.test(value);
 }
 
+function isValidObservePayload(
+  observe: unknown,
+  requiredMetrics: readonly string[],
+): observe is Record<string, unknown> {
+  if (!isRecord(observe)) return false;
+  if (observe.incomplete === true || observe.clipped === true) return false;
+  const exits = observe.exitStatuses;
+  if (!Array.isArray(exits) || exits.length === 0 || exits.length > 64) return false;
+  if (exits.some((code) => code !== 0)) return false;
+  if (requiredMetrics.some((key) => !Object.hasOwn(observe, key))) return false;
+  if (observe.diagnostics !== undefined) {
+    const diag = observe.diagnostics;
+    if (!Array.isArray(diag) || diag.length > 20) return false;
+    if (diag.some((line) => typeof line !== "string" || line.includes("\n"))) return false;
+  }
+  return true;
+}
+
 export function parseClosingResult(
   stopReason: string,
   lastAssistantMessage: readonly ContentBlock[] | undefined,
-  role: WorkerRole
+  role: WorkerRole,
 ): ClosingResult {
   const failed: ClosingResult = { verdict: "FAIL" };
   if (stopReason !== "completed") return failed;
   const closing = (lastAssistantMessage ?? [])
-    .flatMap((block) => (block.type === "text" && typeof block.text === "string" ? [block.text] : []))
+    .flatMap((block) =>
+      block.type === "text" && typeof block.text === "string" ? [block.text] : [],
+    )
     .join("\n");
   const block = parseResultBlock(closing);
   if (!block) return failed;
@@ -154,23 +195,30 @@ export function parseClosingResult(
       }
     }
     if (role === "W4.IMPL_PROMPT") {
-      if (fields.FR_UNCOVERED !== undefined && !isEmptyJsonArray(fields.FR_UNCOVERED)) return parsed;
+      if (fields.FR_UNCOVERED !== undefined && !isEmptyJsonArray(fields.FR_UNCOVERED)) {
+        return parsed;
+      }
       if (fields.UNIT_COUNT !== undefined) {
         const units = parseNonNegativeInt(fields.UNIT_COUNT);
         if (units === null || units < 1) return parsed;
       }
     }
     const verdictOk =
-      contentVerdict === undefined ||
-      ALLOWED_NON_GATE_VERDICTS.has(contentVerdict) ||
-      (role === "W3.Pi" && contentVerdict === "FAIL");
+      contentVerdict === undefined
+      || ALLOWED_NON_GATE_VERDICTS.has(contentVerdict)
+      || (role === "W3.Pi" && contentVerdict === "FAIL");
     return {
       ...parsed,
       verdict: verdictOk ? "PASS" : "FAIL",
     };
   }
 
-  if (status !== "done" || contentVerdict !== "PASS" || !fields.OBSERVE || !block.observeBeforeVerdict) {
+  if (
+    status !== "done"
+    || contentVerdict !== "PASS"
+    || !fields.OBSERVE
+    || !block.observeBeforeVerdict
+  ) {
     return parsed;
   }
   const decoded = parseDocumentJson(fields.OBSERVE);
@@ -178,36 +226,25 @@ export function parseClosingResult(
   const observe = decoded.value;
 
   const requiredMetrics = GATE_METRICS[role as GateName];
-  if (
-    !isRecord(observe) ||
-    !Array.isArray(observe.exitStatuses) ||
-    observe.exitStatuses.length === 0 ||
-    observe.exitStatuses.length > 64 ||
-    observe.exitStatuses.some((code) => code !== 0) ||
-    requiredMetrics.some((key) => !Object.hasOwn(observe, key)) ||
-    (observe.diagnostics !== undefined &&
-      (!Array.isArray(observe.diagnostics) ||
-        observe.diagnostics.length > 20 ||
-        observe.diagnostics.some((line) => typeof line !== "string" || line.includes("\n")))) ||
-    observe.incomplete === true ||
-    observe.clipped === true
-  ) {
+  if (!isValidObservePayload(observe, requiredMetrics)) {
     return parsed;
   }
 
   if (
     NUMERIC_METRIC_KEYS.some(
       (key) =>
-        Object.hasOwn(observe, key) &&
-        (typeof observe[key] !== "number" ||
-          !Number.isFinite(observe[key]) ||
-          (key !== "SIZE_DELTA" && (observe[key] as number) < 0))
+        Object.hasOwn(observe, key)
+        && (typeof observe[key] !== "number"
+          || !Number.isFinite(observe[key])
+          || (key !== "SIZE_DELTA" && (observe[key] as number) < 0)),
     )
   ) {
     return parsed;
   }
 
-  if (MEASURED_TEXT_KEYS.some((key) => Object.hasOwn(observe, key) && !isMeasuredText(observe[key]))) {
+  if (
+    MEASURED_TEXT_KEYS.some((key) => Object.hasOwn(observe, key) && !isMeasuredText(observe[key]))
+  ) {
     return parsed;
   }
 
@@ -216,27 +253,29 @@ export function parseClosingResult(
   }
 
   if (
-    Object.hasOwn(observe, "UI_SMOKE") &&
-    observe.UI_SMOKE !== true &&
-    (!isMeasuredText(observe.UI_SMOKE) || /fail|skip|incomplete/i.test(String(observe.UI_SMOKE)))
+    Object.hasOwn(observe, "UI_SMOKE")
+    && observe.UI_SMOKE !== true
+    && (!isMeasuredText(observe.UI_SMOKE) || /fail|skip|incomplete/i.test(String(observe.UI_SMOKE)))
   ) {
     return parsed;
   }
 
   for (const key of MEASURED_LIST_KEYS) {
     if (
-      Object.hasOwn(observe, key) &&
-      (!Array.isArray(observe[key]) || !(observe[key] as unknown[]).every(isMeasuredText))
+      Object.hasOwn(observe, key)
+      && (!Array.isArray(observe[key]) || !(observe[key] as unknown[]).every(isMeasuredText))
     ) {
       return parsed;
     }
   }
 
   if (
-    Object.hasOwn(observe, "FILE_SIZES") &&
-    (!isRecord(observe.FILE_SIZES) ||
-      Object.keys(observe.FILE_SIZES).length === 0 ||
-      Object.values(observe.FILE_SIZES).some((size) => typeof size !== "number" || !Number.isFinite(size) || size < 0))
+    Object.hasOwn(observe, "FILE_SIZES")
+    && (!isRecord(observe.FILE_SIZES)
+      || Object.keys(observe.FILE_SIZES).length === 0
+      || Object.values(observe.FILE_SIZES).some(
+        (size) => typeof size !== "number" || !Number.isFinite(size) || size < 0,
+      ))
   ) {
     return parsed;
   }
@@ -251,8 +290,6 @@ export function parseClosingResult(
 
   return { ...parsed, verdict: "PASS" };
 }
-
-// ── Pure Closing-Result & Role Artifact Contract Validators ─────────────────
 
 const ARTIFACT_PLACEHOLDER_PATTERN = /\b(?:TBD|SPEC_NEEDED)\b/i;
 const ARTIFACT_VERDICT_LINE = /^##\s+Verdict\s*:\s*([A-Z_]+)/m;
@@ -283,7 +320,11 @@ export const ROLE_ARTIFACT_MARKERS: Readonly<Partial<Record<WorkerRole, readonly
   "W3.REVIEW": ["## Verdict:"],
 };
 
-const PROTOCOL_DESIGN_ROLES: ReadonlySet<WorkerRole> = new Set(["W1.DESIGN_CORE", "W2.APP_DESIGN", "W2.Si"]);
+const PROTOCOL_DESIGN_ROLES: ReadonlySet<WorkerRole> = new Set([
+  "W1.DESIGN_CORE",
+  "W2.APP_DESIGN",
+  "W2.Si",
+]);
 
 function stripMarkdownCodeFences(content: string): string {
   const out: string[] = [];
@@ -303,7 +344,8 @@ function stripMarkdownCodeFences(content: string): string {
       const marker = open[1]!;
       const char = marker[0] as "`" | "~";
       const info = open[2] ?? "";
-      if (!(char === "`" && info.includes("`"))) {
+      const isBacktickWithInfoTick = char === "`" && info.includes("`");
+      if (!isBacktickWithInfoTick) {
         fenceChar = char;
         fenceLen = marker.length;
         continue;
@@ -317,7 +359,7 @@ function stripMarkdownCodeFences(content: string): string {
 export function validateRoleArtifact(
   role: WorkerRole,
   content: string,
-  expectedVerdict?: string
+  expectedVerdict?: string,
 ): Result<void, string> {
   if (!content.trim()) {
     return err(`Artifact for '${role}' is empty.`);
@@ -342,7 +384,7 @@ export function validateRoleArtifact(
     const match = ARTIFACT_VERDICT_LINE.exec(prose);
     if (match && match[1] !== expectedVerdict) {
       return err(
-        `Artifact verdict '${match[1]}' for '${role}' contradicts closing RESULT verdict '${expectedVerdict}'.`
+        `Artifact verdict '${match[1]}' for '${role}' contradicts closing RESULT verdict '${expectedVerdict}'.`,
       );
     }
   }

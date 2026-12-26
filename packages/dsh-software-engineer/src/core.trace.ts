@@ -1,15 +1,14 @@
+import { err, ok, type Result } from "./core.ids.js";
 import {
   measureProtocolIndent,
-  parseProtocolLine,
-  splitUnionStates,
-  stripBlankEdgeLines,
   type ProtocolFlag,
   type ProtocolIndentStyle,
   type ProtocolSegment,
+  parseProtocolLine,
+  splitUnionStates,
+  stripBlankEdgeLines,
 } from "./core.protocol.js";
-import { err, ok, type Result } from "./core.ids.js";
 
-// ── Message-Protocol Trace Core (pure, zero I/O) ────────────────────────────
 //
 // Parses the plain-text `[Subsystem.Node]` call-graph notation into a closed
 // tree, renders it canonically, and diffs an expected (design) trace against
@@ -65,7 +64,11 @@ function failAt(line: number, reason: string): Result<never, TraceParseError> {
   return err({ line, reason });
 }
 
-function traceStep(segment: ProtocolSegment, line: number, mode: TraceMode): Result<TraceStep, TraceParseError> {
+function traceStep(
+  segment: ProtocolSegment,
+  line: number,
+  mode: TraceMode,
+): Result<TraceStep, TraceParseError> {
   const { kind, body, key, node } = segment;
   if (!body) return failAt(line, `'${kind}:' requires a value`);
   if (node && kind !== "State" && kind !== "In" && kind !== "Query") {
@@ -73,7 +76,9 @@ function traceStep(segment: ProtocolSegment, line: number, mode: TraceMode): Res
   }
   switch (kind) {
     case "State":
-      return node ? ok({ kind, node, state: body }) : failAt(line, "'State:' must follow a [Subsystem.Node] address");
+      return node
+        ? ok({ kind, node, state: body })
+        : failAt(line, "'State:' must follow a [Subsystem.Node] address");
     case "In":
       return ok({ kind, node, input: body });
     case "Query":
@@ -84,7 +89,9 @@ function traceStep(segment: ProtocolSegment, line: number, mode: TraceMode): Res
     case "Err":
       return ok({ kind, reason: body });
     case "Fx":
-      return key === "" ? failAt(line, "'Fx()' key must not be empty") : ok({ kind, key, intent: body });
+      return key === ""
+        ? failAt(line, "'Fx()' key must not be empty")
+        : ok({ kind, key, intent: body });
     case "Port":
       return mode === "tests" && body.endsWith(".live")
         ? failAt(line, `test traces must use fake ports, found '${body}'`)
@@ -101,10 +108,16 @@ interface MutableNode {
 }
 
 /** Smart constructor: text -> Ok(Trace) | Err(TraceParseError). */
-export function parseTrace(source: string, mode: TraceMode = "any"): Result<Trace, TraceParseError> {
-  if (typeof source !== "string" || !source.trim()) return failAt(0, "trace must be non-blank text");
-  if (new TextEncoder().encode(source).byteLength > MAX_TRACE_BYTES)
+export function parseTrace(
+  source: string,
+  mode: TraceMode = "any",
+): Result<Trace, TraceParseError> {
+  if (typeof source !== "string" || !source.trim()) {
+    return failAt(0, "trace must be non-blank text");
+  }
+  if (new TextEncoder().encode(source).byteLength > MAX_TRACE_BYTES) {
     return failAt(0, `trace exceeds ${MAX_TRACE_BYTES} bytes`);
+  }
   const lines = source.replace(/\r\n/g, "\n").split("\n");
   if (lines.length > MAX_TRACE_LINES) return failAt(0, `trace exceeds ${MAX_TRACE_LINES} lines`);
   const roots: MutableNode[] = [];
@@ -121,13 +134,17 @@ export function parseTrace(source: string, mode: TraceMode = "any"): Result<Trac
     let content = raw.slice(measured.rawLen).trimEnd();
     const hasCausalArrow = content.startsWith("→");
     const isChild = content.startsWith(ARROW);
-    if (indent === 0 && hasCausalArrow) return failAt(lineNo, "a '→' line must be indented under a parent");
+    if (indent === 0 && hasCausalArrow) {
+      return failAt(lineNo, "a '→' line must be indented under a parent");
+    }
     if (indent > 0 && !isChild) return failAt(lineNo, "indented lines must start with '→ '");
     if (isChild) content = content.slice(ARROW.length).trim();
     const chain = parseProtocolLine(content, "strict");
     if (!chain.ok) return failAt(lineNo, chain.reason);
     const { segments } = chain;
-    if (!isChild && !segments[0]?.node) return failAt(lineNo, "a root line must start with a [Subsystem.Node] address");
+    if (!isChild && !segments[0]?.node) {
+      return failAt(lineNo, "a root line must start with a [Subsystem.Node] address");
+    }
     let lastPoppedIndent: number | undefined;
     while (stack.length && stack.at(-1)!.indent >= indent) {
       lastPoppedIndent = stack.pop()!.indent;
@@ -140,7 +157,10 @@ export function parseTrace(source: string, mode: TraceMode = "any"): Result<Trac
     let depth = parent?.depth ?? 0;
     let tail = parent?.node;
     for (let i = 0; i < segments.length; i++) {
-      if (++depth > MAX_TRACE_DEPTH) return failAt(lineNo, `trace exceeds depth ${MAX_TRACE_DEPTH}`);
+      depth++;
+      if (depth > MAX_TRACE_DEPTH) {
+        return failAt(lineNo, `trace exceeds depth ${MAX_TRACE_DEPTH}`);
+      }
       const segment = segments[i]!;
       const parsed = traceStep(segment, lineNo, mode);
       if (!parsed.ok) return parsed;
@@ -206,9 +226,11 @@ export function renderStep(node: TraceNode): string {
       break;
   }
   const flags = node.flags.map(
-    (f) => ({ fact: "Fact", duplicate: "duplicate", unchanged: "S unchanged", noFx: "Fx = []" })[f]
+    (f) => ({ fact: "Fact", duplicate: "duplicate", unchanged: "S unchanged", noFx: "Fx = []" })[f],
   );
-  return flags.length > 0 ? `${text.replace(/\s+/g, " ")} (${flags.join(", ")})` : text.replace(/\s+/g, " ");
+  return flags.length > 0
+    ? `${text.replace(/\s+/g, " ")} (${flags.join(", ")})`
+    : text.replace(/\s+/g, " ");
 }
 
 export function renderTrace(trace: Trace): string {
@@ -223,7 +245,11 @@ export function renderTrace(trace: Trace): string {
 
 /** Deterministic structural diff: Ok when observed matches expected exactly (order-sensitive). */
 export function diffTrace(expected: Trace, observed: Trace): Result<void, TraceMismatch> {
-  function compare(exp: readonly TraceNode[], obs: readonly TraceNode[], prefix: string): TraceMismatch | null {
+  function compare(
+    exp: readonly TraceNode[],
+    obs: readonly TraceNode[],
+    prefix: string,
+  ): TraceMismatch | null {
     const length = Math.max(exp.length, obs.length);
     for (let i = 0; i < length; i++) {
       const path = prefix ? `${prefix}/${i}` : `${i}`;
@@ -262,7 +288,7 @@ function normalizeTraceInput(label: string): string {
   return label
     .replace(
       /\s+\((?:Fact|duplicate|S unchanged|Fx = \[\])(?:\s*,\s*(?:Fact|duplicate|S unchanged|Fx = \[\]))*\)\s*$/,
-      ""
+      "",
     )
     .replace(/\([^()]*\)\s*$/, "")
     .trim();
@@ -272,7 +298,8 @@ function normalizeTraceInput(label: string): string {
 export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSemanticError[] {
   const errors: TraceSemanticError[] = [];
   const handlersByNode = new Map<string, Set<string>>();
-  const sends: { readonly fromNode: string; readonly toNode: string; readonly input: string }[] = [];
+  const sends: { readonly fromNode: string; readonly toNode: string; readonly input: string }[] =
+    [];
   const initialStates = new Map<string, Set<string>>();
   const allStates = new Map<string, Set<string>>();
   const transitionsByNode = new Map<string, Map<string, Set<string>>>();
@@ -289,9 +316,15 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
     (adj.get(from) ?? adj.set(from, new Set()).get(from)!).add(to);
   }
 
-  function walk(node: TraceNode, curScope: string | null, viaBoundary: boolean, inFx: boolean): void {
+  function walk(
+    node: TraceNode,
+    curScope: string | null,
+    viaBoundary: boolean,
+    inFx: boolean,
+  ): void {
     const step = node.step;
-    const stepNode = step.kind === "State" || step.kind === "In" || step.kind === "Query" ? step.node : null;
+    const stepNode =
+      step.kind === "State" || step.kind === "In" || step.kind === "Query" ? step.node : null;
     const scope = stepNode ?? curScope;
     if (step.kind === "State" && scope) {
       const union = splitUnionStates(step.state, (name) => name.length > 0);
@@ -321,28 +354,39 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
       }
       const isFact = node.flags.includes("fact");
       const isDup = node.flags.includes("duplicate");
-      const rawInput = step.input.trim();
-      for (const ch of node.children) {
-        if (ch.step.kind === "Transition" && scope) {
-          const from = normalizeStateName(ch.step.from);
-          const to = normalizeStateName(ch.step.to);
-          if (from && to) {
-            addEdge(scope, from, to);
-            if (!isDup) {
-              const detKey = `${scope}\0${from}\0${rawInput}`;
-              const prevTo = detTable.get(detKey);
-              if (prevTo !== undefined && prevTo !== to) {
-                errors.push({
-                  code: "nondeterministic-transition",
-                  node: scope,
-                  message: `Nondeterministic transition on (${from}, ${rawInput}): '${prevTo}' vs '${to}'`,
-                });
-              } else {
-                detTable.set(detKey, to);
-              }
-            }
-          }
+      const stepInput = step.input;
+      const rawInput = stepInput.trim();
+      function checkInTransition(ch: TraceNode): void {
+        if (ch.step.kind !== "Transition" || !scope) return;
+        const from = normalizeStateName(ch.step.from);
+        const to = normalizeStateName(ch.step.to);
+        if (!from || !to) return;
+        addEdge(scope, from, to);
+        if (isDup) return;
+        const detKey = `${scope}\0${from}\0${rawInput}`;
+        const prevTo = detTable.get(detKey);
+        if (prevTo !== undefined && prevTo !== to) {
+          errors.push({
+            code: "nondeterministic-transition",
+            node: scope,
+            message: `Nondeterministic transition on (${from}, ${rawInput}): '${prevTo}' vs '${to}'`,
+          });
+          return;
         }
+        detTable.set(detKey, to);
+      }
+      function checkDupChildFx(ch: TraceNode): void {
+        for (const gch of ch.children) {
+          if (gch.step.kind !== "Fx") continue;
+          errors.push({
+            code: "idempotency-violation",
+            node: scope ?? "protocol",
+            message: `Duplicate input '${stepInput}' emits side effect '${gch.step.intent}'`,
+          });
+        }
+      }
+      for (const ch of node.children) {
+        checkInTransition(ch);
         if (isFact && ch.step.kind === "Err") {
           errors.push({
             code: "fact-rejected",
@@ -364,22 +408,12 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
             message: `Duplicate input '${step.input}' emits side effect '${ch.step.intent}'`,
           });
         }
-        if (isDup && ch.step.kind === "Transition") {
-          for (const gch of ch.children) {
-            if (gch.step.kind === "Fx") {
-              errors.push({
-                code: "idempotency-violation",
-                node: scope ?? "protocol",
-                message: `Duplicate input '${step.input}' emits side effect '${gch.step.intent}'`,
-              });
-            }
-          }
-        }
+        if (isDup && ch.step.kind === "Transition") checkDupChildFx(ch);
       }
     }
     if (step.kind === "Query" && scope) {
       (handlersByNode.get(scope) ?? handlersByNode.set(scope, new Set()).get(scope)!).add(
-        normalizeTraceInput(step.query)
+        normalizeTraceInput(step.query),
       );
     }
     if (step.kind === "Err") {
@@ -394,8 +428,18 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
       }
     }
     const isBound = step.kind === "Fx" || step.kind === "Query" || step.kind === "Port";
-    const nextVia = isBound ? true : stepNode ? false : viaBoundary;
-    const nextInFx = step.kind === "Fx" ? true : step.kind === "Port" ? inFx : stepNode ? false : inFx;
+    let nextVia = viaBoundary;
+    if (isBound) {
+      nextVia = true;
+    } else if (stepNode) {
+      nextVia = false;
+    }
+    let nextInFx = inFx;
+    if (step.kind === "Fx") {
+      nextInFx = true;
+    } else if (step.kind !== "Port" && stepNode) {
+      nextInFx = false;
+    }
     for (const ch of node.children) walk(ch, scope, nextVia, nextInFx);
   }
 
@@ -442,8 +486,34 @@ export function lintTraceSemantics(traces: readonly Trace[]): readonly TraceSema
 
 const PROTOCOL_ADDRESS_RE = /\[[A-Z][A-Za-z0-9]*\.[A-Z][A-Za-z0-9]*\]/;
 
+function parseProtocolFenceBlock(
+  role: string,
+  blockLines: readonly string[],
+  fenceIndent: string,
+  fenceOpenLine: number,
+): Result<Trace | null, string> {
+  const dedented = fenceIndent
+    ? blockLines.map((l) => (l.startsWith(fenceIndent) ? l.slice(fenceIndent.length) : l))
+    : blockLines;
+  const firstNonBlankIdx = dedented.findIndex((l) => l.trim().length > 0);
+  if (firstNonBlankIdx < 0) return ok(null);
+  const body = stripBlankEdgeLines(dedented.join("\n"));
+  if (!PROTOCOL_ADDRESS_RE.test(body) || !/(?:->|→)/.test(body)) return ok(null);
+  const parsed = parseTrace(body, "any");
+  if (!parsed.ok) {
+    const absLine = fenceOpenLine + 1 + firstNonBlankIdx + Math.max(0, parsed.error.line - 1);
+    return err(
+      `Artifact for '${role}' has invalid message-protocol at line ${absLine}: ${parsed.error.reason}`,
+    );
+  }
+  return ok(parsed.value);
+}
+
 /** Validate all fenced plain-text message-protocol blocks in a markdown design artifact (banning mermaid). */
-export function validateMarkdownProtocolBlocks(role: string, content: string): Result<void, string> {
+export function validateMarkdownProtocolBlocks(
+  role: string,
+  content: string,
+): Result<void, string> {
   const lines = content
     .replace(/^\uFEFF/, "")
     .replace(/\r\n?/g, "\n")
@@ -474,47 +544,35 @@ export function validateMarkdownProtocolBlocks(role: string, content: string): R
       blockLines = [];
       if (fenceLang === "mermaid") {
         return err(
-          `Artifact for '${role}' uses forbidden 'mermaid' fence at line ${lineNo}; use plain-text message-protocol blocks instead.`
+          `Artifact for '${role}' uses forbidden 'mermaid' fence at line ${lineNo}; use plain-text message-protocol blocks instead.`,
         );
       }
       continue;
     }
     const close = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
-    if (close && close[1]![0] === fenceChar && close[1]!.length >= fenceLen) {
-      if (fenceLang === "" || fenceLang === "text" || fenceLang === "txt" || fenceLang === "protocol") {
-        const dedented = fenceIndent
-          ? blockLines.map((l) => (l.startsWith(fenceIndent) ? l.slice(fenceIndent.length) : l))
-          : blockLines;
-        const firstNonBlankIdx = dedented.findIndex((l) => l.trim().length > 0);
-        if (firstNonBlankIdx >= 0) {
-          const body = stripBlankEdgeLines(dedented.join("\n"));
-          if (PROTOCOL_ADDRESS_RE.test(body) && /(?:->|→)/.test(body)) {
-            const parsed = parseTrace(body, "any");
-            if (!parsed.ok) {
-              const absLine = fenceOpenLine + 1 + firstNonBlankIdx + Math.max(0, parsed.error.line - 1);
-              return err(
-                `Artifact for '${role}' has invalid message-protocol at line ${absLine}: ${parsed.error.reason}`
-              );
-            }
-            parsedTraces.push(parsed.value);
-          }
-        }
-      }
-      fenceChar = null;
-      fenceLen = 0;
-      fenceIndent = "";
-      fenceLang = "";
-      blockLines = [];
+    if (!close || close[1]![0] !== fenceChar || close[1]!.length < fenceLen) {
+      blockLines.push(line);
       continue;
     }
-    blockLines.push(line);
+    const isProtocolFence =
+      fenceLang === "" || fenceLang === "text" || fenceLang === "txt" || fenceLang === "protocol";
+    if (isProtocolFence) {
+      const parsedBlock = parseProtocolFenceBlock(role, blockLines, fenceIndent, fenceOpenLine);
+      if (!parsedBlock.ok) return parsedBlock;
+      if (parsedBlock.value) parsedTraces.push(parsedBlock.value);
+    }
+    fenceChar = null;
+    fenceLen = 0;
+    fenceIndent = "";
+    fenceLang = "";
+    blockLines = [];
   }
   if (parsedTraces.length > 0) {
     const semanticErrors = lintTraceSemantics(parsedTraces);
     if (semanticErrors.length > 0) {
       const first = semanticErrors[0]!;
       return err(
-        `Artifact for '${role}' violates message-protocol semantics (${first.code} in ${first.node}): ${first.message}`
+        `Artifact for '${role}' violates message-protocol semantics (${first.code} in ${first.node}): ${first.message}`,
       );
     }
   }

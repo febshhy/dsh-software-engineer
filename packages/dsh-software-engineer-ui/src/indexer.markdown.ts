@@ -2,7 +2,6 @@
 
 import { Lexer, type Token, type Tokens } from "marked";
 import type { UiProtocolBlock } from "./core.js";
-import { stripBlankEdgeLines } from "./protocol.syntax.js";
 import type {
   UiArchitectureDigest,
   UiArchitectureModule,
@@ -11,6 +10,7 @@ import type {
   UiReviewDigest,
   UiSurfaceDigest,
 } from "./extract.js";
+import { stripBlankEdgeLines } from "./protocol.syntax.js";
 
 const MAX_PROTOCOL_BLOCKS = 32;
 const MAX_PROTOCOL_BLOCK_CHARS = 32_768;
@@ -120,7 +120,9 @@ const TOKEN_TEXT_HANDLERS: Readonly<Record<string, (tok: Token, lines: string[])
 
 const MARKED_TOKEN_TEXT_EXTRACTOR: TextExtractor<Token> = {
   extract: (tok, lines) => {
-    const handler = Object.hasOwn(TOKEN_TEXT_HANDLERS, tok.type) ? TOKEN_TEXT_HANDLERS[tok.type] : undefined;
+    const handler = Object.hasOwn(TOKEN_TEXT_HANDLERS, tok.type)
+      ? TOKEN_TEXT_HANDLERS[tok.type]
+      : undefined;
     handler?.(tok, lines);
   },
 };
@@ -129,12 +131,10 @@ function plainTextFromTokens(tokens: readonly Token[]): string {
   return collectText(tokens, MARKED_TOKEN_TEXT_EXTRACTOR);
 }
 
-// ── Protocol Code-Fence Extraction via `marked` Token AST ───────────────────
-
 export function extractProtocolBlocksFromMarkdown(
   sourcePath: string,
   label: string,
-  content: string
+  content: string,
 ): UiProtocolBlock[] {
   const blocks: UiProtocolBlock[] = [];
   const tokens = Lexer.lex(content, { gfm: true, breaks: false });
@@ -177,11 +177,12 @@ export function extractProtocolBlocksFromMarkdown(
       scan.idx += 1;
       const modeMatch = scan.lastLead?.match(/^(?:\*\*)?(Production|Tests)(?:\*\*)?\s*:?$/i);
       const mode = modeMatch?.[1] ? ` (${modeMatch[1]})` : "";
-      const blockLabel = scan.lastHeading
-        ? `${label} · ${scan.lastHeading}${mode}`
-        : scan.idx === 1
-          ? `${label}${mode}`
-          : `${label}${mode} #${scan.idx}`;
+      let blockLabel = `${label}${mode} #${scan.idx}`;
+      if (scan.lastHeading) {
+        blockLabel = `${label} · ${scan.lastHeading}${mode}`;
+      } else if (scan.idx === 1) {
+        blockLabel = `${label}${mode}`;
+      }
       blocks.push({ sourcePath, label: blockLabel, text: body });
       scan.lastLead = undefined;
     },
@@ -198,8 +199,6 @@ export function extractProtocolBlocksFromMarkdown(
   }
   return blocks;
 }
-
-// ── Wave 0..4 Deliverable Parsers via `marked` ──────────────────────────────
 
 export function parseResearchDocs(docs: {
   readonly explore: readonly string[];
@@ -226,7 +225,9 @@ export function parseResearchDocs(docs: {
       if (/\bVERIFIED\b/i.test(st)) verifiedClaims += 1;
       else if (/\bDISPUTED\b/i.test(st)) disputedClaims += 1;
     }
-    coverageGaps += tableRowsFromTokens(findSection(sections, /Coverage Gaps/i)?.tokens ?? []).length;
+    coverageGaps += tableRowsFromTokens(
+      findSection(sections, /Coverage Gaps/i)?.tokens ?? [],
+    ).length;
   }
   let refCounts: { readonly repo: number; readonly ref: number; readonly doc: number } | undefined;
   if (docs.refIndex) {
@@ -243,16 +244,22 @@ export function parseResearchDocs(docs: {
     const { sections } = lexMarkedSections(text);
     const synopsis = str(
       plainTextFromTokens(findSection(sections, /^Synopsis$/i)?.tokens ?? []).split(/\r?\n/)[0],
-      160
+      160,
     );
-    const gapCount = bulletsFromTokens(findSection(sections, /^Known Gaps$/i)?.tokens ?? [], 32).length;
-    const questionCount = bulletsFromTokens(findSection(sections, /^Open Questions$/i)?.tokens ?? [], 32).length;
+    const gapCount = bulletsFromTokens(
+      findSection(sections, /^Known Gaps$/i)?.tokens ?? [],
+      32,
+    ).length;
+    const questionCount = bulletsFromTokens(
+      findSection(sections, /^Open Questions$/i)?.tokens ?? [],
+      32,
+    ).length;
     return { slug, ...(synopsis ? { synopsis } : {}), gapCount, questionCount };
   });
   const hasAny =
-    knownCount + unknownCount + contestedCount + verifiedClaims + disputedClaims + coverageGaps > 0 ||
-    Boolean(refCounts) ||
-    threads.length > 0;
+    knownCount + unknownCount + contestedCount + verifiedClaims + disputedClaims + coverageGaps > 0
+    || Boolean(refCounts)
+    || threads.length > 0;
   if (!hasAny) return undefined;
   return {
     knownCount,
@@ -268,7 +275,10 @@ export function parseResearchDocs(docs: {
 
 export function parseOverviewMarkdown(text: string): UiOverviewDigest | undefined {
   const { sections } = lexMarkedSections(text);
-  const modRows = tableRowsFromTokens(findSection(sections, /Module\s*\/\s*Crate Plan/i)?.tokens ?? [], 24);
+  const modRows = tableRowsFromTokens(
+    findSection(sections, /Module\s*\/\s*Crate Plan/i)?.tokens ?? [],
+    24,
+  );
   const modules = modRows
     .filter((r) => Boolean(r[0]))
     .map((r) => ({
@@ -276,7 +286,10 @@ export function parseOverviewMarkdown(text: string): UiOverviewDigest | undefine
       action: /modify/i.test(r[1] ?? "") ? "modify" : "create",
       ...(r[2] ? { summary: r[2].slice(0, 120) } : {}),
     }));
-  const frRows = tableRowsFromTokens(findSection(sections, /Functional Requirements/i)?.tokens ?? [], 48);
+  const frRows = tableRowsFromTokens(
+    findSection(sections, /Functional Requirements/i)?.tokens ?? [],
+    48,
+  );
   const frs = frRows
     .filter((r) => Boolean(r[0]))
     .map((r) => ({
@@ -291,7 +304,7 @@ export function parseOverviewMarkdown(text: string): UiOverviewDigest | undefine
     (fvMatch?.[1] ?? "")
       .split(",")
       .map((s) => s.trim().replace(/^["'`]|["'`]$/g, ""))
-      .filter(Boolean)
+      .filter(Boolean),
   );
   const invariants: {
     readonly name: string;
@@ -302,9 +315,16 @@ export function parseOverviewMarkdown(text: string): UiOverviewDigest | undefine
   for (const item of bulletsFromTokens(invTokens, 16, 180)) {
     const m = /^([A-Za-z0-9_.-]+)\s*[:—–-]\s*(.+)$/.exec(item);
     const name = m ? m[1]! : item.split(/\s+/)[0]!;
-    if (!name || /^(?:COVERAGE|DUPLICATION|DERIVATION|VERIFIABILITY|SECURITY|FV_REQUIRED)$/i.test(name)) continue;
+    if (
+      !name
+      || /^(?:COVERAGE|DUPLICATION|DERIVATION|VERIFIABILITY|SECURITY|FV_REQUIRED)$/i.test(name)
+    ) {
+      continue;
+    }
     const sec = /\bSEC\b/.test(item);
-    const deriv = /\b(shape|message-protocol|error|dependency|boundary|resource)\b/i.exec(item)?.[1]?.toLowerCase();
+    const deriv = /\b(shape|message-protocol|error|dependency|boundary|resource)\b/i
+      .exec(item)?.[1]
+      ?.toLowerCase();
     invariants.push({
       name: name.slice(0, 64),
       ...(deriv ? { derivation: deriv } : {}),
@@ -320,7 +340,7 @@ export function parseArchitectureMarkdown(text: string): UiArchitectureDigest | 
   const { sections } = lexMarkedSections(text);
   const modRows = tableRowsFromTokens(
     findSection(sections, /Crate\s*\/\s*Module Implementation Plan/i)?.tokens ?? [],
-    24
+    24,
   );
   const modules: UiArchitectureModule[] = modRows
     .filter((r) => Boolean(r[0]))
@@ -337,7 +357,10 @@ export function parseArchitectureMarkdown(text: string): UiArchitectureDigest | 
     const bucket = m[1] as keyof typeof errorBuckets;
     errorBuckets[bucket] += 1;
   }
-  const surfRows = tableRowsFromTokens(findSection(sections, /Surface Inventory/i)?.tokens ?? [], 16);
+  const surfRows = tableRowsFromTokens(
+    findSection(sections, /Surface Inventory/i)?.tokens ?? [],
+    16,
+  );
   const surfaces = surfRows
     .filter((r) => Boolean(r[0]))
     .map((r) => ({
@@ -345,8 +368,17 @@ export function parseArchitectureMarkdown(text: string): UiArchitectureDigest | 
       type: (r[1] ?? "derived").slice(0, 24),
       ...(r[2] ? { consumer: r[2].slice(0, 48) } : {}),
     }));
-  const securityFindings = bulletsFromTokens(findSection(sections, /Security Findings/i)?.tokens ?? [], 12, 140);
-  const hasErr = errorBuckets.ParseError + errorBuckets.DomainError + errorBuckets.InfraError + errorBuckets.Defect > 0;
+  const securityFindings = bulletsFromTokens(
+    findSection(sections, /Security Findings/i)?.tokens ?? [],
+    12,
+    140,
+  );
+  const hasErr =
+    errorBuckets.ParseError
+      + errorBuckets.DomainError
+      + errorBuckets.InfraError
+      + errorBuckets.Defect
+    > 0;
   if (!modules.length && !hasErr && !surfaces.length && !securityFindings.length) return undefined;
   return { modules, errorBuckets, surfaces, securityFindings };
 }
@@ -355,7 +387,10 @@ export function parseSurfaceMarkdown(file: string, text: string): UiSurfaceDiges
   const { sections } = lexMarkedSections(text);
   const typeMatch = /^\d+[-_]([a-z0-9]+)[-_]surface\.md$/i.exec(file);
   const type = typeMatch?.[1] ?? "surface";
-  const job = str(plainTextFromTokens(findSection(sections, /^Job$/i)?.tokens ?? []).split(/\r?\n/)[0], 140);
+  const job = str(
+    plainTextFromTokens(findSection(sections, /^Job$/i)?.tokens ?? []).split(/\r?\n/)[0],
+    140,
+  );
   const surfaces = bulletsFromTokens(findSection(sections, /^Surfaces$/i)?.tokens ?? [], 12, 80);
   const voidSec = plainTextFromTokens(findSection(sections, /^Void States$/i)?.tokens ?? []);
   const voidStates = {
@@ -370,15 +405,20 @@ export function parseSurfaceMarkdown(file: string, text: string): UiSurfaceDiges
 
 export function parseReviewMarkdown(
   reviewText: string | undefined,
-  passDocs: readonly { readonly area: string; readonly text: string }[]
+  passDocs: readonly { readonly area: string; readonly text: string }[],
 ): UiReviewDigest | undefined {
   if (!reviewText && passDocs.length === 0) return undefined;
   const rev = reviewText ? lexMarkedSections(reviewText) : undefined;
   const verdictSec = rev ? findSection(rev.sections, /^Verdict\s*:/i) : undefined;
   const verdictRaw = verdictSec?.heading.match(/Verdict\s*:\s*(PASS|FAIL)/i)?.[1]?.toUpperCase();
-  const verdict: "PASS" | "FAIL" | "UNKNOWN" = verdictRaw === "PASS" || verdictRaw === "FAIL" ? verdictRaw : "UNKNOWN";
-  const blockers = rev ? bulletsFromTokens(findSection(rev.sections, /^Blockers$/i)?.tokens ?? [], 12, 160) : [];
-  const gaps = rev ? bulletsFromTokens(findSection(rev.sections, /^Gaps$/i)?.tokens ?? [], 12, 160) : [];
+  const verdict: "PASS" | "FAIL" | "UNKNOWN" =
+    verdictRaw === "PASS" || verdictRaw === "FAIL" ? verdictRaw : "UNKNOWN";
+  const blockers = rev
+    ? bulletsFromTokens(findSection(rev.sections, /^Blockers$/i)?.tokens ?? [], 12, 160)
+    : [];
+  const gaps = rev
+    ? bulletsFromTokens(findSection(rev.sections, /^Gaps$/i)?.tokens ?? [], 12, 160)
+    : [];
   const weakCount = rev
     ? bulletsFromTokens(findSection(rev.sections, /^Weak Specs$/i)?.tokens ?? [], 24, 160).length
     : 0;
@@ -387,7 +427,8 @@ export function parseReviewMarkdown(
         .split(/\r?\n/)[0]
         ?.trim()
     : undefined;
-  const backArcTarget = backArcLine && !/^none\.?$/i.test(backArcLine) ? backArcLine.slice(0, 120) : undefined;
+  const backArcTarget =
+    backArcLine && !/^none\.?$/i.test(backArcLine) ? backArcLine.slice(0, 120) : undefined;
   const passFindings = passDocs.slice(0, 12).map(({ area, text }) => {
     const { sections } = lexMarkedSections(text);
     const pv =

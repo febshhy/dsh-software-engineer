@@ -35,7 +35,13 @@ export function contextDomainObjects(raw: unknown): readonly ContextDomainObject
     return out;
   }
   for (const entry of raw) {
-    if (!isContextRecord(entry) || typeof entry.domain !== "string" || typeof entry.object !== "string") continue;
+    if (
+      !isContextRecord(entry)
+      || typeof entry.domain !== "string"
+      || typeof entry.object !== "string"
+    ) {
+      continue;
+    }
     const domain = entry.domain.trim();
     const object = entry.object.trim();
     if (!domain || !object || domain.length > 80 || object.length > 80) continue;
@@ -48,7 +54,8 @@ export function contextDomainObjects(raw: unknown): readonly ContextDomainObject
   return items;
 }
 
-const MD_PROBLEM_HEADING = /^##[ \t]+Problem,[ \t]*Goals(?:,)?[ \t]+(?:&|and)[ \t]+Constraints[ \t]*$/i;
+const MD_PROBLEM_HEADING =
+  /^##[ \t]+Problem,[ \t]*Goals(?:,)?[ \t]+(?:&|and)[ \t]+Constraints[ \t]*$/i;
 const MD_DOMAINS_HEADING = /^##[ \t]+Domains[ \t]*$/i;
 const MD_DOMAIN_SUBHEADING = /^###[ \t]+Domain:[ \t]*(.+?)[ \t]*$/i;
 const MD_OBJECT_SUBHEADING = /^####[ \t]+Object:[ \t]*(.+?)[ \t]*$/i;

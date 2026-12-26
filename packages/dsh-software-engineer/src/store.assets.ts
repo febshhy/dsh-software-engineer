@@ -1,27 +1,31 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  type ParsedSkillDocument,
   parseCanonicalPromptData,
   parseSkillDocument,
   parseSkillFrontmatter,
-  type ParsedSkillDocument,
 } from "./core.assets.js";
 import {
   infraError,
   ok,
-  parseError,
-  WorkflowInfraError,
-  WorkflowParseError,
   type ParseError,
+  parseError,
   type Result,
   type WorkerRole,
+  WorkflowInfraError,
+  WorkflowParseError,
   type WorktreeStage,
 } from "./core.types.js";
 import type { SkillRegistrationLike } from "./host.types.js";
 
-export { parseSkillDocument, parseSkillFrontmatter, type ParsedSkillDocument, type WorkerRole, type WorktreeStage };
-
-// ── Canonical Prompt & Bundled Skills Loader ────────────────────────────────
+export {
+  type ParsedSkillDocument,
+  parseSkillDocument,
+  parseSkillFrontmatter,
+  type WorkerRole,
+  type WorktreeStage,
+};
 
 export interface CanonicalPrompt {
   readonly coordinator: string;
@@ -30,7 +34,10 @@ export interface CanonicalPrompt {
   workerForRole(role: WorkerRole): string;
 }
 
-export function parseCanonicalPrompt(text: string, routeTable: string): Result<CanonicalPrompt, ParseError> {
+export function parseCanonicalPrompt(
+  text: string,
+  routeTable: string,
+): Result<CanonicalPrompt, ParseError> {
   const parsed = parseCanonicalPromptData(text, routeTable);
   if (!parsed.ok) return parsed;
   const { idle, stagePrompts, workers } = parsed.value;
@@ -42,14 +49,16 @@ export function parseCanonicalPrompt(text: string, routeTable: string): Result<C
       "<!-- CLEANUP_TARGET -->",
       preserveDesignCache
         ? "preserveDesignCache=true: remove ONLY '.wave/<active-slot>/scratchs'; never delete the slot or retained documents."
-        : "preserveDesignCache=false: remove only '.wave/<active-slot>'."
+        : "preserveDesignCache=false: remove only '.wave/<active-slot>'.",
     );
   }
   return ok(
     Object.freeze({
       coordinator: coordinatorForStage("all"),
       idleForStage(stage: WorktreeStage): string {
-        if (!Object.hasOwn(idle, stage)) throw new WorkflowParseError(parseError(`Unknown worktree stage: ${stage}`));
+        if (!Object.hasOwn(idle, stage)) {
+          throw new WorkflowParseError(parseError(`Unknown worktree stage: ${stage}`));
+        }
         return idle[stage];
       },
       coordinatorForStage,
@@ -59,7 +68,7 @@ export function parseCanonicalPrompt(text: string, routeTable: string): Result<C
         }
         return workers[role];
       },
-    })
+    }),
   );
 }
 
@@ -71,7 +80,10 @@ export function loadCanonicalPrompt(text: string, routeTable: string): Canonical
   return result.value;
 }
 
-export function loadBundledSkills(skillsDir: string, providerName: string): readonly SkillRegistrationLike[] {
+export function loadBundledSkills(
+  skillsDir: string,
+  providerName: string,
+): readonly SkillRegistrationLike[] {
   try {
     if (!fs.existsSync(skillsDir)) return [];
 
@@ -104,6 +116,8 @@ export function loadBundledSkills(skillsDir: string, providerName: string): read
     return skills;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    throw new WorkflowInfraError(infraError("IO_FAILED", `Failed to load bundled skills: ${message}`, error));
+    throw new WorkflowInfraError(
+      infraError("IO_FAILED", `Failed to load bundled skills: ${message}`, error),
+    );
   }
 }
