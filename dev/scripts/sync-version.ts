@@ -54,7 +54,11 @@ if (fs.existsSync(lockPath)) {
   }
 }
 
-if (process.argv.includes("--stage") && updatedFiles.length > 0 && fs.existsSync(path.join(rootDir, ".git"))) {
+if (
+  process.argv.includes("--stage")
+  && updatedFiles.length > 0
+  && fs.existsSync(path.join(rootDir, ".git"))
+) {
   execFileSync("git", ["add", ...updatedFiles], { stdio: "inherit" });
 }
 
